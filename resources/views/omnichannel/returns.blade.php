@@ -37,6 +37,7 @@ $cards = [
                 Shopee, TikTok Shop, dan Tokopedia.
                 <strong class="font-semibold text-gray-800">Verify</strong> hanya konfirmasi barang fisik diterima di gudang — tidak menambah stok.
                 <strong class="font-semibold text-gray-800">Post</strong> baru membuat transaksi RETURN di Aria.
+                <strong class="font-semibold text-gray-800">Push Shopee listing</strong> syncs marketplace qty only (any workflow step).
             </p>
         </div>
 
@@ -182,6 +183,17 @@ $cards = [
                                         class="rounded border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
                                         data-testid="omnichannel-returns-dismiss-{{ $row->id }}">
                                     Skip
+                                </button>
+                            </form>
+                            @endif
+                            @if(($canPushShopeeListingByOrderId[$row->id] ?? false))
+                            <form method="POST" action="{{ route('omnichannel.returns.push-shopee-listing', $row) }}" class="inline"
+                                  title="Push Aria sellable to Shopee listing for every line SKU — does not post RETURN or change warehouse stock">
+                                @csrf
+                                <button type="submit"
+                                        class="rounded border border-purple-300 bg-purple-50 px-2 py-1 text-xs font-medium text-purple-900 hover:bg-purple-100"
+                                        data-testid="omnichannel-returns-push-shopee-listing-{{ $row->id }}">
+                                    Push Shopee listing
                                 </button>
                             </form>
                             @endif

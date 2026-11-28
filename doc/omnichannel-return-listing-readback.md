@@ -1,7 +1,7 @@
 # Return listing observability — Shopee read-back & push types
 
 **Pilot flag:** `OMNICHANNEL_RETURN_LISTING_SYNC` (default off)  
-**SKU gate:** `MARKETPLACE_STOCK_PUSH_ITEM_IDS`
+**SKU gate (automatic paths only):** `MARKETPLACE_STOCK_PUSH_ITEM_IDS` — manual Returns **Push Shopee listing** (`return_manual_shopee`) and transaction show (`transaction_manual`) push all linked SKUs without this allowlist.
 
 ## What Aria records
 

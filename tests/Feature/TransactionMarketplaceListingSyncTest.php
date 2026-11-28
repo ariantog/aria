@@ -184,9 +184,9 @@ describe('transaction marketplace listing sync UI', function () {
 });
 
 describe('transaction marketplace listing sync POST', function () {
-    it('pushes allowlisted sell lines via shopee http without changing warehouse_item', function () {
+    it('pushes sell lines without pilot allowlist via shopee http without changing warehouse_item', function () {
         $fixture = seedTxListingWarehousePair();
-        config(['marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id]]);
+        config(['marketplace.listing_push.allowlist_item_ids' => [999_999]]);
         $user = seedTxListingUser();
         fakeShopeeListingHttp();
 
@@ -225,9 +225,9 @@ describe('transaction marketplace listing sync POST', function () {
             ->exists())->toBeTrue();
     });
 
-    it('pushes buy receiver side for allowlisted item', function () {
+    it('pushes buy receiver side without pilot allowlist', function () {
         $fixture = seedTxListingWarehousePair();
-        config(['marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id]]);
+        config(['marketplace.listing_push.allowlist_item_ids' => []]);
         $user = seedTxListingUser();
         fakeShopeeListingHttp();
 
@@ -252,9 +252,9 @@ describe('transaction marketplace listing sync POST', function () {
             ->exists())->toBeTrue();
     });
 
-    it('pushes move sender and receiver sides independently', function () {
+    it('pushes move sender and receiver sides independently without pilot allowlist', function () {
         $fixture = seedTxListingWarehousePair();
-        config(['marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id]]);
+        config(['marketplace.listing_push.allowlist_item_ids' => [999_999]]);
         $user = seedTxListingUser();
         fakeShopeeListingHttp();
 

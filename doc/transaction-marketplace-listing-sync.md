@@ -13,9 +13,11 @@ Manual **Aria submit** transactions can push **computed listing sellable** to ma
 
 **Move** shows **two** buttons (sender gudang + receiver gudang), analogous to Jubelio A/B pushes.
 
-## Pilot allowlist
+## SKU coverage
 
-Only `items.id` listed in `MARKETPLACE_STOCK_PUSH_ITEM_IDS` are pushed; other lines are skipped and counted in the flash message. Audit: `marketplace_listing_stock_pushes` with `trigger = transaction_manual`.
+**Manual push** sends **every line item** on the transaction that has marketplace mapping; SKUs without Shopee item/model (or TikTok stub) are skipped with errors in the flash. **`MARKETPLACE_STOCK_PUSH_ITEM_IDS` does not apply** — that allowlist gates only automatic return listing sync (`OMNICHANNEL_RETURN_LISTING_SYNC` webhook / verify paths).
+
+Audit: `marketplace_listing_stock_pushes` with `trigger = transaction_manual`.
 
 TikTok/Tokopedia writes may still **stub** (skipped outcome) until Partner inventory update is enabled on aria3.
 

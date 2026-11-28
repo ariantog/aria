@@ -19,6 +19,7 @@ Maintainer flow when Shopee bumps listing sellable on buyer return:
 2. **Shopee listing correct** (optional): Aria pushes Shopee listing qty down to Aria-computed sellable — **no** `warehouse_item` change on webhook.
 3. Ops **Verify** physical receipt.
 4. **Verify listing push** (optional): push sellable to **mapped** Shopee + TikTok/Tokopedia warehouses for allowlisted SKUs (physical RETURN still posted separately).
+5. **Manual Push Shopee listing** (Returns row action): push Aria sellable for **every line SKU** on that Shopee return to mapped Shopee locations — **bypasses** `MARKETPLACE_STOCK_PUSH_ITEM_IDS`; still skips SKUs without Shopee item/model link or missing warehouse mapping. Available **before or after Verify** (not gated on workflow status). Does not post RETURN or change `warehouse_item`. Audit trigger: `return_manual_shopee`.
 
 Sellable formula (pilot): `max(0, physical − on_order − promo_lock − safety_buffer)` with safety buffer from **Omnichannel → Settings → Low stock (Shopee)** (`omnichannel_settings.shopee_low_stock_threshold`). Promo lock = `0` until Grok locks ship.
 
@@ -33,7 +34,7 @@ TikTok/Tokopedia writes are **stubbed** (log + skip) until Partner inventory upd
 | `OMNICHANNEL_POST_RETURNS` | `false` | Master gate for native RETURN posting |
 | `OMNICHANNEL_POST_RETURN_REQUIRE_PHYSICAL_VERIFY` | `true` | Cron/post button require verify |
 | `OMNICHANNEL_RETURN_LISTING_SYNC` | `false` | Step 2 + 4: Shopee return webhook listing correct **and** post-verify multi-channel listing push |
-| `MARKETPLACE_STOCK_PUSH_ITEM_IDS` | *(empty)* | Comma-separated Aria `items.id` pilot allowlist — others refused |
+| `MARKETPLACE_STOCK_PUSH_ITEM_IDS` | *(empty)* | Optional pilot allowlist for **automatic** return listing sync (webhook correct + post-verify push only). Manual **Push Shopee listing** and transaction show push ignore this list. |
 | `MARKETPLACE_LISTING_PUSH_IDEMPOTENCY_TTL_MINUTES` | `120` | Skip duplicate successful pushes with same idempotency key |
 
 **Verify behaviour**
@@ -47,6 +48,7 @@ TikTok/Tokopedia writes are **stubbed** (log + skip) until Partner inventory upd
 |--------|------------------------|------------------------|
 | Shopee `TO_RETURN` / cancel webhook | Yes, if `OMNICHANNEL_RETURN_LISTING_SYNC` + SKU allowlist | — |
 | Returns **Verify** | — | Yes, if `OMNICHANNEL_RETURN_LISTING_SYNC` + allowlist |
+| Returns **Push Shopee listing** (manual) | — | Yes, all line SKUs (no pilot allowlist); Shopee v1 only |
 | Physical stock | Never on webhook/listing push | Only when RETURN transaction posts |
 
 ## Transaction show (manual push)
@@ -57,6 +59,7 @@ For **manual** inventory transactions, ops can push listing sellable from **`/tr
 
 - `OmnichannelReturnShopeeListingCorrector` — hook from `PersistShopeePushInboxJob` (push code 3).
 - `OmnichannelReturnVerifyListingPush` — chained from `OmnichannelReturnsController@verify`.
+- `OmnichannelReturnManualShopeeListingPush` — `OmnichannelReturnsController@pushShopeeListing` (POST `omnichannel.returns.push-shopee-listing`).
 - `MarketplaceListingStockPusher`, `ShopeeListingStockWriter`, `TikTokListingStockWriter`.
 - `doc/omnichannel-native-sell-post.md` — native SELL/RETURN posting flags (complementary).
 
