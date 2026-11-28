@@ -514,6 +514,7 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::patch('transactions/{transaction}/note', [App\Http\Controllers\TransactionsController::class, 'updateNote'])->name('transactions.update-note');
     Route::patch('transactions/{transaction}/invoice', [App\Http\Controllers\TransactionsController::class, 'updateInvoice'])->name('transactions.update-invoice');
     Route::patch('transactions/{transaction}/ppn', [App\Http\Controllers\TransactionsController::class, 'updatePpn'])->name('transactions.update-ppn');
+    Route::post('transactions/{transaction}/marketplace-listing-sync', [App\Http\Controllers\TransactionsController::class, 'pushMarketplaceListing'])->name('transactions.marketplace-listing-sync');
     Route::get('transactions/{transaction}', [App\Http\Controllers\TransactionsController::class, 'show'])->name('transactions.show');
     Route::delete('transactions/{transaction}', [App\Http\Controllers\TransactionsController::class, 'destroy'])->name('transactions.destroy');
 

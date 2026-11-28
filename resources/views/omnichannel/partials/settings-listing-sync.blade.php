@@ -2,11 +2,11 @@
     <div class="border-b border-gray-100 px-3 py-2.5 dark:border-gray-700">
         <h2 class="text-sm font-medium text-gray-700 dark:text-gray-200">Return listing pilot — read-back audit</h2>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            Pilot SKU: <code class="text-[10px]">MARKETPLACE_STOCK_PUSH_ITEM_IDS</code>
+            Auto-sync pilot SKU: <code class="text-[10px]">MARKETPLACE_STOCK_PUSH_ITEM_IDS</code>
             @if(($allowlistItemIds ?? []) !== [])
                 ({{ implode(', ', $allowlistItemIds) }})
             @else
-                — kosong, semua push ditolak.
+                — kosong, webhook/verify auto-push ditolak (manual Returns + transaction show tidak pakai allowlist).
             @endif
             · Flag <code class="text-[10px]">OMNICHANNEL_RETURN_LISTING_SYNC</code>:
             <strong>{{ ($returnListingSyncEnabled ?? false) ? 'on' : 'off' }}</strong>

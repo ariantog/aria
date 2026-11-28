@@ -18,6 +18,8 @@ class MarketplaceListingStockPusher
 
     public const TRIGGER_RETURN_MANUAL_SHOPEE = 'return_manual_shopee';
 
+    public const TRIGGER_TRANSACTION_MANUAL = 'transaction_manual';
+
     public function __construct(
         private MarketplaceListingPushAllowlist $allowlist,
         private MarketplaceListingSellableCalculator $sellable,
@@ -56,6 +58,46 @@ class MarketplaceListingStockPusher
                 $orderRef,
                 channels: [MarketplaceWarehouseSync::CHANNEL_SHOPEE],
                 shopeePushCode: $shopeePushCode,
+            );
+            $stats['pushed'] += $result['pushed'];
+            $stats['skipped'] += $result['skipped'];
+            $stats['errors'] = array_merge($stats['errors'], $result['errors']);
+        }
+
+        return $stats;
+    }
+
+    /**
+     * Push sellable to every mapped channel for one SKU at one Aria gudang (transaction show pilot).
+     *
+     * @return array{pushed: int, skipped: int, errors: list<string>}
+     */
+    public function pushAllChannelsForItemAtWarehouse(
+        Item $item,
+        int $warehouseId,
+        string $trigger,
+        ?string $orderRef = null,
+    ): array {
+        $stats = ['pushed' => 0, 'skipped' => 0, 'errors' => []];
+
+        if ($warehouseId <= 0) {
+            $stats['errors'][] = 'Warehouse tidak valid.';
+
+            return $stats;
+        }
+
+        if ($this->requiresPilotAllowlist($trigger) && ! $this->allowlist->allowsItem($item)) {
+            $stats['skipped']++;
+
+            return $stats;
+        }
+
+        foreach ($this->targets->targetsForWarehouse($warehouseId) as $target) {
+            $result = $this->pushOne(
+                $item,
+                $target,
+                $trigger,
+                $orderRef,
             );
             $stats['pushed'] += $result['pushed'];
             $stats['skipped'] += $result['skipped'];
@@ -280,6 +322,14 @@ class MarketplaceListingStockPusher
         );
 
         return $stats;
+    }
+
+    private function requiresPilotAllowlist(string $trigger): bool
+    {
+        return ! in_array($trigger, [
+            self::TRIGGER_TRANSACTION_MANUAL,
+            self::TRIGGER_RETURN_MANUAL_SHOPEE,
+        ], true);
     }
 
     private function idempotencyKey(

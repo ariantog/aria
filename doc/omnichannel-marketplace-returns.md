@@ -34,7 +34,7 @@ TikTok/Tokopedia writes are **stubbed** (log + skip) until Partner inventory upd
 | `OMNICHANNEL_POST_RETURNS` | `false` | Master gate for native RETURN posting |
 | `OMNICHANNEL_POST_RETURN_REQUIRE_PHYSICAL_VERIFY` | `true` | Cron/post button require verify |
 | `OMNICHANNEL_RETURN_LISTING_SYNC` | `false` | Step 2 + 4: Shopee return webhook listing correct **and** post-verify multi-channel listing push |
-| `MARKETPLACE_STOCK_PUSH_ITEM_IDS` | *(empty)* | Comma-separated Aria `items.id` pilot allowlist — others refused |
+| `MARKETPLACE_STOCK_PUSH_ITEM_IDS` | *(empty)* | Optional pilot allowlist for **automatic** return listing sync (webhook correct + post-verify push only). Manual **Push Shopee listing** and transaction show push ignore this list. |
 | `MARKETPLACE_LISTING_PUSH_IDEMPOTENCY_TTL_MINUTES` | `120` | Skip duplicate successful pushes with same idempotency key |
 
 **Verify behaviour**
@@ -50,6 +50,10 @@ TikTok/Tokopedia writes are **stubbed** (log + skip) until Partner inventory upd
 | Returns **Verify** | — | Yes, if `OMNICHANNEL_RETURN_LISTING_SYNC` + allowlist |
 | Returns **Push Shopee listing** (manual) | — | Yes, all line SKUs (no pilot allowlist); Shopee v1 only |
 | Physical stock | Never on webhook/listing push | Only when RETURN transaction posts |
+
+## Transaction show (manual push)
+
+For **manual** inventory transactions, ops can push listing sellable from **`/transactions/{id}`** (Move = two sides). See **`doc/transaction-marketplace-listing-sync.md`**.
 
 ## Code map
 
