@@ -73,8 +73,7 @@ class AddrbookPurgeController extends Controller
         if ($search = $request->query('search')) {
             $pattern = LikeSearch::contains((string) $search);
             $query->where(function ($builder) use ($pattern, $search) {
-                $builder->where('name', 'like', $pattern)
-                    ->orWhere('memberId', 'like', $pattern);
+                $builder->where('name', 'like', $pattern);
 
                 if (ctype_digit((string) $search)) {
                     $builder->orWhere('id', (int) $search);

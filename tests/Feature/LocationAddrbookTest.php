@@ -77,6 +77,40 @@ it('links a customer to a location from the assignment page', function () {
     expect($this->location->customers()->pluck('customers.id'))->toContain($this->customer->id);
 });
 
+it('filters linked contacts on the location assignment page', function () {
+    $supplier = Addrbook::factory()->supplier()->create(['name' => 'Linked Filter Supplier', 'phone' => '0811111111']);
+    $other = Addrbook::factory()->customer()->create(['name' => 'Other Linked Customer']);
+
+    $this->location->customers()->attach([$supplier->id, $other->id]);
+
+    $this->actingAs($this->user)
+        ->get(route('locations.customers', ['location' => $this->location, 'linked_q' => 'Filter Supplier']))
+        ->assertOk()
+        ->assertSee('Linked Filter Supplier')
+        ->assertDontSee('Other Linked Customer');
+
+    $this->actingAs($this->user)
+        ->get(route('locations.customers', ['location' => $this->location, 'linked_q' => (string) $supplier->id]))
+        ->assertOk()
+        ->assertSee('Linked Filter Supplier')
+        ->assertDontSee('Other Linked Customer');
+});
+
+it('does not show member id on the location assignment page', function () {
+    $supplier = Addrbook::factory()->supplier()->create([
+        'name' => 'Member Column Supplier',
+        'memberId' => 'LEGACY-MEM-001',
+    ]);
+    $this->location->customers()->attach($supplier->id);
+
+    $this->actingAs($this->user)
+        ->get(route('locations.customers', $this->location))
+        ->assertOk()
+        ->assertSee('Member Column Supplier')
+        ->assertDontSee('Member ID', false)
+        ->assertDontSee('LEGACY-MEM-001', false);
+});
+
 it('removes a customer from a location', function () {
     $this->location->customers()->attach($this->customer->id);
 

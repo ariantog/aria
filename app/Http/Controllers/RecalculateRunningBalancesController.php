@@ -75,8 +75,7 @@ class RecalculateRunningBalancesController extends Controller
         if ($search = $request->query('search')) {
             $pattern = LikeSearch::contains((string) $search);
             $query->where(function ($q) use ($pattern, $search) {
-                $q->where('name', 'like', $pattern)
-                    ->orWhere('memberId', 'like', $pattern);
+                $q->where('name', 'like', $pattern);
 
                 if (ctype_digit((string) $search)) {
                     $q->orWhere('id', (int) $search);
