@@ -126,6 +126,42 @@ describe('re-derive later running balances', function () {
     });
 });
 
+it('nets sell and cash in when legacy rows store customer type on a reseller addrbook', function () {
+    $service = app(TransactionService::class);
+    $reseller = Addrbook::factory()->create(['type' => Addrbook::TYPE_RESELLER]);
+    $warehouse = Addrbook::factory()->create(['type' => Addrbook::TYPE_WAREHOUSE]);
+    $bank = Addrbook::factory()->create(['type' => Addrbook::TYPE_BANK]);
+    $date = '2026-10-01';
+
+    $sell = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'date' => $date,
+        'sender_id' => $warehouse->id,
+        'sender_type' => $warehouse->type,
+        'receiver_id' => $reseller->id,
+        'receiver_type' => Addrbook::TYPE_CUSTOMER,
+        'total' => -375_000,
+        'status' => Transaction::STATUS_COMPLETED,
+    ]);
+    $service->handleTransaction($sell);
+
+    $cashIn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_CASH_IN,
+        'date' => $date,
+        'sender_id' => $reseller->id,
+        'sender_type' => Addrbook::TYPE_CUSTOMER,
+        'receiver_id' => $bank->id,
+        'receiver_type' => $bank->type,
+        'total' => 375_000,
+        'status' => Transaction::STATUS_COMPLETED,
+    ]);
+    $service->handleTransaction($cashIn);
+
+    expect((float) $sell->fresh()->receiver_balance)->toBe(-375_000.0)
+        ->and((float) $cashIn->fresh()->sender_balance)->toBe(0.0)
+        ->and((float) AddrbookStat::where('customer_id', $reseller->id)->value('balance'))->toBe(0.0);
+});
+
 describe('app:recalculate-running-balances', function () {
     it('rebuilds running balances in date order when ids are out of chronological order', function () {
         $service = app(TransactionService::class);

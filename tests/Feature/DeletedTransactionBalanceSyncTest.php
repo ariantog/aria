@@ -14,17 +14,10 @@ beforeEach(function () {
 
 function latestRunningBalanceFor(Addrbook $addrbook): ?float
 {
-    $entityType = (int) $addrbook->type;
-
     $transaction = Transaction::query()
-        ->where(function ($q) use ($addrbook, $entityType) {
-            $q->where(function ($q2) use ($addrbook, $entityType) {
-                $q2->where('sender_id', $addrbook->id)
-                    ->where('sender_type', $entityType);
-            })->orWhere(function ($q2) use ($addrbook, $entityType) {
-                $q2->where('receiver_id', $addrbook->id)
-                    ->where('receiver_type', $entityType);
-            });
+        ->where(function ($q) use ($addrbook) {
+            $q->where('sender_id', $addrbook->id)
+                ->orWhere('receiver_id', $addrbook->id);
         })
         ->orderByDesc('date')
         ->orderByDesc('id')
@@ -34,7 +27,7 @@ function latestRunningBalanceFor(Addrbook $addrbook): ?float
         return 0.0;
     }
 
-    if ((int) $transaction->sender_id === $addrbook->id && (int) $transaction->sender_type === $entityType) {
+    if ((int) $transaction->sender_id === $addrbook->id) {
         return (float) $transaction->sender_balance;
     }
 
