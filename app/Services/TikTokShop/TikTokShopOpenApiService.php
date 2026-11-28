@@ -13,6 +13,8 @@ class TikTokShopOpenApiService
     /** @var array{http_status: int|null, code: int|string|null, message: string|null, path: string}|null */
     private ?array $lastOpenApiError = null;
 
+    private ?int $lastHttpStatus = null;
+
     public function __construct(
         protected TikTokShopOAuthService $oauthService,
     ) {}
@@ -25,6 +27,11 @@ class TikTokShopOpenApiService
     public function getLastOpenApiError(): ?array
     {
         return $this->lastOpenApiError;
+    }
+
+    public function getLastHttpStatus(): int
+    {
+        return (int) ($this->lastHttpStatus ?? 0);
     }
 
     public function isMock(): bool
@@ -261,6 +268,103 @@ class TikTokShopOpenApiService
      * @param  list<string>  $sellerSkus  Max 10 per request (caller may chunk).
      * @return list<array<string, mixed>>
      */
+    /**
+     * Update SKU warehouse listing quantity (Partner Product API).
+     *
+     * POST /product/{version}/products/{product_id}/inventory/update
+     *
+     * @return array{ok: bool, http_status: int, snippet: ?string, error: ?string}
+     */
+    public function updateProductInventory(
+        string $shopCipher,
+        string $productId,
+        string $skuId,
+        string $warehouseId,
+        int $quantity,
+    ): array {
+        $shopCipher = trim($shopCipher);
+        $productId = trim($productId);
+        $skuId = trim($skuId);
+        $warehouseId = trim($warehouseId);
+        $quantity = max(0, min(99999, $quantity));
+
+        if ($shopCipher === '' || $productId === '' || $skuId === '' || $warehouseId === '') {
+            return [
+                'ok' => false,
+                'http_status' => 0,
+                'snippet' => null,
+                'error' => 'Parameter TikTok inventory tidak lengkap (shop_cipher / product / sku / warehouse).',
+            ];
+        }
+
+        if ($this->isMock()) {
+            return [
+                'ok' => true,
+                'http_status' => 200,
+                'snippet' => json_encode(['code' => 0, 'message' => 'Success'], JSON_UNESCAPED_SLASHES),
+                'error' => null,
+            ];
+        }
+
+        $version = (string) config('tiktok_shop.product_api_version', config('tiktok_shop.api_version', '202309'));
+        $path = '/product/'.$version.'/products/'.$productId.'/inventory/update';
+
+        $inventoryEntry = ['quantity' => $quantity];
+        if ($warehouseId !== '') {
+            $inventoryEntry['warehouse_id'] = $warehouseId;
+        }
+
+        $body = [
+            'skus' => [
+                [
+                    'id' => $skuId,
+                    'inventory' => [$inventoryEntry],
+                ],
+            ],
+            'sku_warehouse_stock_update_mode' => 'INCREMENTAL',
+        ];
+
+        $json = $this->liveSignedPost($path, ['shop_cipher' => $shopCipher], $body);
+        $httpStatus = $this->getLastHttpStatus();
+        $snippet = $json !== null
+            ? mb_substr(json_encode($json, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '', 0, 500)
+            : null;
+
+        if ($json === null) {
+            $err = $this->lastOpenApiError;
+            $message = is_array($err) ? (string) ($err['message'] ?? 'Update inventory gagal') : 'Update inventory gagal';
+
+            return [
+                'ok' => false,
+                'http_status' => $httpStatus,
+                'snippet' => $snippet,
+                'error' => $message,
+            ];
+        }
+
+        $dataErrors = $json['data']['errors'] ?? [];
+        if (is_array($dataErrors) && $dataErrors !== []) {
+            $first = $dataErrors[0];
+            $message = is_array($first)
+                ? (string) ($first['message'] ?? $first['detail'] ?? 'SKU/warehouse inventory error')
+                : 'SKU/warehouse inventory error';
+
+            return [
+                'ok' => false,
+                'http_status' => $httpStatus,
+                'snippet' => $snippet,
+                'error' => $message,
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'http_status' => $httpStatus > 0 ? $httpStatus : 200,
+            'snippet' => $snippet,
+            'error' => null,
+        ];
+    }
+
     public function searchProductsBySellerSkus(string $shopCipher, array $sellerSkus, int $pageSize = 50): array
     {
         $shopCipher = trim($shopCipher);
@@ -468,6 +572,7 @@ class TikTokShopOpenApiService
     protected function liveSignedRequest(string $method, string $path, array $extraQuery = [], ?array $body = null): ?array
     {
         $this->lastOpenApiError = null;
+        $this->lastHttpStatus = null;
 
         $appKey = (string) config('tiktok_shop.app_key', '');
         $appSecret = (string) config('tiktok_shop.app_secret', '');
@@ -523,6 +628,8 @@ class TikTokShopOpenApiService
                     ->post($url),
                 default => $client->get($url, $query),
             };
+
+            $this->lastHttpStatus = $response->status();
 
             if (! $response->successful()) {
                 $json = $response->json();

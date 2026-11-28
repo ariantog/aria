@@ -502,7 +502,7 @@ class TransactionsController extends Controller
         if ($pushed > 0) {
             $message = 'Listing marketplace: '.$pushed.' lokasi ter-push.';
             if ($skipped > 0) {
-                $message .= ' '.$skipped.' dilewati (allowlist / stub / idempoten).';
+                $message .= ' '.$skipped.' dilewati (allowlist / idempoten).';
             }
 
             return back()->with('success', $message);
@@ -511,7 +511,7 @@ class TransactionsController extends Controller
         if ($skipped > 0 && $errors === []) {
             return back()->with(
                 'success',
-                'Listing marketplace: tidak ada push baru ('.$skipped.' dilewati — allowlist, TikTok/Tokopedia stub, atau idempoten).',
+                'Listing marketplace: tidak ada push baru ('.$skipped.' dilewati — allowlist atau idempoten).',
             );
         }
 
