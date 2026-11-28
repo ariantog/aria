@@ -18,6 +18,7 @@ class Omnichannel
             'awb-reprint' => 'omnichannel-orders-awb-reprint',
             'settings' => 'omnichannel-settings',
             'settings-edit' => 'omnichannel-settings-edit',
+            'listing-push' => 'omnichannel-listing-push',
         ];
     }
 
