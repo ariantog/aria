@@ -22,9 +22,7 @@ use function Pest\Laravel\post;
 beforeEach(function () {
     config([
         'marketplace.listing_push.allowlist_item_ids' => [],
-        'marketplace.listing_push.return_shopee_listing_correct' => false,
-        'marketplace.listing_push.return_verify_listing_push' => false,
-        'marketplace.listing_push.return_verify_auto_post' => true,
+        'marketplace.listing_push.return_listing_sync' => false,
         'marketplace.post_return.enabled' => true,
         'marketplace.post_return.dry_run' => false,
         'marketplace.post_return.require_physical_verify' => true,
@@ -113,7 +111,7 @@ it('shopee return webhook listing correct calls update_stock without changing wa
     $fixture = seedReturnListingPilotItem();
     config([
         'marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id],
-        'marketplace.listing_push.return_shopee_listing_correct' => true,
+        'marketplace.listing_push.return_listing_sync' => true,
     ]);
 
     $this->mock(ShopeeListingStockWriter::class, function ($mock) {
@@ -163,7 +161,7 @@ it('queues return listing correction from persist shopee push job', function () 
     $fixture = seedReturnListingPilotItem();
     config([
         'marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id],
-        'marketplace.listing_push.return_shopee_listing_correct' => true,
+        'marketplace.listing_push.return_listing_sync' => true,
     ]);
 
     $this->mock(ShopeeListingStockWriter::class, function ($mock) {
@@ -196,13 +194,13 @@ it('queues return listing correction from persist shopee push job', function () 
         ->exists())->toBeTrue();
 });
 
-it('verify with listing push auto-posts return and pushes shopee listing', function () {
+it('verify with listing sync pushes shopee listing without auto-posting return', function () {
     $user = User::factory()->create(['id' => 1]);
     $fixture = seedReturnListingPilotItem();
 
     config([
         'marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id],
-        'marketplace.listing_push.return_verify_listing_push' => true,
+        'marketplace.listing_push.return_listing_sync' => true,
         'marketplace.post_return.require_physical_verify' => true,
     ]);
 
@@ -230,9 +228,8 @@ it('verify with listing push auto-posts return and pushes shopee listing', funct
 
     $followUp = app(OmnichannelReturnVerifyListingPush::class)->afterVerify($fixture['order']->fresh(), $user);
 
-    expect($followUp['posted'])->toBeTrue()
-        ->and(Transaction::query()->where('invoice', 'RT-SP-LSTRET')->exists())->toBeTrue()
-        ->and($followUp['listing']['pushed'])->toBeGreaterThanOrEqual(1);
+    expect($followUp['listing']['pushed'])->toBeGreaterThanOrEqual(1)
+        ->and(Transaction::query()->where('invoice', 'RT-SP-LSTRET')->exists())->toBeFalse();
 
     expect(MarketplaceListingStockPush::query()
         ->where('trigger', MarketplaceListingStockPusher::TRIGGER_RETURN_VERIFY_ALL_CHANNELS)
@@ -247,7 +244,7 @@ it('verify controller chains listing push messaging when flag on', function () {
 
     config([
         'marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id],
-        'marketplace.listing_push.return_verify_listing_push' => true,
+        'marketplace.listing_push.return_listing_sync' => true,
     ]);
 
     \App\Models\MarketplaceOrderShadow::create([

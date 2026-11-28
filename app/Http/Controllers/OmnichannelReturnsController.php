@@ -106,11 +106,6 @@ class OmnichannelReturnsController extends Controller
 
         if ($verifyListingPush->verifyPushEnabled()) {
             $parts = ['Return '.$marketplaceChannelOrder->order_ref.' diverifikasi.'];
-            if ($followUp['posted']) {
-                $parts[] = 'RETURN diposting otomatis.';
-            } elseif ($followUp['post_error'] !== null) {
-                $parts[] = 'Posting RETURN gagal: '.$followUp['post_error'];
-            }
             $listing = $followUp['listing'];
             if (($listing['pushed'] ?? 0) > 0) {
                 $parts[] = 'Listing push: '.$listing['pushed'].' lokasi.';
