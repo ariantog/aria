@@ -137,16 +137,8 @@ return [
             static fn (string $id) => (int) trim($id),
             explode(',', (string) env('MARKETPLACE_STOCK_PUSH_ITEM_IDS', '')),
         ))),
-        'return_shopee_listing_correct' => filter_var(
-            env('OMNICHANNEL_RETURN_SHOPEE_LISTING_CORRECT', false),
-            FILTER_VALIDATE_BOOLEAN
-        ),
-        'return_verify_listing_push' => filter_var(
-            env('OMNICHANNEL_RETURN_VERIFY_LISTING_PUSH', false),
-            FILTER_VALIDATE_BOOLEAN
-        ),
-        'return_verify_auto_post' => filter_var(
-            env('OMNICHANNEL_RETURN_VERIFY_AUTO_POST', false),
+        'return_listing_sync' => filter_var(
+            env('OMNICHANNEL_RETURN_LISTING_SYNC', false),
             FILTER_VALIDATE_BOOLEAN
         ),
         'idempotency_ttl_minutes' => max(5, (int) env('MARKETPLACE_LISTING_PUSH_IDEMPOTENCY_TTL_MINUTES', 120)),

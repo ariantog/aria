@@ -20,7 +20,7 @@ class OmnichannelReturnShopeeListingCorrector
 
     public function enabled(): bool
     {
-        return (bool) config('marketplace.listing_push.return_shopee_listing_correct', false);
+        return (bool) config('marketplace.listing_push.return_listing_sync', false);
     }
 
     /**
