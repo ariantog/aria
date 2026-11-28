@@ -478,6 +478,25 @@ class Transaction extends Model
             || $user->can(Jubelio::getPermissions()['sync']);
     }
 
+    public static function userCanMarketplaceListingSync(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        if ($user->is_superadmin) {
+            return true;
+        }
+
+        $permissions = self::getPermissions();
+        $omnichannel = Omnichannel::getPermissions();
+
+        return $user->can($omnichannel['listing-push'])
+            || $user->can($omnichannel['settings'])
+            || $user->can($permissions['transaction-sync'])
+            || $user->can($permissions['show']);
+    }
+
     public static function authorizeJubelioTransactionSync(): void
     {
         if (self::userCanJubelioTransactionSync(auth()->user())) {
@@ -485,6 +504,15 @@ class Transaction extends Model
         }
 
         Gate::authorize(self::getPermissions()['transaction-sync']);
+    }
+
+    public static function authorizeMarketplaceListingSync(): void
+    {
+        if (self::userCanMarketplaceListingSync(auth()->user())) {
+            return;
+        }
+
+        Gate::authorize(Omnichannel::getPermissions()['listing-push']);
     }
 
     public static function authorizeTypeAccess(string $typeSlug): void
