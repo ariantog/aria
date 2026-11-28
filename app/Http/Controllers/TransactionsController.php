@@ -18,7 +18,10 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Transaction;
 use App\Services\BookClosingService;
+use App\Services\Jubelio\JubelioStockSync;
 use App\Services\Jubelio\JubelioTransactionSyncPresenter;
+use App\Services\Marketplace\MarketplaceTransactionListingSyncPresenter;
+use App\Services\Marketplace\TransactionMarketplaceListingPush;
 use App\Services\Reporting\ReportingSummaryRecorder;
 use App\Services\SellCashInPresenter;
 use App\Services\StandaloneInvoiceSettlement;
@@ -32,7 +35,9 @@ use App\Services\WarehouseItemStatsRecorder;
 use App\Services\WarehouseJubelioStockService;
 use App\Support\PpnAmounts;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -378,8 +383,11 @@ class TransactionsController extends Controller
         return redirect()->route('transactions.show', $transaction)->with('success', 'Adjustment created.');
     }
 
-    public function show(Transaction $transaction, JubelioTransactionSyncPresenter $jubelioSyncPresenter)
-    {
+    public function show(
+        Transaction $transaction,
+        JubelioTransactionSyncPresenter $jubelioSyncPresenter,
+        MarketplaceTransactionListingSyncPresenter $marketplaceListingSyncPresenter,
+    ) {
         Gate::authorize(Transaction::getPermissions()['show']);
         abort_unless(
             app(\App\Services\LocationAccessService::class)->canAccessTransaction(Auth::user(), $transaction),
@@ -401,6 +409,8 @@ class TransactionsController extends Controller
         };
         $jubelioSync = $jubelioSyncPresenter->applyToTransaction($transaction);
         $jubelioSync['show_ui'] = $jubelioSyncPresenter->showSyncUi($jubelioSync, Auth::user());
+        $marketplaceListingSync = $marketplaceListingSyncPresenter->present($transaction);
+        $marketplaceListingSync['show_ui'] = $marketplaceListingSyncPresenter->showSyncUi($marketplaceListingSync, Auth::user());
         $invoiceService = app(TransactionInvoiceService::class);
         $canDraftReturn = $this->canDraftReturn($transaction);
         $invoiceSettlement = app(StandaloneInvoiceSettlement::class)->snapshotForTransaction($transaction);
@@ -427,6 +437,7 @@ class TransactionsController extends Controller
         return view('transactions.show', [
             'transaction' => $transaction,
             'jubelioSync' => $jubelioSync,
+            'marketplaceListingSync' => $marketplaceListingSync,
             'config' => ['sender_label' => $getLabel('sender'), 'receiver_label' => $getLabel('receiver'), 'type_slug' => $typeSlug],
             'can' => [
                 'delete_transaction' => Auth::user()->can(Transaction::getPermissions()['delete']),
@@ -455,6 +466,60 @@ class TransactionsController extends Controller
             'ppn_rate' => (float) \App\Models\Setting::getValue('ppn_rate', 11),
             'pph_rate' => (float) config('reporting.pph_withholding_rate', 10),
         ]);
+    }
+
+    public function pushMarketplaceListing(
+        Request $request,
+        Transaction $transaction,
+        TransactionMarketplaceListingPush $listingPush,
+    ): RedirectResponse {
+        Gate::authorize(Transaction::getPermissions()['show']);
+        Transaction::authorizeMarketplaceListingSync();
+        abort_unless(
+            app(\App\Services\LocationAccessService::class)->canAccessTransaction(Auth::user(), $transaction),
+            403
+        );
+
+        $validated = $request->validate([
+            'side' => ['required', 'integer', Rule::in([JubelioStockSync::SIDE_SENDER, JubelioStockSync::SIDE_RECEIVER])],
+        ]);
+
+        $transaction->load(['details.item']);
+        $stats = $listingPush->pushSide($transaction, (int) $validated['side']);
+
+        return $this->flashMarketplaceListingPushResult($stats);
+    }
+
+    /**
+     * @param  array{pushed: int, skipped: int, errors: list<string>}  $stats
+     */
+    private function flashMarketplaceListingPushResult(array $stats): RedirectResponse
+    {
+        $pushed = (int) ($stats['pushed'] ?? 0);
+        $skipped = (int) ($stats['skipped'] ?? 0);
+        $errors = $stats['errors'] ?? [];
+
+        if ($pushed > 0) {
+            $message = 'Listing marketplace: '.$pushed.' lokasi ter-push.';
+            if ($skipped > 0) {
+                $message .= ' '.$skipped.' dilewati (allowlist / stub / idempoten).';
+            }
+
+            return back()->with('success', $message);
+        }
+
+        if ($skipped > 0 && $errors === []) {
+            return back()->with(
+                'success',
+                'Listing marketplace: tidak ada push baru ('.$skipped.' dilewati — allowlist, TikTok/Tokopedia stub, atau idempoten).',
+            );
+        }
+
+        $errorText = $errors !== [] ? implode(' ', array_slice($errors, 0, 3)) : 'Push listing gagal atau tidak ada target.';
+
+        return back()
+            ->with('error', $errorText)
+            ->with('errorMessage', $errorText);
     }
 
     /**

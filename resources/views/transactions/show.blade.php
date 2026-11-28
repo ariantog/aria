@@ -248,6 +248,11 @@
 
     @include('transactions.partials.jubelio-sync', ['transaction' => $transaction, 'jubelioSync' => $jubelioSync ?? []])
 
+    @include('transactions.partials.marketplace-listing-sync', [
+        'transaction' => $transaction,
+        'marketplaceListingSync' => $marketplaceListingSync ?? [],
+    ])
+
     @include('transactions.partials.sell-cash-in', [
         'transaction' => $transaction,
         'sellCashIn' => $sellCashIn ?? null,
