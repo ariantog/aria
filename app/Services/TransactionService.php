@@ -292,12 +292,10 @@ class TransactionService
     public function partyBalanceDelta(Transaction $transaction, Addrbook $entity): float
     {
         $deltas = self::signedBalanceDeltas((int) $transaction->type, $this->balanceAmount($transaction));
-        $entityType = (int) $entity->type;
         $delta = 0.0;
 
         if (
             (int) $transaction->sender_id === (int) $entity->id
-            && (int) $transaction->sender_type === $entityType
             && $deltas['sender'] !== null
         ) {
             $delta += $deltas['sender'];
@@ -305,7 +303,6 @@ class TransactionService
 
         if (
             (int) $transaction->receiver_id === (int) $entity->id
-            && (int) $transaction->receiver_type === $entityType
             && $deltas['receiver'] !== null
         ) {
             $delta += $deltas['receiver'];
@@ -316,8 +313,6 @@ class TransactionService
 
     public function syncStatFromLatestTransaction(Addrbook $entity, ?int $excludeId = null): void
     {
-        $entityType = (int) $entity->type;
-
         $query = $this->entityTransactionsQuery($entity)
             ->orderByDesc('date')
             ->orderByDesc('id');
@@ -331,11 +326,7 @@ class TransactionService
         $balance = 0.0;
 
         if ($lastTransaction) {
-            if ((int) $lastTransaction->sender_id === (int) $entity->id && (int) $lastTransaction->sender_type === $entityType) {
-                $balance = (float) $lastTransaction->sender_balance;
-            } elseif ((int) $lastTransaction->receiver_id === (int) $entity->id && (int) $lastTransaction->receiver_type === $entityType) {
-                $balance = (float) $lastTransaction->receiver_balance;
-            }
+            $balance = $this->storedRunningBalanceForParty($lastTransaction, $entity) ?? 0.0;
         }
 
         AddrbookStat::updateOrCreate(
@@ -612,12 +603,10 @@ class TransactionService
     protected function writeEntityRunningBalance(Transaction $transaction, Addrbook $entity, float $running): void
     {
         $deltas = self::signedBalanceDeltas((int) $transaction->type, $this->balanceAmount($transaction));
-        $entityType = (int) $entity->type;
         $dirty = false;
 
         if (
             (int) $transaction->sender_id === (int) $entity->id
-            && (int) $transaction->sender_type === $entityType
             && $deltas['sender'] !== null
         ) {
             $transaction->sender_balance = $running;
@@ -626,7 +615,6 @@ class TransactionService
 
         if (
             (int) $transaction->receiver_id === (int) $entity->id
-            && (int) $transaction->receiver_type === $entityType
             && $deltas['receiver'] !== null
         ) {
             $transaction->receiver_balance = $running;
@@ -638,19 +626,29 @@ class TransactionService
         }
     }
 
+    /**
+     * Money running balances follow addrbook id, not the denormalized sender_type / receiver_type
+     * (legacy rows may still store customer=1 on a reseller addrbook).
+     */
     protected function entityTransactionsQuery(Addrbook $entity)
     {
-        $entityType = (int) $entity->type;
-
-        return Transaction::query()->where(function ($q) use ($entity, $entityType) {
-            $q->where(function ($q2) use ($entity, $entityType) {
-                $q2->where('sender_id', $entity->id)
-                    ->where('sender_type', $entityType);
-            })->orWhere(function ($q2) use ($entity, $entityType) {
-                $q2->where('receiver_id', $entity->id)
-                    ->where('receiver_type', $entityType);
-            });
+        return Transaction::query()->where(function ($q) use ($entity) {
+            $q->where('sender_id', $entity->id)
+                ->orWhere('receiver_id', $entity->id);
         });
+    }
+
+    protected function storedRunningBalanceForParty(Transaction $transaction, Addrbook $entity): ?float
+    {
+        if ((int) $transaction->sender_id === (int) $entity->id) {
+            return (float) $transaction->sender_balance;
+        }
+
+        if ((int) $transaction->receiver_id === (int) $entity->id) {
+            return (float) $transaction->receiver_balance;
+        }
+
+        return null;
     }
 
     protected function getLastBalance($entity, $date, $currentTransactionId = null, ?int $excludeId = null)
@@ -660,7 +658,6 @@ class TransactionService
         }
 
         $date = $this->dateString($date);
-        $entityType = (int) $entity->type;
 
         $query = $this->entityTransactionsQuery($entity)
             ->where('date', '<=', $date);
@@ -686,11 +683,7 @@ class TransactionService
             return 0;
         }
 
-        if ((int) $lastTransaction->sender_id === (int) $entity->id && (int) $lastTransaction->sender_type === $entityType) {
-            return (float) $lastTransaction->sender_balance;
-        }
-
-        return (float) $lastTransaction->receiver_balance;
+        return $this->storedRunningBalanceForParty($lastTransaction, $entity) ?? 0.0;
     }
 
     protected function dateString(mixed $date): string
