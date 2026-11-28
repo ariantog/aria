@@ -149,7 +149,6 @@ $pageAddrbookCount = $list ? $list->count() : 0;
                         <th class="px-3 py-2 font-medium" title="Check to exclude this row from deletion on this page">Keep</th>
                         <th class="px-3 py-2 font-medium">ID</th>
                         <th class="px-3 py-2 font-medium">Name</th>
-                        <th class="px-3 py-2 font-medium">Member ID</th>
                         <th class="px-3 py-2 font-medium">Soft deleted</th>
                     </tr>
                 </thead>
@@ -176,12 +175,11 @@ $pageAddrbookCount = $list ? $list->count() : 0;
                         </td>
                         <td class="px-3 py-2 font-mono text-xs">{{ $row['id'] }}</td>
                         <td class="px-3 py-2 font-medium text-gray-900">{{ $row['name'] }}</td>
-                        <td class="px-3 py-2 font-mono text-xs">{{ $row['member_id'] ?: '—' }}</td>
                         <td class="px-3 py-2 tabular-nums">{{ $row['deleted_at'] ?? '—' }}</td>
                     </tr>
                     @empty
                     <tr>
-                        <td colspan="5" class="px-3 py-6 text-center text-gray-500" data-testid="addrbook-purge-empty">
+                        <td colspan="4" class="px-3 py-6 text-center text-gray-500" data-testid="addrbook-purge-empty">
                             No eligible {{ strtolower($selectedTypeLabel) }} rows found.
                         </td>
                     </tr>
@@ -236,7 +234,7 @@ $pageAddrbookCount = $list ? $list->count() : 0;
 
                 <div x-data="asyncCombobox({
                         endpoint: @js($lookupUrl),
-                        placeholder: 'Search by name, member id, or numeric id…',
+                        placeholder: 'Search by name or numeric id…',
                         initial: @js($addrbookInitial),
                     })" x-init="init()" class="relative max-w-xl">
                     <label for="addrbook-purge-lookup" class="mb-1 block text-sm font-medium text-gray-700">Addrbook</label>

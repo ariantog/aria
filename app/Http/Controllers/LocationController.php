@@ -6,6 +6,7 @@ use App\Http\Requests\StoreLocationRequest;
 use App\Http\Requests\UpdateLocationRequest;
 use App\Models\Addrbook;
 use App\Models\Location;
+use App\Support\LikeSearch;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 
@@ -83,22 +84,41 @@ class LocationController extends Controller
         Gate::authorize(Location::getPermissions()['edit']);
 
         $search = trim((string) request()->query('q', ''));
+        $linkedSearch = trim((string) request()->query('linked_q', ''));
 
-        $assigned = $location->customers()
-            ->withoutLedgers()
-            ->orderBy('name')
-            ->get();
+        $assignedBase = $location->customers()->withoutLedgers();
+        $assignedTotal = (clone $assignedBase)->count();
+
+        $assignedQuery = (clone $assignedBase)->orderBy('name');
+        if ($linkedSearch !== '') {
+            if (ctype_digit($linkedSearch)) {
+                $assignedQuery->where('customers.id', (int) $linkedSearch);
+            } else {
+                $pattern = LikeSearch::contains($linkedSearch);
+                $assignedQuery->where(function ($q) use ($pattern) {
+                    $q->where('name', 'like', $pattern)
+                        ->orWhere('phone', 'like', $pattern);
+                });
+            }
+        }
+        $assigned = $assignedQuery->get();
+
+        $linkedIds = (clone $assignedBase)->pluck('customers.id');
 
         $candidates = collect();
         if ($search !== '') {
+            $pattern = LikeSearch::contains($search);
             $candidates = Addrbook::query()
                 ->withoutLedgers()
-                ->whereNotIn('id', $assigned->pluck('id'))
-                ->where(fn ($q) => $q
-                    ->where('name', 'like', "%{$search}%")
-                    ->orWhere('phone', 'like', "%{$search}%")
-                    ->orWhere('memberId', 'like', "%{$search}%")
-                )
+                ->whereNotIn('id', $linkedIds)
+                ->where(function ($q) use ($pattern, $search) {
+                    if (ctype_digit($search)) {
+                        $q->where('id', (int) $search);
+                    } else {
+                        $q->where('name', 'like', $pattern)
+                            ->orWhere('phone', 'like', $pattern);
+                    }
+                })
                 ->orderBy('name')
                 ->limit(20)
                 ->get();
@@ -107,8 +127,12 @@ class LocationController extends Controller
         return view('locations.customers', [
             'location' => $location,
             'assigned' => $assigned,
+            'assignedTotal' => $assignedTotal,
             'candidates' => $candidates,
-            'filters' => ['q' => $search],
+            'filters' => [
+                'q' => $search,
+                'linked_q' => $linkedSearch,
+            ],
         ]);
     }
 

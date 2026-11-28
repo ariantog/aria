@@ -64,7 +64,6 @@ class AddrbookController extends Controller
                     ->orWhere('contact_person', 'like', $pattern)
                     ->orWhere('id', 'like', $pattern)
                     ->orWhere('phone', 'like', $pattern)
-                    ->orWhere('memberId', 'like', $pattern)
                     ->orWhere('description', 'like', $pattern)
                     ->orWhere('address', 'like', $pattern)
                 );

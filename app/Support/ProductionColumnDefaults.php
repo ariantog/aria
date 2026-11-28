@@ -25,7 +25,6 @@ class ProductionColumnDefaults
             'discount' => 0,
             'return_p' => 0,
             'parent_id' => 0,
-            'memberId' => '',
             'password' => '',
             'portalId' => 0,
         ],

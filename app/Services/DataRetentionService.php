@@ -763,7 +763,7 @@ class DataRetentionService
     }
 
     /**
-     * @return LengthAwarePaginator<int, array{id: int, name: string, type: int, type_label: string, member_id: ?string, deleted_at: ?string}>
+     * @return LengthAwarePaginator<int, array{id: int, name: string, type: int, type_label: string, deleted_at: ?string}>
      */
     public function paginateDeletableAddrbooks(int $type, int $perPage = 50): LengthAwarePaginator
     {
@@ -772,7 +772,6 @@ class DataRetentionService
                 'customers.id',
                 'customers.name',
                 'customers.type',
-                'customers.memberId',
                 'customers.deleted_at',
             ])
             ->orderBy('customers.name')
@@ -785,7 +784,6 @@ class DataRetentionService
                     'name' => (string) $row->name,
                     'type' => (int) $row->type,
                     'type_label' => Addrbook::typeLabel((int) $row->type),
-                    'member_id' => $row->memberId !== null ? (string) $row->memberId : null,
                     'deleted_at' => $row->deleted_at
                         ? Carbon::parse($row->deleted_at)->toDateString()
                         : null,
