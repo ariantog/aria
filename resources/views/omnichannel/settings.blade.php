@@ -13,6 +13,7 @@ $tabs = [
     'warehouse' => 'Warehouse mapping',
     'fulfillment' => 'Fulfillment',
     'low-stock' => 'Low stock (Shopee)',
+    'listing-sync' => 'Listing sync audit',
 ];
 $postSellGateSelected = old(
     'post_sell_gate',
@@ -445,6 +446,10 @@ $postSellGateSelected = old(
         </form>
         @endif
     </div>
+    @endif
+
+    @if($tab === 'listing-sync')
+        @include('omnichannel.partials.settings-listing-sync')
     @endif
 </div>
 @endsection

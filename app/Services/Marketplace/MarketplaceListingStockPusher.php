@@ -5,6 +5,7 @@ namespace App\Services\Marketplace;
 use App\Models\Item;
 use App\Models\MarketplaceListingStockPush;
 use App\Models\MarketplaceWarehouseSync;
+use App\Services\Shopee\ShopeeListingStockReader;
 use App\Services\Shopee\ShopeeListingStockWriter;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Schema;
@@ -20,6 +21,7 @@ class MarketplaceListingStockPusher
         private MarketplaceListingSellableCalculator $sellable,
         private MarketplaceListingPushTargetResolver $targets,
         private ShopeeListingStockWriter $shopeeWriter,
+        private ShopeeListingStockReader $shopeeReader,
         private TikTokListingStockWriter $tiktokWriter,
     ) {}
 
@@ -33,6 +35,7 @@ class MarketplaceListingStockPusher
         ?int $shopId,
         string $trigger,
         ?string $orderRef = null,
+        ?int $shopeePushCode = null,
     ): array {
         $stats = ['pushed' => 0, 'skipped' => 0, 'errors' => []];
 
@@ -50,6 +53,7 @@ class MarketplaceListingStockPusher
                 $trigger,
                 $orderRef,
                 channels: [MarketplaceWarehouseSync::CHANNEL_SHOPEE],
+                shopeePushCode: $shopeePushCode,
             );
             $stats['pushed'] += $result['pushed'];
             $stats['skipped'] += $result['skipped'];
@@ -119,6 +123,7 @@ class MarketplaceListingStockPusher
         string $trigger,
         ?string $orderRef,
         ?array $channels = null,
+        ?int $shopeePushCode = null,
     ): array {
         $stats = ['pushed' => 0, 'skipped' => 0, 'errors' => []];
         $channel = strtolower((string) ($target['channel'] ?? ''));
@@ -153,8 +158,16 @@ class MarketplaceListingStockPusher
         $httpStatus = 0;
         $snippet = null;
         $error = null;
+        $qtyBefore = null;
+        $qtyAfter = null;
+        $readAt = null;
 
         if ($channel === MarketplaceWarehouseSync::CHANNEL_SHOPEE) {
+            if ($locationId !== '') {
+                $qtyBefore = $this->shopeeReader->locationSellable($item, $locationId);
+                $readAt = $qtyBefore !== null ? now() : null;
+            }
+
             $write = $this->shopeeWriter->pushLocationStock($item, $locationId, $qty);
             $httpStatus = (int) ($write['http_status'] ?? 0);
             $snippet = $write['snippet'] ?? null;
@@ -162,6 +175,10 @@ class MarketplaceListingStockPusher
             if ($write['ok'] ?? false) {
                 $outcome = 'success';
                 $stats['pushed']++;
+                if ($locationId !== '') {
+                    $qtyAfter = $this->shopeeReader->locationSellable($item, $locationId);
+                    $readAt = now();
+                }
             } else {
                 $stats['errors'][] = trim(($error ?? 'Shopee push failed').' item='.$item->id);
             }
@@ -199,6 +216,10 @@ class MarketplaceListingStockPusher
             $httpStatus,
             $outcome,
             $snippet,
+            $qtyBefore,
+            $qtyAfter,
+            $readAt,
+            $shopeePushCode,
         );
 
         return $stats;
@@ -257,26 +278,45 @@ class MarketplaceListingStockPusher
         int $httpStatus,
         string $outcome,
         ?string $snippet,
+        ?int $marketplaceQtyBefore = null,
+        ?int $marketplaceQtyAfter = null,
+        $readAt = null,
+        ?int $shopeePushCode = null,
     ): void {
         if (! Schema::hasTable('marketplace_listing_stock_pushes')) {
             return;
         }
 
+        $attributes = [
+            'item_id' => (int) $item->id,
+            'channel' => $channel,
+            'shop_ref' => $shopRef,
+            'platform_location_id' => $locationId,
+            'trigger' => $trigger,
+            'order_ref' => $orderRef,
+            'requested_qty' => $qty,
+            'http_status' => $httpStatus > 0 ? $httpStatus : null,
+            'outcome' => $outcome,
+            'response_snippet' => $snippet,
+            'pushed_at' => $outcome === 'success' ? now() : null,
+        ];
+
+        if (Schema::hasColumn('marketplace_listing_stock_pushes', 'marketplace_qty_before')) {
+            $attributes['marketplace_qty_before'] = $marketplaceQtyBefore;
+        }
+        if (Schema::hasColumn('marketplace_listing_stock_pushes', 'marketplace_qty_after')) {
+            $attributes['marketplace_qty_after'] = $marketplaceQtyAfter;
+        }
+        if (Schema::hasColumn('marketplace_listing_stock_pushes', 'read_at')) {
+            $attributes['read_at'] = $readAt;
+        }
+        if (Schema::hasColumn('marketplace_listing_stock_pushes', 'shopee_push_code')) {
+            $attributes['shopee_push_code'] = $shopeePushCode;
+        }
+
         MarketplaceListingStockPush::query()->updateOrCreate(
             ['idempotency_key' => $idempotencyKey],
-            [
-                'item_id' => (int) $item->id,
-                'channel' => $channel,
-                'shop_ref' => $shopRef,
-                'platform_location_id' => $locationId,
-                'trigger' => $trigger,
-                'order_ref' => $orderRef,
-                'requested_qty' => $qty,
-                'http_status' => $httpStatus > 0 ? $httpStatus : null,
-                'outcome' => $outcome,
-                'response_snippet' => $snippet,
-                'pushed_at' => $outcome === 'success' ? now() : null,
-            ],
+            $attributes,
         );
     }
 }

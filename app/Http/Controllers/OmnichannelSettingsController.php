@@ -5,7 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\Addrbook;
 use App\Models\Jubelio;
 use App\Models\Jubeliosync;
+use App\Models\MarketplaceListingStockPush;
 use App\Models\Omnichannel;
+use App\Models\ShopeePushInbox;
 use App\Models\ShopeeStock;
 use App\Models\Shopeesync;
 use App\Models\TikTokShop;
@@ -35,8 +37,43 @@ class OmnichannelSettingsController extends Controller
         abort_unless(Omnichannel::userCanSettings($request->user()), 403);
 
         $tab = strtolower((string) $request->query('tab', 'connections'));
-        if (! in_array($tab, ['warehouse', 'low-stock', 'connections', 'fulfillment'], true)) {
+        if (! in_array($tab, ['warehouse', 'low-stock', 'connections', 'fulfillment', 'listing-sync'], true)) {
             $tab = 'connections';
+        }
+
+        $listingSyncPushes = collect();
+        $shopeePushInboxForOrders = collect();
+        $listingPushTableExists = Schema::hasTable('marketplace_listing_stock_pushes');
+        $allowlistItemIds = array_values(array_filter(
+            config('marketplace.listing_push.allowlist_item_ids', []),
+            static fn ($id) => (int) $id > 0,
+        ));
+
+        if ($tab === 'listing-sync' && $listingPushTableExists) {
+            $pushQuery = MarketplaceListingStockPush::query()
+                ->with(['item:id,code,name'])
+                ->orderByDesc('id')
+                ->limit(50);
+            if ($allowlistItemIds !== []) {
+                $pushQuery->whereIn('item_id', $allowlistItemIds);
+            }
+            $listingSyncPushes = $pushQuery->get();
+
+            $orderRefs = $listingSyncPushes
+                ->pluck('order_ref')
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            if ($orderRefs !== [] && Schema::hasTable('shopee_push_inbox')) {
+                $shopeePushInboxForOrders = ShopeePushInbox::query()
+                    ->whereIn('ordersn', $orderRefs)
+                    ->orderByDesc('id')
+                    ->limit(200)
+                    ->get()
+                    ->groupBy('ordersn');
+            }
         }
 
         $jubelioSyncRows = collect();
@@ -129,6 +166,11 @@ class OmnichannelSettingsController extends Controller
             'tiktokOAuthConnection' => $tikTokOAuth->getConnectionStatus(),
             'tiktokWebhookInbox' => (bool) config('tiktok_shop.webhook.store_inbox'),
             'jubelioActive' => (bool) config('services.jubelio.active'),
+            'listingSyncPushes' => $listingSyncPushes,
+            'shopeePushInboxForOrders' => $shopeePushInboxForOrders,
+            'listingPushTableExists' => $listingPushTableExists,
+            'allowlistItemIds' => $allowlistItemIds,
+            'returnListingSyncEnabled' => (bool) config('marketplace.listing_push.return_listing_sync', false),
             'flash' => [
                 'success' => session('success'),
                 'error' => session('error') ?? session('errorMessage'),

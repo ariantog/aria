@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class MarketplaceListingStockPush extends Model
 {
@@ -15,8 +16,17 @@ class MarketplaceListingStockPush extends Model
         return [
             'item_id' => 'integer',
             'requested_qty' => 'integer',
+            'marketplace_qty_before' => 'integer',
+            'marketplace_qty_after' => 'integer',
             'http_status' => 'integer',
+            'shopee_push_code' => 'integer',
             'pushed_at' => 'datetime',
+            'read_at' => 'datetime',
         ];
+    }
+
+    public function item(): BelongsTo
+    {
+        return $this->belongsTo(Item::class);
     }
 }

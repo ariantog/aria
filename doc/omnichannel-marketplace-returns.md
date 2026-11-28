@@ -22,7 +22,7 @@ Maintainer flow when Shopee bumps listing sellable on buyer return:
 
 Sellable formula (pilot): `max(0, physical − on_order − promo_lock − safety_buffer)` with safety buffer from **Omnichannel → Settings → Low stock (Shopee)** (`omnichannel_settings.shopee_low_stock_threshold`). Promo lock = `0` until Grok locks ship.
 
-Audit rows: `marketplace_listing_stock_pushes` (idempotent per trigger × SKU × location × qty).
+Audit rows: `marketplace_listing_stock_pushes` (idempotent per trigger × SKU × location × qty). Shopee pushes record **`marketplace_qty_before` → `requested_qty` → `marketplace_qty_after`** via Stock Open API read-back (`ShopeeListingStockReader`) plus **`shopee_push_code`** when triggered from webhook code 3. UI: Omnichannel → Settings → **Listing sync audit**. Console push types: `doc/omnichannel-return-listing-readback.md`.
 
 TikTok/Tokopedia writes are **stubbed** (log + skip) until Partner inventory update is enabled on aria3; architecture routes through `MarketplaceListingStockPusher` / `TikTokListingStockWriter`.
 
