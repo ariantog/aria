@@ -150,6 +150,8 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
         ->name('omnichannel.returns.link-existing');
     Route::post('omnichannel/returns/{marketplaceChannelOrder}/dismiss', [App\Http\Controllers\OmnichannelReturnsController::class, 'dismiss'])
         ->name('omnichannel.returns.dismiss');
+    Route::post('omnichannel/returns/{marketplaceChannelOrder}/push-shopee-listing', [App\Http\Controllers\OmnichannelReturnsController::class, 'pushShopeeListing'])
+        ->name('omnichannel.returns.push-shopee-listing');
     Route::get('omnichannel/orders', [App\Http\Controllers\OmnichannelOrdersController::class, 'index'])->name('omnichannel.orders.index');
     Route::get('omnichannel/orders/{channel}/{orderRef}', [App\Http\Controllers\OmnichannelOrdersController::class, 'show'])
         ->where(['channel' => 'shopee|tiktok', 'orderRef' => '.+'])

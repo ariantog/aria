@@ -16,6 +16,8 @@ class MarketplaceListingStockPusher
 
     public const TRIGGER_RETURN_VERIFY_ALL_CHANNELS = 'return_verify_all_channels';
 
+    public const TRIGGER_RETURN_MANUAL_SHOPEE = 'return_manual_shopee';
+
     public function __construct(
         private MarketplaceListingPushAllowlist $allowlist,
         private MarketplaceListingSellableCalculator $sellable,
@@ -103,6 +105,61 @@ class MarketplaceListingStockPusher
                     $target,
                     self::TRIGGER_RETURN_VERIFY_ALL_CHANNELS,
                     $orderRef,
+                );
+                $stats['pushed'] += $result['pushed'];
+                $stats['skipped'] += $result['skipped'];
+                $stats['errors'] = array_merge($stats['errors'], $result['errors']);
+            }
+        }
+
+        return $stats;
+    }
+
+    /**
+     * Manual Returns UI: push Shopee listing sellable for every line SKU (no pilot allowlist).
+     *
+     * @param  list<array{sku: string, qty: float}>  $lines
+     * @return array{pushed: int, skipped: int, errors: list<string>}
+     */
+    public function pushManualShopeeForReturnLines(
+        array $lines,
+        int $ariaWarehouseId,
+        ?string $orderRef = null,
+    ): array {
+        $stats = ['pushed' => 0, 'skipped' => 0, 'errors' => []];
+
+        $targets = array_values(array_filter(
+            $this->targets->targetsForWarehouse($ariaWarehouseId),
+            static fn (array $target): bool => strtolower((string) ($target['channel'] ?? '')) === MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        ));
+
+        if ($targets === []) {
+            $stats['errors'][] = 'No Shopee warehouse mapping for this gudang.';
+
+            return $stats;
+        }
+
+        foreach ($lines as $line) {
+            $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
+            if ($sku === '') {
+                continue;
+            }
+
+            $item = Item::query()->whereRaw('UPPER(code) = ?', [$sku])->first();
+            if ($item === null) {
+                $stats['skipped']++;
+                $stats['errors'][] = 'SKU '.$sku.' not found.';
+
+                continue;
+            }
+
+            foreach ($targets as $target) {
+                $result = $this->pushOne(
+                    $item,
+                    $target,
+                    self::TRIGGER_RETURN_MANUAL_SHOPEE,
+                    $orderRef,
+                    channels: [MarketplaceWarehouseSync::CHANNEL_SHOPEE],
                 );
                 $stats['pushed'] += $result['pushed'];
                 $stats['skipped'] += $result['skipped'];

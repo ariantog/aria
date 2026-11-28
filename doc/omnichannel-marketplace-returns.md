@@ -19,6 +19,7 @@ Maintainer flow when Shopee bumps listing sellable on buyer return:
 2. **Shopee listing correct** (optional): Aria pushes Shopee listing qty down to Aria-computed sellable — **no** `warehouse_item` change on webhook.
 3. Ops **Verify** physical receipt.
 4. **Verify listing push** (optional): push sellable to **mapped** Shopee + TikTok/Tokopedia warehouses for allowlisted SKUs (physical RETURN still posted separately).
+5. **Manual Push Shopee listing** (Returns row action): push Aria sellable for **every line SKU** on that Shopee return to mapped Shopee locations — **bypasses** `MARKETPLACE_STOCK_PUSH_ITEM_IDS`; still skips SKUs without Shopee item/model link or missing warehouse mapping. Available **before or after Verify** (not gated on workflow status). Does not post RETURN or change `warehouse_item`. Audit trigger: `return_manual_shopee`.
 
 Sellable formula (pilot): `max(0, physical − on_order − promo_lock − safety_buffer)` with safety buffer from **Omnichannel → Settings → Low stock (Shopee)** (`omnichannel_settings.shopee_low_stock_threshold`). Promo lock = `0` until Grok locks ship.
 
@@ -47,12 +48,14 @@ TikTok/Tokopedia writes are **stubbed** (log + skip) until Partner inventory upd
 |--------|------------------------|------------------------|
 | Shopee `TO_RETURN` / cancel webhook | Yes, if `OMNICHANNEL_RETURN_LISTING_SYNC` + SKU allowlist | — |
 | Returns **Verify** | — | Yes, if `OMNICHANNEL_RETURN_LISTING_SYNC` + allowlist |
+| Returns **Push Shopee listing** (manual) | — | Yes, all line SKUs (no pilot allowlist); Shopee v1 only |
 | Physical stock | Never on webhook/listing push | Only when RETURN transaction posts |
 
 ## Code map
 
 - `OmnichannelReturnShopeeListingCorrector` — hook from `PersistShopeePushInboxJob` (push code 3).
 - `OmnichannelReturnVerifyListingPush` — chained from `OmnichannelReturnsController@verify`.
+- `OmnichannelReturnManualShopeeListingPush` — `OmnichannelReturnsController@pushShopeeListing` (POST `omnichannel.returns.push-shopee-listing`).
 - `MarketplaceListingStockPusher`, `ShopeeListingStockWriter`, `TikTokListingStockWriter`.
 - `doc/omnichannel-native-sell-post.md` — native SELL/RETURN posting flags (complementary).
 

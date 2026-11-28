@@ -7,6 +7,7 @@ use App\Models\Omnichannel;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelReturnOrderPoster;
+use App\Services\Marketplace\OmnichannelReturnManualShopeeListingPush;
 use App\Services\Marketplace\OmnichannelReturnVerifyListingPush;
 use App\Services\Marketplace\OmnichannelReturnQueueReconciler;
 use Illuminate\Http\RedirectResponse;
@@ -43,6 +44,8 @@ class OmnichannelReturnsController extends Controller
         $existingReturnByOrderId = [];
 
         $reconciler = app(OmnichannelReturnQueueReconciler::class);
+        $manualShopeePush = app(OmnichannelReturnManualShopeeListingPush::class);
+        $canPushShopeeListingByOrderId = [];
 
         if ($tableReady) {
             $stats = $workflow->statsCounts();
@@ -63,6 +66,7 @@ class OmnichannelReturnsController extends Controller
                 if ($txnId !== null) {
                     $existingReturnByOrderId[$row->id] = $txnId;
                 }
+                $canPushShopeeListingByOrderId[$row->id] = $manualShopeePush->canPush($row);
             }
         }
 
@@ -77,7 +81,26 @@ class OmnichannelReturnsController extends Controller
             'existingReturnByOrderId' => $existingReturnByOrderId,
             'workflow' => $workflow,
             'eligibility' => $eligibility,
+            'canPushShopeeListingByOrderId' => $canPushShopeeListingByOrderId,
         ]);
+    }
+
+    public function pushShopeeListing(
+        Request $request,
+        MarketplaceChannelOrder $marketplaceChannelOrder,
+        OmnichannelReturnManualShopeeListingPush $manualPush,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        if (! $manualPush->canPush($marketplaceChannelOrder)) {
+            return back()->with('error', 'Push Shopee listing is not available for this return (Shopee channel, lines, and mapped warehouse required).');
+        }
+
+        $stats = $manualPush->push($marketplaceChannelOrder);
+        $message = $manualPush->flashMessage($stats, (string) $marketplaceChannelOrder->order_ref);
+        $level = $manualPush->flashLevel($stats);
+
+        return back()->with($level, $message);
     }
 
     public function verify(
