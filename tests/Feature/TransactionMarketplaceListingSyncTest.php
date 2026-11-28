@@ -189,8 +189,9 @@ describe('transaction marketplace listing sync UI', function () {
             ->get(route('transactions.show', $transaction))
             ->assertSuccessful()
             ->assertSee('data-testid="tx-marketplace-listing-sync"', false)
-            ->assertSee('Push listing — WH Sender Map', false)
-            ->assertSee('data-testid="tx-marketplace-listing-push-sender"', false);
+            ->assertSee('WH Sender Map', false)
+            ->assertSee('Push Shopee', false)
+            ->assertSee('data-testid="tx-marketplace-listing-push-1-shopee"', false);
     });
 
     it('hides marketplace listing sync for jubelio cron submit_type', function () {
@@ -228,8 +229,8 @@ describe('transaction marketplace listing sync UI', function () {
         actingAs($user)
             ->get(route('transactions.show', $transaction))
             ->assertSuccessful()
-            ->assertSee('data-testid="tx-marketplace-listing-push-sender"', false)
-            ->assertSee('data-testid="tx-marketplace-listing-push-receiver"', false);
+            ->assertSee('data-testid="tx-marketplace-listing-push-1-shopee"', false)
+            ->assertSee('data-testid="tx-marketplace-listing-push-2-shopee"', false);
     });
 });
 
@@ -371,5 +372,112 @@ describe('transaction marketplace listing sync POST', function () {
             ->where('trigger', MarketplaceListingStockPusher::TRIGGER_TRANSACTION_MANUAL)
             ->where('outcome', 'success')
             ->exists())->toBeTrue();
+    });
+
+    it('persists error_message when shopee listing push fails', function () {
+        $fixture = seedTxListingWarehousePair();
+        $user = seedTxListingUser();
+
+        Http::fake([
+            '*product/update_stock*' => Http::response(['error' => 'error_invalid_stock'], 200),
+            '*get_model_list*' => Http::response([
+                'error' => '',
+                'response' => ['model' => [['stock_info_v2' => ['summary_info' => ['total_available_stock' => 5]]]]],
+            ], 200),
+        ]);
+
+        $transaction = Transaction::factory()->create([
+            'type' => Transaction::TYPE_SELL,
+            'submit_type' => Transaction::SUBMIT_TYPE_MANUAL,
+            'invoice' => 'INV-LST-FAIL',
+            'sender_id' => $fixture['sender']->id,
+            'receiver_id' => $fixture['customer']->id,
+        ]);
+        seedTxListingDetail($transaction, $fixture['item']);
+
+        actingAs($user)
+            ->post(route('transactions.marketplace-listing-sync', $transaction), [
+                'side' => 1,
+                'channel' => 'shopee',
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('error');
+
+        $row = MarketplaceListingStockPush::query()
+            ->where('item_id', $fixture['item']->id)
+            ->where('channel', MarketplaceWarehouseSync::CHANNEL_SHOPEE)
+            ->where('trigger', MarketplaceListingStockPusher::TRIGGER_TRANSACTION_MANUAL)
+            ->where('outcome', 'failed')
+            ->first();
+
+        expect($row)->not->toBeNull()
+            ->and($row->error_message)->not->toBeNull()
+            ->and($row->error_message)->not->toBe('');
+    });
+
+    it('retries only shopee channel without touching tiktok mapping', function () {
+        $fixture = seedTxListingWarehousePair();
+        seedTxListingTikTokMapping($fixture);
+        $user = seedTxListingUser();
+        fakeShopeeListingHttp();
+        fakeTikTokListingHttp();
+
+        $transaction = Transaction::factory()->create([
+            'type' => Transaction::TYPE_SELL,
+            'submit_type' => Transaction::SUBMIT_TYPE_MANUAL,
+            'sender_id' => $fixture['sender']->id,
+            'receiver_id' => $fixture['customer']->id,
+        ]);
+        seedTxListingDetail($transaction, $fixture['item']);
+
+        actingAs($user)
+            ->post(route('transactions.marketplace-listing-sync', $transaction), [
+                'side' => 1,
+                'channel' => 'shopee',
+            ])
+            ->assertSessionHas('success');
+
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'update_stock'));
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'inventory/update'));
+
+        expect(MarketplaceListingStockPush::query()
+            ->where('channel', MarketplaceWarehouseSync::CHANNEL_TIKTOK)
+            ->where('trigger', MarketplaceListingStockPusher::TRIGGER_TRANSACTION_MANUAL)
+            ->exists())->toBeFalse();
+    });
+
+    it('shows failed status and retry label on transaction show after failed push', function () {
+        $fixture = seedTxListingWarehousePair();
+        $user = seedTxListingUser();
+
+        MarketplaceListingStockPush::query()->create([
+            'item_id' => $fixture['item']->id,
+            'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+            'shop_ref' => '7010',
+            'platform_location_id' => 'IDS',
+            'trigger' => MarketplaceListingStockPusher::TRIGGER_TRANSACTION_MANUAL,
+            'idempotency_key' => 'test-fail-ui-'.uniqid(),
+            'order_ref' => 'INV-UI-FAIL',
+            'requested_qty' => 10,
+            'outcome' => 'failed',
+            'error_message' => 'Shopee update_stock rejected.',
+        ]);
+
+        $transaction = Transaction::factory()->create([
+            'type' => Transaction::TYPE_SELL,
+            'submit_type' => Transaction::SUBMIT_TYPE_MANUAL,
+            'invoice' => 'INV-UI-FAIL',
+            'sender_id' => $fixture['sender']->id,
+            'receiver_id' => $fixture['customer']->id,
+        ]);
+        seedTxListingDetail($transaction, $fixture['item']);
+
+        actingAs($user)
+            ->get(route('transactions.show', $transaction))
+            ->assertSuccessful()
+            ->assertSee('data-testid="tx-marketplace-listing-status-1-shopee"', false)
+            ->assertSee('failed', false)
+            ->assertSee('Shopee update_stock rejected.', false)
+            ->assertSee('Retry Shopee', false);
     });
 });
