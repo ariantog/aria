@@ -11,6 +11,7 @@ use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceListingStockPusher;
 use App\Services\PermissionGenerator;
 use App\Services\Shopee\ShopeeStockOpenApiService;
+use App\Services\TikTokShop\TikTokShopOAuthService;
 use Illuminate\Support\Facades\Http;
 use Spatie\Permission\Models\Permission;
 use function Pest\Laravel\actingAs;
@@ -119,6 +120,55 @@ function fakeShopeeListingHttp(): void
             'error' => '',
             'response' => ['model' => [['stock_info_v2' => ['summary_info' => ['total_available_stock' => 5]]]]],
         ], 200),
+    ]);
+}
+
+function fakeTikTokListingHttp(): void
+{
+    config([
+        'tiktok_shop.driver' => 'live',
+        'tiktok_shop.app_key' => 'test-app-key',
+        'tiktok_shop.app_secret' => 'test-app-secret',
+        'tiktok_shop.api_base_url' => 'https://open-api.tiktokglobalshop.com',
+        'tiktok_shop.product_api_version' => '202502',
+    ]);
+
+    Setting::query()->updateOrCreate(
+        ['slug' => TikTokShopOAuthService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'tiktok_shop',
+            'name' => 'TikTok Shop OAuth',
+            'value' => [
+                'access_token' => 'live-access-token',
+                'refresh_token' => 'refresh-token',
+                'expires_at' => now()->addHours(4)->toIso8601String(),
+            ],
+        ]
+    );
+
+    Http::fake([
+        'https://open-api.tiktokglobalshop.com/product/202502/products/*/inventory/update*' => Http::response([
+            'code' => 0,
+            'message' => 'Success',
+            'data' => [],
+        ], 200),
+    ]);
+}
+
+function seedTxListingTikTokMapping(array $fixture): void
+{
+    $fixture['item']->update([
+        'tiktok_shop_product_id' => 'prod-tx-list',
+        'tiktok_shop_sku_id' => 'sku-tx-list',
+    ]);
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        'shop_ref' => 'tts-shop',
+        'shop_cipher' => 'cipher-tx',
+        'platform_warehouse_id' => 'wh-tts-1',
+        'warehouse_id' => $fixture['sender']->id,
+        'commerce_platform' => 'TOKOPEDIA',
     ]);
 }
 
@@ -281,5 +331,45 @@ describe('transaction marketplace listing sync POST', function () {
             ->count();
 
         expect($rows)->toBeGreaterThanOrEqual(2);
+    });
+
+    it('pushes tiktok listing inventory when mapped without changing warehouse_item', function () {
+        $fixture = seedTxListingWarehousePair();
+        seedTxListingTikTokMapping($fixture);
+        $user = seedTxListingUser();
+        fakeShopeeListingHttp();
+        fakeTikTokListingHttp();
+
+        $transaction = Transaction::factory()->create([
+            'type' => Transaction::TYPE_SELL,
+            'submit_type' => Transaction::SUBMIT_TYPE_MANUAL,
+            'sender_id' => $fixture['sender']->id,
+            'receiver_id' => $fixture['customer']->id,
+        ]);
+        seedTxListingDetail($transaction, $fixture['item']);
+
+        $before = (int) WarehouseItem::query()
+            ->where('warehouse_id', $fixture['sender']->id)
+            ->where('item_id', $fixture['item']->id)
+            ->value('quantity');
+
+        actingAs($user)
+            ->post(route('transactions.marketplace-listing-sync', $transaction), ['side' => 1])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        expect((int) WarehouseItem::query()
+            ->where('warehouse_id', $fixture['sender']->id)
+            ->where('item_id', $fixture['item']->id)
+            ->value('quantity'))->toBe($before);
+
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'inventory/update'));
+
+        expect(MarketplaceListingStockPush::query()
+            ->where('item_id', $fixture['item']->id)
+            ->where('channel', MarketplaceWarehouseSync::CHANNEL_TIKTOK)
+            ->where('trigger', MarketplaceListingStockPusher::TRIGGER_TRANSACTION_MANUAL)
+            ->where('outcome', 'success')
+            ->exists())->toBeTrue();
     });
 });

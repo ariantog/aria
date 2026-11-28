@@ -66,6 +66,6 @@
         @endif
     </div>
 
-    <span class="ml-auto text-[10px] text-gray-500">Shopee API · TikTok/Tokopedia stub · tidak mengubah stok fisik</span>
+    <span class="ml-auto text-[10px] text-gray-500">Shopee / TikTok Shop API · tidak mengubah stok fisik</span>
 </div>
 @endif

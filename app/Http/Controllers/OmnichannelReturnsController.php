@@ -134,7 +134,7 @@ class OmnichannelReturnsController extends Controller
                 $parts[] = 'Listing push: '.$listing['pushed'].' lokasi.';
             }
             if (($listing['skipped'] ?? 0) > 0 && ($listing['pushed'] ?? 0) === 0) {
-                $parts[] = 'Listing push dilewati (pilot allowlist / TikTok stub).';
+                $parts[] = 'Listing push dilewati (pilot allowlist).';
             }
 
             return back()->with('success', implode(' ', $parts));

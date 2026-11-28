@@ -292,11 +292,12 @@ class MarketplaceListingStockPusher
             );
             $httpStatus = (int) ($write['http_status'] ?? 0);
             $snippet = $write['snippet'] ?? null;
-            if ($write['skipped'] ?? false) {
-                $outcome = 'skipped';
-                $stats['skipped']++;
+            $error = $write['error'] ?? null;
+            if ($write['ok'] ?? false) {
+                $outcome = 'success';
+                $stats['pushed']++;
             } else {
-                $stats['errors'][] = 'TikTok push not wired item='.$item->id;
+                $stats['errors'][] = trim(($error ?? 'TikTok push failed').' item='.$item->id);
             }
         } else {
             $outcome = 'skipped';

@@ -15,11 +15,11 @@ Manual **Aria submit** transactions can push **computed listing sellable** to ma
 
 ## SKU coverage
 
-**Manual push** sends **every line item** on the transaction that has marketplace mapping; SKUs without Shopee item/model (or TikTok stub) are skipped with errors in the flash. **`MARKETPLACE_STOCK_PUSH_ITEM_IDS` does not apply** — that allowlist gates only automatic return listing sync (`OMNICHANNEL_RETURN_LISTING_SYNC` webhook / verify paths).
+**Manual push** sends **every line item** on the transaction that has marketplace mapping; SKUs without Shopee item/model or TikTok product/sku link are reported as errors in the flash. **`MARKETPLACE_STOCK_PUSH_ITEM_IDS` does not apply** — that allowlist gates only automatic return listing sync (`OMNICHANNEL_RETURN_LISTING_SYNC` webhook / verify paths).
 
 Audit: `marketplace_listing_stock_pushes` with `trigger = transaction_manual`.
 
-TikTok/Tokopedia writes may still **stub** (skipped outcome) until Partner inventory update is enabled on aria3.
+**TikTok / Tokopedia** uses Partner `POST /product/{version}/products/{product_id}/inventory/update` via `TikTokListingStockWriter` (same OAuth as omnichannel TikTok reads). Tokopedia rows use `commerce_platform=TOKOPEDIA` on warehouse sync mapping; API path is the same Partner stack.
 
 ## Routes
 
