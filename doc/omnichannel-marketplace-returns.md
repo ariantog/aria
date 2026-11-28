@@ -49,6 +49,10 @@ TikTok/Tokopedia writes are **stubbed** (log + skip) until Partner inventory upd
 | Returns **Verify** | — | Yes, if `OMNICHANNEL_RETURN_LISTING_SYNC` + allowlist |
 | Physical stock | Never on webhook/listing push | Only when RETURN transaction posts |
 
+## Transaction show (manual push)
+
+For **manual** inventory transactions, ops can push listing sellable from **`/transactions/{id}`** (Move = two sides). See **`doc/transaction-marketplace-listing-sync.md`**.
+
 ## Code map
 
 - `OmnichannelReturnShopeeListingCorrector` — hook from `PersistShopeePushInboxJob` (push code 3).

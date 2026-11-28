@@ -72,7 +72,7 @@ When Jubelio cron posts that sell (`submit_type = 2`), `TransactionService` dedu
 
 **aria3 maintenance (`omnichannel_settings` missing but `2026_11_22` already migrated):** `php artisan migrate --path=database/migrations/2026_11_23_120000_install_omnichannel_settings_table.php --force` — guarded CREATE only; FLEXI staging / low-stock / Tokopedia values are saved from Settings **Simpan**, not separate migrations or env.
 
-Permissions: `omnichannel-view`, `omnichannel-orders`, `omnichannel-orders-awb-reprint`, `omnichannel-settings`, `omnichannel-settings-edit` via `App\Models\Omnichannel` + `PermissionGenerator`.
+Permissions: `omnichannel-view`, `omnichannel-orders`, `omnichannel-orders-awb-reprint`, `omnichannel-settings`, `omnichannel-settings-edit`, `omnichannel-listing-push` via `App\Models\Omnichannel` + `PermissionGenerator`. Listing push from transaction show: `doc/transaction-marketplace-listing-sync.md`.
 
 **Legacy route:** `/omnichannel` (shadow compare index)
 
