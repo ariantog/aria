@@ -15,6 +15,7 @@ use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelReturnShopeeListingCorrector;
 use App\Services\Marketplace\OmnichannelReturnVerifyListingPush;
+use App\Services\Shopee\ShopeeListingStockReader;
 use App\Services\Shopee\ShopeeListingStockWriter;
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\post;
@@ -114,6 +115,10 @@ it('shopee return webhook listing correct calls update_stock without changing wa
         'marketplace.listing_push.return_listing_sync' => true,
     ]);
 
+    $this->mock(ShopeeListingStockReader::class, function ($mock) {
+        $mock->shouldReceive('locationSellable')->andReturn(null);
+    });
+
     $this->mock(ShopeeListingStockWriter::class, function ($mock) {
         $mock->shouldReceive('pushLocationStock')
             ->andReturn(['ok' => true, 'http_status' => 200, 'snippet' => 'ok', 'error' => null]);
@@ -163,6 +168,10 @@ it('queues return listing correction from persist shopee push job', function () 
         'marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id],
         'marketplace.listing_push.return_listing_sync' => true,
     ]);
+
+    $this->mock(ShopeeListingStockReader::class, function ($mock) {
+        $mock->shouldReceive('locationSellable')->andReturn(null);
+    });
 
     $this->mock(ShopeeListingStockWriter::class, function ($mock) {
         $mock->shouldReceive('pushLocationStock')
@@ -218,6 +227,10 @@ it('verify with listing sync pushes shopee listing without auto-posting return',
         'last_event_at' => now(),
     ]);
 
+    $this->mock(ShopeeListingStockReader::class, function ($mock) {
+        $mock->shouldReceive('locationSellable')->andReturn(null);
+    });
+
     $this->mock(ShopeeListingStockWriter::class, function ($mock) {
         $mock->shouldReceive('pushLocationStock')
             ->andReturn(['ok' => true, 'http_status' => 200, 'snippet' => 'ok', 'error' => null]);
@@ -258,6 +271,10 @@ it('verify controller chains listing push messaging when flag on', function () {
         ],
         'last_event_at' => now(),
     ]);
+
+    $this->mock(ShopeeListingStockReader::class, function ($mock) {
+        $mock->shouldReceive('locationSellable')->andReturn(null);
+    });
 
     $this->mock(ShopeeListingStockWriter::class, function ($mock) {
         $mock->shouldReceive('pushLocationStock')
