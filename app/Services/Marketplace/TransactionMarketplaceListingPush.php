@@ -18,7 +18,7 @@ class TransactionMarketplaceListingPush
     /**
      * @return array{pushed: int, skipped: int, errors: list<string>}
      */
-    public function pushSide(Transaction $transaction, int $side): array
+    public function pushSide(Transaction $transaction, int $side, ?string $channelOnly = null): array
     {
         $transaction->loadMissing(['details.item']);
 
@@ -61,6 +61,7 @@ class TransactionMarketplaceListingPush
                 $warehouseId,
                 MarketplaceListingStockPusher::TRIGGER_TRANSACTION_MANUAL,
                 $orderRef,
+                $channelOnly,
             );
             $stats['pushed'] += $result['pushed'];
             $stats['skipped'] += $result['skipped'];

@@ -3,7 +3,6 @@
 namespace App\Services\Marketplace;
 
 use App\Models\Item;
-use App\Models\Omnichannel;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Jubelio\JubelioStockSync;
@@ -16,6 +15,7 @@ class MarketplaceTransactionListingSyncPresenter
     public function __construct(
         private MarketplaceListingPushTargetResolver $targets,
         private MarketplaceListingPushAllowlist $allowlist,
+        private MarketplaceListingPushAuditSummary $auditSummary,
     ) {}
 
     /**
@@ -25,12 +25,24 @@ class MarketplaceTransactionListingSyncPresenter
     {
         $transaction->loadMissing(['sender', 'receiver', 'details.item']);
 
+        $orderRef = filled($transaction->invoice)
+            ? (string) $transaction->invoice
+            : 'tx-'.$transaction->id;
+        $itemIds = $transaction->details
+            ->map(fn ($detail) => (int) ($detail->item_id ?? 0))
+            ->filter(fn (int $id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
         return array_merge($this->computeSyncState($transaction), [
             'allowlist_missing' => $this->allowlistMissingCount($transaction),
             'wh_a_name' => $transaction->sender->name ?? '',
             'wh_b_name' => $transaction->receiver->name ?? '',
             'target_count_a' => $this->targetCountForSide($transaction, JubelioStockSync::SIDE_SENDER),
             'target_count_b' => $this->targetCountForSide($transaction, JubelioStockSync::SIDE_RECEIVER),
+            'order_ref' => $orderRef,
+            'side_panels' => $this->sidePanels($transaction, $orderRef, $itemIds),
         ]);
     }
 
@@ -121,6 +133,71 @@ class MarketplaceTransactionListingSyncPresenter
         return $side === JubelioStockSync::SIDE_SENDER
             ? (int) $transaction->sender_id
             : (int) $transaction->receiver_id;
+    }
+
+    /**
+     * @param  list<int>  $itemIds
+     * @return list<array{side: int, warehouse_name: string, channels: list<array<string, mixed>>}>
+     */
+    private function sidePanels(Transaction $transaction, string $orderRef, array $itemIds): array
+    {
+        $panels = [];
+        $syncCek = $this->computeSyncState($transaction)['sync_cek'] ?? null;
+
+        if (in_array($syncCek, ['S', 'B'], true)) {
+            $warehouseId = (int) $transaction->sender_id;
+            $panels[] = [
+                'side' => JubelioStockSync::SIDE_SENDER,
+                'warehouse_name' => $transaction->sender->name ?? '',
+                'channels' => $this->channelsWithStatus(
+                    $warehouseId,
+                    $orderRef,
+                    MarketplaceListingStockPusher::TRIGGER_TRANSACTION_MANUAL,
+                    $itemIds,
+                ),
+            ];
+        }
+
+        if (in_array($syncCek, ['R', 'B'], true)) {
+            $warehouseId = (int) $transaction->receiver_id;
+            $panels[] = [
+                'side' => JubelioStockSync::SIDE_RECEIVER,
+                'warehouse_name' => $transaction->receiver->name ?? '',
+                'channels' => $this->channelsWithStatus(
+                    $warehouseId,
+                    $orderRef,
+                    MarketplaceListingStockPusher::TRIGGER_TRANSACTION_MANUAL,
+                    $itemIds,
+                ),
+            ];
+        }
+
+        return $panels;
+    }
+
+    /**
+     * @param  list<int>  $itemIds
+     * @return list<array<string, mixed>>
+     */
+    private function channelsWithStatus(
+        int $warehouseId,
+        string $orderRef,
+        string $trigger,
+        array $itemIds,
+    ): array {
+        $channels = [];
+
+        foreach ($this->auditSummary->distinctChannelsForWarehouse($warehouseId, $this->targets) as $row) {
+            $summary = $this->auditSummary->summarizeChannelBatch(
+                $orderRef,
+                $trigger,
+                $row['channel'],
+                $itemIds,
+            );
+            $channels[] = array_merge($row, $summary);
+        }
+
+        return $channels;
     }
 
     public function sideAllowedForTransaction(Transaction $transaction, int $side): bool

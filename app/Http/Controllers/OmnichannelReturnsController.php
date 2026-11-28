@@ -45,7 +45,9 @@ class OmnichannelReturnsController extends Controller
 
         $reconciler = app(OmnichannelReturnQueueReconciler::class);
         $manualShopeePush = app(OmnichannelReturnManualShopeeListingPush::class);
+        $auditSummary = app(\App\Services\Marketplace\MarketplaceListingPushAuditSummary::class);
         $canPushShopeeListingByOrderId = [];
+        $shopeeListingStatusByOrderId = [];
 
         if ($tableReady) {
             $stats = $workflow->statsCounts();
@@ -67,6 +69,13 @@ class OmnichannelReturnsController extends Controller
                     $existingReturnByOrderId[$row->id] = $txnId;
                 }
                 $canPushShopeeListingByOrderId[$row->id] = $manualShopeePush->canPush($row);
+                if ($canPushShopeeListingByOrderId[$row->id]) {
+                    $shopeeListingStatusByOrderId[$row->id] = $auditSummary->summarizeChannelBatch(
+                        (string) $row->order_ref,
+                        \App\Services\Marketplace\MarketplaceListingStockPusher::TRIGGER_RETURN_MANUAL_SHOPEE,
+                        'shopee',
+                    );
+                }
             }
         }
 
@@ -82,6 +91,7 @@ class OmnichannelReturnsController extends Controller
             'workflow' => $workflow,
             'eligibility' => $eligibility,
             'canPushShopeeListingByOrderId' => $canPushShopeeListingByOrderId,
+            'shopeeListingStatusByOrderId' => $shopeeListingStatusByOrderId,
         ]);
     }
 
