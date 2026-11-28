@@ -187,14 +187,27 @@ $cards = [
                             </form>
                             @endif
                             @if(($canPushShopeeListingByOrderId[$row->id] ?? false))
-                            <form method="POST" action="{{ route('omnichannel.returns.push-shopee-listing', $row) }}" class="inline"
+                            @php
+                                $shopeeStatus = $shopeeListingStatusByOrderId[$row->id] ?? [];
+                                $shopeeFailed = ($shopeeStatus['status'] ?? null) === 'failed';
+                            @endphp
+                            <form method="POST" action="{{ route('omnichannel.returns.push-shopee-listing', $row) }}" class="inline flex flex-col items-end gap-0.5"
                                   title="Push Aria sellable to Shopee listing for every line SKU — does not post RETURN or change warehouse stock">
                                 @csrf
                                 <button type="submit"
-                                        class="rounded border border-purple-300 bg-purple-50 px-2 py-1 text-xs font-medium text-purple-900 hover:bg-purple-100"
+                                        class="rounded border px-2 py-1 text-xs font-medium {{ $shopeeFailed ? 'border-red-300 bg-red-50 text-red-900 hover:bg-red-100' : 'border-purple-300 bg-purple-50 text-purple-900 hover:bg-purple-100' }}"
                                         data-testid="omnichannel-returns-push-shopee-listing-{{ $row->id }}">
-                                    Push Shopee listing
+                                    {{ $shopeeFailed ? 'Retry Shopee listing' : 'Push Shopee listing' }}
                                 </button>
+                                @if(!empty($shopeeStatus['error']))
+                                <span class="max-w-xs text-right text-[10px] text-red-700" data-testid="omnichannel-returns-shopee-listing-error-{{ $row->id }}">
+                                    {{ $shopeeStatus['error'] }}
+                                </span>
+                                @elseif(($shopeeStatus['status'] ?? null) === 'success' && !empty($shopeeStatus['last_at']))
+                                <span class="text-[10px] text-green-700" data-testid="omnichannel-returns-shopee-listing-ok-{{ $row->id }}">
+                                    OK · {{ $shopeeStatus['last_at'] }}
+                                </span>
+                                @endif
                             </form>
                             @endif
                             @if($workflowStatus === 'verified' && $eligibility->masterEnabled())

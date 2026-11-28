@@ -1,71 +1,77 @@
 @if($marketplaceListingSync['show_ui'] ?? false)
-<div class="flex flex-wrap items-center gap-3 rounded-lg border border-violet-200 bg-white px-4 py-3 shadow-sm print:hidden"
+<div class="flex flex-col gap-3 rounded-lg border border-violet-200 bg-white px-4 py-3 shadow-sm print:hidden"
      data-testid="tx-marketplace-listing-sync"
      x-data="{
-        pushing: false,
-        submitSide(side) {
-            this.pushing = true;
+        pushing: null,
+        submitPush(side, channel) {
+            this.pushing = side + '-' + channel;
             this.$refs.listingForm.querySelector('[name=side]').value = side;
+            this.$refs.listingForm.querySelector('[name=channel]').value = channel;
             this.$refs.listingForm.submit();
         }
      }">
-    <span class="text-sm font-semibold text-gray-900">Sinkron listing marketplace</span>
-
-    @if(($marketplaceListingSync['allowlist_missing'] ?? 0) > 0)
-    <span class="text-xs text-amber-700">
-        {{ $marketplaceListingSync['allowlist_missing'] }} baris di luar pilot allowlist — dilewati saat push.
-    </span>
-    @endif
-
-    <form method="POST" x-ref="listingForm" action="{{ route('transactions.marketplace-listing-sync', $transaction) }}" class="contents">
-        @csrf
-        <input type="hidden" name="side" value="">
-    </form>
-
     <div class="flex flex-wrap items-center gap-2">
-        @if(in_array($marketplaceListingSync['sync_cek'], ['S', 'B'], true))
-            @php
-                $whName = $marketplaceListingSync['wh_a_name'] ?: ($transaction->sender->name ?? '-');
-                $targetCount = (int) ($marketplaceListingSync['target_count_a'] ?? 0);
-            @endphp
-            <button type="button"
-                    data-testid="tx-marketplace-listing-push-sender"
-                    @click="submitSide({{ \App\Services\Jubelio\JubelioStockSync::SIDE_SENDER }})"
-                    :disabled="pushing"
-                    class="inline-flex items-center gap-1.5 rounded-md bg-violet-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50">
-                <svg x-show="pushing" x-cloak class="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
-                </svg>
-                <span x-text="pushing ? 'Mem-push…' : 'Push listing — {{ $whName }}'"></span>
-                @if($targetCount > 0)
-                <span class="rounded bg-violet-500/40 px-1.5 py-0.5 text-[10px]">{{ $targetCount }} map</span>
-                @endif
-            </button>
+        <span class="text-sm font-semibold text-gray-900">Sinkron listing marketplace</span>
+        @if(($marketplaceListingSync['allowlist_missing'] ?? 0) > 0)
+        <span class="text-xs text-amber-700">
+            {{ $marketplaceListingSync['allowlist_missing'] }} baris di luar pilot allowlist — dilewati pada jalur auto return.
+        </span>
         @endif
-
-        @if(in_array($marketplaceListingSync['sync_cek'], ['R', 'B'], true))
-            @php
-                $whName = $marketplaceListingSync['wh_b_name'] ?: ($transaction->receiver->name ?? '-');
-                $targetCount = (int) ($marketplaceListingSync['target_count_b'] ?? 0);
-            @endphp
-            <button type="button"
-                    data-testid="tx-marketplace-listing-push-receiver"
-                    @click="submitSide({{ \App\Services\Jubelio\JubelioStockSync::SIDE_RECEIVER }})"
-                    :disabled="pushing"
-                    class="inline-flex items-center gap-1.5 rounded-md bg-violet-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50">
-                <svg x-show="pushing" x-cloak class="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
-                </svg>
-                <span x-text="pushing ? 'Mem-push…' : 'Push listing — {{ $whName }}'"></span>
-                @if($targetCount > 0)
-                <span class="rounded bg-violet-500/40 px-1.5 py-0.5 text-[10px]">{{ $targetCount }} map</span>
-                @endif
-            </button>
-        @endif
+        <span class="ml-auto text-[10px] text-gray-500">Shopee / TikTok Shop API · tidak mengubah stok fisik</span>
     </div>
 
-    <span class="ml-auto text-[10px] text-gray-500">Shopee / TikTok Shop API · tidak mengubah stok fisik</span>
+    <form method="POST" x-ref="listingForm" action="{{ route('transactions.marketplace-listing-sync', $transaction) }}" class="hidden">
+        @csrf
+        <input type="hidden" name="side" value="">
+        <input type="hidden" name="channel" value="">
+    </form>
+
+    <div class="flex flex-col gap-3">
+        @foreach(($marketplaceListingSync['side_panels'] ?? []) as $panel)
+        <div class="rounded-md border border-violet-100 bg-violet-50/40 p-2.5"
+             data-testid="tx-marketplace-listing-side-{{ $panel['side'] }}">
+            <p class="text-xs font-medium text-gray-800">
+                {{ $panel['warehouse_name'] ?: 'Gudang' }}
+                <span class="font-normal text-gray-500">(sisi {{ $panel['side'] === \App\Services\Jubelio\JubelioStockSync::SIDE_SENDER ? 'pengirim' : 'penerima' }})</span>
+            </p>
+            <div class="mt-2 flex flex-col gap-2">
+                @foreach($panel['channels'] as $channelRow)
+                @php
+                    $ch = $channelRow['channel'];
+                    $status = $channelRow['status'] ?? null;
+                    $isFailed = $status === 'failed';
+                    $isSuccess = $status === 'success';
+                    $btnLabel = $isFailed ? 'Retry '.$channelRow['label'] : 'Push '.$channelRow['label'];
+                @endphp
+                <div class="flex flex-wrap items-start gap-2 rounded border border-white bg-white px-2 py-1.5"
+                     data-testid="tx-marketplace-listing-channel-{{ $panel['side'] }}-{{ $ch }}">
+                    <div class="min-w-[5rem] text-xs font-medium text-gray-700">{{ $channelRow['label'] }}</div>
+                    @if($status)
+                    <span class="text-[10px] font-medium {{ $isSuccess ? 'text-green-700' : ($isFailed ? 'text-red-700' : 'text-amber-700') }}"
+                          data-testid="tx-marketplace-listing-status-{{ $panel['side'] }}-{{ $ch }}">
+                        {{ $status }}
+                        @if(!empty($channelRow['last_at']))
+                        <span class="font-normal text-gray-500">· {{ $channelRow['last_at'] }}</span>
+                        @endif
+                    </span>
+                    @endif
+                    @if(!empty($channelRow['error']))
+                    <p class="w-full text-[10px] text-red-700" data-testid="tx-marketplace-listing-error-{{ $panel['side'] }}-{{ $ch }}">
+                        {{ $channelRow['error'] }}
+                    </p>
+                    @endif
+                    <button type="button"
+                            class="ml-auto inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-50 {{ $isFailed ? 'bg-red-700 hover:bg-red-800' : 'bg-violet-700 hover:bg-violet-800' }}"
+                            data-testid="tx-marketplace-listing-push-{{ $panel['side'] }}-{{ $ch }}"
+                            @click="submitPush({{ (int) $panel['side'] }}, @js($ch))"
+                            :disabled="pushing !== null">
+                        <span x-text="pushing === '{{ $panel['side'] }}-{{ $ch }}' ? 'Mem-push…' : @js($btnLabel)"></span>
+                    </button>
+                </div>
+                @endforeach
+            </div>
+        </div>
+        @endforeach
+    </div>
 </div>
 @endif

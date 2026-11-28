@@ -482,10 +482,12 @@ class TransactionsController extends Controller
 
         $validated = $request->validate([
             'side' => ['required', 'integer', Rule::in([JubelioStockSync::SIDE_SENDER, JubelioStockSync::SIDE_RECEIVER])],
+            'channel' => ['nullable', 'string', Rule::in(['shopee', 'tiktok'])],
         ]);
 
         $transaction->load(['details.item']);
-        $stats = $listingPush->pushSide($transaction, (int) $validated['side']);
+        $channel = isset($validated['channel']) ? strtolower((string) $validated['channel']) : null;
+        $stats = $listingPush->pushSide($transaction, (int) $validated['side'], $channel);
 
         return $this->flashMarketplaceListingPushResult($stats);
     }

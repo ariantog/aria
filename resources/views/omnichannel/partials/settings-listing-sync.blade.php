@@ -55,8 +55,11 @@
                             <td class="px-2 py-2 text-right font-mono font-medium">{{ $row->requested_qty }}</td>
                             <td class="px-2 py-2 text-right font-mono">{{ $row->marketplace_qty_after ?? '—' }}</td>
                             <td class="px-2 py-2">
-                                <span class="block text-[10px] text-gray-500">{{ $row->trigger }}</span>
-                                <span class="font-medium {{ $row->outcome === 'success' ? 'text-green-700' : 'text-gray-700' }}">{{ $row->outcome }}</span>
+                                <span class="block text-[10px] text-gray-500">{{ $row->trigger }} · {{ $row->channel }}</span>
+                                <span class="font-medium {{ $row->outcome === 'success' ? 'text-green-700' : ($row->outcome === 'failed' ? 'text-red-700' : 'text-gray-700') }}">{{ $row->outcome }}</span>
+                                @if($row->outcome === 'failed' && filled($row->error_message ?? null))
+                                <span class="mt-0.5 block text-[10px] text-red-600">{{ \Illuminate\Support\Str::limit($row->error_message, 120) }}</span>
+                                @endif
                             </td>
                         </tr>
                         @endforeach

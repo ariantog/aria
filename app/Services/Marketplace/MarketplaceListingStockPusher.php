@@ -77,6 +77,7 @@ class MarketplaceListingStockPusher
         int $warehouseId,
         string $trigger,
         ?string $orderRef = null,
+        ?string $channelOnly = null,
     ): array {
         $stats = ['pushed' => 0, 'skipped' => 0, 'errors' => []];
 
@@ -92,12 +93,17 @@ class MarketplaceListingStockPusher
             return $stats;
         }
 
+        $channelFilter = $channelOnly !== null && $channelOnly !== ''
+            ? [strtolower($channelOnly)]
+            : null;
+
         foreach ($this->targets->targetsForWarehouse($warehouseId) as $target) {
             $result = $this->pushOne(
                 $item,
                 $target,
                 $trigger,
                 $orderRef,
+                channels: $channelFilter,
             );
             $stats['pushed'] += $result['pushed'];
             $stats['skipped'] += $result['skipped'];
@@ -320,6 +326,7 @@ class MarketplaceListingStockPusher
             $qtyAfter,
             $readAt,
             $shopeePushCode,
+            $error,
         );
 
         return $stats;
@@ -390,6 +397,7 @@ class MarketplaceListingStockPusher
         ?int $marketplaceQtyAfter = null,
         $readAt = null,
         ?int $shopeePushCode = null,
+        ?string $errorMessage = null,
     ): void {
         if (! Schema::hasTable('marketplace_listing_stock_pushes')) {
             return;
@@ -408,6 +416,14 @@ class MarketplaceListingStockPusher
             'response_snippet' => $snippet,
             'pushed_at' => $outcome === 'success' ? now() : null,
         ];
+
+        if (Schema::hasColumn('marketplace_listing_stock_pushes', 'error_message')) {
+            if ($outcome === 'failed' && filled($errorMessage)) {
+                $attributes['error_message'] = mb_substr((string) $errorMessage, 0, 2000);
+            } elseif ($outcome === 'failed' && filled($snippet)) {
+                $attributes['error_message'] = mb_substr((string) $snippet, 0, 500);
+            }
+        }
 
         if (Schema::hasColumn('marketplace_listing_stock_pushes', 'marketplace_qty_before')) {
             $attributes['marketplace_qty_before'] = $marketplaceQtyBefore;
