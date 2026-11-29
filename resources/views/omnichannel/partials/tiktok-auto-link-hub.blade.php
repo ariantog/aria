@@ -20,7 +20,8 @@ $apiBudgetLeft = max(0, ($stats['calls_cap'] ?? 0) - ($stats['calls_this_hour'] 
         </div>
         <div class="flex flex-wrap gap-2 text-sm">
             <a href="{{ route('tiktok-shop.auto-link.index') }}" class="rounded-lg border border-gray-300 bg-white px-3 py-1.5 font-medium text-gray-700 hover:bg-gray-50" data-testid="omnichannel-tiktok-auto-link-full-page">Open auto-link</a>
-            <a href="{{ route('omnichannel.item-links.index', array_filter(['channel' => 'tiktok', 'warehouse_id' => $filters['warehouse_id'] ?? null])) }}" class="rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 font-medium text-violet-900 hover:bg-violet-100" data-testid="omnichannel-tiktok-auto-link-failures">Unlinked TikTok rows</a>
+            <a href="{{ route('omnichannel.item-links.index', array_filter(['channel' => 'tiktok', 'warehouse_id' => $filters['warehouse_id'] ?? null])) }}" class="rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 font-medium text-violet-900 hover:bg-violet-100" data-testid="omnichannel-tiktok-auto-link-unlinked">Unlinked TikTok rows</a>
+            <a href="{{ route('omnichannel.item-link-failures.index', array_filter(['channel' => 'tiktok', 'warehouse_id' => $filters['warehouse_id'] ?? null])) }}" class="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 font-medium text-red-900 hover:bg-red-100" data-testid="omnichannel-tiktok-auto-link-failures">View failures</a>
         </div>
     </div>
 
