@@ -215,6 +215,16 @@ class ScheduledTaskSeeder extends Seeder
         );
 
         \App\Models\ScheduledTask::updateOrCreate(
+            ['command' => 'app:tiktok-shop-auto-link-items'],
+            [
+                'name' => 'TikTok Shop Auto Link Items',
+                'frequency' => 'hourly',
+                'active' => true,
+                'description' => 'Searches TikTok Partner product API for unlinked SKUs (exact seller_sku). Up to 50 SKUs per run, ~200 API calls/hour cap; stock required in TikTok-mapped warehouses.',
+            ]
+        );
+
+        \App\Models\ScheduledTask::updateOrCreate(
             ['command' => 'app:process-shopee-bulk-link'],
             [
                 'name' => 'Shopee Bulk Link Worker',

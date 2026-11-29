@@ -746,6 +746,7 @@
     <div x-show="open && sidebarOpen" x-cloak class="ml-6 mt-1 space-y-0.5">
         <a href="{{ route('tiktok-shop.chats.index') }}" x-show="navLinkVisible('Customer Chat', 'TikTok Shop')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $isActive('/tiktok-shop/chats') ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Customer Chat</a>
         @if($hasPerm('tiktok-shop-item-link') || $hasPerm('tiktok-shop-view') || $isSuperAdmin)
+        <a href="{{ route('tiktok-shop.auto-link.index') }}" x-show="navLinkVisible('Auto Link', 'TikTok Shop')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $isActive('/tiktok-shop/auto-link') ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Auto Link</a>
         <a href="{{ route('tiktok-shop.bulk-link.index') }}" x-show="navLinkVisible('Bulk Link', 'TikTok Shop')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $isActive('/tiktok-shop/bulk-link') ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Bulk Link</a>
         <a href="{{ route('omnichannel.item-links.index', ['channel' => 'tiktok']) }}" x-show="navLinkVisible('Unlinked items', 'TikTok Shop')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $isActive('/omnichannel/item-links') ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Unlinked items</a>
         @endif

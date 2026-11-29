@@ -8,6 +8,8 @@ use App\Models\TikTokShop;
 use App\Services\Marketplace\MarketplaceUnlinkedItemsService;
 use App\Services\Shopee\ShopeeItemAutoLinkService;
 use App\Services\Shopee\ShopeeStockApiService;
+use App\Services\TikTokShop\TikTokShopItemAutoLinkService;
+use App\Services\TikTokShop\TikTokShopItemSearchService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -19,6 +21,7 @@ class OmnichannelItemLinksController extends Controller
         Request $request,
         MarketplaceUnlinkedItemsService $service,
         ShopeeItemAutoLinkService $shopeeAutoLink,
+        TikTokShopItemAutoLinkService $tiktokAutoLink,
     ): View {
         $this->authorizePage();
 
@@ -48,18 +51,30 @@ class OmnichannelItemLinksController extends Controller
             ];
         }
 
+        $canTikTokLink = Gate::any([
+            TikTokShop::getPermissions()['item_link'],
+            TikTokShop::getPermissions()['view'],
+        ]);
+
+        $tiktokAutoLinkPanel = null;
+        if ($canTikTokLink) {
+            $tiktokAutoLinkPanel = [
+                'runner' => $tiktokAutoLink->runner(),
+                'stats' => $tiktokAutoLink->dashboardStats(),
+                'searchReady' => app(TikTokShopItemSearchService::class)->isReady(),
+            ];
+        }
+
         return view('omnichannel.item-links', [
             'items' => $items,
             'unlinkedTotal' => $items->total(),
             'warehouseOptions' => $warehouseOptions,
             'filters' => $normalizedFilters,
             'shopeeAutoLink' => $shopeeAutoLinkPanel,
+            'tiktokAutoLink' => $tiktokAutoLinkPanel,
             'can' => [
                 'shopee' => $canShopeeSync,
-                'tiktok' => Gate::any([
-                    TikTokShop::getPermissions()['item_link'],
-                    TikTokShop::getPermissions()['view'],
-                ]),
+                'tiktok' => $canTikTokLink,
             ],
             'flash' => ['success' => session('success'), 'error' => session('error')],
         ]);
