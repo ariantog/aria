@@ -190,7 +190,8 @@ $xlsxQuery = http_build_query([
     <div class="grid gap-4 lg:grid-cols-2">
         <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm" data-testid="neraca-aktiva">
             <h3 class="mb-3 text-sm font-semibold text-gray-900">Aktiva</h3>
-            <table class="w-full text-sm">
+            <div class="overflow-x-auto">
+        <table class="w-full text-sm">
                 <tbody class="divide-y divide-gray-100">
                     <tr class="text-xs font-semibold uppercase tracking-wide text-gray-400">
                         <td class="py-2" colspan="2">Aktiva lancar</td>
@@ -262,11 +263,13 @@ $xlsxQuery = http_build_query([
                     </tr>
                 </tbody>
             </table>
+            </div>
         </div>
 
         <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm" data-testid="neraca-pasiva">
             <h3 class="mb-3 text-sm font-semibold text-gray-900">Kewajiban &amp; Ekuitas</h3>
-            <table class="w-full text-sm">
+            <div class="overflow-x-auto">
+        <table class="w-full text-sm">
                 <tbody class="divide-y divide-gray-100">
                     <tr class="text-xs font-semibold uppercase tracking-wide text-gray-400">
                         <td class="py-2" colspan="2">Kewajiban</td>
@@ -324,6 +327,7 @@ $xlsxQuery = http_build_query([
                     </tr>
                 </tbody>
             </table>
+            </div>
         </div>
     </div>
 </div>

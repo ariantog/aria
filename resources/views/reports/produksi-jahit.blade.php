@@ -82,8 +82,8 @@ $hasCustomRange = filled($filters['from'] ?? null) || filled($filters['to'] ?? n
         <div class="border-b border-gray-100 px-4 py-3">
             <h2 class="font-semibold text-gray-900">Per Worker</h2>
         </div>
-        <div class="overflow-x-auto">
-            <table class="w-full text-sm">
+                    <div class="overflow-x-auto">
+<table class="w-full text-sm">
                 <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
                     <tr>
                         <th class="px-4 py-3 font-medium">Jahit Worker</th>

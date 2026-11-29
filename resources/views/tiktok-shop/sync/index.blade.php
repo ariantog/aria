@@ -33,6 +33,7 @@ $breadcrumbs = [
     </div>
 
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800/50">
+        <div class="overflow-x-auto">
         <table class="w-full text-left text-sm">
             <thead class="border-b border-gray-100 bg-gray-50 text-xs uppercase text-gray-500 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-400">
                 <tr>
@@ -69,6 +70,7 @@ $breadcrumbs = [
                 @endforelse
             </tbody>
         </table>
+        </div>
     </div>
 
     <div>{{ $shopSummaries->links() }}</div>

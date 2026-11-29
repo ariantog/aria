@@ -112,7 +112,8 @@ $lineLabels = [
             <p class="mt-3 text-sm text-gray-500">Baris item belum dimuat — buka halaman ini memicu fetch API, atau gunakan Refresh.</p>
             @endif
             @if(!empty($shadow->line_summary['lines']))
-            <table class="mt-4 min-w-full text-xs">
+            <div class="overflow-x-auto">
+        <table class="mt-4 min-w-full text-xs">
                 <thead class="text-left text-gray-500"><tr><th class="py-1 pr-2">SKU</th><th class="py-1 pr-2">Qty</th><th class="py-1">Amount</th></tr></thead>
                 <tbody class="font-mono">
                 @foreach($shadow->line_summary['lines'] as $line)
@@ -120,6 +121,7 @@ $lineLabels = [
                 @endforeach
                 </tbody>
             </table>
+            </div>
             @endif
         </div>
 
@@ -140,6 +142,7 @@ $lineLabels = [
                 <div class="flex justify-between gap-4"><dt class="text-gray-500">Sync status</dt><dd>{{ $jubelioOrder->status }}</dd></div>
             </dl>
             @if(!empty($shadow->jubelio_line_summary['lines']))
+            <div class="overflow-x-auto">
             <table class="mt-4 min-w-full text-xs">
                 <thead class="text-left text-gray-500"><tr><th class="py-1 pr-2">Kode Aria</th><th class="py-1 pr-2">Qty</th><th class="py-1">Jubelio item</th></tr></thead>
                 <tbody class="font-mono">
@@ -148,6 +151,7 @@ $lineLabels = [
                 @endforeach
                 </tbody>
             </table>
+            </div>
             @endif
             @else
             <p class="mt-3 text-sm text-gray-500">Belum ada baris jubelioorders yang cocok.</p>

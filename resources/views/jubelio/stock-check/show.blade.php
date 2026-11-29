@@ -86,7 +86,7 @@ $showQueryParams = array_filter([
             </div>
         </div>
         <div class="p-6">
-            <div class="overflow-x-auto">
+        <div class="overflow-x-auto">
                 <table class="w-full text-left text-sm">
                     <thead class="bg-gray-50 font-semibold text-gray-600 uppercase">
                         <tr>

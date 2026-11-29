@@ -129,7 +129,7 @@ $ratePct = rtrim(rtrim(number_format($report['rate'] * 100, 2, '.', ''), '0'), '
             </svg>
         </button>
         <div x-show="isDetailOpen()" x-cloak class="border-t border-gray-100">
-            <div class="overflow-x-auto">
+        <div class="overflow-x-auto">
                 <table class="w-full text-sm" data-testid="pph-cashin-table">
                     <thead>
                         <tr class="border-b bg-gray-50 text-left text-xs text-gray-500">

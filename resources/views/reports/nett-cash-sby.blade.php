@@ -88,6 +88,7 @@ $csvQuery = http_build_query([
     </div>
 
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+        <div class="overflow-x-auto">
         <table class="w-full text-sm" data-testid="nett-cash-table">
             <thead>
                 <tr class="border-b bg-gray-50 text-left">
@@ -132,6 +133,7 @@ $csvQuery = http_build_query([
             </tfoot>
             @endif
         </table>
+        </div>
     </div>
 
     @if($report['lending_rows'] !== [])
@@ -139,6 +141,7 @@ $csvQuery = http_build_query([
         <div class="px-3 py-2 text-sm font-medium text-amber-900">
             Internal lending — tidak masuk total bonus ({{ $fmt($report['lending_total']) }})
         </div>
+        <div class="overflow-x-auto">
         <table class="w-full text-sm">
             <thead>
                 <tr class="border-y bg-amber-50 text-left">
@@ -159,6 +162,7 @@ $csvQuery = http_build_query([
                 @endforeach
             </tbody>
         </table>
+        </div>
     </div>
     @endif
 </div>

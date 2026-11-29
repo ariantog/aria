@@ -294,6 +294,7 @@ $gross = $parsed->grossIncludingTax();
                         </select>
                     </div>
                     <div x-show="lineMode === 'mapped'" x-cloak class="overflow-hidden rounded-lg border border-gray-200 bg-white">
+                        <div class="overflow-x-auto">
                         <table class="w-full text-sm">
                             <thead>
                                 <tr class="border-b bg-gray-50 text-left text-xs text-gray-500">
@@ -325,6 +326,7 @@ $gross = $parsed->grossIncludingTax();
                                 </template>
                             </tbody>
                         </table>
+        </div>
                     </div>
                 </div>
             </div>

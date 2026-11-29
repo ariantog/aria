@@ -199,6 +199,7 @@ $loadDetailChecked = (bool) old('load_detail', $loadDetail ?? false);
             @endif
 
             <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                <div class="overflow-x-auto">
                 <table class="w-full text-left text-sm">
                     <tbody class="divide-y divide-gray-100">
                         <tr><th class="w-48 bg-gray-50 px-4 py-3 text-left text-xs font-semibold uppercase text-gray-600">shop_id</th>
@@ -279,6 +280,7 @@ $loadDetailChecked = (bool) old('load_detail', $loadDetail ?? false);
                         @endif
                     </tbody>
                 </table>
+                </div>
             </div>
 
             @if(($result['detail_loaded'] ?? false) && ! empty($result['line_summary']['lines'] ?? []))

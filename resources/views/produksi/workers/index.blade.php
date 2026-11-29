@@ -25,6 +25,7 @@ $breadcrumbs = [
     </div>
 
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+        <div class="overflow-x-auto">
         <table class="w-full text-left text-sm">
             <thead class="bg-gray-50/50 text-xs uppercase text-gray-500">
                 <tr>
@@ -70,6 +71,7 @@ $breadcrumbs = [
                 @endforelse
             </tbody>
         </table>
+        </div>
         @include('partials.pagination', ['paginator' => $workers, 'label' => 'prod_worker'])
     </div>
 

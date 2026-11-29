@@ -106,6 +106,7 @@ $breadcrumbs = [
     </div>
 
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+        <div class="overflow-x-auto">
         <table class="w-full text-left text-sm">
             <thead class="bg-gray-50 text-[10px] font-semibold text-gray-600 uppercase">
                 <tr>
@@ -137,6 +138,7 @@ $breadcrumbs = [
                 @endforelse
             </tbody>
         </table>
+        </div>
         @include('partials.pagination', ['paginator' => $dataList, 'label' => 'mappings'])
     </div>
 </div>

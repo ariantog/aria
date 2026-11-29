@@ -79,6 +79,7 @@ $bought = $register && $register->hasBuyTransaction();
 
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
         <div class="border-b border-gray-200 px-4 py-3 text-sm font-semibold">Penyusutan (type 18)</div>
+        <div class="overflow-x-auto">
         <table class="w-full text-sm">
             <thead class="bg-gray-50 text-[10px] uppercase tracking-wider text-gray-500">
                 <tr>
@@ -105,6 +106,7 @@ $bought = $register && $register->hasBuyTransaction();
                 @endforelse
             </tbody>
         </table>
+        </div>
     </div>
 </div>
 @endsection

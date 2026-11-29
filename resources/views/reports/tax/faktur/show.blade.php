@@ -404,6 +404,7 @@ $gross = $import->fakturGross();
             <form method="POST" action="{{ route('reports.tax.faktur.link-sells', $import) }}" class="space-y-3">
                 @csrf
                 <div class="overflow-hidden rounded-lg border border-gray-200" x-show="suggestions.length > 0" x-cloak>
+                    <div class="overflow-x-auto">
                     <table class="w-full text-sm">
                         <thead>
                             <tr class="border-b bg-gray-50 text-left text-xs text-gray-500">
@@ -440,6 +441,7 @@ $gross = $import->fakturGross();
                             </tr>
                         </tfoot>
                     </table>
+        </div>
                 </div>
                 <p class="text-xs text-gray-500" x-show="suggestions.length === 0" x-cloak>Tidak ada Sell customer ini di jendela tanggal faktur. Coba cari invoice.</p>
                 <button type="submit" class="rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50"
@@ -529,6 +531,7 @@ $gross = $import->fakturGross();
                 </div>
 
                 <div x-show="lineMode === 'mapped'" x-cloak class="overflow-hidden rounded-lg border border-gray-200 bg-white">
+                    <div class="overflow-x-auto">
                     <table class="w-full text-sm">
                         <thead>
                             <tr class="border-b bg-gray-50 text-left text-xs text-gray-500">
@@ -568,6 +571,7 @@ $gross = $import->fakturGross();
                             </template>
                         </tbody>
                     </table>
+        </div>
                 </div>
 
                 <button
@@ -592,7 +596,8 @@ $gross = $import->fakturGross();
             <div class="border-b border-gray-100 px-4 py-3">
                 <h3 class="text-sm font-semibold text-gray-900">Baris item ({{ count($lineItems) }})</h3>
             </div>
-            <table class="w-full text-sm">
+            <div class="overflow-x-auto">
+        <table class="w-full text-sm">
                 <thead>
                     <tr class="border-b bg-gray-50 text-left text-xs text-gray-500">
                         <th class="px-3 py-2 font-medium">#</th>
@@ -614,6 +619,7 @@ $gross = $import->fakturGross();
                     @endforeach
                 </tbody>
             </table>
+            </div>
         </div>
     @endif
 </div>

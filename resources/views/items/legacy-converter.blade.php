@@ -259,7 +259,8 @@
 
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white">
         @if($tab === 'pending' || ($searchActive ?? false))
-            <table class="min-w-full divide-y divide-gray-200 text-sm" data-testid="legacy-converter-pending-table">
+        <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-gray-200 text-sm" data-testid="legacy-converter-pending-table">
                 <thead class="bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
                     <tr>
                         <th class="px-4 py-3">ID</th>
@@ -370,8 +371,10 @@
                     @endforelse
                 </tbody>
             </table>
+            </div>
         @elseif($tab === 'completed')
-            <table class="min-w-full divide-y divide-gray-200 text-sm">
+        <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-gray-200 text-sm">
                 <thead class="bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
                     <tr>
                         <th class="px-4 py-3">Item</th>
@@ -408,6 +411,7 @@
                     @endforelse
                 </tbody>
             </table>
+            </div>
         @elseif($isPrepTab)
             <div class="border-b border-gray-200 bg-gray-50 px-4 py-3">
                 <h3 class="text-sm font-semibold text-gray-900">{{ $prepTabLabels[$tab] ?? 'Prep review' }}</h3>
@@ -421,7 +425,8 @@
                     @endif
                 </p>
             </div>
-            <table class="min-w-full divide-y divide-gray-200 text-sm" data-testid="legacy-converter-prep-table">
+            <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-gray-200 text-sm" data-testid="legacy-converter-prep-table">
                 <thead class="bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
                     <tr>
                         <th class="px-4 py-3">ID</th>
@@ -464,8 +469,10 @@
                     @endforelse
                 </tbody>
             </table>
+            </div>
         @elseif($tab === 'failed')
-            <table class="min-w-full divide-y divide-gray-200 text-sm">
+        <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-gray-200 text-sm">
                 <thead class="bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
                     <tr>
                         <th class="px-4 py-3">Item</th>
@@ -507,6 +514,7 @@
                     @endforelse
                 </tbody>
             </table>
+            </div>
         @endif
     </div>
 

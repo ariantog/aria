@@ -9,6 +9,7 @@
     $total = (float) $total;
 @endphp
 <div class="overflow-hidden rounded-lg border border-gray-100" data-testid="faktur-amount-rows">
+    <div class="overflow-x-auto">
     <table class="w-full text-sm">
         <tbody>
             <tr class="border-b border-gray-100">
@@ -41,4 +42,5 @@
             </tr>
         </tbody>
     </table>
+    </div>
 </div>

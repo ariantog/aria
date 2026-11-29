@@ -232,7 +232,7 @@ $stageLabels = [
                                     No OK lines to move. Fix errors or upload a different file.
                                 </p>
                             </template>
-                            <table class="min-w-full divide-y divide-gray-200 text-sm">
+        <table class="min-w-full divide-y divide-gray-200 text-sm">
                                 <thead class="bg-gray-50">
                                     <tr>
                                         <th class="w-10 px-3 py-2 text-left font-medium text-gray-600">
@@ -280,6 +280,7 @@ $stageLabels = [
             @endif
 
             <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-gray-200 text-sm" data-testid="restock-sheets-table">
                     <thead class="bg-gray-50">
                         <tr>
@@ -345,6 +346,7 @@ $stageLabels = [
                         </tr>
                     </tfoot>
                 </table>
+                </div>
             </div>
         @endif
     @endif

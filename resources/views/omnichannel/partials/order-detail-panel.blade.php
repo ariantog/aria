@@ -163,6 +163,7 @@ $apiDetail = $detail['api_detail'] ?? null;
 
         @if(!empty($tiktokLines) && is_array($tiktokLines))
         <p class="mt-3 text-[10px] font-semibold uppercase text-gray-500">Baris (SKU × qty)</p>
+        <div class="overflow-x-auto">
         <table class="mt-1 w-full max-w-md text-left" data-testid="omnichannel-tiktok-line-table">
             <thead>
                 <tr class="border-b border-gray-100 text-[10px] uppercase text-gray-500">
@@ -179,6 +180,7 @@ $apiDetail = $detail['api_detail'] ?? null;
                 @endforeach
             </tbody>
         </table>
+        </div>
         @elseif($apiDetailLoaded)
         <p class="mt-2 text-[11px] text-gray-500">Tidak ada baris SKU pada respons API (webhook mungkin tanpa item_list).</p>
         @endif

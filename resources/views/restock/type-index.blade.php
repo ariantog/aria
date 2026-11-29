@@ -69,6 +69,7 @@ if ($activeTypeTag) {
                 </div>
             @else
                 <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                    <div class="overflow-x-auto">
                     <table class="min-w-full divide-y divide-gray-200 text-sm">
                         <thead class="bg-gray-50">
                             <tr>
@@ -133,6 +134,7 @@ if ($activeTypeTag) {
                             @endforeach
                         </tbody>
                     </table>
+        </div>
                 </div>
             @endif
         @endif
