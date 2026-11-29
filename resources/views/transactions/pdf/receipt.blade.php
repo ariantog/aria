@@ -64,7 +64,7 @@
 @foreach ($transaction->details as $detail)
     @php
         $lineTotal = abs((float) $detail->total);
-        $name = $detail->item?->getItemName() ?? '-';
+        $name = $detail->item?->code ?? '-';
         $itemCol = str_pad(mb_substr($name, 0, 18), 18);
         $qtyCol = str_pad(number_format((float) $detail->quantity, 0, ',', '.'), 3, ' ', STR_PAD_LEFT);
         $amtCol = str_pad(number_format($lineTotal, 0, ',', '.'), 9, ' ', STR_PAD_LEFT);
