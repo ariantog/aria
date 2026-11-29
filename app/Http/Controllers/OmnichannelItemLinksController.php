@@ -6,6 +6,8 @@ use App\Models\Omnichannel;
 use App\Models\ShopeeStock;
 use App\Models\TikTokShop;
 use App\Services\Marketplace\MarketplaceUnlinkedItemsService;
+use App\Services\Shopee\ShopeeItemAutoLinkService;
+use App\Services\Shopee\ShopeeStockApiService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -13,8 +15,11 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class OmnichannelItemLinksController extends Controller
 {
-    public function index(Request $request, MarketplaceUnlinkedItemsService $service): View
-    {
+    public function index(
+        Request $request,
+        MarketplaceUnlinkedItemsService $service,
+        ShopeeItemAutoLinkService $shopeeAutoLink,
+    ): View {
         $this->authorizePage();
 
         $filters = [
@@ -29,14 +34,28 @@ class OmnichannelItemLinksController extends Controller
         }
 
         $warehouseOptions = $service->warehouseOptions();
-        $items = $service->paginate($filters, 50);
+        $normalizedFilters = $service->normalizeFilters($filters);
+        $items = $service->paginate($normalizedFilters, 50);
+
+        $canShopeeSync = Gate::check(ShopeeStock::getPermissions()['sync']);
+
+        $shopeeAutoLinkPanel = null;
+        if ($canShopeeSync) {
+            $shopeeAutoLinkPanel = [
+                'runner' => $shopeeAutoLink->runner(),
+                'stats' => $shopeeAutoLink->dashboardStats(),
+                'stockReady' => app(ShopeeStockApiService::class)->isReady(),
+            ];
+        }
 
         return view('omnichannel.item-links', [
             'items' => $items,
+            'unlinkedTotal' => $items->total(),
             'warehouseOptions' => $warehouseOptions,
-            'filters' => $service->normalizeFilters($filters),
+            'filters' => $normalizedFilters,
+            'shopeeAutoLink' => $shopeeAutoLinkPanel,
             'can' => [
-                'shopee' => Gate::check(ShopeeStock::getPermissions()['sync']),
+                'shopee' => $canShopeeSync,
                 'tiktok' => Gate::any([
                     TikTokShop::getPermissions()['item_link'],
                     TikTokShop::getPermissions()['view'],

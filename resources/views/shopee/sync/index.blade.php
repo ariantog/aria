@@ -29,8 +29,11 @@ $breadcrumbs = [
                 <button type="submit" class="rounded-lg bg-orange-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-orange-700">Search</button>
             </form>
             @can(\App\Models\ShopeeStock::getPermissions()['sync'])
+            <a href="{{ route('omnichannel.item-links.index', ['channel' => 'shopee']) }}" class="inline-flex items-center gap-2 rounded-lg border border-orange-200 bg-white px-3 py-1.5 text-sm font-medium text-orange-800 hover:bg-orange-50" data-testid="shopee-sync-item-links-hub">
+                Item links hub
+            </a>
             <a href="{{ route('shopee.auto-link.index') }}" class="inline-flex items-center gap-2 rounded-lg border border-orange-200 bg-white px-3 py-1.5 text-sm font-medium text-orange-800 hover:bg-orange-50">
-                Auto Link SKUs
+                Auto Link detail
             </a>
             @endcan
             <a href="{{ route('shopee.flexi.index') }}" class="inline-flex rounded-lg border border-orange-200 bg-white px-3 py-1.5 text-sm font-medium text-orange-800 hover:bg-orange-50">

@@ -19,8 +19,8 @@ $buildQuery = fn (array $overrides = []) => array_filter(
 );
 @endphp
 
-<div class="p-4 sm:p-6">
-    <div class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+<div class="flex flex-col gap-4 p-2 sm:gap-6 sm:p-4" data-testid="omnichannel-item-links-page">
+    <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
             <h1 class="text-2xl font-bold text-gray-900" data-testid="omnichannel-item-links-title">Marketplace item links</h1>
             <p class="mt-1 text-sm text-gray-500">
@@ -29,7 +29,6 @@ $buildQuery = fn (array $overrides = []) => array_filter(
         </div>
         <div class="flex flex-wrap gap-2 text-sm">
             @if($can['shopee'] ?? false)
-            <a href="{{ route('shopee.auto-link.index') }}" class="rounded-lg border border-gray-300 bg-white px-3 py-2 font-medium text-gray-700 hover:bg-gray-50">Shopee auto-link</a>
             <a href="{{ route('shopee.bulk-link.index') }}" class="rounded-lg border border-gray-300 bg-white px-3 py-2 font-medium text-gray-700 hover:bg-gray-50">Shopee bulk-link</a>
             @endif
             @if($can['tiktok'] ?? false)
@@ -43,6 +42,9 @@ $buildQuery = fn (array $overrides = []) => array_filter(
     @endif
     @if(session('error'))
     <div class="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">{{ session('error') }}</div>
+    @endif
+    @if(! empty($shopeeAutoLink))
+    @include('omnichannel.partials.shopee-auto-link-hub', ['shopeeAutoLink' => $shopeeAutoLink, 'filters' => $filters, 'unlinkedTotal' => $unlinkedTotal ?? $items->total()])
     @endif
 
     <form method="GET" action="{{ route('omnichannel.item-links.index') }}" class="mb-6 grid grid-cols-1 items-end gap-4 rounded-xl border border-gray-200 bg-white p-4 lg:grid-cols-6">
