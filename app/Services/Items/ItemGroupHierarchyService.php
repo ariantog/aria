@@ -439,6 +439,21 @@ class ItemGroupHierarchyService
             return null;
         }
 
+        $parentKey = trim((string) ($parent->parent_key ?? ''));
+        if ($parentKey !== '') {
+            $groups = $groups
+                ->map(function (ItemGroup $group) use ($parentKey) {
+                    $filtered = $group->items->filter(
+                        fn (Item $item) => $this->identityBuilder->itemParentKey($item) === $parentKey
+                    )->values();
+                    $group->setRelation('items', $filtered);
+
+                    return $group;
+                })
+                ->filter(fn (ItemGroup $group) => $group->items->isNotEmpty())
+                ->values();
+        }
+
         $items = $groups->flatMap(fn (ItemGroup $group) => $group->items);
         if ($items->isEmpty()) {
             return null;

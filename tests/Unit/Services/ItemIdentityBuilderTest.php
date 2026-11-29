@@ -430,6 +430,46 @@ describe('stored group names', function () {
     });
 });
 
+describe('findCanonicalGroup manufactured TYPE', function () {
+    it('does not reuse a colorway that mixes another TYPE family', function () {
+        $cpjTag = Tag::factory()->create([
+            'type' => Tag::TYPE_TYPE,
+            'item_type' => ItemType::ITEM->value,
+            'code' => 'CPJ',
+            'name' => 'CPJ',
+        ]);
+        $c78Tag = Tag::factory()->create([
+            'type' => Tag::TYPE_TYPE,
+            'item_type' => ItemType::ITEM->value,
+            'code' => 'C78',
+            'name' => 'C78',
+        ]);
+
+        $mixedGroup = \App\Models\ItemGroup::factory()->create([
+            'master' => 'CI00021',
+            'variant' => '01',
+        ]);
+
+        $cpj = Item::factory()->create([
+            'group_id' => $mixedGroup->id,
+            'pcode' => 'CI00021-01',
+            'code' => 'CPJCI0002101S',
+        ]);
+        $cpj->tags()->attach($cpjTag->id);
+
+        $c78 = Item::factory()->create([
+            'group_id' => $mixedGroup->id,
+            'pcode' => 'CI00021-01',
+            'code' => 'C78CI0002101S',
+        ]);
+        $c78->tags()->attach($c78Tag->id);
+
+        expect($this->builder->findCanonicalGroup('CI00021', '01', 'CPJ'))->toBeNull()
+            ->and($this->builder->findCanonicalGroup('CI00021', '01', 'C78'))->toBeNull()
+            ->and($this->builder->manufacturedTypeCodesInGroup($mixedGroup))->toBe(['CPJ', 'C78']);
+    });
+});
+
 describe('parent grouping', function () {
     it('builds manufactured parent key and label', function () {
         $group = \App\Models\ItemGroup::factory()->create([

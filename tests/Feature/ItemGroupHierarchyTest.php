@@ -403,6 +403,53 @@ it('renders group list and parent detail pages', function () {
         ->assertDontSee('data-testid="group-parent-genre"', false);
 });
 
+it('parent detail hides other type skus in a mixed colorway group', function () {
+    $cpjTag = Tag::factory()->create([
+        'type' => Tag::TYPE_TYPE,
+        'item_type' => ItemType::ITEM->value,
+        'code' => 'CPJ',
+        'name' => 'CPJ',
+    ]);
+    $c78Tag = Tag::factory()->create([
+        'type' => Tag::TYPE_TYPE,
+        'item_type' => ItemType::ITEM->value,
+        'code' => 'C78',
+        'name' => 'C78',
+    ]);
+
+    $cpjParent = ItemParent::query()->create(['parent_key' => '1:CPJ:CI00021', 'product_name' => 'LELIA LEGGING']);
+    $mixedGroup = ItemGroup::factory()->create([
+        'parent_id' => $cpjParent->id,
+        'master' => 'CI00021',
+        'variant' => '01',
+        'name' => 'LELIA LEGGING',
+    ]);
+
+    $cpjItem = Item::factory()->create([
+        'group_id' => $mixedGroup->id,
+        'type' => ItemType::ITEM,
+        'pcode' => 'CI00021-01',
+        'code' => 'CPJCI0002101S',
+        'price' => 429_900,
+    ]);
+    $cpjItem->tags()->attach([$cpjTag->id, $this->pinkTag->id, $this->sizeS->id]);
+
+    $c78Item = Item::factory()->create([
+        'group_id' => $mixedGroup->id,
+        'type' => ItemType::ITEM,
+        'pcode' => 'CI00021-01',
+        'code' => 'C78CI0002101S',
+        'price' => 515_900,
+    ]);
+    $c78Item->tags()->attach([$c78Tag->id, $this->pinkTag->id, $this->sizeM->id]);
+
+    $cpjDetail = $this->hierarchy->parentDetailForParent($cpjParent, fetchJubelio: false);
+
+    expect(collect($cpjDetail['colors'][0]['size_rows'])->pluck('code'))
+        ->toContain('CPJCI0002101S')
+        ->not->toContain('C78CI0002101S');
+});
+
 it('parent detail by id excludes colorways linked to wrong type family parent_id', function () {
     $cpjTag = Tag::factory()->create([
         'type' => Tag::TYPE_TYPE,

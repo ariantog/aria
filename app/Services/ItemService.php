@@ -99,7 +99,7 @@ class ItemService
             $catalogTab = $this->normalizeCatalogTab($input->catalog_tab ?? null);
             $catalogInput = $this->inputForCatalogScope($input, $catalogTab);
             $groupName = $this->groupNameFromInput($catalogInput, $inputType, $pcode, $item->group, $item);
-            $group = $this->resolveGroup($inputType, $pcode, $groupName, $warnaTag, $catalogInput, $item);
+            $group = $this->resolveGroup($inputType, $pcode, $groupName, $warnaTag, $catalogInput, $item, $typeTag);
 
             if ($catalogTab === 'colorway' && $this->userClearedColorwayProductName($catalogInput)) {
                 $this->clearColorwayTitleOverrides($group);
@@ -626,6 +626,7 @@ class ItemService
                 $warnaTag,
                 $scopedInput,
                 $item,
+                $typeTag,
             );
 
             $itemInput = (object) [];
@@ -701,6 +702,7 @@ class ItemService
                 $warnaTag,
                 $scopedInput,
                 $item,
+                $typeTag,
             );
 
             $this->applyItemIdentity(
@@ -798,6 +800,8 @@ class ItemService
                             $groupName,
                             $warnaTag,
                             $catalogInput,
+                            null,
+                            $typeTag,
                         );
 
                         $item = $this->createSingleItem(
@@ -974,6 +978,7 @@ class ItemService
         ?Tag $warnaTag,
         object $input,
         ?Item $sourceItem = null,
+        ?Tag $typeTag = null,
     ): ItemGroup {
         $pcode = $type === ItemType::ITEM
             ? $this->identityBuilder->normalizeManufacturedPcode($pcode)
@@ -986,8 +991,10 @@ class ItemService
             $variant,
         );
 
-        $group = $this->identityBuilder->findCanonicalGroup($groupMaster, $variant)
-            ?? $this->reuseLeftoverColorwayGroup($sourceItem, $pcode, $groupMaster, $variant);
+        $manufacturedTypeCode = $this->manufacturedTypeCodeForResolve($type, $typeTag, $sourceItem);
+
+        $group = $this->identityBuilder->findCanonicalGroup($groupMaster, $variant, $manufacturedTypeCode)
+            ?? $this->reuseLeftoverColorwayGroup($sourceItem, $pcode, $groupMaster, $variant, $manufacturedTypeCode);
 
         if ($group) {
             $group->master = $groupMaster;
@@ -1023,6 +1030,7 @@ class ItemService
         string $pcode,
         string $groupMaster,
         string $variant,
+        ?string $manufacturedTypeCode = null,
     ): ?ItemGroup {
         $group = $sourceItem?->group;
 
@@ -1036,7 +1044,7 @@ class ItemService
         $productionMaster = $this->identityBuilder->canonicalManufacturedMaster($groupMaster);
 
         if ($normalizedMaster === $pcode || $normalizedName === $pcode) {
-            return $group;
+            return $this->returnGroupIfTypeMatches($group, $manufacturedTypeCode);
         }
 
         if ($normalizedItemPcode === $pcode && (
@@ -1047,11 +1055,77 @@ class ItemService
             $groupVariant = strtoupper(trim((string) ($group->variant ?? '')));
 
             if ($groupVariant === '' || $groupVariant === $variant || $this->identityBuilder->normalizeManufacturedPcode($groupVariant) === $pcode) {
-                return $group;
+                return $this->returnGroupIfTypeMatches($group, $manufacturedTypeCode);
             }
         }
 
         return null;
+    }
+
+    protected function manufacturedTypeCodeForResolve(
+        ItemType $type,
+        ?Tag $typeTag,
+        ?Item $sourceItem,
+    ): ?string {
+        if ($type !== ItemType::ITEM) {
+            return null;
+        }
+
+        if ($typeTag !== null) {
+            return strtoupper(trim((string) $typeTag->code));
+        }
+
+        if ($sourceItem === null) {
+            return null;
+        }
+
+        $sourceItem->loadMissing(['tags' => fn ($q) => $q->where('type', Tag::TYPE_TYPE)]);
+
+        return $this->identityBuilder->manufacturedTypeCode($sourceItem);
+    }
+
+    protected function returnGroupIfTypeMatches(?ItemGroup $group, ?string $manufacturedTypeCode): ?ItemGroup
+    {
+        if ($group === null) {
+            return null;
+        }
+
+        if ($manufacturedTypeCode === null || $manufacturedTypeCode === '') {
+            return $group;
+        }
+
+        return $this->identityBuilder->groupAcceptsManufacturedType($group, $manufacturedTypeCode)
+            ? $group
+            : null;
+    }
+
+    /**
+     * Move a manufactured SKU onto a colorway row that matches its TYPE tag (CPJ vs C78, etc.).
+     */
+    public function relocateItemToCanonicalColorway(Item $item): ItemGroup
+    {
+        $item->loadMissing(['tags', 'group']);
+        $itemType = $this->resolveItemType($item->type);
+
+        if ($itemType !== ItemType::ITEM) {
+            return $item->group ?? ItemGroup::query()->findOrFail((int) $item->group_id);
+        }
+
+        $typeTag = $item->tags->firstWhere('type', Tag::TYPE_TYPE);
+        $warnaTag = $this->identityBuilder->warnaTagForItem($item);
+        $pcode = (string) $item->pcode;
+        $input = (object) [];
+        $groupName = $this->groupNameFromInput($input, $itemType, $pcode, $item->group, $item);
+
+        $group = $this->resolveGroup($itemType, $pcode, $groupName, $warnaTag, $input, $item, $typeTag);
+
+        if ((int) $item->group_id !== (int) $group->id) {
+            $item->group_id = $group->id;
+            $item->save();
+            ItemPricing::ensureParentForItem($item->fresh(['group', 'tags']));
+        }
+
+        return $group->fresh();
     }
 
     protected function groupNameFromInput(

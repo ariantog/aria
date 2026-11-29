@@ -98,6 +98,43 @@ test('it renames group product name and syncs all item display names', function 
     $this->assertDatabaseHas('items', ['code' => 'AJD-CX90233-23-M', 'name' => 'SLASH RUNNING SHIRT - BLUE - M']);
 });
 
+test('relocateItemToCanonicalColorway moves C78 skus out of mixed CPJ colorway', function () {
+    $cpjTag = Tag::factory()->create([
+        'type' => Tag::TYPE_TYPE,
+        'item_type' => ItemType::ITEM->value,
+        'code' => 'CPJ',
+        'name' => 'CPJ',
+    ]);
+    $c78Tag = Tag::factory()->create([
+        'type' => Tag::TYPE_TYPE,
+        'item_type' => ItemType::ITEM->value,
+        'code' => 'C78',
+        'name' => 'C78',
+    ]);
+    $sizeS = Tag::factory()->create(['type' => Tag::TYPE_SIZE, 'code' => 'S', 'name' => 'S']);
+
+    $mixedGroup = ItemGroup::factory()->create(['master' => 'CI00021', 'variant' => '01']);
+
+    $c78 = Item::factory()->create([
+        'group_id' => $mixedGroup->id,
+        'pcode' => 'CI00021-01',
+        'code' => 'C78CI0002101S',
+    ]);
+    $c78->tags()->sync([$c78Tag->id, $sizeS->id]);
+
+    Item::factory()->create([
+        'group_id' => $mixedGroup->id,
+        'pcode' => 'CI00021-01',
+        'code' => 'CPJCI0002101S',
+    ])->tags()->sync([$cpjTag->id, $sizeS->id]);
+
+    $target = $this->itemService->relocateItemToCanonicalColorway($c78->fresh(['tags', 'group']));
+
+    expect($target->id)->not->toBe($mixedGroup->id)
+        ->and($c78->fresh()->group_id)->toBe($target->id)
+        ->and(app(ItemIdentityBuilder::class)->manufacturedTypeCodesInGroup($mixedGroup->fresh()))->toBe(['CPJ']);
+});
+
 test('apply parent group descriptions with reset clears colorway text', function () {
     $group = ItemGroup::factory()->create([
         'master' => 'CX90111',
