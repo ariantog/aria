@@ -90,7 +90,8 @@ $breadcrumbs = [
                             </div>
                         </div>
                         <div class="max-h-80 overflow-auto">
-                            <table class="w-full text-sm">
+                        <div class="overflow-x-auto">
+        <table class="w-full text-sm">
                                 <thead class="sticky top-0 bg-white/95 text-left text-gray-500">
                                     <tr class="border-b">
                                         <th class="h-10 px-4 font-medium">No</th>
@@ -114,6 +115,7 @@ $breadcrumbs = [
                                     </template>
                                 </tbody>
                             </table>
+        </div>
                         </div>
                         <div class="flex justify-end border-t bg-gray-50 px-6 py-3 text-sm font-bold">
                             Grand Total: <span class="ml-2 text-blue-600" x-text="fmt(groupGrandTotal(group))"></span>

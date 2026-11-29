@@ -399,7 +399,8 @@ $breadcrumbs = [
                 </div>
             </div>
             <div class="mt-4 max-h-72 overflow-y-auto rounded-lg border border-gray-200">
-                <table class="min-w-full divide-y divide-gray-200 text-sm">
+            <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-gray-200 text-sm">
                     <thead class="sticky top-0 bg-gray-50">
                         <tr>
                             <th class="px-3 py-2 text-left font-medium text-gray-600">SKU</th>
@@ -422,6 +423,7 @@ $breadcrumbs = [
                         </template>
                     </tbody>
                 </table>
+                </div>
             </div>
             <p x-show="receiveLines.length === 0" class="mt-4 text-sm text-gray-500">No shipped quantity on the selected row(s).</p>
             <div class="mt-5 flex justify-end gap-2">

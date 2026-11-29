@@ -101,7 +101,8 @@ $tipeCuti = \App\Models\Cuti::$typeStyles;
                     @endif
                     <h3 class="mb-2 text-sm font-medium text-gray-700">Riwayat perubahan</h3>
                     <div class="max-h-[240px] overflow-auto">
-                        <table class="w-full text-sm">
+                    <div class="overflow-x-auto">
+        <table class="w-full text-sm">
                             <thead class="sticky top-0 bg-gray-50 text-xs uppercase text-gray-500">
                                 <tr>
                                     <th class="px-3 py-2 text-left">Waktu</th>
@@ -127,6 +128,7 @@ $tipeCuti = \App\Models\Cuti::$typeStyles;
                                 @endforelse
                             </tbody>
                         </table>
+        </div>
                     </div>
                 </div>
             </div>
@@ -137,6 +139,7 @@ $tipeCuti = \App\Models\Cuti::$typeStyles;
                     <p class="text-sm text-gray-500">Gaji bulan-bulan terakhir</p>
                 </div>
                 <div class="max-h-[300px] overflow-auto">
+                    <div class="overflow-x-auto">
                     <table class="w-full text-sm">
                         <thead class="sticky top-0 z-10 bg-gray-100">
                             <tr class="border-b">
@@ -163,6 +166,7 @@ $tipeCuti = \App\Models\Cuti::$typeStyles;
                             @endforelse
                         </tbody>
                     </table>
+                    </div>
                 </div>
             </div>
 
@@ -172,6 +176,7 @@ $tipeCuti = \App\Models\Cuti::$typeStyles;
                     <p class="text-sm text-gray-500">Cuti yang pernah diambil</p>
                 </div>
                 <div class="max-h-[300px] overflow-auto">
+                    <div class="overflow-x-auto">
                     <table class="w-full text-sm">
                         <thead class="sticky top-0 z-10 bg-gray-100">
                             <tr class="border-b">
@@ -215,6 +220,7 @@ $tipeCuti = \App\Models\Cuti::$typeStyles;
                             @endforelse
                         </tbody>
                     </table>
+                    </div>
                 </div>
             </div>
 
@@ -224,7 +230,8 @@ $tipeCuti = \App\Models\Cuti::$typeStyles;
                     <p class="text-sm text-gray-500">Jam kerja = jam pulang − jam masuk. Keterlambatan tidak dihitung.</p>
                 </div>
                 <div class="max-h-[300px] overflow-auto">
-                    <table class="w-full text-sm">
+                <div class="overflow-x-auto">
+        <table class="w-full text-sm">
                         <thead class="sticky top-0 z-10 bg-gray-100">
                             <tr class="border-b">
                                 <th class="h-10 px-4 text-left font-medium text-gray-500">Tanggal</th>
@@ -249,6 +256,7 @@ $tipeCuti = \App\Models\Cuti::$typeStyles;
                             @endforelse
                         </tbody>
                     </table>
+        </div>
                 </div>
             </div>
         </div>

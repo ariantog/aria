@@ -55,6 +55,7 @@ $fmt = fn ($v) => format_table_currency($v);
     </div>
 
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+        <div class="overflow-x-auto">
         <table class="w-full text-sm" data-testid="asset-tetap-report-table">
             <thead class="border-b bg-gray-50 text-[10px] uppercase tracking-wider text-gray-500">
                 <tr>
@@ -82,6 +83,7 @@ $fmt = fn ($v) => format_table_currency($v);
                 @endforelse
             </tbody>
         </table>
+        </div>
     </div>
 </div>
 @endsection

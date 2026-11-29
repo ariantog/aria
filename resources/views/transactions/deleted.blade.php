@@ -45,8 +45,8 @@
     </div>
 
     <div class="overflow-hidden rounded-xl border bg-white text-sm shadow-sm">
-        <div class="overflow-x-auto">
-            <table class="w-full">
+                    <div class="overflow-x-auto">
+<table class="w-full">
                 <thead class="bg-zinc-50/50">
                     <tr class="text-left text-xs text-zinc-500">
                         <th class="whitespace-nowrap px-3 py-3 font-medium">Timeline</th>

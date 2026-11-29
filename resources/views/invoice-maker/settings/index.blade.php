@@ -32,6 +32,7 @@ $breadcrumbs = [
     @endif
 
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+        <div class="overflow-x-auto">
         <table class="w-full text-left text-sm">
             <thead class="border-b border-gray-100 bg-gray-50 text-xs uppercase text-gray-500">
                 <tr>
@@ -79,6 +80,7 @@ $breadcrumbs = [
                 @endforelse
             </tbody>
         </table>
+        </div>
     </div>
 </div>
 @endsection

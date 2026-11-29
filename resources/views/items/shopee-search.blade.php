@@ -59,7 +59,8 @@ $ariaSku = $ariaSku ?? $item->code;
     @endif
 
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white">
-        <table class="w-full text-sm">
+        <div class="overflow-x-auto" data-testid="shopee-search-results-scroll">
+        <table class="w-full min-w-[640px] text-sm">
             <thead class="bg-gray-50 text-xs uppercase text-gray-500">
                 <tr>
                     <th class="px-4 py-3 text-left">Item ID</th>
@@ -106,6 +107,7 @@ $ariaSku = $ariaSku ?? $item->code;
                 @endforelse
             </tbody>
         </table>
+        </div>
     </div>
 </div>
 @endsection

@@ -170,6 +170,7 @@ $fmtCoverDays = function (?float $days): string {
     </div>
 
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white">
+        <div class="overflow-x-auto">
         <table class="min-w-full divide-y divide-gray-200 text-sm">
             <thead class="bg-gray-50 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
                 <tr>
@@ -258,6 +259,7 @@ $fmtCoverDays = function (?float $days): string {
                 @endforelse
             </tbody>
         </table>
+        </div>
     </div>
 </div>
 @endsection

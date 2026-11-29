@@ -20,7 +20,7 @@
         @elseif(($listingSyncPushes ?? collect())->isEmpty())
             <p class="text-sm text-gray-600">Belum ada baris audit untuk allowlist SKU (maks. 50 terakhir).</p>
         @else
-            <div class="overflow-x-auto">
+        <div class="overflow-x-auto">
                 <table class="w-full min-w-[720px] text-left text-xs text-gray-700 dark:text-gray-200">
                     <thead class="border-b border-gray-200 text-[10px] font-medium uppercase text-gray-500 dark:border-gray-600">
                         <tr>

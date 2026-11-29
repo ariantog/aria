@@ -65,7 +65,8 @@ $totalQty = $details->sum(fn($d) => (int)$d->quantity);
     <div class="mt-2 rounded-xl border border-gray-200 bg-white shadow-sm print:mt-0 print:rounded-none print:border-gray-300 print:shadow-none">
         <div class="px-6 py-4 print:px-2 print:py-1"><h2 class="text-lg font-semibold print:text-sm print:font-medium">Rincian Item Gudang</h2></div>
         <div class="w-full overflow-auto print:overflow-visible">
-            <table class="w-full text-sm print:text-xs">
+        <div class="overflow-x-auto">
+        <table class="w-full text-sm print:text-xs">
                 <thead class="bg-gray-100 print:bg-transparent">
                     <tr class="border-b text-xs uppercase text-gray-500 print:text-[10px]">
                         <th class="h-10 px-4 text-left font-medium print:h-auto print:px-2 print:py-1">Kitir</th>
@@ -97,6 +98,7 @@ $totalQty = $details->sum(fn($d) => (int)$d->quantity);
                     </tr>
                 </tfoot>
             </table>
+            </div>
         </div>
     </div>
 </div>

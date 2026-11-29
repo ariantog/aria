@@ -62,7 +62,8 @@ $subTotalItem = $details->sum(fn($d) => (float)$d->total);
                 <p class="text-sm text-gray-500">Subtotal item: {{ $fmt($subTotalItem) }}</p>
             </div>
             <div class="max-h-[28rem] overflow-auto">
-                <table class="w-full text-sm">
+            <div class="overflow-x-auto">
+        <table class="w-full text-sm">
                     <thead class="sticky top-0 bg-gray-50 text-xs uppercase text-gray-500">
                         <tr>
                             <th class="px-4 py-2 text-left font-medium">Kitir</th>
@@ -82,6 +83,7 @@ $subTotalItem = $details->sum(fn($d) => (float)$d->total);
                         @endforeach
                     </tbody>
                 </table>
+                </div>
             </div>
         </div>
     </form>

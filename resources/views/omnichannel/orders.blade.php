@@ -545,7 +545,8 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                 </tbody>
             </table>
             @else
-            <table class="w-full min-w-[50rem] text-left" data-testid="omnichannel-orders-table">
+            <div class="overflow-x-auto">
+        <table class="w-full min-w-[50rem] text-left" data-testid="omnichannel-orders-table">
                 <thead class="border-b border-gray-200 bg-gray-50">
                     <tr>
                         <th class="{{ $th }} w-10 text-center" data-testid="omnichannel-awb-select-all">
@@ -740,6 +741,7 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                     @endforeach
                 </tbody>
             </table>
+            </div>
             @endif
         </div>
         @if($rows->hasPages())

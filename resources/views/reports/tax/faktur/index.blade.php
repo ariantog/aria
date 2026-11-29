@@ -97,6 +97,7 @@ $hasActiveFilters = collect($filters)->filter(fn ($value) => $value !== null && 
     </div>
 
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+        <div class="overflow-x-auto">
         <table class="w-full text-sm" data-testid="faktur-import-table">
             <thead>
                 <tr class="border-b bg-gray-50 text-left text-xs text-gray-500">
@@ -188,6 +189,7 @@ $hasActiveFilters = collect($filters)->filter(fn ($value) => $value !== null && 
                 @endforelse
             </tbody>
         </table>
+        </div>
     </div>
 
     {{ $imports->links() }}

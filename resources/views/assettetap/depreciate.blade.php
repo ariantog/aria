@@ -78,6 +78,7 @@ $previewTotal = collect($preview)->sum('amount');
         </div>
 
         <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+            <div class="overflow-x-auto">
             <table class="w-full text-sm" data-testid="assettetap-depreciate-preview">
                 <thead class="bg-gray-50 text-[10px] uppercase tracking-wider text-gray-500">
                     <tr>
@@ -107,6 +108,7 @@ $previewTotal = collect($preview)->sum('amount');
                 </tfoot>
                 @endif
             </table>
+            </div>
         </div>
 
         <button type="submit" data-testid="assettetap-depreciate-submit"

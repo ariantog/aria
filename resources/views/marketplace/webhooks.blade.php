@@ -152,7 +152,7 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                 </tbody>
             </table>
             @else
-            <table class="w-full min-w-[56rem] text-left" data-testid="marketplace-webhooks-events-table">
+        <table class="w-full min-w-[56rem] text-left" data-testid="marketplace-webhooks-events-table">
                 <thead class="border-b border-gray-200 bg-gray-50">
                     <tr>
                         <th class="{{ $th }} w-14">ID</th>

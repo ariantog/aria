@@ -144,7 +144,7 @@ $xlsxQuery = http_build_query([
             </svg>
         </button>
         <div x-show="keluaranOpen" x-cloak class="border-t border-gray-100">
-            <div class="overflow-x-auto">
+        <div class="overflow-x-auto">
                 <table class="w-full text-sm" data-testid="ppn-keluaran-table">
                     <thead>
                         <tr class="border-b bg-gray-50 text-left text-xs text-gray-500">
@@ -206,7 +206,7 @@ $xlsxQuery = http_build_query([
             </svg>
         </button>
         <div x-show="masukanOpen" x-cloak class="border-t border-gray-100">
-            <div class="overflow-x-auto">
+        <div class="overflow-x-auto">
                 <table class="w-full text-sm" data-testid="ppn-masukan-table">
                     <thead>
                         <tr class="border-b bg-gray-50 text-left text-xs text-gray-500">

@@ -38,6 +38,7 @@ $breadcrumbs = [
     </form>
 
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+        <div class="overflow-x-auto">
         <table class="w-full text-left text-sm" data-testid="services-table">
             <thead class="border-b border-gray-200 bg-gray-50 text-[10px] uppercase tracking-wider text-gray-500">
                 <tr>
@@ -66,6 +67,7 @@ $breadcrumbs = [
                 @endforelse
             </tbody>
         </table>
+        </div>
     </div>
 
     {{ $items->links() }}

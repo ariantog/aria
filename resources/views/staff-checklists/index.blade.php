@@ -213,6 +213,7 @@ $periodKeys = $overview['period_keys'] ?? [];
                 </div>
 
                 <div x-show="open" x-cloak class="mt-4 overflow-hidden rounded-lg border border-gray-200">
+                    <div class="overflow-x-auto">
                     <table class="min-w-full divide-y divide-gray-200 text-sm">
                         <thead class="bg-gray-50">
                             <tr>
@@ -242,6 +243,7 @@ $periodKeys = $overview['period_keys'] ?? [];
                             @endforeach
                         </tbody>
                     </table>
+        </div>
                 </div>
             </div>
             @endforeach

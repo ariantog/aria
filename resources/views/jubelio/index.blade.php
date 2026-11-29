@@ -115,7 +115,8 @@ $exportQuery = array_filter(
             </a>
         </div>
         <div class="min-w-0">
-            <table x-ref="ordersTable" class="w-full table-fixed text-left text-xs" data-testid="jubelio-orders-table">
+        <div class="overflow-x-auto">
+        <table x-ref="ordersTable" class="w-full table-fixed text-left text-xs" data-testid="jubelio-orders-table">
                 <colgroup>
                     <col class="w-[12%]">
                     <col class="w-[16%]">
@@ -275,6 +276,7 @@ $exportQuery = array_filter(
                     @endforelse
                 </tbody>
             </table>
+            </div>
         </div>
         <div class="flex flex-col gap-3 border-t border-gray-200 bg-gray-50/40 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
             <div class="text-gray-500">

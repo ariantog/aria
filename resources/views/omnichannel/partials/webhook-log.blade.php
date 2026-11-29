@@ -9,7 +9,8 @@ $statusPresenter ??= app(\App\Services\Marketplace\MarketplaceWebhookStatusPrese
 <div class="rounded-lg border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-800/50" data-testid="omnichannel-webhook-log">
     <p class="text-[10px] font-semibold uppercase text-gray-500">Webhook log</p>
     @if($events !== [])
-    <table class="mt-2 w-full text-left">
+    <div class="overflow-x-auto">
+        <table class="mt-2 w-full text-left">
         <thead>
             <tr class="border-b border-gray-100 text-[10px] uppercase text-gray-500">
                 <th class="py-1 pr-2">received</th>
@@ -34,6 +35,7 @@ $statusPresenter ??= app(\App\Services\Marketplace\MarketplaceWebhookStatusPrese
             @endforeach
         </tbody>
     </table>
+    </div>
     @else
     <p class="mt-2 text-[11px] text-gray-500">Belum ada webhook event tersimpan untuk order ini.</p>
     @endif
