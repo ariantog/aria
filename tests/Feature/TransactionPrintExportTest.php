@@ -58,6 +58,41 @@ it('generates the receipt pdf and serves it inline', function () {
     expect(File::exists($service->invoiceDiskPath($fileName)))->toBeTrue();
 });
 
+it('serves transactions id receipt route using sku in the 58mm pdf view', function () {
+    $sender = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS OFFLINE']);
+    $receiver = Addrbook::factory()->customer()->create();
+    $transaction = Transaction::factory()->create([
+        'invoice' => '615923',
+        'sender_id' => $sender->id,
+        'receiver_id' => $receiver->id,
+        'total' => -934_700,
+    ]);
+    $item = Item::factory()->create([
+        'name' => 'RUNNING SHORTS - BLACK - M',
+        'code' => 'AJD-RS-BLK-M',
+    ]);
+    TransactionDetail::factory()->create([
+        'transaction_id' => $transaction->id,
+        'item_id' => $item->id,
+        'quantity' => 1,
+        'price' => 299_900,
+        'total' => 239_920,
+    ]);
+
+    $this->actingAs($this->user)
+        ->get(route('transactions.receipt', $transaction))
+        ->assertOk()
+        ->assertHeader('content-type', 'application/pdf');
+
+    $transaction->load(['details.item', 'sender']);
+    $branding = app(\App\Services\InvoiceBrandingService::class)->forTransaction($transaction);
+    $html = view('transactions.pdf.receipt', compact('transaction', 'branding'))->render();
+
+    expect($html)
+        ->toContain('AJD-RS-BLK-M')
+        ->not->toContain('RUNNING SHORTS - BLACK');
+});
+
 it('renders the receipt pdf blade with item sku in line column', function () {
     $sender = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS OFFLINE']);
     $transaction = Transaction::factory()->create([
