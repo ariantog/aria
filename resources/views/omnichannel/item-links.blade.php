@@ -46,6 +46,9 @@ $buildQuery = fn (array $overrides = []) => array_filter(
     @if(! empty($shopeeAutoLink))
     @include('omnichannel.partials.shopee-auto-link-hub', ['shopeeAutoLink' => $shopeeAutoLink, 'filters' => $filters, 'unlinkedTotal' => $unlinkedTotal ?? $items->total()])
     @endif
+    @if(! empty($tiktokAutoLink))
+    @include('omnichannel.partials.tiktok-auto-link-hub', ['tiktokAutoLink' => $tiktokAutoLink, 'filters' => $filters, 'unlinkedTotal' => $unlinkedTotal ?? $items->total()])
+    @endif
 
     <form method="GET" action="{{ route('omnichannel.item-links.index') }}" class="mb-6 grid grid-cols-1 items-end gap-4 rounded-xl border border-gray-200 bg-white p-4 lg:grid-cols-6">
         <div class="space-y-1 lg:col-span-2">

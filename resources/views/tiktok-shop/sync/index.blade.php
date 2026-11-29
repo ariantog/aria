@@ -28,6 +28,14 @@ $breadcrumbs = [
                 <input type="search" name="q" value="{{ $filters['q'] ?? '' }}" placeholder="Cari shop ref / nama…" class="h-9 w-56 rounded-md border border-gray-300 px-3 text-sm dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100">
                 <button type="submit" class="rounded-lg bg-gray-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-gray-800 dark:bg-gray-100 dark:text-gray-900 dark:hover:bg-white">Cari</button>
             </form>
+            @if(\Illuminate\Support\Facades\Gate::any(['tiktok-shop-item-link', 'tiktok-shop-view']))
+            <a href="{{ route('omnichannel.item-links.index', ['channel' => 'tiktok']) }}" class="inline-flex items-center gap-2 rounded-lg border border-violet-200 bg-white px-3 py-1.5 text-sm font-medium text-violet-800 hover:bg-violet-50 dark:border-violet-800 dark:bg-gray-800 dark:text-violet-200">
+                Item links hub
+            </a>
+            <a href="{{ route('tiktok-shop.auto-link.index') }}" class="inline-flex items-center gap-2 rounded-lg border border-violet-200 bg-white px-3 py-1.5 text-sm font-medium text-violet-800 hover:bg-violet-50 dark:border-violet-800 dark:bg-gray-800 dark:text-violet-200">
+                Auto Link detail
+            </a>
+            @endif
             <a href="{{ route('tiktok-shop.sync.create') }}" class="rounded-lg bg-gray-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-gray-800 dark:bg-gray-100 dark:text-gray-900 dark:hover:bg-white">Tambah toko</a>
         </div>
     </div>

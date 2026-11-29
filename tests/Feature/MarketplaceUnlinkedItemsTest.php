@@ -3,6 +3,7 @@
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Shopeesync;
+use App\Models\TiktokShopSync;
 use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceUnlinkedItemsService;
@@ -130,6 +131,34 @@ it('shows shopee auto-link hub on item links when sync is allowed', function () 
         ->assertSee('data-testid="omnichannel-shopee-auto-link-hub"', false)
         ->assertSee('data-testid="omnichannel-shopee-auto-link-run-batch-form"', false)
         ->assertSee('data-testid="omnichannel-shopee-auto-link-eligible"', false);
+});
+
+it('shows tiktok auto-link hub on item links when item link is allowed', function () {
+    $this->artisan('migrate', ['--path' => 'database/migrations/2026_11_24_120000_add_tiktok_shop_item_link_columns_to_items.php']);
+    $this->artisan('migrate', ['--path' => 'database/migrations/2026_11_22_160000_install_tiktok_shop_syncs_table.php']);
+    $this->artisan('migrate', ['--path' => 'database/migrations/2026_11_29_100000_install_tiktok_shop_item_link_auto_tables.php']);
+
+    app(\App\Services\PermissionGenerator::class)->generateForModule('TikTokShop');
+
+    $user = User::factory()->create(['id' => 805]);
+    $user->givePermissionTo('tiktok-shop-item-link');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    TiktokShopSync::query()->create([
+        'shop_ref' => 'hub-shop-ref',
+        'shop_cipher' => 'cipher',
+        'shop_name' => 'Hub shop',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    config(['tiktok_shop.driver' => 'mock']);
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.item-links.index', ['warehouse_id' => $warehouse->id, 'channel' => 'tiktok']))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-tiktok-auto-link-hub"', false)
+        ->assertSee('data-testid="omnichannel-tiktok-auto-link-run-batch-form"', false)
+        ->assertSee('data-testid="omnichannel-tiktok-auto-link-eligible"', false);
 });
 
 it('accepts manual batch from item links hub route', function () {

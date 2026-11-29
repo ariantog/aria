@@ -173,6 +173,11 @@ class Item extends Model
         return $this->hasMany(ShopeeItemLinkAttempt::class);
     }
 
+    public function tiktokShopLinkAttempts(): HasMany
+    {
+        return $this->hasMany(TikTokShopItemLinkAttempt::class);
+    }
+
     public function latestJubelioLinkAttempt(): HasOne
     {
         return $this->hasOne(JubelioItemLinkAttempt::class)->latestOfMany();

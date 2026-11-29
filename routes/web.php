@@ -279,6 +279,11 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('tiktok-shop/bulk-link/apply', [App\Http\Controllers\TikTokShopItemBulkLinkController::class, 'apply'])->name('tiktok-shop.bulk-link.apply');
     Route::get('tiktok-shop/bulk-link/runs/{run}/errors.csv', [App\Http\Controllers\TikTokShopItemBulkLinkController::class, 'downloadErrors'])->name('tiktok-shop.bulk-link.errors.download');
     Route::post('tiktok-shop/bulk-link/runs/{run}/dismiss-errors', [App\Http\Controllers\TikTokShopItemBulkLinkController::class, 'dismissErrors'])->name('tiktok-shop.bulk-link.errors.dismiss');
+    Route::get('tiktok-shop/auto-link', [App\Http\Controllers\TikTokShopItemAutoLinkController::class, 'index'])->name('tiktok-shop.auto-link.index');
+    Route::post('tiktok-shop/auto-link/pause', [App\Http\Controllers\TikTokShopItemAutoLinkController::class, 'pause'])->name('tiktok-shop.auto-link.pause');
+    Route::post('tiktok-shop/auto-link/resume', [App\Http\Controllers\TikTokShopItemAutoLinkController::class, 'resume'])->name('tiktok-shop.auto-link.resume');
+    Route::post('tiktok-shop/auto-link/run-batch', [App\Http\Controllers\TikTokShopItemAutoLinkController::class, 'runBatch'])->name('tiktok-shop.auto-link.run-batch');
+    Route::post('tiktok-shop/auto-link/items/{item}/reset-attempts', [App\Http\Controllers\TikTokShopItemAutoLinkController::class, 'resetItem'])->name('tiktok-shop.auto-link.reset-item');
     Route::get('shopee/auto-link', [App\Http\Controllers\ShopeeItemAutoLinkController::class, 'index'])->name('shopee.auto-link.index');
     Route::post('shopee/auto-link/pause', [App\Http\Controllers\ShopeeItemAutoLinkController::class, 'pause'])->name('shopee.auto-link.pause');
     Route::post('shopee/auto-link/resume', [App\Http\Controllers\ShopeeItemAutoLinkController::class, 'resume'])->name('shopee.auto-link.resume');
