@@ -799,10 +799,15 @@ class ItemsController extends Controller
         ]);
 
         try {
+            $groupIds = $this->groupHierarchy->filterGroupIdsBelongingToParent(
+                (int) $parent->id,
+                $detail['group_ids'],
+            );
+
             $this->itemService->applyParentGroupProductName(
                 (int) $parent->id,
                 (string) $request->input('name'),
-                $detail['group_ids'],
+                $groupIds,
                 $request->boolean('reset_colorway_titles'),
             );
 
@@ -851,11 +856,16 @@ class ItemsController extends Controller
             'reset_colorway_descriptions' => ['nullable', 'boolean'],
         ]);
 
+        $groupIds = $this->groupHierarchy->filterGroupIdsBelongingToParent(
+            (int) $parent->id,
+            $detail['group_ids'],
+        );
+
         $this->itemService->applyParentGroupDescriptions(
             (int) $parent->id,
             (string) $request->input('description', ''),
             (string) $request->input('description2', ''),
-            $detail['group_ids'],
+            $groupIds,
             $request->boolean('reset_colorway_descriptions'),
         );
 

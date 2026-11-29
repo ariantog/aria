@@ -403,6 +403,63 @@ it('renders group list and parent detail pages', function () {
         ->assertDontSee('data-testid="group-parent-genre"', false);
 });
 
+it('parent detail by id excludes colorways linked to wrong type family parent_id', function () {
+    $cpjTag = Tag::factory()->create([
+        'type' => Tag::TYPE_TYPE,
+        'item_type' => ItemType::ITEM->value,
+        'code' => 'CPJ',
+        'name' => 'CPJ',
+    ]);
+    $c78Tag = Tag::factory()->create([
+        'type' => Tag::TYPE_TYPE,
+        'item_type' => ItemType::ITEM->value,
+        'code' => 'C78',
+        'name' => 'C78',
+    ]);
+
+    $cpjParent = ItemParent::query()->create(['parent_key' => '1:CPJ:CI00021', 'product_name' => 'LELIA LEGGING']);
+    $c78Parent = ItemParent::query()->create(['parent_key' => '1:C78:CI00021']);
+
+    $cpjGroup = ItemGroup::factory()->create([
+        'parent_id' => $cpjParent->id,
+        'master' => 'CI00021',
+        'variant' => '01',
+        'name' => 'LELIA LEGGING',
+    ]);
+    $c78Group = ItemGroup::factory()->create([
+        'parent_id' => $cpjParent->id,
+        'master' => 'CI00021',
+        'variant' => '01',
+        'name' => 'LELIA LEGGING',
+    ]);
+
+    $cpjItem = Item::factory()->create([
+        'group_id' => $cpjGroup->id,
+        'type' => ItemType::ITEM,
+        'pcode' => 'CI00021-01',
+        'code' => 'CPJCI0002101S',
+        'price' => 429_900,
+    ]);
+    $cpjItem->tags()->attach([$cpjTag->id, $this->pinkTag->id, $this->sizeS->id]);
+
+    $c78Item = Item::factory()->create([
+        'group_id' => $c78Group->id,
+        'type' => ItemType::ITEM,
+        'pcode' => 'CI00021-01',
+        'code' => 'C78CI0002101S',
+        'price' => 515_900,
+    ]);
+    $c78Item->tags()->attach([$c78Tag->id, $this->pinkTag->id, $this->sizeS->id]);
+
+    $cpjDetail = $this->hierarchy->parentDetailForParent($cpjParent, fetchJubelio: false);
+    $c78Detail = $this->hierarchy->parentDetailForParent($c78Parent, fetchJubelio: false);
+
+    expect(collect($cpjDetail['group_ids']))->toContain($cpjGroup->id)
+        ->and(collect($cpjDetail['group_ids']))->not->toContain($c78Group->id)
+        ->and(collect($c78Detail['group_ids']))->toContain($c78Group->id)
+        ->and(collect($c78Detail['group_ids']))->not->toContain($cpjGroup->id);
+});
+
 it('parent detail by id merges colorways from parent_key and resolves their images', function () {
     $imageRoot = storage_path('framework/testing/parent-image');
     File::deleteDirectory($imageRoot);

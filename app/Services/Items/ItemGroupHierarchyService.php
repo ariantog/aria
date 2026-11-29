@@ -308,6 +308,62 @@ class ItemGroupHierarchyService
             : null;
     }
 
+    public function groupBelongsToParentKey(ItemGroup $group, string $parentKey): bool
+    {
+        $parentKey = trim($parentKey);
+        if ($parentKey === '') {
+            return true;
+        }
+
+        $sample = $group->relationLoaded('items')
+            ? $group->items->first(fn (Item $item) => $item->deleted_at === null)
+            : null;
+
+        if ($sample === null) {
+            $sample = $group->items()
+                ->whereNull('deleted_at')
+                ->with(['tags' => fn ($q) => $q->where('type', Tag::TYPE_TYPE), 'group'])
+                ->orderBy('id')
+                ->first();
+        } else {
+            $sample->loadMissing(['tags' => fn ($q) => $q->where('type', Tag::TYPE_TYPE), 'group']);
+        }
+
+        if ($sample === null) {
+            return false;
+        }
+
+        return $this->identityBuilder->itemParentKey($sample) === $parentKey;
+    }
+
+    /**
+     * @param  list<int>  $groupIds
+     * @return list<int>
+     */
+    public function filterGroupIdsBelongingToParent(int $parentId, array $groupIds): array
+    {
+        $parent = ItemParent::query()->find($parentId);
+        $parentKey = trim((string) ($parent?->parent_key ?? ''));
+        if ($parentKey === '' || $groupIds === []) {
+            return $groupIds;
+        }
+
+        return array_values(array_filter(
+            $groupIds,
+            function (int $groupId) use ($parentKey) {
+                $group = ItemGroup::query()
+                    ->with([
+                        'items' => fn ($q) => $q
+                            ->whereNull('deleted_at')
+                            ->with(['tags' => fn ($t) => $t->where('type', Tag::TYPE_TYPE)]),
+                    ])
+                    ->find($groupId);
+
+                return $group !== null && $this->groupBelongsToParentKey($group, $parentKey);
+            },
+        ));
+    }
+
     /**
      * @return \Illuminate\Support\Collection<int, ItemGroup>
      */
@@ -317,13 +373,20 @@ class ItemGroupHierarchyService
             return collect();
         }
 
+        $parent = ItemParent::query()->find($parentId);
+        $parentKey = trim((string) ($parent?->parent_key ?? ''));
+
         $byParentId = $this->colorwayGroupsQuery()
             ->where('parent_id', $parentId)
             ->orderBy('variant')
             ->get();
 
-        $parent = ItemParent::query()->find($parentId);
-        $parentKey = trim((string) ($parent?->parent_key ?? ''));
+        if ($parentKey !== '') {
+            $byParentId = $byParentId
+                ->filter(fn (ItemGroup $group) => $this->groupBelongsToParentKey($group, $parentKey))
+                ->values();
+        }
+
         if ($parentKey === '') {
             return $byParentId;
         }
