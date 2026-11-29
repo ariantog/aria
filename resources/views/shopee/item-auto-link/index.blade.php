@@ -79,6 +79,7 @@ $breadcrumbs = [
         </div>
 
         <div class="mt-4 flex flex-wrap gap-2 border-t border-gray-100 pt-4">
+            <a href="{{ route('omnichannel.item-link-failures.index', ['channel' => 'shopee']) }}" class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-800 hover:bg-amber-100" data-testid="shopee-auto-link-view-failures">View auto-link failures</a>
             @if($runner->paused)
             <form method="POST" action="{{ route('shopee.auto-link.resume') }}">@csrf
                 <button type="submit" class="rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white hover:bg-orange-700">Resume cron</button>

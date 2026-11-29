@@ -28,6 +28,7 @@ $buildQuery = fn (array $overrides = []) => array_filter(
             </p>
         </div>
         <div class="flex flex-wrap gap-2 text-sm">
+            <a href="{{ route('omnichannel.item-link-failures.index', $buildQuery()) }}" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 font-medium text-red-900 hover:bg-red-100" data-testid="omnichannel-item-links-view-failures">View auto-link failures</a>
             @if($can['shopee'] ?? false)
             <a href="{{ route('shopee.bulk-link.index') }}" class="rounded-lg border border-gray-300 bg-white px-3 py-2 font-medium text-gray-700 hover:bg-gray-50">Shopee bulk-link</a>
             @endif
