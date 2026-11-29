@@ -11,14 +11,20 @@ class SyncItemGroupParentLinks extends Command
 {
     protected $signature = 'app:sync-item-group-parent-links
                             {--master= : Only colorway groups whose master matches (substring)}
-                            {--dry-run : Report changes without writing}';
+                            {--dry-run : Report changes without writing}
+                            {--report-mixed : List colorways that mix multiple TYPE families (use app:split-mixed-type-colorway-groups to repair)}';
 
-    protected $description = 'Relink item_group.parent_id from each colorway sample SKU parent key (fixes mixed TYPE families on one parent page)';
+    protected $description = 'Relink item_group.parent_id from each colorway sample SKU parent key (does not split mixed CPJ/C78 groups — use app:split-mixed-type-colorway-groups)';
 
     public function handle(): int
     {
         $dryRun = (bool) $this->option('dry-run');
+        $reportMixed = (bool) $this->option('report-mixed');
         $masterFilter = trim((string) $this->option('master'));
+
+        if ($reportMixed) {
+            return $this->reportMixedTypeGroups($masterFilter);
+        }
 
         $query = ItemGroup::query()
             ->whereHas('items', fn ($q) => $q->whereNull('deleted_at'))
@@ -80,6 +86,45 @@ class SyncItemGroupParentLinks extends Command
 
         $verb = $dryRun ? 'Would relink' : 'Relinked';
         $this->info(sprintf('%s %d of %d colorway group(s).', $verb, $updated, $scanned));
+
+        return self::SUCCESS;
+    }
+
+    private function reportMixedTypeGroups(string $masterFilter): int
+    {
+        $builder = app(\App\Services\Items\ItemIdentityBuilder::class);
+
+        $query = ItemGroup::query()
+            ->whereHas('items', fn ($q) => $q->whereNull('deleted_at'))
+            ->orderBy('id');
+
+        if ($masterFilter !== '') {
+            $query->where('master', 'like', '%'.$masterFilter.'%');
+        }
+
+        $count = 0;
+
+        $query->chunkById(100, function ($groups) use ($builder, &$count) {
+            foreach ($groups as $group) {
+                $types = $builder->manufacturedTypeCodesInGroup($group);
+                if (count($types) <= 1) {
+                    continue;
+                }
+
+                $count++;
+                $this->line(sprintf(
+                    'group %d master=%s variant=%s types=%s',
+                    $group->id,
+                    $group->master,
+                    $group->variant,
+                    implode(',', $types),
+                ));
+            }
+        });
+
+        $this->info($count === 0
+            ? 'No mixed TYPE colorway groups found.'
+            : sprintf('Found %d mixed colorway group(s). Run app:split-mixed-type-colorway-groups.', $count));
 
         return self::SUCCESS;
     }

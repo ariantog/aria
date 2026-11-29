@@ -770,7 +770,7 @@ class LegacyItemConverterService
         $item->loadMissing('group');
         $previousGroup = $item->group;
 
-        $group = $this->resolveGroup($itemType, (string) $parse->pcode, (string) $parse->groupName, $warnaTag);
+        $group = $this->resolveGroup($itemType, (string) $parse->pcode, (string) $parse->groupName, $warnaTag, $effectiveTypeTag);
         $canonicalCode = (string) $parse->canonicalCode;
 
         if (Item::query()->whereSku($canonicalCode)->where('id', '!=', $item->id)->exists()) {
@@ -843,8 +843,13 @@ class LegacyItemConverterService
         $item->setRelation('group', $group);
     }
 
-    protected function resolveGroup(ItemType $type, string $pcode, string $groupName, Tag $warnaTag): ItemGroup
-    {
+    protected function resolveGroup(
+        ItemType $type,
+        string $pcode,
+        string $groupName,
+        Tag $warnaTag,
+        ?Tag $typeTag = null,
+    ): ItemGroup {
         $groupMaster = $this->identityBuilder->groupMaster($type, $pcode);
         $variant = $this->identityBuilder->groupVariant($type, $pcode, $warnaTag);
         $storedName = $this->identityBuilder->uniqueStoredGroupName(
@@ -853,7 +858,11 @@ class LegacyItemConverterService
             $variant,
         );
 
-        $group = $this->identityBuilder->findCanonicalGroup($groupMaster, $variant)
+        $manufacturedTypeCode = $type !== ItemType::ITEM || $typeTag === null
+            ? null
+            : strtoupper(trim((string) $typeTag->code));
+
+        $group = $this->identityBuilder->findCanonicalGroup($groupMaster, $variant, $manufacturedTypeCode)
             ?? ItemGroup::query()->firstOrCreate(
             [
                 'master' => $groupMaster,

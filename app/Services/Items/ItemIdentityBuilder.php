@@ -150,19 +150,29 @@ class ItemIdentityBuilder
 
     /**
      * Find an existing colorway row by canonical (master, variant), including legacy master shapes.
+     *
+     * When $manufacturedTypeCode is set (e.g. CPJ vs C78), skips groups whose SKUs belong to
+     * another TYPE family or mix multiple TYPE tags on one colorway (legacy CI00021 collisions).
      */
-    public function findCanonicalGroup(string $master, string $variant): ?ItemGroup
+    public function findCanonicalGroup(string $master, string $variant, ?string $manufacturedTypeCode = null): ?ItemGroup
     {
         $master = strtoupper(trim($master));
         $variant = strtoupper(trim($variant));
+        $manufacturedTypeCode = $manufacturedTypeCode !== null
+            ? strtoupper(trim($manufacturedTypeCode))
+            : null;
 
         $exact = ItemGroup::query()
             ->whereRaw('UPPER(TRIM(master)) = ?', [$master])
             ->whereRaw('UPPER(TRIM(variant)) = ?', [$variant])
-            ->first();
+            ->orderBy('id')
+            ->get();
 
-        if ($exact) {
-            return $exact;
+        foreach ($exact as $candidate) {
+            $picked = $this->pickGroupForManufacturedType($candidate, $manufacturedTypeCode);
+            if ($picked !== null) {
+                return $picked;
+            }
         }
 
         $productionMaster = $this->canonicalManufacturedMaster($master);
@@ -176,7 +186,7 @@ class ItemIdentityBuilder
             str_replace('-', '/', $master),
         ])));
 
-        return ItemGroup::query()
+        $legacyMatches = ItemGroup::query()
             ->where(function ($query) use ($legacyMasters, $master) {
                 foreach ($legacyMasters as $legacyMaster) {
                     $query->orWhereRaw('UPPER(TRIM(master)) = ?', [$legacyMaster]);
@@ -191,7 +201,65 @@ class ItemIdentityBuilder
                     $query->orWhereRaw("UPPER(TRIM(variant)) = ''");
                 }
             })
-            ->first();
+            ->orderBy('id')
+            ->get();
+
+        foreach ($legacyMatches as $candidate) {
+            $picked = $this->pickGroupForManufacturedType($candidate, $manufacturedTypeCode);
+            if ($picked !== null) {
+                return $picked;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Distinct manufactured TYPE tag codes on active SKUs in this colorway (e.g. CPJ, C78).
+     *
+     * @return list<string>
+     */
+    public function manufacturedTypeCodesInGroup(ItemGroup $group): array
+    {
+        return Item::query()
+            ->where('group_id', $group->id)
+            ->whereNull('deleted_at')
+            ->with(['tags' => fn ($q) => $q->where('type', Tag::TYPE_TYPE)])
+            ->orderBy('id')
+            ->get()
+            ->map(fn (Item $item) => $this->manufacturedTypeCode($item))
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    public function groupAcceptsManufacturedType(ItemGroup $group, string $typeCode): bool
+    {
+        $typeCode = strtoupper(trim($typeCode));
+        $codes = $this->manufacturedTypeCodesInGroup($group);
+
+        if ($codes === []) {
+            return true;
+        }
+
+        if (count($codes) > 1) {
+            return false;
+        }
+
+        return $codes[0] === $typeCode;
+    }
+
+    private function pickGroupForManufacturedType(?ItemGroup $group, ?string $manufacturedTypeCode): ?ItemGroup
+    {
+        if ($group === null) {
+            return null;
+        }
+
+        if ($manufacturedTypeCode === null || $manufacturedTypeCode === '') {
+            return $group;
+        }
+
+        return $this->groupAcceptsManufacturedType($group, $manufacturedTypeCode) ? $group : null;
     }
 
     /**
