@@ -112,7 +112,8 @@ List<String> buildReceiptTextLines(Map<String, dynamic> tx) {
       }
       final lineTotal = (raw['total'] as num?)?.toDouble() ?? 0;
       final absLine = lineTotal.abs();
-      final name = raw['display_name']?.toString() ??
+      final name = raw['code']?.toString() ??
+          raw['display_name']?.toString() ??
           raw['name']?.toString() ??
           '-';
       final qty = (raw['quantity'] as num?)?.toDouble() ?? 0;

@@ -15,7 +15,7 @@ Counter **POS — Sell** (`lib/screens/pos_sell_screen.dart`): scanner-first sel
 
 **iOS:** `print_bluetooth_thermal` lists iOS support, but this project has **not** validated thermal printing on iOS yet (no committed `Info.plist` Bluetooth usage strings). Use PDF print or web for v1 on iOS until tested.
 
-Data comes from `GET /api/mobile/v1/transactions/{id}` (`receipt_branding`, `grand_total`, line `display_name`).
+Data comes from `GET /api/mobile/v1/transactions/{id}` (`receipt_branding`, `grand_total`, line `code` for the 18-char item column).
 
 Native client for Aria ERP. Talks to the same Laravel host via `/api/mobile/v1` (Bearer Sanctum token).
 

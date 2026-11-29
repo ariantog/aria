@@ -58,7 +58,7 @@ it('generates the receipt pdf and serves it inline', function () {
     expect(File::exists($service->invoiceDiskPath($fileName)))->toBeTrue();
 });
 
-it('renders the receipt pdf blade with item name and code', function () {
+it('renders the receipt pdf blade with item sku in line column', function () {
     $sender = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS OFFLINE']);
     $transaction = Transaction::factory()->create([
         'invoice' => '615922',
@@ -84,7 +84,8 @@ it('renders the receipt pdf blade with item name and code', function () {
         ->toContain('58mm auto')
         ->toContain('615922')
         ->toContain('Store - CITOS OFFLINE')
-        ->toContain('LANA TOP - LILAC')
+        ->toContain('AJDCA2302510L')
+        ->not->toContain('LANA TOP - LILAC')
         ->toContain('TOTAL:')
         ->toContain('934.700');
 });

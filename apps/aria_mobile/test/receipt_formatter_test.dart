@@ -45,7 +45,8 @@ void main() {
       },
       'details': [
         {
-          'display_name': 'SKU NAME',
+          'code': 'AJD-CX-TEST-M',
+          'display_name': 'Running Shorts - Black - M',
           'quantity': 2,
           'total': -100000,
         },
@@ -59,6 +60,7 @@ void main() {
     expect(lines.first, 'CORENATION');
     expect(lines.any((l) => l.contains('Retail Invoice')), true);
     expect(lines.any((l) => l.startsWith('TOTAL: Rp100.000')), true);
-    expect(lines.any((l) => l.contains('SKU NAME')), true);
+    expect(lines.any((l) => l.contains('AJD-CX-TEST-M')), true);
+    expect(lines.any((l) => l.contains('Running Shorts')), false);
   });
 }
