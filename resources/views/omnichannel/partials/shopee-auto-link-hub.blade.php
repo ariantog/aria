@@ -1,0 +1,84 @@
+@php
+/** @var array{runner: \App\Models\ShopeeItemLinkRunner, stats: array<string, mixed>, stockReady: bool} $shopeeAutoLink */
+$runner = $shopeeAutoLink['runner'];
+$stats = $shopeeAutoLink['stats'];
+$stockReady = $shopeeAutoLink['stockReady'] ?? false;
+$failuresToday = ($stats['no_match_today'] ?? 0)
+    + ($stats['ambiguous_today'] ?? 0)
+    + ($stats['api_error_today'] ?? 0);
+$apiBudgetLeft = max(0, ($stats['calls_cap'] ?? 0) - ($stats['calls_this_hour'] ?? 0));
+@endphp
+
+<section class="mb-6 rounded-xl border border-orange-200 bg-white p-4 shadow-sm" data-testid="omnichannel-shopee-auto-link-hub">
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+            <h2 class="text-lg font-semibold text-gray-900">Shopee auto-link</h2>
+            <p class="mt-1 text-xs text-gray-500">
+                Cron hourly, max 50 SKU/tick — same rules as
+                <a href="{{ route('shopee.auto-link.index') }}" class="font-medium text-orange-700 hover:underline">full auto-link page</a>.
+            </p>
+        </div>
+        <div class="flex flex-wrap gap-2 text-sm">
+            <a href="{{ route('shopee.auto-link.index') }}" class="rounded-lg border border-gray-300 bg-white px-3 py-1.5 font-medium text-gray-700 hover:bg-gray-50" data-testid="omnichannel-shopee-auto-link-full-page">Open auto-link</a>
+            <a href="{{ route('omnichannel.item-links.index', array_filter(['channel' => 'shopee', 'warehouse_id' => $filters['warehouse_id'] ?? null])) }}" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-medium text-amber-900 hover:bg-amber-100" data-testid="omnichannel-shopee-auto-link-failures">Unlinked Shopee rows</a>
+        </div>
+    </div>
+
+    @if(! $stockReady)
+    <div class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+        STOCK CHECKER belum siap — authorize di
+        <a href="{{ route('shopee.sync.index') }}" class="font-medium underline">Warehouse Map</a>.
+    </div>
+    @endif
+
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-4">
+        <div class="flex flex-wrap items-center gap-3">
+            @if($runner->paused)
+            <span class="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold uppercase text-amber-800" data-testid="omnichannel-shopee-auto-link-paused">Paused</span>
+            @else
+            <span class="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold uppercase text-emerald-800" data-testid="omnichannel-shopee-auto-link-active">Running</span>
+            @endif
+            <span class="text-sm text-gray-600">Last run: {{ $runner->last_run_at?->diffForHumans() ?? '—' }}</span>
+        </div>
+        <span class="text-sm text-gray-600">
+            API budget left: <strong data-testid="omnichannel-shopee-auto-link-api-budget">{{ $apiBudgetLeft }}</strong>
+            / {{ $stats['calls_cap'] ?? '—' }}
+        </span>
+    </div>
+
+    <div class="mt-4 grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
+        <div class="rounded-lg bg-gray-50 p-3 text-center">
+            <div class="text-lg font-bold text-blue-700" data-testid="omnichannel-shopee-auto-link-eligible">{{ number_format($stats['eligible_in_window'] ?? 0) }}</div>
+            <div class="text-xs text-gray-500">Eligible pending</div>
+        </div>
+        <div class="rounded-lg bg-gray-50 p-3 text-center">
+            <div class="text-lg font-bold text-emerald-700" data-testid="omnichannel-shopee-auto-link-linked-today">{{ $stats['linked_today'] ?? 0 }}</div>
+            <div class="text-xs text-gray-500">Linked today</div>
+        </div>
+        <div class="rounded-lg bg-gray-50 p-3 text-center">
+            <div class="text-lg font-bold text-red-700" data-testid="omnichannel-shopee-auto-link-failures-today">{{ $failuresToday }}</div>
+            <div class="text-xs text-gray-500">Failures today</div>
+        </div>
+        <div class="rounded-lg bg-gray-50 p-3 text-center lg:col-span-2">
+            <div class="text-lg font-bold text-gray-800" data-testid="omnichannel-shopee-auto-link-unlinked-filter">{{ number_format($unlinkedTotal ?? 0) }}</div>
+            <div class="text-xs text-gray-500">Unlinked rows (current filter)</div>
+        </div>
+    </div>
+
+    <div class="mt-4 flex flex-wrap gap-2 border-t border-gray-100 pt-4">
+        @if($runner->paused)
+        <form method="POST" action="{{ route('shopee.auto-link.resume') }}" data-testid="omnichannel-shopee-auto-link-resume-form">@csrf
+            <button type="submit" class="h-9 rounded-lg bg-orange-600 px-4 text-sm font-medium text-white hover:bg-orange-700" data-testid="omnichannel-shopee-auto-link-resume">Resume cron</button>
+        </form>
+        @else
+        <form method="POST" action="{{ route('shopee.auto-link.pause') }}" data-testid="omnichannel-shopee-auto-link-pause-form">@csrf
+            <button type="submit" class="h-9 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 hover:bg-gray-50" data-testid="omnichannel-shopee-auto-link-pause">Pause cron</button>
+        </form>
+        @endif
+        <form method="POST" action="{{ route('shopee.auto-link.run-batch') }}" class="flex items-center gap-2" data-testid="omnichannel-shopee-auto-link-run-batch-form">@csrf
+            <label for="omnichannel_auto_link_limit" class="sr-only">Batch size</label>
+            <input type="number" name="limit" id="omnichannel_auto_link_limit" min="1" max="50" value="50" class="h-9 w-16 rounded-md border border-gray-300 px-2 text-sm" data-testid="omnichannel-shopee-auto-link-limit">
+            <button type="submit" class="h-9 rounded-lg bg-blue-700 px-4 text-sm font-medium text-white hover:bg-blue-800" data-testid="omnichannel-shopee-auto-link-run-batch">Run batch</button>
+        </form>
+    </div>
+</section>

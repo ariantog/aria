@@ -7,6 +7,9 @@ use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceUnlinkedItemsService;
 use App\Services\PermissionGenerator;
+use App\Services\Shopee\ShopeeItemAutoLinkService;
+use App\Services\Shopee\ShopeeStockApiService;
+use Mockery\MockInterface;
 
 beforeEach(function () {
     app(PermissionGenerator::class)->generateForModule('ShopeeStock');
@@ -92,7 +95,7 @@ it('excludes zero-qty rows when stock_only is enabled', function () {
 });
 
 it('renders omnichannel item links page', function () {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['id' => 802]);
     $user->givePermissionTo('omnichannel-view');
 
     $warehouse = Addrbook::factory()->warehouse()->create();
@@ -102,7 +105,53 @@ it('renders omnichannel item links page', function () {
         ->get(route('omnichannel.item-links.index', ['warehouse_id' => $warehouse->id]))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-item-links-title"', false)
-        ->assertSee('data-testid="omnichannel-item-links-table"', false);
+        ->assertSee('data-testid="omnichannel-item-links-table"', false)
+        ->assertDontSee('data-testid="omnichannel-shopee-auto-link-hub"', false);
+});
+
+it('shows shopee auto-link hub on item links when sync is allowed', function () {
+    $this->artisan('migrate', ['--path' => 'database/migrations/2026_10_03_100000_install_shopee_stock_tables.php']);
+    $this->artisan('migrate', ['--path' => 'database/migrations/2026_10_05_100000_install_shopee_item_link_auto_tables.php']);
+    $this->artisan('migrate', ['--path' => 'database/migrations/2026_10_05_140000_add_catalog_scan_offset_to_shopee_item_link_runners.php']);
+
+    $user = User::factory()->create(['id' => 803]);
+    $user->givePermissionTo('shopee-stock-sync');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::factory()->create(['warehouse_id' => $warehouse->id, 'shop_id' => 88]);
+
+    $this->mock(ShopeeStockApiService::class, function (MockInterface $mock) {
+        $mock->shouldReceive('isReady')->andReturn(true);
+    });
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.item-links.index', ['warehouse_id' => $warehouse->id]))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-shopee-auto-link-hub"', false)
+        ->assertSee('data-testid="omnichannel-shopee-auto-link-run-batch-form"', false)
+        ->assertSee('data-testid="omnichannel-shopee-auto-link-eligible"', false);
+});
+
+it('accepts manual batch from item links hub route', function () {
+    $this->artisan('migrate', ['--path' => 'database/migrations/2026_10_03_100000_install_shopee_stock_tables.php']);
+    $this->artisan('migrate', ['--path' => 'database/migrations/2026_10_05_100000_install_shopee_item_link_auto_tables.php']);
+
+    $user = User::factory()->create(['id' => 804]);
+    $user->givePermissionTo('shopee-stock-sync');
+
+    $this->mock(ShopeeItemAutoLinkService::class, function (MockInterface $mock) {
+        $mock->shouldReceive('processBatch')->once()->with(12)->andReturn([
+            'processed' => 12,
+            'linked' => 3,
+            'remaining_budget' => 180,
+        ]);
+    });
+
+    $this->actingAs($user)
+        ->from(route('omnichannel.item-links.index'))
+        ->post(route('shopee.auto-link.run-batch'), ['limit' => 12])
+        ->assertRedirect(route('omnichannel.item-links.index'))
+        ->assertSessionHas('success');
 });
 
 it('detects missing shopee and tiktok fields', function () {

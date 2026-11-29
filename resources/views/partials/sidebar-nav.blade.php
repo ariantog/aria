@@ -643,6 +643,9 @@
         <svg x-show="sidebarOpen" x-cloak :class="open ? 'rotate-90' : ''" class="h-3.5 w-3.5 flex-shrink-0 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
     </button>
     <div x-show="open && sidebarOpen" x-cloak class="ml-6 mt-1 space-y-0.5">
+        @if($canOmnichannelItemLinks ?? false)
+        <a href="{{ route('omnichannel.item-links.index') }}" x-show="navLinkVisible('Item links', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniItemLinksActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Item links</a>
+        @endif
         @if($canOmnichannelOrders)
         <a href="{{ route('omnichannel.orders.index', ['view' => 'orders']) }}" x-show="navLinkVisible('Current orders', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniCurrentOrdersNavActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Current orders</a>
         <a href="{{ route('omnichannel.returns.index') }}" x-show="navLinkVisible('Marketplace returns', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniReturnsNavActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Marketplace returns</a>
@@ -652,9 +655,6 @@
         @endif
         @if($canOmnichannelView)
         <a href="{{ route('omnichannel.index') }}" x-show="navLinkVisible('Compare', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $currentUrl === 'omnichannel' || str_starts_with($currentUrl, 'omnichannel/shopee') ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Compare</a>
-        @endif
-        @if($canOmnichannelItemLinks ?? false)
-        <a href="{{ route('omnichannel.item-links.index') }}" x-show="navLinkVisible('Item links', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniItemLinksActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Item links</a>
         @endif
         @if($canOmnichannelSettings)
         <a href="{{ route('omnichannel.settings.index') }}" x-show="navLinkVisible('Settings', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $isActive('/omnichannel/settings') ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Settings</a>
