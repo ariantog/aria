@@ -116,8 +116,6 @@ class MarketplaceChannelOrderWarehousePersist
             return;
         }
 
-        $this->prefetchStaleShopeeShadowDetails($needing);
-
         $shadowPayloads = $this->loadShadowPushPayloads($needing);
         $webhookPayloads = $this->loadWebhookPayloadsWithWarehouseHint($needing);
 

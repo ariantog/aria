@@ -9,6 +9,7 @@ use App\Models\Transaction;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbDocumentState;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPrintGuard;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPromoter;
+use App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
@@ -264,6 +265,7 @@ class OmnichannelOrdersController extends Controller
     public function warehouseLabels(
         Request $request,
         MarketplaceChannelOrderWarehousePersist $warehousePersist,
+        MarketplaceChannelOrderDetailEnricher $detailEnricher,
         MarketplaceWebhookShopWarehouseResolver $shopResolver,
     ): JsonResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
@@ -280,6 +282,15 @@ class OmnichannelOrdersController extends Controller
 
         $orders = MarketplaceChannelOrder::query()->whereIn('id', $ids)->get();
         $warehousePersist->hydrateListPage($orders);
+
+        foreach ($orders as $order) {
+            if (! $warehousePersist->orderNeedsWarehouseHydration($order)) {
+                continue;
+            }
+
+            $detailEnricher->enrichOrder($order);
+            $order->refresh();
+        }
 
         $shopRefToWarehouse = $shopResolver->shopRefToWarehouseMap();
         $warehouseNames = $shopResolver->warehouseOptions();
