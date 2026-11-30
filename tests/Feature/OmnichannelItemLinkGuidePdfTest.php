@@ -39,5 +39,5 @@ it('shows unduh panduan pdf button on item links page', function () {
         ->get(route('omnichannel.item-links.index', ['warehouse_id' => $warehouse->id]))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-item-links-download-panduan-pdf"', false)
-        ->assertSee('Unduh panduan PDF', false);
+        ->assertSee('Unduh panduan item link (PDF)', false);
 });

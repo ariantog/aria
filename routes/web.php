@@ -170,6 +170,7 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::get('omnichannel/item-links/export', [App\Http\Controllers\OmnichannelItemLinksController::class, 'export'])->name('omnichannel.item-links.export');
     Route::get('omnichannel/item-link-failures', [App\Http\Controllers\OmnichannelItemLinkFailuresController::class, 'index'])->name('omnichannel.item-link-failures.index');
     Route::get('omnichannel/settings', [App\Http\Controllers\OmnichannelSettingsController::class, 'index'])->name('omnichannel.settings.index');
+    Route::get('omnichannel/settings/panduan-cek-cutover.pdf', [App\Http\Controllers\OmnichannelSettingsController::class, 'cutoverChecklistPdf'])->name('omnichannel.settings.cutover-checklist-pdf');
     Route::post('omnichannel/settings/low-stock', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateLowStock'])->name('omnichannel.settings.low-stock.update');
     Route::post('omnichannel/settings/tokopedia', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateTokopedia'])->name('omnichannel.settings.tokopedia.update');
     Route::post('omnichannel/settings/flexi-staging', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateFlexiStaging'])->name('omnichannel.settings.flexi-staging.update');
