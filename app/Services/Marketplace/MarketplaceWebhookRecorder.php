@@ -281,10 +281,6 @@ class MarketplaceWebhookRecorder
 
     protected function dispatchDetailEnrichJob(MarketplaceWebhookEvent $event): void
     {
-        if (! filter_var(config('marketplace.webhook.enrich_after_upsert', true), FILTER_VALIDATE_BOOLEAN)) {
-            return;
-        }
-
         if (! filled($event->order_ref)) {
             return;
         }

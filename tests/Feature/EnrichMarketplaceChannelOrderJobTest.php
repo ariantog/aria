@@ -16,7 +16,6 @@ use Illuminate\Support\Facades\Schema;
 beforeEach(function () {
     config([
         'marketplace.webhook.unified_storage' => true,
-        'marketplace.webhook.enrich_after_upsert' => true,
         'tiktok_shop.driver' => 'mock',
         'tiktok_shop.enrich_commerce_platform' => true,
         'services.shopee_admin.partner_id' => '2053195',
@@ -64,23 +63,6 @@ it('dispatches enrich job after marketplace channel order upsert', function () {
         return $job->channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK
             && $job->orderRef === 'ORD-ENRICH-DISPATCH';
     });
-});
-
-it('does not dispatch enrich job when enrich flag is off', function () {
-    config(['marketplace.webhook.enrich_after_upsert' => false]);
-    Bus::fake([EnrichMarketplaceChannelOrderJob::class]);
-
-    app(MarketplaceWebhookRecorder::class)->recordTikTok([
-        'type' => 1,
-        'tts_notification_id' => 'enrich-off-omn-132',
-        'shop_id' => '100',
-        'data' => [
-            'order_id' => 'ORD-ENRICH-OFF',
-            'order_status' => 'UNPAID',
-        ],
-    ], true);
-
-    Bus::assertNotDispatched(EnrichMarketplaceChannelOrderJob::class);
 });
 
 it('enriches tiktok warehouse and commerce_platform from mock get order detail', function () {
