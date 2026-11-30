@@ -166,6 +166,7 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
         ->whereNumber('gap')
         ->name('omnichannel.orders.missed-push.ingest');
     Route::get('omnichannel/item-links', [App\Http\Controllers\OmnichannelItemLinksController::class, 'index'])->name('omnichannel.item-links.index');
+    Route::get('omnichannel/item-links/panduan.pdf', [App\Http\Controllers\OmnichannelItemLinksController::class, 'panduanPdf'])->name('omnichannel.item-links.panduan-pdf');
     Route::get('omnichannel/item-links/export', [App\Http\Controllers\OmnichannelItemLinksController::class, 'export'])->name('omnichannel.item-links.export');
     Route::get('omnichannel/item-link-failures', [App\Http\Controllers\OmnichannelItemLinkFailuresController::class, 'index'])->name('omnichannel.item-link-failures.index');
     Route::get('omnichannel/settings', [App\Http\Controllers\OmnichannelSettingsController::class, 'index'])->name('omnichannel.settings.index');
