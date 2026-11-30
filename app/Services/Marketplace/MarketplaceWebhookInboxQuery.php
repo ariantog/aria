@@ -7,6 +7,7 @@ use App\Models\MarketplaceWebhookEvent;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Schema;
 
 class MarketplaceWebhookInboxQuery
 {
@@ -190,6 +191,25 @@ class MarketplaceWebhookInboxQuery
         }
 
         $shopRefs = $this->shopResolver->shopRefsForWarehouse($warehouseId);
+
+        $model = $query->getModel();
+        if ($model instanceof MarketplaceChannelOrder
+            && Schema::hasColumn($model->getTable(), 'aria_warehouse_id')) {
+            $query->where(function (Builder $inner) use ($shopRefs, $warehouseId, $shopColumn): void {
+                $inner->where('aria_warehouse_id', $warehouseId);
+                if ($shopRefs !== []) {
+                    $inner->orWhere(function (Builder $unassigned) use ($shopRefs, $shopColumn): void {
+                        $unassigned->where(function (Builder $nullish): void {
+                            $nullish->whereNull('aria_warehouse_id')
+                                ->orWhere('aria_warehouse_id', '<=', 0);
+                        })->whereIn($shopColumn, $shopRefs);
+                    });
+                }
+            });
+
+            return;
+        }
+
         if ($shopRefs === []) {
             $query->whereRaw('1 = 0');
 
