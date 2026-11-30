@@ -356,7 +356,10 @@ $postSellGateSelected = old(
             <p class="mt-2 text-sm text-gray-600">
                 Mengontrol kapan <code class="text-xs">omnichannel:post-shipped-orders</code> boleh memposting transaksi SELL dari
                 <code class="text-xs">marketplace_channel_orders</code>. Master enable tetap di env
-                <code class="text-xs">OMNICHANNEL_POST_SELLS</code> / dry-run.
+                <code class="text-xs">OMNICHANNEL_POST_SELLS</code> / dry-run (tetap opt-in, tidak diaktifkan otomatis).
+            </p>
+            <p class="mt-2 text-xs text-gray-500">
+                Cutover native fulfillment (2026-11-30): <strong>Shipped (platform)</strong> disarankan — deduct akuntansi mengikuti sinyal shipped marketplace, bukan cetak AWB di Aria. Tab ready-to-ship / AWB tetap alur ops saja.
             </p>
             <p class="mt-2 text-xs text-gray-500">
                 Nilai efektif saat ini: <strong class="font-mono">{{ $postSellGateEffective ?? 'shipped' }}</strong>.
@@ -375,27 +378,38 @@ $postSellGateSelected = old(
                 @csrf
                 <fieldset class="space-y-3" @disabled(! $canEditLowStock)>
                     <legend class="sr-only">Post-sell gate</legend>
-                    <label class="flex cursor-pointer gap-3 rounded-lg border border-gray-200 p-3 hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-700/40">
+                    <label @class([
+                        'flex cursor-pointer gap-3 rounded-lg border p-3 hover:bg-gray-50 dark:hover:bg-gray-700/40',
+                        'border-blue-300 bg-blue-50/50 ring-1 ring-blue-200 dark:border-blue-700 dark:bg-blue-950/20' => $postSellGateSelected === 'shipped',
+                        'border-gray-200 dark:border-gray-600' => $postSellGateSelected !== 'shipped',
+                    ])>
                         <input type="radio" name="post_sell_gate" value="shipped" class="mt-1"
                                @checked($postSellGateSelected === 'shipped')
                                data-testid="omnichannel-post-sell-gate-shipped">
                         <span>
-                            <span class="block text-sm font-medium text-gray-900">Shipped (default)</span>
+                            <span class="block text-sm font-medium text-gray-900">
+                                Shipped (platform)
+                                <span class="ml-1 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-800 dark:bg-blue-900/50 dark:text-blue-200">Disarankan</span>
+                            </span>
                             <span class="mt-1 block text-xs text-gray-600">
-                                Order sudah masuk bucket <strong>in transit</strong> atau <strong>completed</strong> (status map webhook).
-                                <strong>Tidak</strong> mewajibkan kolom <code class="text-xs">awb_printed_at</code>.
+                                Order sudah masuk bucket <strong>in transit</strong> atau <strong>completed</strong> (status map webhook Shopee / TikTok / Tokopedia).
+                                <strong>Tidak</strong> mewajibkan kolom <code class="text-xs">awb_printed_at</code>. Default env, seeder, dan cutover native SELL memakai opsi ini.
                             </span>
                         </span>
                     </label>
-                    <label class="flex cursor-pointer gap-3 rounded-lg border border-gray-200 p-3 hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-700/40">
+                    <label @class([
+                        'flex cursor-pointer gap-3 rounded-lg border p-3 hover:bg-gray-50 dark:hover:bg-gray-700/40',
+                        'border-gray-300 bg-gray-50/80 dark:border-gray-600 dark:bg-gray-800/40' => $postSellGateSelected === 'awb_printed',
+                        'border-gray-200 dark:border-gray-600' => $postSellGateSelected !== 'awb_printed',
+                    ])>
                         <input type="radio" name="post_sell_gate" value="awb_printed" class="mt-1"
                                @checked($postSellGateSelected === 'awb_printed')
                                data-testid="omnichannel-post-sell-gate-awb">
                         <span>
-                            <span class="block text-sm font-medium text-gray-900">AWB printed</span>
+                            <span class="block text-sm font-medium text-gray-900">AWB printed (Aria)</span>
                             <span class="mt-1 block text-xs text-gray-600">
-                                Setelah bulk AWB — wajib <code class="text-xs">awb_printed_at</code> terisi dan bukan cancelled/unprocessed.
-                                Disarankan setelah cutover Jubelio jika alur AWB sudah penuh di Aria.
+                                Setelah bulk AWB di Aria — wajib <code class="text-xs">awb_printed_at</code> terisi dan bukan cancelled/unprocessed.
+                                Opsional jika tim ingin deduct mengikuti cetak label internal, bukan sinyal platform.
                             </span>
                         </span>
                     </label>
