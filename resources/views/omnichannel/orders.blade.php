@@ -328,9 +328,10 @@ $eventsTableColspan = $showShopColumn ? 11 : 10;
     </div>
     @endif
 
-    @if(! $isEventsView && ($ordersTableExists ?? true) && isset($nativePostedCount))
+    @if(! $isEventsView && ($ordersTableExists ?? true) && (isset($postSellDashboardCounts) || isset($nativePostedCount)))
     @include('omnichannel.partials.post-sell-stats', [
-        'nativePostedCount' => $nativePostedCount,
+        'nativePostedCount' => $nativePostedCount ?? null,
+        'postSellDashboardCounts' => $postSellDashboardCounts ?? null,
     ])
     @endif
 
@@ -660,13 +661,42 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             @endif
                         </td>
                         <td class="{{ $td }} text-[11px]" data-testid="omnichannel-order-sell-post-{{ $row->id }}">
-                            @if(! empty($postSellRow['posted']))
-                            <span class="inline-flex rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900">Posted</span>
-                            @if(! empty($postSellRow['submit_type_label']))
-                            <span class="mt-0.5 block text-[10px] text-gray-600">{{ $postSellRow['submit_type_label'] }}</span>
+                            @php
+                                $sellState = $postSellRow['state'] ?? (empty($postSellRow['posted']) ? null : 'posted');
+                                $sellTxnId = (int) ($postSellRow['posted_transaction_id'] ?? 0);
+                                $sellReject = $postSellRow['reject_reason'] ?? null;
+                                $sellRejectShort = $sellReject !== null && $sellReject !== ''
+                                    ? \Illuminate\Support\Str::limit($sellReject, 48)
+                                    : null;
+                            @endphp
+                            @if($sellState === 'posted')
+                            <span class="inline-flex rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900"
+                                  data-testid="omnichannel-order-sell-state-posted-{{ $row->id }}">Posted</span>
+                            @elseif($sellState === 'linked')
+                            <span class="inline-flex rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900"
+                                  data-testid="omnichannel-order-sell-state-linked-{{ $row->id }}">Linked</span>
+                            @elseif($sellState === 'eligible')
+                            <span class="inline-flex rounded-full bg-green-50 px-1.5 py-0.5 text-[10px] font-semibold text-green-800"
+                                  data-testid="omnichannel-order-sell-state-eligible-{{ $row->id }}">Eligible</span>
+                            @elseif($sellState === 'blocked')
+                            <span class="inline-flex rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900"
+                                  data-testid="omnichannel-order-sell-state-blocked-{{ $row->id }}"
+                                  @if($sellReject) title="{{ $sellReject }}" @endif>Blocked</span>
+                            @if($sellRejectShort)
+                            <span class="mt-0.5 block max-w-[7rem] truncate text-[10px] text-amber-800" title="{{ $sellReject }}">{{ $sellRejectShort }}</span>
                             @endif
                             @else
                             <span class="text-gray-400">—</span>
+                            @endif
+                            @if(in_array($sellState, ['posted', 'linked'], true))
+                            @if(! empty($postSellRow['submit_type_label']))
+                            <span class="mt-0.5 block text-[10px] text-gray-600">{{ $postSellRow['submit_type_label'] }}</span>
+                            @endif
+                            @if($sellTxnId > 0)
+                            <a href="{{ route('transactions.show', $sellTxnId) }}"
+                               class="mt-0.5 block text-[10px] font-medium text-blue-700 hover:underline"
+                               data-testid="omnichannel-order-sell-txn-link-{{ $row->id }}">#{{ $sellTxnId }}</a>
+                            @endif
                             @endif
                         </td>
                         @if($showShopColumn)

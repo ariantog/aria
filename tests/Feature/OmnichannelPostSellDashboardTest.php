@@ -157,5 +157,10 @@ it('orders page renders native post sell stat cards', function () {
         ->get(route('omnichannel.orders.index', ['view' => 'orders']));
 
     $response->assertOk()
-        ->assertSee('data-testid="omnichannel-native-post-sell-stats"', false);
+        ->assertSee('data-testid="omnichannel-native-post-sell-stats"', false)
+        ->assertSee('data-testid="omnichannel-post-sell-posted-count"', false)
+        ->assertSee('data-testid="omnichannel-post-sell-eligible-count"', false)
+        ->assertSee('data-testid="omnichannel-post-sell-errors-count"', false)
+        ->assertSee('Eligible to post:', false)
+        ->assertSee('Post errors:', false);
 });

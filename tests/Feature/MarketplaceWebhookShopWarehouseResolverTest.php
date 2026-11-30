@@ -196,6 +196,34 @@ it('resolves shopee list row warehouse from product_location_id via matrix', fun
         ->and($resolver->platformWarehouseLabelForListRow($order))->toBe('Toko pusat');
 });
 
+it('resolves shopee platform warehouse name from shopee_syncs when unified matrix is empty', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Legacy Shopee WH']);
+    $shopRef = '76610113';
+    $locationId = 'IDZ';
+
+    Shopeesync::create([
+        'warehouse_id' => $warehouse->id,
+        'shop_id' => (int) $shopRef,
+        'shopee_location_id' => $locationId,
+        'shopee_warehouse_id' => 99,
+        'shopee_warehouse_name' => 'Toko pusat legacy',
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => 'SHOPEE-LEGACY-NAME-1',
+        'shop_ref' => $shopRef,
+        'platform_location_id' => $locationId,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $resolver = app(MarketplaceWebhookShopWarehouseResolver::class);
+
+    expect($resolver->platformWarehouseLabelForListRow($order))->toBe('Toko pusat legacy');
+});
+
 it('reads aria and platform warehouse from persisted channel order columns', function () {
     if (! \Illuminate\Support\Facades\Schema::hasColumn('marketplace_channel_orders', 'aria_warehouse_id')) {
         $this->markTestSkipped('aria_warehouse_id column missing');
