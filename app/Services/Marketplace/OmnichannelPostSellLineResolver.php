@@ -20,7 +20,7 @@ class OmnichannelPostSellLineResolver
     ) {}
 
     /**
-     * @return list<array{sku: string, qty: float, amount: float|null}>
+     * @return list<array<string, mixed>>
      */
     public function linesForOrder(MarketplaceChannelOrder $order): array
     {
@@ -87,6 +87,8 @@ class OmnichannelPostSellLineResolver
                         'sku' => $row['sku'],
                         'qty' => $row['qty'],
                         'amount' => null,
+                        'tiktok_shop_product_id' => $row['tiktok_shop_product_id'] ?? null,
+                        'tiktok_shop_sku_id' => $row['tiktok_shop_sku_id'] ?? null,
                     ], $skuLines);
                 }
             }
@@ -130,7 +132,16 @@ class OmnichannelPostSellLineResolver
                 continue;
             }
             $amount = isset($line['amount']) ? (float) $line['amount'] : null;
-            $out[] = ['sku' => $sku, 'qty' => $qty, 'amount' => $amount];
+            $row = ['sku' => $sku, 'qty' => $qty, 'amount' => $amount];
+            $shopeeItemId = isset($line['shopee_item_id']) ? (int) $line['shopee_item_id'] : 0;
+            $shopeeModelId = isset($line['shopee_model_id']) ? (int) $line['shopee_model_id'] : 0;
+            if ($shopeeItemId > 0) {
+                $row['shopee_item_id'] = $shopeeItemId;
+            }
+            if ($shopeeModelId > 0) {
+                $row['shopee_model_id'] = $shopeeModelId;
+            }
+            $out[] = $row;
         }
 
         return $out;
@@ -156,17 +167,38 @@ class OmnichannelPostSellLineResolver
 
         $items = Item::query()
             ->whereIn('id', $rows->pluck('item_id')->map(fn ($id) => (int) $id)->unique()->all())
-            ->get(['id', 'code'])
+            ->get(['id', 'code', 'shopee_item_id', 'shopee_model_id', 'tiktok_shop_product_id', 'tiktok_shop_sku_id'])
             ->keyBy('id');
 
         $out = [];
         foreach ($rows as $row) {
-            $sku = strtoupper(trim((string) ($items->get((int) $row->item_id)?->code ?? '')));
+            $item = $items->get((int) $row->item_id);
+            $sku = strtoupper(trim((string) ($item?->code ?? '')));
             $qty = (float) $row->qty;
             if ($sku === '' || $qty <= 0) {
                 continue;
             }
-            $out[] = ['sku' => $sku, 'qty' => $qty, 'amount' => null];
+            $line = [
+                'sku' => $sku,
+                'qty' => $qty,
+                'amount' => null,
+                'item_id' => (int) $row->item_id,
+            ];
+            if ($item !== null) {
+                if ((int) ($item->shopee_item_id ?? 0) > 0) {
+                    $line['shopee_item_id'] = (int) $item->shopee_item_id;
+                }
+                if ((int) ($item->shopee_model_id ?? 0) > 0) {
+                    $line['shopee_model_id'] = (int) $item->shopee_model_id;
+                }
+                if (filled($item->tiktok_shop_product_id)) {
+                    $line['tiktok_shop_product_id'] = (string) $item->tiktok_shop_product_id;
+                }
+                if (filled($item->tiktok_shop_sku_id)) {
+                    $line['tiktok_shop_sku_id'] = (string) $item->tiktok_shop_sku_id;
+                }
+            }
+            $out[] = $line;
         }
 
         return $out;

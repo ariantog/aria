@@ -28,7 +28,12 @@ function seedNativePostFixture(array $orderOverrides = []): array
 {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $customer = Addrbook::factory()->customer()->create();
-  $item = Item::factory()->create(['code' => 'NATIVE-SKU-1', 'price' => 50000]);
+    $item = Item::factory()->create([
+        'code' => 'NATIVE-SKU-1',
+        'price' => 50000,
+        'shopee_item_id' => 88001,
+        'shopee_model_id' => 99001,
+    ]);
 
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
@@ -66,7 +71,13 @@ function seedNativePostFixture(array $orderOverrides = []): array
         'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
         'line_summary' => [
             'lines' => [
-                ['sku' => 'NATIVE-SKU-1', 'qty' => 2, 'amount' => 100000],
+                [
+                    'sku' => 'NATIVE-SKU-1',
+                    'qty' => 2,
+                    'amount' => 100000,
+                    'shopee_item_id' => 88001,
+                    'shopee_model_id' => 99001,
+                ],
             ],
         ],
         'last_event_at' => now(),
@@ -176,6 +187,59 @@ it('skips duplicate invoice', function () {
 
     expect($stats['skipped'])->toBeGreaterThanOrEqual(1)
         ->and($stats['posted'])->toBe(0);
+});
+
+it('fails when shopee line has no linked item for model_id', function () {
+    seedNativePostFixture();
+
+    MarketplaceOrderShadow::query()
+        ->where('external_order_sn', '241128ABC')
+        ->update([
+            'line_summary' => [
+                'lines' => [
+                    [
+                        'sku' => 'NATIVE-SKU-1',
+                        'qty' => 1,
+                        'amount' => 50000,
+                        'shopee_item_id' => 88001,
+                        'shopee_model_id' => 99999,
+                    ],
+                ],
+            ],
+        ]);
+
+    $result = app(OmnichannelShippedOrderPoster::class)->postOrder(
+        MarketplaceChannelOrder::query()->where('order_ref', '241128ABC')->first(),
+        false,
+    );
+
+    expect($result['posted'])->toBeFalse()
+        ->and($result['error'])->toContain('SKU belum terhubung Shopee')
+        ->and($result['error'])->toContain('99999');
+});
+
+it('fails when item exists by sku but shopee link columns are empty', function () {
+    ['order' => $order] = seedNativePostFixture();
+
+    Item::query()->where('code', 'NATIVE-SKU-1')->update([
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+    ]);
+
+    MarketplaceOrderShadow::query()
+        ->where('external_order_sn', '241128ABC')
+        ->update([
+            'line_summary' => [
+                'lines' => [
+                    ['sku' => 'NATIVE-SKU-1', 'qty' => 2, 'amount' => 100000],
+                ],
+            ],
+        ]);
+
+    $result = app(OmnichannelShippedOrderPoster::class)->postOrder($order->fresh(), false);
+
+    expect($result['posted'])->toBeFalse()
+        ->and($result['error'])->toContain('SKU belum terhubung Shopee');
 });
 
 it('artisan command requires enable or dry-run', function () {

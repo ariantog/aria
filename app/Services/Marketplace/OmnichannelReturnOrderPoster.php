@@ -3,7 +3,6 @@
 namespace App\Services\Marketplace;
 
 use App\Models\Addrbook;
-use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\Transaction;
 use App\Models\TransactionDetail;
@@ -24,6 +23,7 @@ class OmnichannelReturnOrderPoster
         private MarketplaceReturnPostGuard $returnPostGuard,
         private TransactionService $transactionService,
         private LocationAccessService $locationAccessService,
+        private OmnichannelPostSellItemMatcher $itemMatcher,
     ) {}
 
     /**
@@ -95,7 +95,7 @@ class OmnichannelReturnOrderPoster
             return ['posted' => false, 'skipped' => false, 'dry_run' => false, 'error' => 'Baris item tidak ditemukan (shadow/reservasi).'];
         }
 
-        $matched = $this->matchLinesToItems($rawLines);
+        $matched = $this->itemMatcher->match((string) $order->channel, $rawLines);
         if ($matched['error'] !== null) {
             return ['posted' => false, 'skipped' => false, 'dry_run' => false, 'error' => $matched['error']];
         }
@@ -204,50 +204,6 @@ class OmnichannelReturnOrderPoster
             ->orderByDesc('last_event_at')
             ->orderBy('id')
             ->limit($limit);
-    }
-
-    /**
-     * @param  list<array{sku: string, qty: float, amount: float|null}>  $rawLines
-     * @return array{error: ?string, items: list<array<string, mixed>>, adjustment: float}
-     */
-    private function matchLinesToItems(array $rawLines): array
-    {
-        $items = [];
-        $subtotal = 0.0;
-
-        foreach ($rawLines as $line) {
-            $sku = strtoupper(trim((string) $line['sku']));
-            $qty = (float) $line['qty'];
-            $item = Item::query()
-                ->where('code', $sku)
-                ->orWhere('legacy_code', $sku)
-                ->orderBy('id')
-                ->first();
-
-            if ($item === null) {
-                return ['error' => 'SKU tidak ditemukan: '.$sku, 'items' => [], 'adjustment' => 0.0];
-            }
-
-            $amount = $line['amount'] ?? null;
-            if ($amount !== null && $amount > 0) {
-                $lineSubtotal = (float) $amount;
-                $unit = $qty > 0 ? $lineSubtotal / $qty : $lineSubtotal;
-            } else {
-                $unit = (float) ($item->price ?? 0);
-                $lineSubtotal = $unit * $qty;
-            }
-
-            $items[] = [
-                'itemId' => (int) $item->id,
-                'code' => (string) $item->code,
-                'quantity' => $qty,
-                'price' => $unit,
-                'subtotal' => $lineSubtotal,
-            ];
-            $subtotal += $lineSubtotal;
-        }
-
-        return ['error' => null, 'items' => $items, 'adjustment' => 0.0];
     }
 
     /**
