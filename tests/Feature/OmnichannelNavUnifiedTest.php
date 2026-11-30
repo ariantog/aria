@@ -478,6 +478,18 @@ it('saves flexi staging warehouse with settings-edit permission', function () {
     expect($store->getInt(OmnichannelSettingStore::KEY_FLEXI_STAGING_WAREHOUSE_ID))->toBe($warehouse->id);
 });
 
+it('shows shipped platform gate as recommended on fulfillment settings tab', function () {
+    $user = User::factory()->create(['id' => 56]);
+    $user->givePermissionTo(Omnichannel::getPermissions()['settings']);
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.settings.index', ['tab' => 'fulfillment']))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-post-sell-gate-shipped"', false)
+        ->assertSee('Shipped (platform)', false)
+        ->assertSee('Disarankan', false);
+});
+
 it('saves post sell gate with settings-edit permission', function () {
     $user = User::factory()->create(['id' => 55]);
     $user->givePermissionTo([

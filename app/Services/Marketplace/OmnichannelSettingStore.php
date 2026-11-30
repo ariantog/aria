@@ -73,4 +73,23 @@ class OmnichannelSettingStore
 
         return $configDefault;
     }
+
+    /**
+     * Seed maintainer default for native SELL cutover — writes only when key missing or invalid.
+     */
+    public function seedPostSellGateShippedIfUnset(): bool
+    {
+        if (! $this->tableExists()) {
+            return false;
+        }
+
+        $stored = strtolower(trim((string) $this->getString(self::KEY_POST_SELL_GATE, '')));
+        if (in_array($stored, [self::POST_SELL_GATE_SHIPPED, self::POST_SELL_GATE_AWB_PRINTED], true)) {
+            return false;
+        }
+
+        $this->set(self::KEY_POST_SELL_GATE, self::POST_SELL_GATE_SHIPPED);
+
+        return true;
+    }
 }
