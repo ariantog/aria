@@ -172,13 +172,14 @@ it('caches shadow compare stats until busted', function () {
         ->and($fresh['mismatch'])->toBeGreaterThan($stillCached['mismatch'] ?? 0);
 });
 
-it('orders index does not render full post sell kpi grid', function () {
+it('orders index renders cached post sell stat chips with ops bucket cards', function () {
     $user = User::factory()->create();
     app(\App\Services\PermissionGenerator::class)->generateForModule('Omnichannel');
     $this->actingAs($user)
         ->get(route('omnichannel.orders.index', ['view' => 'orders']))
         ->assertOk()
-        ->assertDontSee('data-testid="omnichannel-post-sell-eligible-count"', false)
+        ->assertSee('data-testid="omnichannel-native-post-sell-stats"', false)
+        ->assertSee('data-testid="omnichannel-post-sell-eligible-count"', false)
         ->assertSee('data-testid="omnichannel-ops-bucket-cards"', false);
 });
 
