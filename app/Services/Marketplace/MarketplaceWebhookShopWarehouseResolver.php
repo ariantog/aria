@@ -483,6 +483,9 @@ class MarketplaceWebhookShopWarehouseResolver
             if (! filled($name)) {
                 $name = (clone $base)->where('platform_warehouse_id', $platformWarehouseId)->value('platform_warehouse_name');
             }
+            if (! filled($name)) {
+                $name = $this->lookupShopeeLegacyPlatformWarehouseName($shopRef, $platformWarehouseId);
+            }
         } else {
             $base = MarketplaceWarehouseSync::query()
                 ->where('channel', $unifiedChannel)
@@ -508,6 +511,38 @@ class MarketplaceWebhookShopWarehouseResolver
         $this->platformWarehouseLabelCache[$cacheKey] = $name;
 
         return $name;
+    }
+
+    protected function lookupShopeeLegacyPlatformWarehouseName(string $shopRef, string $platformWarehouseId): ?string
+    {
+        if (! Schema::hasTable('shopee_syncs')) {
+            return null;
+        }
+
+        $shopId = $this->shopRefToPositiveInt($shopRef);
+        $query = Shopeesync::query();
+        if ($shopId !== null && $shopId > 0) {
+            $query->where('shop_id', $shopId);
+        }
+
+        $locationId = strtoupper(trim($platformWarehouseId));
+        $name = null;
+        if ($locationId !== '') {
+            $name = (clone $query)
+                ->whereRaw('UPPER(TRIM(shopee_location_id)) = ?', [$locationId])
+                ->value('shopee_warehouse_name');
+        }
+
+        if (! filled($name) && ctype_digit(trim($platformWarehouseId))) {
+            $numericId = (int) $platformWarehouseId;
+            if ($numericId > 0) {
+                $name = (clone $query)
+                    ->where('shopee_warehouse_id', $numericId)
+                    ->value('shopee_warehouse_name');
+            }
+        }
+
+        return filled($name) ? trim((string) $name) : null;
     }
 
     /**

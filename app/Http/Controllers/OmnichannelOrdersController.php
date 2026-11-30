@@ -15,6 +15,7 @@ use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use App\Services\Marketplace\OmnichannelOrderDetailReader;
+use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Models\MarketplaceMissedPushGap;
 use App\Services\Marketplace\MarketplaceMissedPushGapQuery;
@@ -40,6 +41,7 @@ class OmnichannelOrdersController extends Controller
         MarketplaceChannelOrderWarehousePersist $warehousePersist,
         MarketplaceChannelOrderOpsBucket $opsBucket,
         OmnichannelPostSellEligibility $postSellEligibility,
+        OmnichannelPostSellDashboardStats $postSellDashboardStats,
     ): View|RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -58,12 +60,14 @@ class OmnichannelOrdersController extends Controller
         $statusOptions = $opsBucket->knownOrderStatusHints($filters['channel']);
         $opsBucketStats = [];
         $nativePostedCount = null;
+        $postSellDashboardCounts = null;
 
         if ($filters['view'] === 'orders' && $ordersTableExists) {
             $statsBaseQuery = $inboxQuery->ordersQueryForStats($filters);
             $opsBucketStats = $opsBucket->aggregateBucketCounts($statsBaseQuery, $filters['channel']);
             $nativePostedCount = $opsBucketStats['native_posted'] ?? null;
             unset($opsBucketStats['native_posted']);
+            $postSellDashboardCounts = $postSellDashboardStats->counts();
             $rows = $inboxQuery->ordersQuery($filters)
                 ->paginate($filters['per_page'])
                 ->withQueryString();
@@ -119,6 +123,7 @@ class OmnichannelOrdersController extends Controller
 
             foreach ($rows as $row) {
                 $postedId = (int) ($row->posted_transaction_id ?? 0);
+                $rejectReason = $postSellEligibility->rejectReason($row);
                 $txn = $postedId > 0 ? $txnsById->get($postedId) : null;
                 if ($txn === null) {
                     $invoice = $postSellEligibility->resolveInvoice($row);
@@ -131,12 +136,27 @@ class OmnichannelOrdersController extends Controller
                     }
                 }
 
+                $txnId = $txn?->id ?? ($postedId > 0 ? $postedId : null);
+                $duplicateInvoice = $rejectReason === 'Transaction sudah ada.';
+
+                if ($postedId > 0 || ($txn !== null && ! $duplicateInvoice)) {
+                    $state = 'posted';
+                } elseif ($duplicateInvoice) {
+                    $state = 'linked';
+                } elseif ($rejectReason === null) {
+                    $state = 'eligible';
+                } else {
+                    $state = 'blocked';
+                }
+
                 $postSellByOrderId[$row->id] = [
-                    'posted' => $postedId > 0 || $txn !== null,
-                    'posted_transaction_id' => $txn?->id ?? ($postedId > 0 ? $postedId : null),
+                    'state' => $state,
+                    'posted' => $state === 'posted' || $state === 'linked',
+                    'posted_transaction_id' => $txnId > 0 ? $txnId : null,
                     'submit_type_label' => $txn !== null
                         ? Transaction::submitTypeLabel((int) $txn->submit_type)
                         : null,
+                    'reject_reason' => $state === 'blocked' ? $rejectReason : null,
                 ];
             }
         }
@@ -159,6 +179,7 @@ class OmnichannelOrdersController extends Controller
             'opsBucketStats' => $opsBucketStats,
             'opsBucketService' => $opsBucket,
             'nativePostedCount' => $nativePostedCount,
+            'postSellDashboardCounts' => $postSellDashboardCounts,
             'postSellByOrderId' => $postSellByOrderId,
             'jubelioActive' => (bool) config('services.jubelio.active'),
             'canReprintAwb' => Omnichannel::userCanReprintAwb($request->user()),
