@@ -47,6 +47,12 @@ Requires `marketplace_channel_orders.awb_printed_at` and excludes cancelled / un
 ## Lines & mapping
 
 - Lines from `marketplace_order_shadows` (`line_summary` or stored detail) or `marketplace_on_order_reservations`.
+- **Item resolution (fail closed):** native SELL/RETURN posts only **`items` linked to the marketplace line identity**, not bare `code` / `legacy_code` lookup.
+  - **Shopee:** match `items.shopee_item_id` + `items.shopee_model_id` from the order line (`item_id` / `model_id` in Shopee `item_list`, or the same fields in stored `line_summary`). When both seller SKU and a linked row exist, `model_sku` must match `items.code` (or `legacy_code`).
+  - **TikTok:** match `items.tiktok_shop_product_id` + `items.tiktok_shop_sku_id` from line `product_id` / `sku_id` (or stored webhook payload).
+  - **On-order reservations** carry `item_id`; the matcher still requires Shopee/TikTok link columns on that row.
+  - If marketplace IDs are present but no linked item → post the whole order fails (e.g. `SKU belum terhubung Shopee: model_id …`, `Item tidak ditemukan untuk tiktok_shop_sku_id …`).
+  - Seller SKU alone with an **unlinked** catalog row → error (never silent code match).
 - Warehouse: `aria_warehouse_id` on the channel order row.
 - Customer: `jubeliosyncs.customer_id` for that warehouse (same pattern as FLEXI prefill).
 - Invoice: `ShopeeSyncInvoicePrefix` (`SP-{ordersn}`, flexi prefixes); TikTok `TT-{order_ref}`.

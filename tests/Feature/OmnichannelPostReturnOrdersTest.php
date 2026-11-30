@@ -30,7 +30,12 @@ function seedNativeReturnFixture(array $orderOverrides = []): array
 {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $customer = Addrbook::factory()->customer()->create();
-    $item = Item::factory()->create(['code' => 'RET-SKU-1', 'price' => 50000]);
+    $item = Item::factory()->create([
+        'code' => 'RET-SKU-1',
+        'price' => 50000,
+        'shopee_item_id' => 88002,
+        'shopee_model_id' => 99002,
+    ]);
 
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
@@ -79,7 +84,13 @@ function seedNativeReturnFixture(array $orderOverrides = []): array
         'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
         'line_summary' => [
             'lines' => [
-                ['sku' => 'RET-SKU-1', 'qty' => 2, 'amount' => 100000],
+                [
+                    'sku' => 'RET-SKU-1',
+                    'qty' => 2,
+                    'amount' => 100000,
+                    'shopee_item_id' => 88002,
+                    'shopee_model_id' => 99002,
+                ],
             ],
         ],
         'last_event_at' => now(),

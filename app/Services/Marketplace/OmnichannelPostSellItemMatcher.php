@@ -1,0 +1,224 @@
+<?php
+
+namespace App\Services\Marketplace;
+
+use App\Models\Item;
+
+/**
+ * Fail-closed SKU resolution for native marketplace SELL/RETURN posting.
+ * Items must be linked on the channel (Shopee item/model or TikTok product/sku ids).
+ */
+class OmnichannelPostSellItemMatcher
+{
+    /**
+     * @param  list<array<string, mixed>>  $rawLines
+     * @return array{error: ?string, items: list<array<string, mixed>>, adjustment: float}
+     */
+    public function match(string $channel, array $rawLines): array
+    {
+        $channel = strtolower(trim($channel));
+        $items = [];
+
+        foreach ($rawLines as $line) {
+            $resolved = $this->resolveOne($channel, $line);
+            if ($resolved['error'] !== null) {
+                return ['error' => $resolved['error'], 'items' => [], 'adjustment' => 0.0];
+            }
+
+            $item = $resolved['item'];
+            $qty = (float) ($line['qty'] ?? 0);
+            $amount = $line['amount'] ?? null;
+
+            if ($amount !== null && (float) $amount > 0) {
+                $lineSubtotal = (float) $amount;
+                $unit = $qty > 0 ? $lineSubtotal / $qty : $lineSubtotal;
+            } else {
+                $unit = (float) ($item->price ?? 0);
+                $lineSubtotal = $unit * $qty;
+            }
+
+            $items[] = [
+                'itemId' => (int) $item->id,
+                'code' => (string) $item->code,
+                'quantity' => $qty,
+                'price' => $unit,
+                'subtotal' => $lineSubtotal,
+            ];
+        }
+
+        return ['error' => null, 'items' => $items, 'adjustment' => 0.0];
+    }
+
+    /**
+     * @param  array<string, mixed>  $line
+     * @return array{error: ?string, item: ?Item}
+     */
+    private function resolveOne(string $channel, array $line): array
+    {
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return $this->resolveShopee($line);
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            return $this->resolveTikTok($line);
+        }
+
+        $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
+
+        return ['error' => 'Channel tidak didukung untuk resolusi item: '.$channel, 'item' => null];
+    }
+
+    /**
+     * @param  array<string, mixed>  $line
+     * @return array{error: ?string, item: ?Item}
+     */
+    private function resolveShopee(array $line): array
+    {
+        $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
+        $itemId = isset($line['item_id']) ? (int) $line['item_id'] : 0;
+        $shopeeItemId = isset($line['shopee_item_id']) ? (int) $line['shopee_item_id'] : 0;
+        $shopeeModelId = isset($line['shopee_model_id']) ? (int) $line['shopee_model_id'] : 0;
+
+        if ($itemId > 0) {
+            $item = Item::query()->find($itemId);
+            if ($item === null) {
+                return ['error' => 'Item tidak ditemukan (reservasi item_id '.$itemId.').', 'item' => null];
+            }
+            if (MarketplaceUnlinkedItemsService::isShopeeUnlinked($item)) {
+                return ['error' => $this->shopeeUnlinkedMessage($sku, $shopeeModelId > 0 ? $shopeeModelId : (int) ($item->shopee_model_id ?? 0)), 'item' => null];
+            }
+
+            return ['error' => null, 'item' => $item];
+        }
+
+        if ($shopeeItemId > 0 && $shopeeModelId > 0) {
+            $item = Item::query()
+                ->where('shopee_item_id', $shopeeItemId)
+                ->where('shopee_model_id', $shopeeModelId)
+                ->orderBy('id')
+                ->first();
+
+            if ($item === null) {
+                return ['error' => 'SKU belum terhubung Shopee: model_id '.$shopeeModelId.' (item_id '.$shopeeItemId.').', 'item' => null];
+            }
+
+            if ($sku !== '' && ! $this->sellerSkuMatchesItem($sku, $item)) {
+                return ['error' => 'SKU Shopee tidak cocok dengan item terhubung: '.$sku.' vs '.$item->code.'.', 'item' => null];
+            }
+
+            return ['error' => null, 'item' => $item];
+        }
+
+        if ($sku !== '') {
+            $byCode = Item::query()
+                ->where(function ($q) use ($sku) {
+                    $q->where('code', $sku)->orWhere('legacy_code', $sku);
+                })
+                ->orderBy('id')
+                ->first();
+
+            if ($byCode !== null && MarketplaceUnlinkedItemsService::isShopeeUnlinked($byCode)) {
+                return ['error' => $this->shopeeUnlinkedMessage($sku, (int) ($byCode->shopee_model_id ?? 0)), 'item' => null];
+            }
+        }
+
+        if ($shopeeModelId > 0) {
+            return ['error' => 'SKU belum terhubung Shopee: model_id '.$shopeeModelId.'.', 'item' => null];
+        }
+
+        return ['error' => 'Baris order Shopee tanpa item_id/model_id — tidak bisa diposting.', 'item' => null];
+    }
+
+    /**
+     * @param  array<string, mixed>  $line
+     * @return array{error: ?string, item: ?Item}
+     */
+    private function resolveTikTok(array $line): array
+    {
+        $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
+        $itemId = isset($line['item_id']) ? (int) $line['item_id'] : 0;
+        $productId = trim((string) ($line['tiktok_shop_product_id'] ?? ''));
+        $skuId = trim((string) ($line['tiktok_shop_sku_id'] ?? ''));
+
+        if ($itemId > 0) {
+            $item = Item::query()->find($itemId);
+            if ($item === null) {
+                return ['error' => 'Item tidak ditemukan (reservasi item_id '.$itemId.').', 'item' => null];
+            }
+            if (MarketplaceUnlinkedItemsService::isTikTokUnlinked($item)) {
+                return ['error' => $this->tikTokUnlinkedMessage($sku, $skuId !== '' ? $skuId : (string) $item->tiktok_shop_sku_id), 'item' => null];
+            }
+
+            return ['error' => null, 'item' => $item];
+        }
+
+        if ($productId !== '' && $skuId !== '') {
+            $item = Item::query()
+                ->where('tiktok_shop_product_id', $productId)
+                ->where('tiktok_shop_sku_id', $skuId)
+                ->orderBy('id')
+                ->first();
+
+            if ($item === null) {
+                return ['error' => 'Item tidak ditemukan untuk tiktok_shop_sku_id '.$skuId.' (product_id '.$productId.').', 'item' => null];
+            }
+
+            if ($sku !== '' && ! $this->sellerSkuMatchesItem($sku, $item)) {
+                return ['error' => 'Seller SKU TikTok tidak cocok dengan item terhubung: '.$sku.' vs '.$item->code.'.', 'item' => null];
+            }
+
+            return ['error' => null, 'item' => $item];
+        }
+
+        if ($sku !== '') {
+            $byCode = Item::query()
+                ->where(function ($q) use ($sku) {
+                    $q->where('code', $sku)->orWhere('legacy_code', $sku);
+                })
+                ->orderBy('id')
+                ->first();
+
+            if ($byCode !== null && MarketplaceUnlinkedItemsService::isTikTokUnlinked($byCode)) {
+                return ['error' => $this->tikTokUnlinkedMessage($sku, (string) ($byCode->tiktok_shop_sku_id ?? '')), 'item' => null];
+            }
+        }
+
+        if ($skuId !== '') {
+            return ['error' => 'Item tidak ditemukan untuk tiktok_shop_sku_id '.$skuId.'.', 'item' => null];
+        }
+
+        return ['error' => 'Baris order TikTok tanpa product_id/sku_id — tidak bisa diposting.', 'item' => null];
+    }
+
+    private function sellerSkuMatchesItem(string $sku, Item $item): bool
+    {
+        $code = strtoupper(trim((string) $item->code));
+        $legacy = strtoupper(trim((string) ($item->legacy_code ?? '')));
+
+        return $sku === $code || ($legacy !== '' && $sku === $legacy);
+    }
+
+    private function shopeeUnlinkedMessage(string $sku, int $modelId): string
+    {
+        if ($modelId > 0) {
+            return 'SKU belum terhubung Shopee: model_id '.$modelId.'.';
+        }
+        if ($sku !== '') {
+            return 'SKU belum terhubung Shopee: '.$sku.'.';
+        }
+
+        return 'SKU belum terhubung Shopee.';
+    }
+
+    private function tikTokUnlinkedMessage(string $sku, string $skuId): string
+    {
+        if ($skuId !== '') {
+            return 'Item tidak ditemukan untuk tiktok_shop_sku_id '.$skuId.' (belum terhubung).';
+        }
+        if ($sku !== '') {
+            return 'SKU belum terhubung TikTok Shop: '.$sku.'.';
+        }
+
+        return 'SKU belum terhubung TikTok Shop.';
+    }
+}

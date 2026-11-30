@@ -47,10 +47,15 @@ class ShopeeOrderLineSummary
                 ? round($unit * $qty, 2)
                 : (float) ($row['item_price'] ?? 0);
 
+            $shopeeItemId = (int) ($row['item_id'] ?? 0);
+            $shopeeModelId = (int) ($row['model_id'] ?? 0);
+
             $lines[] = [
                 'sku' => $sku,
                 'qty' => $qty,
                 'amount' => $lineAmount,
+                'shopee_item_id' => $shopeeItemId > 0 ? $shopeeItemId : null,
+                'shopee_model_id' => $shopeeModelId > 0 ? $shopeeModelId : null,
             ];
         }
 
