@@ -14,6 +14,7 @@ class DatabaseSeeder extends Seeder
     {
         $this->call([
             SettingSeeder::class,
+            OmnichannelSettingSeeder::class,
             SuperAdminSeeder::class,
             StaffRoleChecklistSeeder::class,
         ]);
