@@ -9,9 +9,11 @@ use App\Services\Marketplace\MarketplaceUnlinkedItemsService;
 use App\Services\Shopee\ShopeeItemAutoLinkService;
 use App\Services\Shopee\ShopeeStockApiService;
 use App\Services\TikTokShop\TikTokShopItemAutoLinkService;
+use App\Services\Omnichannel\OmnichannelItemLinkGuidePdfService;
 use App\Services\TikTokShop\TikTokShopItemSearchService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -78,6 +80,13 @@ class OmnichannelItemLinksController extends Controller
             ],
             'flash' => ['success' => session('success'), 'error' => session('error')],
         ]);
+    }
+
+    public function panduanPdf(OmnichannelItemLinkGuidePdfService $guidePdf): Response
+    {
+        $this->authorizePage();
+
+        return $guidePdf->download();
     }
 
     public function export(Request $request, MarketplaceUnlinkedItemsService $service): StreamedResponse

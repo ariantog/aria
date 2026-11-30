@@ -1,0 +1,3 @@
+# Omnichannel item link ops guide (Bahasa Indonesia, PDF)
+
+The maintainers’ Shopee & TikTok item-linking walkthrough is shipped as a printable PDF generated from Blade (`resources/views/omnichannel/pdf/item-link-panduan.blade.php`). Authenticated users with the same access as the Item links index can download it at **`GET /omnichannel/item-links/panduan.pdf`** (route name `omnichannel.item-links.panduan-pdf`). The HTML hub exposes **Unduh panduan PDF** on `/omnichannel/item-links`.
