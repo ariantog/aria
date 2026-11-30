@@ -47,6 +47,53 @@ class MarketplaceChannelOrderWarehousePersist
     }
 
     /**
+     * Persist warehouse / platform keys from an in-memory API detail payload (never store raw JSON on the order row).
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function persistFromDetail(
+        MarketplaceChannelOrder $order,
+        array $payload,
+        ?string $commercePlatform = null,
+    ): void {
+        $this->applyResolvedFields($order, $payload, save: true);
+        $this->backfillAriaWarehouseFromPersistedPlatform($order);
+
+        if (filled($commercePlatform)
+            && Schema::hasColumn('marketplace_channel_orders', 'commerce_platform')
+            && ! filled($order->commerce_platform)) {
+            $order->commerce_platform = strtoupper(trim((string) $commercePlatform));
+            $order->save();
+        }
+    }
+
+    public function markDetailEnrichAttempt(MarketplaceChannelOrder $order, bool $success, ?string $error = null): void
+    {
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return;
+        }
+
+        $dirty = false;
+
+        if ($success && Schema::hasColumn('marketplace_channel_orders', 'detail_enriched_at')) {
+            $order->detail_enriched_at = now();
+            $order->detail_enrich_error = null;
+            $dirty = true;
+        }
+
+        if (! $success && Schema::hasColumn('marketplace_channel_orders', 'detail_enrich_error')) {
+            $order->detail_enrich_error = filled($error)
+                ? mb_substr(trim((string) $error), 0, 255)
+                : null;
+            $dirty = true;
+        }
+
+        if ($dirty) {
+            $order->save();
+        }
+    }
+
+    /**
      * @param  EloquentCollection<int, MarketplaceChannelOrder>|Collection<int, MarketplaceChannelOrder>  $orders
      */
     public function orderNeedsWarehouseHydration(MarketplaceChannelOrder $order): bool

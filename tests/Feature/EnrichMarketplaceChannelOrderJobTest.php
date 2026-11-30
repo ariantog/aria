@@ -1,0 +1,204 @@
+<?php
+
+use App\Jobs\EnrichMarketplaceChannelOrderJob;
+use App\Models\Addrbook;
+use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceWarehouseSync;
+use App\Models\Setting;
+use App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Shopee\ShopeeAdminOpenApiService;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
+
+beforeEach(function () {
+    config([
+        'marketplace.webhook.unified_storage' => true,
+        'marketplace.webhook.enrich_after_upsert' => true,
+        'tiktok_shop.driver' => 'mock',
+        'tiktok_shop.enrich_commerce_platform' => true,
+        'services.shopee_admin.partner_id' => '2053195',
+        'services.shopee_admin.partner_key' => 'test-admin-partner-key',
+        'services.shopee_admin.base_url' => 'https://partner.shopeemobile.com',
+    ]);
+
+    Setting::query()->updateOrCreate(
+        ['slug' => ShopeeAdminOpenApiService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'shopee_admin',
+            'name' => 'Shopee Admin OAuth',
+            'value' => [
+                'shop_id' => 76610113,
+                'access_token' => 'access-main',
+                'refresh_token' => 'refresh-main',
+                'expires_at' => now()->addHours(2)->toIso8601String(),
+            ],
+        ]
+    );
+
+    if (! Schema::hasColumn('marketplace_channel_orders', 'detail_enriched_at')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_11_30_120000_add_detail_enrich_columns_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+});
+
+it('dispatches enrich job after marketplace channel order upsert', function () {
+    Bus::fake([EnrichMarketplaceChannelOrderJob::class]);
+
+    $recorder = app(MarketplaceWebhookRecorder::class);
+    $recorder->recordTikTok([
+        'type' => 1,
+        'tts_notification_id' => 'enrich-dispatch-omn-132',
+        'shop_id' => '100',
+        'data' => [
+            'order_id' => 'ORD-ENRICH-DISPATCH',
+            'order_status' => 'UNPAID',
+        ],
+    ], true);
+
+    Bus::assertDispatched(EnrichMarketplaceChannelOrderJob::class, function (EnrichMarketplaceChannelOrderJob $job) {
+        return $job->channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK
+            && $job->orderRef === 'ORD-ENRICH-DISPATCH';
+    });
+});
+
+it('does not dispatch enrich job when enrich flag is off', function () {
+    config(['marketplace.webhook.enrich_after_upsert' => false]);
+    Bus::fake([EnrichMarketplaceChannelOrderJob::class]);
+
+    app(MarketplaceWebhookRecorder::class)->recordTikTok([
+        'type' => 1,
+        'tts_notification_id' => 'enrich-off-omn-132',
+        'shop_id' => '100',
+        'data' => [
+            'order_id' => 'ORD-ENRICH-OFF',
+            'order_status' => 'UNPAID',
+        ],
+    ], true);
+
+    Bus::assertNotDispatched(EnrichMarketplaceChannelOrderJob::class);
+});
+
+it('enriches tiktok warehouse and commerce_platform from mock get order detail', function () {
+    $orderRef = 'WH-ENRICH-OMN-132';
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'shop_ref' => '7495540735365777507',
+        'order_status' => 'UNPAID',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    (new EnrichMarketplaceChannelOrderJob(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $orderRef))
+        ->handle(app(MarketplaceChannelOrderDetailEnricher::class));
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->first();
+    expect($order)->not->toBeNull()
+        ->and($order->platform_warehouse_id)->toBe('7392489215199020821')
+        ->and($order->commerce_platform)->toBe('TIKTOK_SHOP')
+        ->and($order->detail_enriched_at)->not->toBeNull()
+        ->and($order->detail_enrich_error)->toBeNull();
+});
+
+it('enriches shopee warehouse keys from mocked get_order_detail', function () {
+    $shopRef = '76610113';
+    $orderRef = 'SHOPEE-ENRICH-132';
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Gudang Online Test']);
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDZ',
+        'platform_warehouse_name' => 'Pusat',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'message' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'order_status' => 'PROCESSED',
+                        'item_list' => [
+                            ['product_location_id' => ['IDZ']],
+                        ],
+                    ],
+                ],
+            ],
+        ]),
+    ]);
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    (new EnrichMarketplaceChannelOrderJob(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef))
+        ->handle(app(MarketplaceChannelOrderDetailEnricher::class));
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->first();
+    expect($order)->not->toBeNull()
+        ->and($order->platform_location_id)->toBe('IDZ')
+        ->and((int) $order->aria_warehouse_id)->toBe($warehouse->id)
+        ->and($order->detail_enriched_at)->not->toBeNull();
+});
+
+it('records enrich error when shopee detail api returns empty', function () {
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => 'error',
+            'message' => 'not found',
+            'response' => ['order_list' => []],
+        ]),
+    ]);
+
+    $orderRef = 'SHOPEE-ENRICH-FAIL';
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '76610113',
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    (new EnrichMarketplaceChannelOrderJob(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef))
+        ->handle(app(MarketplaceChannelOrderDetailEnricher::class));
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->first();
+    expect($order->detail_enriched_at)->toBeNull()
+        ->and($order->detail_enrich_error)->not->toBeNull();
+});
+
+it('does not dispatch enrich on duplicate webhook idempotency', function () {
+    Bus::fake([EnrichMarketplaceChannelOrderJob::class]);
+
+    $payload = [
+        'type' => 1,
+        'tts_notification_id' => 'dup-enrich-132',
+        'shop_id' => '100',
+        'data' => [
+            'order_id' => 'ORD-DUP-ENRICH',
+            'order_status' => 'UNPAID',
+        ],
+    ];
+
+    $recorder = app(MarketplaceWebhookRecorder::class);
+    $recorder->recordTikTok($payload, true);
+    $recorder->recordTikTok($payload, true);
+
+    Bus::assertDispatchedTimes(EnrichMarketplaceChannelOrderJob::class, 1);
+});

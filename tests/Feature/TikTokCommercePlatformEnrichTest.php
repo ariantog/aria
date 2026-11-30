@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\EnrichMarketplaceChannelOrderJob;
 use App\Jobs\EnrichMarketplaceTikTokCommercePlatformJob;
 use App\Jobs\PersistTikTokShopWebhookInboxJob;
 use App\Models\MarketplaceChannelOrder;
@@ -20,11 +21,12 @@ beforeEach(function () {
         'tiktok_shop.driver' => 'mock',
         'tiktok_shop.enrich_commerce_platform' => true,
         'marketplace.webhook.unified_storage' => true,
+        'marketplace.webhook.enrich_after_upsert' => true,
     ]);
 });
 
-it('dispatches commerce_platform enrich job when tiktok webhook has order_id', function () {
-    Bus::fake([EnrichMarketplaceTikTokCommercePlatformJob::class]);
+it('dispatches channel order enrich job when tiktok webhook has order_id', function () {
+    Bus::fake([EnrichMarketplaceChannelOrderJob::class]);
 
     $body = '{"type":1,"tts_notification_id":"enrich-dispatch-1","shop_id":"7495540735365777507","timestamp":1718305585,"data":{"order_id":"TOKO-WEBHOOK-1","order_status":"UNPAID","update_time":1718305585}}';
     $authorization = app(TikTokShopWebhookSignatureVerifier::class)->sign($body);
@@ -42,8 +44,9 @@ it('dispatches commerce_platform enrich job when tiktok webhook has order_id', f
         $body,
     )->assertOk();
 
-    Bus::assertDispatched(EnrichMarketplaceTikTokCommercePlatformJob::class, function (EnrichMarketplaceTikTokCommercePlatformJob $job) {
-        return $job->orderRef === 'TOKO-WEBHOOK-1';
+    Bus::assertDispatched(EnrichMarketplaceChannelOrderJob::class, function (EnrichMarketplaceChannelOrderJob $job) {
+        return $job->orderRef === 'TOKO-WEBHOOK-1'
+            && $job->channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK;
     });
 });
 
@@ -94,7 +97,7 @@ it('backfills commerce_platform via artisan command', function () {
 });
 
 it('backfills commerce_platform on new webhook when channel order already has platform', function () {
-    Bus::fake([EnrichMarketplaceTikTokCommercePlatformJob::class]);
+    Bus::fake([EnrichMarketplaceChannelOrderJob::class, EnrichMarketplaceTikTokCommercePlatformJob::class]);
 
     $orderRef = 'LATE-WEBHOOK-99';
     MarketplaceChannelOrder::query()->create([
@@ -123,6 +126,7 @@ it('backfills commerce_platform on new webhook when channel order already has pl
     );
 
     Bus::assertNotDispatched(EnrichMarketplaceTikTokCommercePlatformJob::class);
+    Bus::assertDispatched(EnrichMarketplaceChannelOrderJob::class, fn (EnrichMarketplaceChannelOrderJob $job) => $job->orderRef === $orderRef);
 
     expect(MarketplaceWebhookEvent::query()
         ->where('order_ref', $orderRef)
@@ -132,8 +136,8 @@ it('backfills commerce_platform on new webhook when channel order already has pl
 });
 
 it('does not dispatch enrich job when feature flag is off', function () {
-    config(['tiktok_shop.enrich_commerce_platform' => false]);
-    Bus::fake([EnrichMarketplaceTikTokCommercePlatformJob::class]);
+    config(['marketplace.webhook.enrich_after_upsert' => false]);
+    Bus::fake([EnrichMarketplaceChannelOrderJob::class, EnrichMarketplaceTikTokCommercePlatformJob::class]);
 
     $body = '{"type":1,"tts_notification_id":"enrich-off-1","shop_id":"7495540735365777507","timestamp":1718305585,"data":{"order_id":"OFF-1","order_status":"UNPAID"}}';
     $authorization = app(TikTokShopWebhookSignatureVerifier::class)->sign($body);
@@ -151,7 +155,7 @@ it('does not dispatch enrich job when feature flag is off', function () {
         $body,
     )->assertOk();
 
-    Bus::assertNotDispatched(EnrichMarketplaceTikTokCommercePlatformJob::class);
+    Bus::assertNotDispatched(EnrichMarketplaceChannelOrderJob::class);
 });
 
 it('persists platform_warehouse_id from mock get order detail via enrich job', function () {

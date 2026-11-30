@@ -112,7 +112,5 @@ class PersistTikTokShopWebhookInboxJob implements ShouldQueue
                 return;
             }
         }
-
-        EnrichMarketplaceTikTokCommercePlatformJob::dispatch($orderId);
     }
 }
