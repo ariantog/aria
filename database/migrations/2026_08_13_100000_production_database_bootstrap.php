@@ -117,6 +117,7 @@ return new class extends Migration
         (require __DIR__.'/2026_11_15_100000_install_jubelio_proxy_tables.php')->up();
         (require __DIR__.'/2026_11_23_120000_install_omnichannel_settings_table.php')->up();
         (require __DIR__.'/2026_11_23_160000_install_marketplace_warehouse_syncs_table.php')->up();
+        (require __DIR__.'/2026_11_30_140000_install_user_omnichannel_warehouses.php')->up();
     }
 
     public function down(): void

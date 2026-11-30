@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Location;
+use App\Models\Omnichannel;
 use App\Models\StaffRole;
 use App\Models\User;
+use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use App\Support\PermissionTableConfig;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -84,18 +86,26 @@ class UserController extends Controller
         return redirect()->route('users.index')->with('success', 'User created.');
     }
 
-    public function edit(User $user)
+    public function edit(User $user, MarketplaceWebhookShopWarehouseResolver $shopResolver)
     {
         Gate::authorize(User::getPermissions()['edit']);
 
+        $user->load(['roles', 'staffRoles', 'omnichannelWarehouses']);
+
         return view('users.edit', [
-            'editUser' => $user->load(['roles', 'staffRoles']),
+            'editUser' => $user,
             'userRoles' => $user->roles->pluck('name'),
             'locations' => Location::all(),
             'roles' => $this->rolesForUserAssignment(),
             'staffRoles' => $this->staffRolesForAssignment(),
             'assignedStaffRoleIds' => old('staff_role_ids', $user->staffRoles->pluck('id')->all()),
             'canAssignStaffRoles' => $this->canAssignStaffRoles(),
+            'omnichannelWarehouseOptions' => $shopResolver->warehouseOptions(),
+            'assignedOmnichannelWarehouseIds' => old(
+                'omnichannel_warehouse_ids',
+                $user->omnichannelWarehouses->pluck('id')->all(),
+            ),
+            'canAssignOmnichannelWarehouses' => $this->canAssignOmnichannelWarehouses(),
         ]);
     }
 
@@ -129,6 +139,7 @@ class UserController extends Controller
         }
         $user->syncRoles([$data['role']]);
         $this->syncStaffRolesIfAllowed($request, $user);
+        $this->syncOmnichannelWarehousesIfAllowed($request, $user);
 
         return redirect()->route('users.index')->with('success', 'User updated.');
     }
@@ -195,6 +206,20 @@ class UserController extends Controller
         return request()->user()?->can(User::getPermissions()['staff-roles-edit']) ?? false;
     }
 
+    private function canAssignOmnichannelWarehouses(): bool
+    {
+        $user = request()->user();
+        if ($user === null) {
+            return false;
+        }
+
+        $userPerms = User::getPermissions();
+        $omniPerms = Omnichannel::getPermissions();
+
+        return $user->can($userPerms['omnichannel-warehouses-edit'])
+            || $user->can($omniPerms['orders-scope-edit']);
+    }
+
     /**
      * @return \Illuminate\Database\Eloquent\Collection<int, StaffRole>
      */
@@ -218,6 +243,43 @@ class UserController extends Controller
         ]);
 
         $user->staffRoles()->sync($data['staff_role_ids'] ?? []);
+    }
+
+    private function syncOmnichannelWarehousesIfAllowed(Request $request, User $user): void
+    {
+        if (! $this->canAssignOmnichannelWarehouses()) {
+            return;
+        }
+
+        if (! Schema::hasColumn('users', 'all_omnichannel_warehouses')) {
+            return;
+        }
+
+        $mappedIds = array_map('intval', array_keys(app(MarketplaceWebhookShopWarehouseResolver::class)->warehouseOptions()));
+
+        $data = $request->validate([
+            'all_omnichannel_warehouses' => 'nullable|boolean',
+            'omnichannel_warehouse_ids' => 'nullable|array',
+            'omnichannel_warehouse_ids.*' => ['integer', Rule::in($mappedIds)],
+        ]);
+
+        $allWarehouses = filter_var($data['all_omnichannel_warehouses'] ?? true, FILTER_VALIDATE_BOOLEAN);
+        $user->update(['all_omnichannel_warehouses' => $allWarehouses]);
+
+        if ($allWarehouses || ! Schema::hasTable('user_omnichannel_warehouses')) {
+            $user->omnichannelWarehouses()->sync([]);
+
+            return;
+        }
+
+        $ids = collect($data['omnichannel_warehouse_ids'] ?? [])
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn (int $id) => $id > 0 && in_array($id, $mappedIds, true))
+            ->unique()
+            ->values()
+            ->all();
+
+        $user->omnichannelWarehouses()->sync($ids);
     }
 
     /**

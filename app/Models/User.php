@@ -122,6 +122,7 @@ class User extends Authenticatable
         'password',
         'active',
         'location_id',
+        'all_omnichannel_warehouses',
     ];
 
     /**
@@ -148,6 +149,7 @@ class User extends Authenticatable
             'password' => 'hashed',
             'two_factor_confirmed_at' => 'datetime',
             'active' => 'boolean',
+            'all_omnichannel_warehouses' => 'boolean',
         ];
     }
 
@@ -166,6 +168,13 @@ class User extends Authenticatable
         return $this->belongsToMany(StaffRole::class, 'staff_role_user', 'user_id', 'staff_role_id')
             ->withTimestamps()
             ->orderBy('staff_roles.sort_order');
+    }
+
+    public function omnichannelWarehouses(): BelongsToMany
+    {
+        return $this->belongsToMany(Addrbook::class, 'user_omnichannel_warehouses', 'user_id', 'warehouse_id')
+            ->withTimestamps()
+            ->orderBy('customers.name');
     }
 
     public static function getPermissions(): array
@@ -188,6 +197,8 @@ class User extends Authenticatable
             // Operational staff roles (checklist assignment)
             'staff-roles-view' => 'users-staff-roles-view',
             'staff-roles-edit' => 'users-staff-roles-edit',
+
+            'omnichannel-warehouses-edit' => 'users-omnichannel-warehouses-edit',
         ];
     }
 
