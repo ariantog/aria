@@ -257,3 +257,94 @@ it('reads aria and platform warehouse from persisted channel order columns', fun
     expect($resolver->warehouseNameForListRow($order, [], []))->toBe('Stored Column WH')
         ->and($resolver->platformWarehouseLabelForListRow($order))->toBe('Toko pusat');
 });
+
+it('resolves shopee platform warehouse name from shopee_syncs via persisted aria_warehouse_id when shop_ref empty', function () {
+    if (! \Illuminate\Support\Facades\Schema::hasColumn('marketplace_channel_orders', 'aria_warehouse_id')) {
+        $this->markTestSkipped('aria_warehouse_id column missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Aria Gudang']);
+    $locationId = 'IDZ';
+
+    Shopeesync::create([
+        'warehouse_id' => $warehouse->id,
+        'shop_id' => 76610113,
+        'shopee_location_id' => $locationId,
+        'shopee_warehouse_id' => 1,
+        'shopee_warehouse_name' => 'Toko pusat via warehouse id',
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => 'SHOPEE-NO-SHOP-REF-1',
+        'shop_ref' => '',
+        'platform_location_id' => $locationId,
+        'aria_warehouse_id' => $warehouse->id,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $resolver = app(MarketplaceWebhookShopWarehouseResolver::class);
+
+    expect($resolver->platformWarehouseLabelForListRow($order))->toBe('Toko pusat via warehouse id');
+});
+
+it('resolves distinct tiktok platform warehouse labels per mapped aria gudang for same shop', function () {
+    if (! \Illuminate\Support\Facades\Schema::hasColumn('marketplace_channel_orders', 'aria_warehouse_id')) {
+        $this->markTestSkipped('aria_warehouse_id column missing');
+    }
+
+    $warehouseA = Addrbook::factory()->warehouse()->create(['name' => 'Gudang A']);
+    $warehouseB = Addrbook::factory()->warehouse()->create(['name' => 'Gudang B']);
+    $shopRef = '7495540735365777507';
+    $platformWhA = '7392489215199020821';
+    $platformWhB = '7392489215199020999';
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        'shop_ref' => $shopRef,
+        'shop_name' => 'CoreNation Active',
+        'platform_warehouse_id' => $platformWhA,
+        'platform_location_id' => '',
+        'platform_warehouse_name' => 'CITOS - Tiktok',
+        'warehouse_id' => $warehouseA->id,
+    ]);
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        'shop_ref' => $shopRef,
+        'shop_name' => 'CoreNation Active',
+        'platform_warehouse_id' => $platformWhB,
+        'platform_location_id' => '',
+        'platform_warehouse_name' => 'Pusat - Tiktok',
+        'warehouse_id' => $warehouseB->id,
+    ]);
+
+    $orderA = MarketplaceChannelOrder::query()->create([
+        'channel' => 'tiktok',
+        'order_ref' => 'TTS-WH-A-1',
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => $platformWhA,
+        'aria_warehouse_id' => $warehouseA->id,
+        'order_status' => 'AWAITING_SHIPMENT',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $orderB = MarketplaceChannelOrder::query()->create([
+        'channel' => 'tiktok',
+        'order_ref' => 'TTS-WH-B-1',
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => $platformWhB,
+        'aria_warehouse_id' => $warehouseB->id,
+        'order_status' => 'AWAITING_SHIPMENT',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $resolver = app(MarketplaceWebhookShopWarehouseResolver::class);
+
+    expect($resolver->platformWarehouseLabelForListRow($orderA))->toBe('CITOS - Tiktok')
+        ->and($resolver->platformWarehouseLabelForListRow($orderB))->toBe('Pusat - Tiktok');
+});
