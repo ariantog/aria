@@ -22,6 +22,11 @@ class OmnichannelUserWarehouseScope
             return true;
         }
 
+        // Null on unsaved/fresh models matches DB default true — do not treat as scoped-off.
+        if ($user->all_omnichannel_warehouses === null) {
+            return true;
+        }
+
         return (bool) $user->all_omnichannel_warehouses;
     }
 
