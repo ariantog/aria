@@ -76,9 +76,9 @@
                 </select>
             </div>
             @endif
-            <div class="flex flex-col gap-1">
+            <div class="flex flex-col gap-1" data-testid="omnichannel-orders-warehouse-filter">
                 <label for="warehouse_id" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Gudang</label>
-                <select name="warehouse_id" id="warehouse_id" class="max-w-[14rem] {{ $formControlClassSm }}">
+                <select name="warehouse_id" id="warehouse_id" class="max-w-[14rem] {{ $formControlClassSm }}" data-testid="omnichannel-orders-warehouse-select">
                     <option value="">Semua</option>
                     @foreach($warehouseOptions as $wid => $wname)
                     <option value="{{ $wid }}" @selected((int) $filters['warehouse_id'] === (int) $wid)>{{ $wname }}</option>
