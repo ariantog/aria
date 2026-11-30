@@ -55,6 +55,14 @@ return [
         ),
 
         /**
+         * Queue EnrichMarketplaceChannelOrderJob after each new marketplace_channel_orders upsert.
+         */
+        'enrich_after_upsert' => filter_var(
+            env('MARKETPLACE_WEBHOOK_ENRICH_AFTER_UPSERT', true),
+            FILTER_VALIDATE_BOOLEAN
+        ),
+
+        /**
          * Default retention for marketplace:prune-webhook-events (days).
          * Also applies to legacy shopee_push_inbox and tiktok_shop_webhook_inbox (created_at).
          */
