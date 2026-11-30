@@ -4,6 +4,7 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use App\Support\FillsProductionColumnDefaults;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -149,8 +150,24 @@ class User extends Authenticatable
             'password' => 'hashed',
             'two_factor_confirmed_at' => 'datetime',
             'active' => 'boolean',
-            'all_omnichannel_warehouses' => 'boolean',
         ];
+    }
+
+    /**
+     * Null/missing means legacy default: all mapped gudang (incl. unmapped order queue).
+     */
+    protected function allOmnichannelWarehouses(): Attribute
+    {
+        return Attribute::make(
+            get: function (mixed $value, array $attributes): bool {
+                if (! array_key_exists('all_omnichannel_warehouses', $attributes) || $attributes['all_omnichannel_warehouses'] === null) {
+                    return true;
+                }
+
+                return filter_var($attributes['all_omnichannel_warehouses'], FILTER_VALIDATE_BOOLEAN);
+            },
+            set: fn (mixed $value) => filter_var($value, FILTER_VALIDATE_BOOLEAN) ? 1 : 0,
+        );
     }
 
     public function location()
