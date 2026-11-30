@@ -2,6 +2,8 @@
 
 Phase 1 fulfillment cutover: post SELL transactions from `marketplace_channel_orders` instead of `jubelio:order-jubelio-to-aria`.
 
+**Maintainer decision (2026-11-30):** effective gate = **platform shipped** (`post_sell_gate = shipped`), not AWB printed in Aria. Ready-to-ship / AWB tabs remain ops-only. Project note: `docs/fulfillment-native-sell-shipped-decision.md` in the Omnichannel store.
+
 ## Command
 
 `php artisan omnichannel:post-shipped-orders`
@@ -20,11 +22,13 @@ Registered in Cron Manager as **Omnichannel post shipped marketplace sells** (`e
 | `OMNICHANNEL_POST_SELL_DRY_RUN` | `false` | Log would-post without transactions |
 | `OMNICHANNEL_POST_SELL_GATE` | `shipped` | `shipped` or `awb_printed` (config default) |
 
-### Gate precedence (env vs UI)
+### Gate precedence (env vs UI vs seed)
 
 1. **Effective gate** at runtime: `OmnichannelSettingStore::resolvePostSellGate()` → value in `omnichannel_settings` key `post_sell_gate` when set to `shipped` or `awb_printed`.
-2. **Otherwise** fall back to `config('marketplace.post_sell.gate')` from `OMNICHANNEL_POST_SELL_GATE`.
-3. **Omnichannel → Settings → Fulfillment** saves the DB override (permission `omnichannel-settings-edit`). Env remains the bootstrap default until the maintainer saves from UI.
+2. **Otherwise** fall back to `config('marketplace.post_sell.gate')` from `OMNICHANNEL_POST_SELL_GATE` (default `shipped`).
+3. **New installs / bootstrap:** `OmnichannelSettingSeeder` (with `DatabaseSeeder` and `ProductionBootstrapSeeder`) writes `post_sell_gate = shipped` only when the key is missing or invalid — does not overwrite an operator choice.
+4. **Omnichannel → Settings → Fulfillment** saves the DB override (permission `omnichannel-settings-edit`). UI marks **Shipped (platform)** as the recommended default.
+
 | `OMNICHANNEL_POST_SELL_MAX_AGE_DAYS` | `30` | Rolling window |
 | `OMNICHANNEL_POST_SELL_BATCH_SIZE` | `25` | Per run |
 | `OMNICHANNEL_POST_SELL_CHANNELS` | `shopee` | Comma list (`shopee`, `tiktok`) |
