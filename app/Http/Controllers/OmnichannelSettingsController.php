@@ -14,6 +14,8 @@ use App\Models\TikTokShop;
 use App\Models\TiktokShopSync;
 use App\Services\JubelioService;
 use App\Services\Marketplace\OmnichannelSettingStore;
+use App\Services\Omnichannel\OmnichannelCutoverChecklistPdfService;
+use Illuminate\Http\Response;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\Shopee\ShopeeStockOpenApiService;
 use App\Services\TikTokShop\TikTokShopOAuthService;
@@ -271,5 +273,13 @@ class OmnichannelSettingsController extends Controller
         return redirect()
             ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
             ->with('success', 'Gate native post SELL disimpan.');
+    }
+
+    public function cutoverChecklistPdf(Request $request, OmnichannelCutoverChecklistPdfService $pdf): Response
+    {
+        abort_unless(Gate::check(Omnichannel::getPermissions()['view'])
+            || Omnichannel::userCanSettings($request->user()), 403);
+
+        return $pdf->download();
     }
 }

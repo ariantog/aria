@@ -351,6 +351,11 @@ $postSellGateSelected = old(
     </div>
     @elseif($tab === 'fulfillment')
     <div class="max-w-2xl space-y-4" data-testid="omnichannel-settings-fulfillment">
+        <div class="flex flex-wrap gap-2">
+            <a href="{{ route('omnichannel.settings.cutover-checklist-pdf') }}"
+               class="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-900 hover:bg-blue-100"
+               data-testid="omnichannel-settings-download-cutover-checklist-pdf">Unduh panduan cek cutover (PDF)</a>
+        </div>
         <section id="omnichannel-settings-post-sell-gate" class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800/50">
             <h2 class="text-sm font-semibold text-gray-900">Native post SELL — eligibility gate</h2>
             <p class="mt-2 text-sm text-gray-600">
