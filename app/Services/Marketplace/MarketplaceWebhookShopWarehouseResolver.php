@@ -321,6 +321,75 @@ class MarketplaceWebhookShopWarehouseResolver
     }
 
     /**
+     * Resolved Aria gudang id for list rows (mirrors {@see warehouseNameForListRow} without name lookup).
+     *
+     * @param  array<string, int>  $shopRefToWarehouse
+     */
+    public function resolveAriaWarehouseIdForListRow(object $row, array $shopRefToWarehouse = []): int
+    {
+        $channel = strtolower((string) ($row->channel ?? ''));
+
+        if ($row instanceof MarketplaceChannelOrder
+            && Schema::hasColumn('marketplace_channel_orders', 'aria_warehouse_id')) {
+            $persistedId = (int) ($row->aria_warehouse_id ?? 0);
+            if ($persistedId > 0) {
+                return $persistedId;
+            }
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
+            && $row instanceof MarketplaceChannelOrder) {
+            $locationId = trim((string) ($row->platform_location_id ?? ''));
+            if ($locationId !== '') {
+                $shopId = $this->shopRefToPositiveInt($row->shop_ref ?? null);
+                $warehouseId = $this->warehouseSyncResolver->ariaWarehouseForShopeePickup($shopId, [
+                    'shopee_location_id' => strtoupper($locationId),
+                    'shopee_warehouse_id' => (int) ($row->platform_warehouse_id ?? 0),
+                ]);
+                if ($warehouseId > 0) {
+                    return $warehouseId;
+                }
+            }
+        }
+
+        $payload = $this->payloadForListRow($row);
+        $commercePlatform = isset($row->commerce_platform) ? (string) $row->commerce_platform : null;
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            $warehouseId = $this->resolveAriaWarehouseId(
+                $row->shop_ref ?? null,
+                $payload,
+                $commercePlatform,
+                $channel,
+            );
+            if ($warehouseId > 0) {
+                return $warehouseId;
+            }
+        }
+
+        if ($payload !== null) {
+            $warehouseId = $this->resolveAriaWarehouseId(
+                $row->shop_ref ?? null,
+                $payload,
+                $commercePlatform,
+                $channel !== '' ? $channel : null,
+            );
+            if ($warehouseId > 0) {
+                return $warehouseId;
+            }
+        }
+
+        $shopRef = $this->normalizeShopRef($row->shop_ref ?? null);
+        if ($shopRef !== '') {
+            $warehouseId = (int) ($shopRefToWarehouse[$shopRef] ?? $this->warehouseIdForShopRef($shopRef));
+
+            return $warehouseId > 0 ? $warehouseId : 0;
+        }
+
+        return 0;
+    }
+
+    /**
      * Platform warehouse label for list rows (matrix name when mapped, else raw id).
      */
     public function platformWarehouseLabelForListRow(object $row): ?string
@@ -339,8 +408,29 @@ class MarketplaceWebhookShopWarehouseResolver
         $shopRef = $this->normalizeShopRef($row->shop_ref ?? null);
         $commercePlatform = isset($row->commerce_platform) ? (string) $row->commerce_platform : null;
 
+        $warehouseId = $this->resolveAriaWarehouseIdForListRow($row);
+        if ($warehouseId > 0) {
+            $name = $this->lookupPlatformWarehouseNameByAriaWarehouseId(
+                $channel,
+                $shopRef !== '' ? $shopRef : null,
+                $warehouseId,
+                $platformId,
+                $commercePlatform,
+            );
+            if ($name !== null && $name !== '') {
+                return $name;
+            }
+        }
+
         if ($shopRef !== '' && Schema::hasTable('marketplace_warehouse_syncs')) {
             $name = $this->lookupPlatformWarehouseName($channel, $shopRef, $platformId, $commercePlatform);
+            if ($name !== null && $name !== '') {
+                return $name;
+            }
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $name = $this->lookupShopeeLegacyPlatformWarehouseName($shopRef, $platformId);
             if ($name !== null && $name !== '') {
                 return $name;
             }
@@ -540,6 +630,116 @@ class MarketplaceWebhookShopWarehouseResolver
                     ->where('shopee_warehouse_id', $numericId)
                     ->value('shopee_warehouse_name');
             }
+        }
+
+        return filled($name) ? trim((string) $name) : null;
+    }
+
+    protected function lookupPlatformWarehouseNameByAriaWarehouseId(
+        string $channel,
+        ?string $shopRef,
+        int $warehouseId,
+        ?string $platformKey,
+        ?string $commercePlatform,
+    ): ?string {
+        if ($warehouseId <= 0) {
+            return null;
+        }
+
+        $channel = strtolower(trim($channel));
+        $shopRef = $shopRef !== null ? $this->normalizeShopRef($shopRef) : '';
+        $platformKey = $platformKey !== null ? trim($platformKey) : '';
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            if (Schema::hasTable('shopee_syncs')) {
+                $legacyQuery = Shopeesync::query()->where('warehouse_id', $warehouseId);
+                if ($shopRef !== '') {
+                    $shopId = $this->shopRefToPositiveInt($shopRef);
+                    if ($shopId !== null && $shopId > 0) {
+                        $legacyQuery->where('shop_id', $shopId);
+                    }
+                }
+                if ($platformKey !== '') {
+                    $locationId = strtoupper($platformKey);
+                    $name = (clone $legacyQuery)
+                        ->whereRaw('UPPER(TRIM(shopee_location_id)) = ?', [$locationId])
+                        ->value('shopee_warehouse_name');
+                    if (! filled($name) && ctype_digit($platformKey)) {
+                        $numericId = (int) $platformKey;
+                        if ($numericId > 0) {
+                            $name = (clone $legacyQuery)
+                                ->where('shopee_warehouse_id', $numericId)
+                                ->value('shopee_warehouse_name');
+                        }
+                    }
+                }
+                if (! filled($name)) {
+                    $name = (clone $legacyQuery)->value('shopee_warehouse_name');
+                }
+                if (filled($name)) {
+                    return trim((string) $name);
+                }
+            }
+
+            if (Schema::hasTable('marketplace_warehouse_syncs')) {
+                $matrixBase = MarketplaceWarehouseSync::query()
+                    ->where('channel', MarketplaceWarehouseSync::CHANNEL_SHOPEE)
+                    ->where('warehouse_id', $warehouseId);
+                if ($shopRef !== '') {
+                    $matrixBase->where('shop_ref', $shopRef);
+                }
+                $name = null;
+                if ($platformKey !== '') {
+                    $locationId = strtoupper($platformKey);
+                    $name = (clone $matrixBase)
+                        ->where('platform_location_id', $locationId)
+                        ->value('platform_warehouse_name');
+                    if (! filled($name)) {
+                        $name = (clone $matrixBase)
+                            ->where('platform_warehouse_id', $platformKey)
+                            ->value('platform_warehouse_name');
+                    }
+                }
+                if (! filled($name)) {
+                    $name = (clone $matrixBase)->value('platform_warehouse_name');
+                }
+
+                return filled($name) ? trim((string) $name) : null;
+            }
+
+            return null;
+        }
+
+        if (! in_array($channel, [MarketplaceWebhookRecorder::CHANNEL_TIKTOK, 'tokopedia'], true)
+            || ! Schema::hasTable('marketplace_warehouse_syncs')) {
+            return null;
+        }
+
+        $base = MarketplaceWarehouseSync::query()
+            ->where('channel', MarketplaceWarehouseSync::CHANNEL_TIKTOK)
+            ->where('warehouse_id', $warehouseId);
+
+        if ($shopRef !== '') {
+            $base->where('shop_ref', $shopRef);
+        }
+
+        $name = null;
+        if ($platformKey !== '') {
+            $scoped = (clone $base)->where('platform_warehouse_id', $platformKey);
+            $commerce = $this->normalizeCommercePlatform($commercePlatform);
+            if ($commerce !== '') {
+                $name = (clone $scoped)->where('commerce_platform', $commerce)->value('platform_warehouse_name');
+            }
+            if (! filled($name)) {
+                $name = (clone $scoped)->where('commerce_platform', '')->value('platform_warehouse_name');
+            }
+            if (! filled($name)) {
+                $name = (clone $scoped)->value('platform_warehouse_name');
+            }
+        }
+
+        if (! filled($name)) {
+            $name = (clone $base)->value('platform_warehouse_name');
         }
 
         return filled($name) ? trim((string) $name) : null;
