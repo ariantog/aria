@@ -24,10 +24,6 @@ class MarketplaceChannelOrderDetailEnricher
 
     public function shouldAttemptEnrichment(string $channel): bool
     {
-        if (! filter_var(config('marketplace.webhook.enrich_after_upsert', true), FILTER_VALIDATE_BOOLEAN)) {
-            return false;
-        }
-
         $channel = strtolower(trim($channel));
 
         return in_array($channel, [

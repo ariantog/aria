@@ -9,6 +9,10 @@ use App\Services\PermissionGenerator;
 
 beforeEach(function () {
     app(PermissionGenerator::class)->generateForModule('Omnichannel');
+    config([
+        'tiktok_shop.driver' => 'mock',
+        'tiktok_shop.enrich_commerce_platform' => true,
+    ]);
 });
 
 it('hydrates warehouse labels for current orders list rows via json endpoint', function () {
@@ -60,6 +64,44 @@ it('hydrates warehouse labels for current orders list rows via json endpoint', f
 
     $order->refresh();
     expect((int) $order->aria_warehouse_id)->toBe($warehouse->id);
+});
+
+it('warehouse labels endpoint fetches order detail when cache hydrate is insufficient', function () {
+    if (! \Illuminate\Support\Facades\Schema::hasColumn('marketplace_channel_orders', 'detail_enriched_at')) {
+        $this->markTestSkipped('detail_enriched_at column missing');
+    }
+
+    $admin = User::factory()->create();
+    $shopRef = '7495540735365777507';
+    $platformWhId = '7392489215199020821';
+    $orderRef = 'WH-ENRICH-LAZY-1';
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => $platformWhId,
+        'platform_location_id' => '',
+        'platform_warehouse_name' => 'TTS Hub',
+        'warehouse_id' => Addrbook::factory()->warehouse()->create()->id,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'tiktok',
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'UNPAID',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $this->actingAs($admin)
+        ->postJson(route('omnichannel.orders.warehouse-labels'), ['ids' => [$order->id]])
+        ->assertOk()
+        ->assertJsonPath('labels.'.$order->id.'.platform_wh', 'TTS Hub');
+
+    $order->refresh();
+    expect($order->detail_enriched_at)->not->toBeNull()
+        ->and($order->platform_warehouse_id)->toBe($platformWhId);
 });
 
 it('queues lazy warehouse load when aria warehouse id is not set yet', function () {
