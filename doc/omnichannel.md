@@ -244,15 +244,17 @@ Code: `MarketplaceWebhookStatusPresenter` (ranks, COD, skip tracking/fulfillment
 
 ### Current orders ops buckets (`view=orders`)
 
-The **Current orders** tab groups rows like Jubelio’s pending / ready queue (not only `last_event_at` sort). Query param **`ops_bucket`**: `all` | `unprocessed` | `ready_to_ship` | `in_transit` | `completed` | `cancelled`. **Default** when the param is omitted: **`unprocessed`** (events view ignores this).
+The **Current orders** tab groups rows like Jubelio’s pending / ready queue (not only `last_event_at` sort). Query param **`ops_bucket`**: `all` | `unprocessed` | `need_awb_print` | `ready_to_ship` | `in_transit` | `completed` | `request_cancel` | `cancelled`. **Default** when the param is omitted: **`unprocessed`** (events view ignores this). The list shows **Jubelio-style status tabs** (pill chips with counts): **Semua**, **Siap proses**, **Perlu cetak AWB**, **Request batal**; additional buckets live under the **⋯** menu.
 
 | Bucket | Shopee `order_status` | TikTok / Tokopedia |
 |--------|----------------------|-------------------|
 | Unprocessed | `PROCESSED` (needs AWB/pick); also `READY_TO_SHIP` / `RETRY_SHIP` when **`awb_printed_at` is null** (webhook may advance platform status before Cetak AWB) | `AWAITING_SHIPMENT` |
+| Need AWB print | `awb_document_ready_at` set and **`awb_printed_at` null** (any status in date window) | same |
 | Ready to ship | `READY_TO_SHIP`, `RETRY_SHIP` **and** `awb_printed_at` set | `AWAITING_COLLECTION` only (no AWB column gate) |
 | In transit | `SHIPPED`, `TO_CONFIRM_RECEIVE` | `PARTIALLY_SHIPPING`, `IN_TRANSIT`, `DELIVERED` |
 | Completed | `COMPLETED` | `COMPLETED` |
-| Cancelled | `IN_CANCEL`, `CANCELLED`, … | `CANCEL`, `CANCELLED`, … |
+| Request cancel | `IN_CANCEL` | — |
+| Cancelled | `CANCELLED`, `CANCELED`, … | `CANCEL`, `CANCELLED`, … |
 
 `ops_bucket=all` sorts **unprocessed first**, then `last_event_at` desc. Stat card counts respect the same date/channel/warehouse filters but not the active bucket. Filling **order ref** skips the ops bucket (and date window), same as Jubelio invoice search. Implementation: `MarketplaceChannelOrderOpsBucket`, `MarketplaceWebhookInboxQuery::ordersQuery()`.
 
