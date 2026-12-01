@@ -1,3 +1,6 @@
+<div class="flex flex-col gap-4">
+    @include('omnichannel.partials.settings-listing-qty-test')
+
 <div class="rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800/50" data-testid="omnichannel-listing-sync-audit">
     <div class="border-b border-gray-100 px-3 py-2.5 dark:border-gray-700">
         <h2 class="text-sm font-medium text-gray-700 dark:text-gray-200">Return listing pilot — read-back audit</h2>
@@ -91,4 +94,5 @@
         </details>
         @endif
     </div>
+</div>
 </div>

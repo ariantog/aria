@@ -94,6 +94,22 @@ class Omnichannel
         return $user->can(self::getPermissions()['settings-edit']);
     }
 
+    public static function userCanListingPush(?User $user): bool
+    {
+        if ($user === null) {
+            return false;
+        }
+
+        if ($user->is_superadmin) {
+            return true;
+        }
+
+        $perms = self::getPermissions();
+
+        return $user->can($perms['listing-push'])
+            || $user->can($perms['settings']);
+    }
+
     public static function userCanNavGroup(?User $user): bool
     {
         if ($user === null) {

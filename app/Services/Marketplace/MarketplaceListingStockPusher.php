@@ -20,6 +20,8 @@ class MarketplaceListingStockPusher
 
     public const TRIGGER_TRANSACTION_MANUAL = 'transaction_manual';
 
+    public const TRIGGER_SETTINGS_PILOT = 'settings_pilot_test';
+
     public function __construct(
         private MarketplaceListingPushAllowlist $allowlist,
         private MarketplaceListingSellableCalculator $sellable,
@@ -108,6 +110,61 @@ class MarketplaceListingStockPusher
             $stats['pushed'] += $result['pushed'];
             $stats['skipped'] += $result['skipped'];
             $stats['errors'] = array_merge($stats['errors'], $result['errors']);
+        }
+
+        return $stats;
+    }
+
+    /**
+     * Maintainer test UI: push explicit listing qty for pilot allowlist SKUs only (no warehouse_item writes).
+     *
+     * @return array{pushed: int, skipped: int, errors: list<string>, audit_ids: list<int>}
+     */
+    public function pushPilotQtyAtWarehouse(
+        Item $item,
+        int $warehouseId,
+        int $targetQty,
+        ?string $channelOnly = null,
+    ): array {
+        $stats = ['pushed' => 0, 'skipped' => 0, 'errors' => [], 'audit_ids' => []];
+
+        if ($warehouseId <= 0) {
+            $stats['errors'][] = 'Gudang tidak valid.';
+
+            return $stats;
+        }
+
+        if (! $this->allowlist->allowsItem($item)) {
+            $stats['errors'][] = 'Item '.$item->id.' ('.$item->code.') tidak ada di MARKETPLACE_STOCK_PUSH_ITEM_IDS — push ditolak.';
+
+            return $stats;
+        }
+
+        $targetQty = max(0, $targetQty);
+
+        $channelFilter = $channelOnly !== null && $channelOnly !== ''
+            ? [strtolower($channelOnly)]
+            : null;
+
+        foreach ($this->targets->targetsForWarehouse($warehouseId) as $target) {
+            $result = $this->pushOne(
+                $item,
+                $target,
+                self::TRIGGER_SETTINGS_PILOT,
+                orderRef: null,
+                channels: $channelFilter,
+                qtyOverride: $targetQty,
+            );
+            $stats['pushed'] += $result['pushed'];
+            $stats['skipped'] += $result['skipped'];
+            $stats['errors'] = array_merge($stats['errors'], $result['errors']);
+            if (isset($result['audit_id']) && $result['audit_id'] > 0) {
+                $stats['audit_ids'][] = (int) $result['audit_id'];
+            }
+        }
+
+        if ($stats['pushed'] === 0 && $stats['skipped'] === 0 && $stats['errors'] === []) {
+            $stats['errors'][] = 'Tidak ada mapping marketplace untuk gudang ini'.($channelOnly ? ' / channel '.$channelOnly : '').'.';
         }
 
         return $stats;
@@ -220,7 +277,7 @@ class MarketplaceListingStockPusher
 
     /**
      * @param  list<string>|null  $channels  null = infer from target
-     * @return array{pushed: int, skipped: int, errors: list<string>}
+     * @return array{pushed: int, skipped: int, errors: list<string>, audit_id?: int}
      */
     private function pushOne(
         Item $item,
@@ -229,6 +286,7 @@ class MarketplaceListingStockPusher
         ?string $orderRef,
         ?array $channels = null,
         ?int $shopeePushCode = null,
+        ?int $qtyOverride = null,
     ): array {
         $stats = ['pushed' => 0, 'skipped' => 0, 'errors' => []];
         $channel = strtolower((string) ($target['channel'] ?? ''));
@@ -239,7 +297,9 @@ class MarketplaceListingStockPusher
         }
 
         $warehouseId = (int) ($target['warehouse_id'] ?? 0);
-        $qty = $this->sellable->listingQtyForWarehouseItem((int) $item->id, $warehouseId);
+        $qty = $qtyOverride !== null
+            ? max(0, $qtyOverride)
+            : $this->sellable->listingQtyForWarehouseItem((int) $item->id, $warehouseId);
         $shopRef = (string) ($target['shop_ref'] ?? '');
         $locationId = (string) ($target['platform_location_id'] ?? '');
 
@@ -310,7 +370,7 @@ class MarketplaceListingStockPusher
             $stats['skipped']++;
         }
 
-        $this->recordAudit(
+        $auditId = $this->recordAudit(
             $item,
             $channel,
             $shopRef,
@@ -328,6 +388,10 @@ class MarketplaceListingStockPusher
             $shopeePushCode,
             $error,
         );
+
+        if ($auditId !== null && $auditId > 0) {
+            $stats['audit_id'] = $auditId;
+        }
 
         return $stats;
     }
@@ -398,9 +462,9 @@ class MarketplaceListingStockPusher
         $readAt = null,
         ?int $shopeePushCode = null,
         ?string $errorMessage = null,
-    ): void {
+    ): ?int {
         if (! Schema::hasTable('marketplace_listing_stock_pushes')) {
-            return;
+            return null;
         }
 
         $attributes = [
@@ -438,9 +502,11 @@ class MarketplaceListingStockPusher
             $attributes['shopee_push_code'] = $shopeePushCode;
         }
 
-        MarketplaceListingStockPush::query()->updateOrCreate(
+        $row = MarketplaceListingStockPush::query()->updateOrCreate(
             ['idempotency_key' => $idempotencyKey],
             $attributes,
         );
+
+        return (int) $row->id;
     }
 }

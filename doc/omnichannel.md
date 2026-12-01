@@ -76,6 +76,8 @@ When Jubelio cron posts that sell (`submit_type = 2`), `TransactionService` dedu
 
 Permissions: `omnichannel-view`, `omnichannel-orders`, `omnichannel-orders-awb-reprint`, `omnichannel-settings`, `omnichannel-settings-edit`, `omnichannel-listing-push` via `App\Models\Omnichannel` + `PermissionGenerator`. Listing push from transaction show: `doc/transaction-marketplace-listing-sync.md`.
 
+**Listing sync audit tab — pilot qty test:** With `MARKETPLACE_STOCK_PUSH_ITEM_IDS` set, open **Omnichannel → Settings → Listing sync audit**. Pick allowlisted SKU + mapped gudang; use **Set qty**, **Tambah (+N)**, or **Kurangi (−N)**. Add/subtract are relative to the **Aria sellable hint** (physical − on_order − low-stock buffer); only marketplace listing APIs run — never `warehouse_item`. Requires `omnichannel-listing-push` or `omnichannel-settings`. Audit rows use trigger `settings_pilot_test`; flash links to table row ids.
+
 **Legacy route:** `/omnichannel` (shadow compare index)
 
 **Read-only guarantee (phase 1):** Shopee push **immediately upserts** a minimal `marketplace_order_shadows` row on HTTP (order status push code 3). **Full** Shopee `get_order_detail` + Jubelio line compare runs **on demand** when ops open `/omnichannel/shopee/{ordersn}` or post **Refresh** — not on every push. This path never creates `transactions`, changes `warehouse_item`, or calls `ProcessJubelioOrder`.

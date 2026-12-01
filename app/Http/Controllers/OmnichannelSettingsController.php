@@ -3,16 +3,20 @@
 namespace App\Http\Controllers;
 
 use App\Models\Addrbook;
+use App\Models\Item;
 use App\Models\Jubelio;
 use App\Models\Jubeliosync;
 use App\Models\MarketplaceListingStockPush;
 use App\Models\Omnichannel;
 use App\Models\ShopeePushInbox;
+use App\Models\MarketplaceWarehouseSync;
 use App\Models\ShopeeStock;
 use App\Models\Shopeesync;
 use App\Models\TikTokShop;
 use App\Models\TiktokShopSync;
 use App\Services\JubelioService;
+use App\Services\Marketplace\MarketplaceListingSellableCalculator;
+use App\Services\Marketplace\OmnichannelListingQtyTestPush;
 use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\Omnichannel\OmnichannelCutoverChecklistPdfService;
 use Illuminate\Http\Response;
@@ -50,6 +54,43 @@ class OmnichannelSettingsController extends Controller
             config('marketplace.listing_push.allowlist_item_ids', []),
             static fn ($id) => (int) $id > 0,
         ));
+
+        $pilotListingItems = collect();
+        $pilotListingWarehouses = collect();
+        $canListingQtyTest = Omnichannel::userCanListingPush($request->user());
+
+        if ($tab === 'listing-sync' && $allowlistItemIds !== []) {
+            $pilotListingItems = Item::query()
+                ->whereIn('id', $allowlistItemIds)
+                ->orderBy('code')
+                ->get(['id', 'code', 'name']);
+
+            $mappedWarehouseIds = [];
+            if (Schema::hasTable('marketplace_warehouse_syncs')) {
+                $mappedWarehouseIds = MarketplaceWarehouseSync::query()
+                    ->distinct()
+                    ->pluck('warehouse_id')
+                    ->map(static fn ($id) => (int) $id)
+                    ->filter(static fn (int $id) => $id > 0)
+                    ->all();
+            }
+            if ($mappedWarehouseIds === [] && Schema::hasTable('shopee_syncs')) {
+                $mappedWarehouseIds = Shopeesync::query()
+                    ->distinct()
+                    ->pluck('warehouse_id')
+                    ->map(static fn ($id) => (int) $id)
+                    ->filter(static fn (int $id) => $id > 0)
+                    ->all();
+            }
+
+            if ($mappedWarehouseIds !== []) {
+                $pilotListingWarehouses = Addrbook::query()
+                    ->where('type', Addrbook::TYPE_WAREHOUSE)
+                    ->whereIn('id', $mappedWarehouseIds)
+                    ->orderBy('name')
+                    ->get(['id', 'name']);
+            }
+        }
 
         if ($tab === 'listing-sync' && $listingPushTableExists) {
             $pushQuery = MarketplaceListingStockPush::query()
@@ -164,6 +205,10 @@ class OmnichannelSettingsController extends Controller
             'listingPushTableExists' => $listingPushTableExists,
             'allowlistItemIds' => $allowlistItemIds,
             'returnListingSyncEnabled' => (bool) config('marketplace.listing_push.return_listing_sync', false),
+            'canListingQtyTest' => $canListingQtyTest,
+            'pilotListingItems' => $pilotListingItems,
+            'pilotListingWarehouses' => $pilotListingWarehouses,
+            'listingQtyTestResult' => session('listing_qty_test_result'),
             'flash' => [
                 'success' => session('success'),
                 'error' => session('error') ?? session('errorMessage'),
@@ -246,5 +291,76 @@ class OmnichannelSettingsController extends Controller
             || Omnichannel::userCanSettings($request->user()), 403);
 
         return $pdf->download();
+    }
+
+    public function pushListingQtyTest(
+        Request $request,
+        OmnichannelListingQtyTestPush $testPush,
+        MarketplaceListingSellableCalculator $sellable,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanListingPush($request->user()), 403);
+
+        $validated = $request->validate([
+            'item_id' => ['required', 'integer', 'exists:items,id'],
+            'warehouse_id' => [
+                'required',
+                'integer',
+                Rule::exists('customers', 'id')->where(fn ($query) => $query->where('type', Addrbook::TYPE_WAREHOUSE)),
+            ],
+            'mode' => ['required', 'string', Rule::in(['set', 'add', 'subtract'])],
+            'qty' => ['required', 'integer', 'min:0', 'max:999999'],
+            'channel' => ['nullable', 'string', Rule::in(['', 'shopee', 'tiktok'])],
+        ]);
+
+        $item = Item::query()->findOrFail((int) $validated['item_id']);
+        $warehouseId = (int) $validated['warehouse_id'];
+        $channel = filled($validated['channel'] ?? null)
+            ? strtolower((string) $validated['channel'])
+            : null;
+
+        $result = $testPush->push(
+            $item,
+            $warehouseId,
+            (string) $validated['mode'],
+            (int) $validated['qty'],
+            $channel,
+        );
+
+        $resultPayload = [
+            'item_id' => $item->id,
+            'item_code' => $item->code,
+            'warehouse_id' => $warehouseId,
+            'mode' => $validated['mode'],
+            'amount' => (int) $validated['qty'],
+            'target_qty' => $result['target_qty'],
+            'sellable_hint' => $result['sellable_hint'],
+            'audit_ids' => $result['audit_ids'],
+            'channel' => $channel,
+        ];
+
+        $pushed = $result['pushed'];
+        $errors = $result['errors'];
+
+        if ($pushed > 0) {
+            $message = 'Listing pilot push: target '.$result['target_qty'].' (sellable hint '.$result['sellable_hint'].') — '
+                .$pushed.' lokasi ter-push.';
+            if ($result['skipped'] > 0) {
+                $message .= ' '.$result['skipped'].' dilewati (idempoten).';
+            }
+
+            return redirect()
+                ->route('omnichannel.settings.index', ['tab' => 'listing-sync'])
+                ->with('success', $message)
+                ->with('listing_qty_test_result', $resultPayload);
+        }
+
+        $errorText = $errors !== []
+            ? implode(' ', array_slice($errors, 0, 5))
+            : 'Push listing gagal — tidak ada lokasi terkirim (hint sellable '.$sellable->listingQtyForWarehouseItem($item->id, $warehouseId).').';
+
+        return redirect()
+            ->route('omnichannel.settings.index', ['tab' => 'listing-sync'])
+            ->with('error', $errorText)
+            ->with('listing_qty_test_result', $resultPayload);
     }
 }
