@@ -627,6 +627,9 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                     $row->commerce_platform ?? null,
                                     $row->order_status,
                                     filled($row->awb_printed_at ?? null),
+                                    (int) ($row->posted_transaction_id ?? 0) > 0
+                                        ? (int) $row->posted_transaction_id
+                                        : null,
                                 );
                                 $orderOpsBucketLabel = $orderOpsBucket
                                     ? $opsBucketService->cardTitle($orderOpsBucket)

@@ -149,6 +149,45 @@ it('filters request cancel bucket to shopee in_cancel only', function () {
         ->assertSee('data-testid="omnichannel-ops-bucket-request_cancel"', false);
 });
 
+it('excludes in_cancel with posted sell from request cancel bucket count and list', function () {
+  if (! Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
+        $this->markTestSkipped('posted_transaction_id column missing');
+    }
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'REQ-CANCEL-ACTIVE',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'IN_CANCEL',
+        'posted_transaction_id' => 0,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'REQ-CANCEL-POSTED',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'IN_CANCEL',
+        'posted_transaction_id' => 9001,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    $base = \App\Models\MarketplaceChannelOrder::query();
+    $counts = $ops->aggregateBucketCounts($base);
+    expect($counts['request_cancel'])->toBe(1);
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => 'request_cancel',
+        ]))
+        ->assertOk()
+        ->assertSee('REQ-CANCEL-ACTIVE', false)
+        ->assertDontSee('REQ-CANCEL-POSTED', false);
+});
+
 it('filters need awb print bucket to ready unprinted labels', function () {
     if (! Schema::hasColumn('marketplace_channel_orders', 'awb_document_ready_at')) {
         $this->markTestSkipped('AWB document columns missing');

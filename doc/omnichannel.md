@@ -232,7 +232,7 @@ Ops list **Current orders** shows one summary row per `(channel, order_ref)`. We
 | Shopee push **4** tracking | **No** | Stored on `marketplace_webhook_events` only (`tracking:{no}`). |
 | Shopee push **30** fulfillment | **No** | Stored on events as `FULFILLMENT:{logistics_status}`; does not replace order status. |
 | Push **0** verify / non-order | No `order_ref` | No channel order row. |
-| **Cancelled** (`CANCELLED`, `IN_CANCEL`, TikTok `CANCEL`, …) | Yes, terminal | Cancellation **wins** over non-cancelled statuses and **sticks** (later non-cancelled pushes ignored). |
+| **Cancelled** (`CANCELLED` / `CANCELED`, TikTok `CANCEL`) | Yes, terminal | Final cancellation **sticks** (later non-cancelled pushes ignored). **`IN_CANCEL` is not terminal** — seller may reject and ship; later `SHIPPED` etc. can replace a stuck `IN_CANCEL` summary. |
 
 **Ignored for ops queue (bucket `unpaid` / `cancelled` — no AWB, no pre-create Jubelio):** pure unpaid non-COD orders; any cancelled bucket. Pre-create and AWB still require Shopee Admin OAuth separately.
 
@@ -253,7 +253,7 @@ The **Current orders** tab groups rows like Jubelio’s pending / ready queue (n
 | Ready to ship | `READY_TO_SHIP`, `RETRY_SHIP` **and** `awb_printed_at` set | `AWAITING_COLLECTION` only (no AWB column gate) |
 | In transit | `SHIPPED`, `TO_CONFIRM_RECEIVE` | `PARTIALLY_SHIPPING`, `IN_TRANSIT`, `DELIVERED` |
 | Completed | `COMPLETED` | `COMPLETED` |
-| Request cancel | `IN_CANCEL` | — |
+| Request cancel | `IN_CANCEL` (no native SELL posted; AWB not printed) | — |
 | Cancelled | `CANCELLED`, `CANCELED`, … | `CANCEL`, `CANCELLED`, … |
 
 `ops_bucket=all` sorts **unprocessed first**, then `last_event_at` desc. Stat card counts respect the same date/channel/warehouse filters but not the active bucket. Filling **order ref** skips the ops bucket (and date window), same as Jubelio invoice search. Implementation: `MarketplaceChannelOrderOpsBucket`, `MarketplaceWebhookInboxQuery::ordersQuery()`.
