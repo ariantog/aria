@@ -188,6 +188,34 @@ class MarketplaceSellPostGuard
     }
 
     /**
+     * Jubelio cron defers to omnichannel native posting — finish queue row without creating a transaction.
+     *
+     * @return array{success: bool, message: string, transaction_id: ?int}
+     */
+    public function finishJubelioSellDeferredToOmnichannel(
+        Jubelioorder $order,
+        int $runCount,
+        ?int $executedByUserId,
+    ): array {
+        $message = 'Native omnichannel posting (Jubelio cron dilewati).';
+
+        $order->update([
+            'run_count' => $runCount,
+            'error_type' => JubelioOrderSyncStatus::SUCCESS,
+            'error' => $message,
+            'stock_error_items' => null,
+            'status' => 2,
+            'execute_by' => $executedByUserId ?? 0,
+        ]);
+
+        return [
+            'success' => true,
+            'message' => $message,
+            'transaction_id' => null,
+        ];
+    }
+
+    /**
      * When a SELL invoice already exists, mark the Jubelio queue row finished and backfill native channel order.
      *
      * @return array{success: bool, message: string, transaction_id: ?int}

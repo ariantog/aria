@@ -18,6 +18,7 @@ use App\Services\Jubelio\JubelioSellInvoiceGuard;
 use App\Services\Jubelio\JubelioSellReturnGuard;
 use App\Services\Marketplace\MarketplaceReturnPostGuard;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
+use App\Services\Marketplace\OmnichannelJubelioCutoverGate;
 use App\Services\Jubelio\JubelioOrderWarehouseResolver;
 use App\Services\Jubelio\JubelioSellerIncomeResolver;
 use App\Services\LocationAccessService;
@@ -39,6 +40,7 @@ class ProcessJubelioOrder
         private JubelioSellReturnGuard $sellReturnGuard,
         private MarketplaceSellPostGuard $marketplaceSellPostGuard,
         private MarketplaceReturnPostGuard $marketplaceReturnPostGuard,
+        private OmnichannelJubelioCutoverGate $jubelioCutoverGate,
     ) {}
 
     /**
@@ -75,6 +77,13 @@ class ProcessJubelioOrder
                     $runCount,
                     $executedByUserId,
                     $sellInvoice,
+                );
+            }
+            if ($this->jubelioCutoverGate->jubelioShouldSkipNativeMarketplaceSell($order)) {
+                return $this->marketplaceSellPostGuard->finishJubelioSellDeferredToOmnichannel(
+                    $order,
+                    $runCount,
+                    $executedByUserId,
                 );
             }
             if ($this->jubelioQueueSellInvoiceTaken($sellInvoice, (int) $order->id)) {

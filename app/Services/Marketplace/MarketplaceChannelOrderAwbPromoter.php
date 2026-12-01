@@ -19,6 +19,7 @@ class MarketplaceChannelOrderAwbPromoter
         private ShopeeJubelioQueuePrecreator $shopeeJubelioQueuePrecreator,
         private TikTokJubelioQueuePrecreator $tikTokJubelioQueuePrecreator,
         private OmnichannelPostSellEligibility $postSellEligibility,
+        private OmnichannelJubelioCutoverGate $cutoverGate,
     ) {}
 
     /**
@@ -134,7 +135,7 @@ class MarketplaceChannelOrderAwbPromoter
         array $tiktokOrdersByShopCipher = [],
         ?int $printerUserId = null,
     ): int {
-        if ($this->postSellEligibility->masterEnabled()) {
+        if ($this->postSellEligibility->masterEnabled() || $this->cutoverGate->stopFeedingJubelioQueue()) {
             return 0;
         }
 
