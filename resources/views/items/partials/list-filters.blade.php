@@ -65,6 +65,7 @@ $testId = $testId ?? 'items-list-filters';
             </select>
         </div>
         @endif
+        @include('items.partials.list-filters-marketplace-ids', ['filters' => $filters])
         @isset($additionalFieldsView)
             @include($additionalFieldsView, $additionalFieldsData ?? [])
         @endisset

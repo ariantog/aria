@@ -161,6 +161,66 @@ it('filters warehouse stock by group product title', function () {
         ->assertDontSee('WH-OTHER-M', false);
 });
 
+it('filters warehouse stock by shopee item id and hides zero qty by default', function () {
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('addrbook-warehouse-items');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $match = Item::factory()->create([
+        'code' => 'WH-SHOPEE-FILTER-M',
+        'shopee_item_id' => 424242,
+        'shopee_model_id' => 0,
+    ]);
+    $otherLink = Item::factory()->create([
+        'code' => 'WH-SHOPEE-OTHER-M',
+        'shopee_item_id' => 999999,
+    ]);
+    $zeroStock = Item::factory()->create([
+        'code' => 'WH-SHOPEE-ZERO-M',
+        'shopee_item_id' => 424242,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $match->id,
+        'warehouse_type' => Addrbook::TYPE_WAREHOUSE,
+        'quantity' => 2,
+    ]);
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $otherLink->id,
+        'warehouse_type' => Addrbook::TYPE_WAREHOUSE,
+        'quantity' => 5,
+    ]);
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $zeroStock->id,
+        'warehouse_type' => Addrbook::TYPE_WAREHOUSE,
+        'quantity' => 0,
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('addrbook.type.items', ['warehouse', $warehouse->id, 'shopee_item_id' => 424242]))
+        ->assertOk()
+        ->assertSee('data-testid="items-filter-shopee-item-id"', false)
+        ->assertSee('WH-SHOPEE-FILTER-M', false)
+        ->assertDontSee('WH-SHOPEE-OTHER-M', false)
+        ->assertDontSee('WH-SHOPEE-ZERO-M', false);
+
+    $this->actingAs($user)
+        ->get(route('addrbook.type.items', [
+            'warehouse',
+            $warehouse->id,
+            'shopee_item_id' => 424242,
+            'show0' => 'show',
+        ]))
+        ->assertOk()
+        ->assertSee('WH-SHOPEE-FILTER-M', false)
+        ->assertSee('WH-SHOPEE-ZERO-M', false)
+        ->assertDontSee('WH-SHOPEE-OTHER-M', false);
+});
+
 it('shows shared item list filters on warehouse stock page', function () {
     User::factory()->create();
     $user = User::factory()->create();

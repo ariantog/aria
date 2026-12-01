@@ -118,6 +118,7 @@ return new class extends Migration
         (require __DIR__.'/2026_11_23_120000_install_omnichannel_settings_table.php')->up();
         (require __DIR__.'/2026_11_23_160000_install_marketplace_warehouse_syncs_table.php')->up();
         (require __DIR__.'/2026_11_30_140000_install_user_omnichannel_warehouses.php')->up();
+        (require __DIR__.'/2026_12_01_100000_add_marketplace_link_search_indexes_to_items.php')->up();
     }
 
     public function down(): void
