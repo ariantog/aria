@@ -65,10 +65,10 @@ $activeOpsBucket = $filters['ops_bucket'] ?? null;
 $opsBucketStats = $opsBucketStats ?? [];
 $opsBucketService = $opsBucketService ?? null;
 $showShopColumn = $showShopColumn ?? ($shopOptions->count() > 1 && blank($filters['shop_ref'] ?? ''));
-$ordersTableColspan = $showShopColumn ? 14 : 13;
+$ordersTableColspan = $showShopColumn ? 13 : 12;
 $showShippingAgentColumn = ! $isEventsView && Schema::hasColumn('marketplace_channel_orders', 'shipping_agent');
 $showAwbStateFilter = ! $isEventsView && \App\Services\Marketplace\OmnichannelAwbStateOrderFilter::columnsAvailable();
-$eventsTableColspan = $showShopColumn ? 11 : 10;
+$eventsTableColspan = $showShopColumn ? 10 : 9;
 @endphp
 
 <div class="flex flex-col gap-4 p-2 sm:gap-6 sm:p-4"
@@ -237,10 +237,6 @@ $eventsTableColspan = $showShopColumn ? 11 : 10;
          warehouseUnmapped(orderId) {
              const row = this.warehouseLabel(orderId);
              return row ? !!row.unmapped : false;
-         },
-         warehousePlatformWh(orderId) {
-             const row = this.warehouseLabel(orderId);
-             return row && row.platform_wh ? row.platform_wh : null;
          },
          async hydrateWarehouseLabels() {
              if (@js($isEventsView) || this.warehouseLoadingIds.length === 0 || !this.warehouseLabelsUrl) {
@@ -454,7 +450,6 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                         <th class="{{ $th }} w-32">Shop</th>
                         @endif
                         <th class="{{ $th }} w-36">Aria warehouse</th>
-                        <th class="{{ $th }} w-32">Platform WH</th>
                         <th class="{{ $th }} w-20 text-center">sign OK</th>
                         <th class="{{ $th }} w-24 text-right">payload</th>
                     </tr>
@@ -464,7 +459,6 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                     @php
                         $gudangName = $shopResolver->warehouseNameForListRow($row, $shopRefToWarehouse, $warehouseNames);
                         $gudangUnmapped = filled($row->shop_ref) && $gudangName === null;
-                        $platformWhLabel = $shopResolver->platformWarehouseLabelForListRow($row);
                         $payloadJson = json_encode($row->payload ?? [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                         $payloadPreview = \Illuminate\Support\Str::limit($payloadJson, 80, '…');
                         $channelLabel = $omnichannelChannelLabel($row);
@@ -499,14 +493,6 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             @elseif($gudangUnmapped)
                             <span title="Not mapped to an Aria warehouse">—</span>
                             <span class="block text-[10px] text-gray-400">Not mapped</span>
-                            @else
-                            —
-                            @endif
-                        </td>
-                        <td class="{{ $td }} text-gray-600"
-                            data-testid="omnichannel-event-platform-wh-{{ $row->id }}">
-                            @if($platformWhLabel)
-                            <span class="text-xs">{{ $platformWhLabel }}</span>
                             @else
                             —
                             @endif
@@ -584,7 +570,6 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                         <th class="{{ $th }} w-32">Shop</th>
                         @endif
                         <th class="{{ $th }} w-36">Aria warehouse</th>
-                        <th class="{{ $th }} w-32">Platform WH</th>
                         <th class="{{ $th }} w-36" title="Tanggal order di marketplace (bukan waktu webhook Aria)">Tgl order</th>
                         <th class="{{ $th }} w-36">last_event</th>
                         <th class="{{ $th }} w-36">first_received</th>
@@ -595,7 +580,6 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                     @php
                         $gudangName = $shopResolver->warehouseNameForListRow($row, $shopRefToWarehouse, $warehouseNames);
                         $gudangUnmapped = filled($row->shop_ref) && $gudangName === null;
-                        $platformWhLabel = $shopResolver->platformWarehouseLabelForListRow($row);
                         $detailUrl = route('omnichannel.orders.show', ['channel' => $row->channel, 'orderRef' => $row->order_ref]);
                         $channelLabel = $omnichannelChannelLabel($row);
                         $postSellRow = $postSellByOrderId[$row->id] ?? null;
@@ -787,27 +771,6 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                 <span class="block text-[10px] text-gray-400">Not mapped</span>
                             </span>
                             <span x-show="!warehousePending(@js($row->id)) && !warehouseAriaName(@js($row->id)) && !warehouseUnmapped(@js($row->id))" x-cloak class="text-gray-500">—</span>
-                            @endif
-                        </td>
-                        <td class="{{ $td }} text-gray-600"
-                            data-testid="omnichannel-order-platform-wh-{{ $row->id }}">
-                            @if($platformWhLabel)
-                            <span class="text-xs">{{ $platformWhLabel }}</span>
-                            @else
-                            <span x-show="warehousePending(@js($row->id))"
-                                  x-cloak
-                                  class="inline-flex items-center gap-1 text-gray-400"
-                                  data-testid="omnichannel-order-platform-wh-loading-{{ $row->id }}">
-                                <svg class="h-3.5 w-3.5 animate-spin text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-                                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                                </svg>
-                            </span>
-                            <span x-show="!warehousePending(@js($row->id)) && warehousePlatformWh(@js($row->id))"
-                                  x-cloak
-                                  class="text-xs"
-                                  x-text="warehousePlatformWh(@js($row->id))"></span>
-                            <span x-show="!warehousePending(@js($row->id)) && !warehousePlatformWh(@js($row->id))" x-cloak class="text-gray-500">—</span>
                             @endif
                         </td>
                         <td class="{{ $td }} whitespace-nowrap text-gray-600"
