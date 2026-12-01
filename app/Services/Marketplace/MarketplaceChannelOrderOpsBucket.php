@@ -36,18 +36,6 @@ class MarketplaceChannelOrderOpsBucket
 
     public const DEFAULT_ORDERS_VIEW = self::BUCKET_UNPROCESSED;
 
-    /**
-     * Primary status tabs on Current orders (Jubelio-style). Overflow tabs follow in the Blade partial.
-     *
-     * @var list<string>
-     */
-    public const PRIMARY_TAB_BUCKETS = [
-        self::BUCKET_ALL,
-        self::BUCKET_UNPROCESSED,
-        self::BUCKET_NEED_AWB_PRINT,
-        self::BUCKET_REQUEST_CANCEL,
-    ];
-
     /** @var list<string> */
     public const ALLOWED = [
         self::BUCKET_ALL,
