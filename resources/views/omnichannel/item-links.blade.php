@@ -30,6 +30,7 @@ $buildQuery = fn (array $overrides = []) => array_filter(
         <div class="flex flex-wrap gap-2 text-sm">
             <a href="{{ route('omnichannel.item-links.panduan-pdf') }}" class="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 font-medium text-blue-900 hover:bg-blue-100" data-testid="omnichannel-item-links-download-panduan-pdf">Unduh panduan item link (PDF)</a>
             <a href="{{ route('omnichannel.settings.cutover-checklist-pdf') }}" class="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 font-medium text-indigo-900 hover:bg-indigo-100" data-testid="omnichannel-item-links-download-cutover-checklist-pdf">Unduh panduan cek cutover (PDF)</a>
+            <a href="{{ route('omnichannel.item-link-duplicates.index') }}" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 font-medium text-amber-950 hover:bg-amber-100" data-testid="omnichannel-item-links-duplicate-links">Duplicate links</a>
             <a href="{{ route('omnichannel.item-link-failures.index', $buildQuery()) }}" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 font-medium text-red-900 hover:bg-red-100" data-testid="omnichannel-item-links-view-failures">View auto-link failures</a>
             @if($can['shopee'] ?? false)
             <a href="{{ route('shopee.bulk-link.index') }}" class="rounded-lg border border-gray-300 bg-white px-3 py-2 font-medium text-gray-700 hover:bg-gray-50">Shopee bulk-link</a>

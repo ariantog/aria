@@ -191,6 +191,43 @@ test('items and asset lancar index show jubelio and shopee link columns', functi
         ->assertSee('60002', false);
 });
 
+test('items index filters by shopee item id', function () {
+    $match = Item::factory()->create([
+        'code' => 'SHOPEE-ID-FILTER-M',
+        'shopee_item_id' => 707070,
+    ]);
+    Item::factory()->create([
+        'code' => 'SHOPEE-ID-OTHER-M',
+        'shopee_item_id' => 808080,
+    ]);
+
+    $this->actingAs($this->user)
+        ->get(route('items.index', ['shopee_item_id' => 707070]))
+        ->assertOk()
+        ->assertSee('data-testid="items-filter-shopee-item-id"', false)
+        ->assertSee('SHOPEE-ID-FILTER-M', false)
+        ->assertDontSee('SHOPEE-ID-OTHER-M', false);
+});
+
+test('assetlancar index filters by shopee item id', function () {
+    $match = Item::factory()->create([
+        'type' => ItemType::ASSET_LANCAR,
+        'code' => 'ASSET-SHOPEE-ID-FILTER',
+        'shopee_item_id' => 606060,
+    ]);
+    Item::factory()->create([
+        'type' => ItemType::ASSET_LANCAR,
+        'code' => 'ASSET-SHOPEE-ID-OTHER',
+        'shopee_item_id' => 505050,
+    ]);
+
+    $this->actingAs($this->user)
+        ->get(route('assetlancar.index', ['shopee_item_id' => 606060]))
+        ->assertOk()
+        ->assertSee('ASSET-SHOPEE-ID-FILTER', false)
+        ->assertDontSee('ASSET-SHOPEE-ID-OTHER', false);
+});
+
 test('items index lookup filter matches id code and legacy_code substrings', function () {
     $byCode = Item::factory()->create(['code' => 'AJD-CX90151-01-M', 'legacy_code' => null]);
     $byLegacy = Item::factory()->create(['code' => 'AJD-NEW-SKU-S', 'legacy_code' => 'OLD-90151-LEGACY']);

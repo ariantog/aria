@@ -1,3 +1,4 @@
+@include('items.partials.list-filters-marketplace-ids', ['filters' => $filters ?? []])
 <div class="flex flex-col gap-1">
     <label class="text-xs font-medium uppercase text-gray-500">Sort By</label>
     <select name="sort" class="rounded-md border border-gray-300 px-2.5 py-1.5 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500">

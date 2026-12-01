@@ -23,6 +23,7 @@ class ItemListFilter
             ->when($desc !== '', fn ($q) => $q->filterDescription($desc));
 
         $this->applyTagFilters($query, $request);
+        $this->applyMarketplaceIdFilters($query, $request);
     }
 
     /**
@@ -30,7 +31,51 @@ class ItemListFilter
      */
     public function filterKeys(): array
     {
-        return ['code', 'name', 'desc', 'jahit', 'size', 'warna', 'item_type'];
+        return [
+            'code',
+            'name',
+            'desc',
+            'jahit',
+            'size',
+            'warna',
+            'item_type',
+            'jubelio_item_id',
+            'shopee_item_id',
+            'shopee_model_id',
+            'tiktok_shop_product_id',
+            'tiktok_shop_sku_id',
+        ];
+    }
+
+    /**
+     * @param  Builder<Item>|Relation<Item, Item, *>  $query
+     */
+    public function applyMarketplaceIdFilters(Builder|Relation $query, Request $request): void
+    {
+        $jubelio = trim((string) $request->query('jubelio_item_id', ''));
+        if ($jubelio !== '' && ctype_digit($jubelio) && (int) $jubelio > 0) {
+            $query->where('items.jubelio_item_id', (int) $jubelio);
+        }
+
+        $shopeeItem = trim((string) $request->query('shopee_item_id', ''));
+        if ($shopeeItem !== '' && ctype_digit($shopeeItem) && (int) $shopeeItem > 0) {
+            $query->where('items.shopee_item_id', (int) $shopeeItem);
+        }
+
+        $shopeeModel = trim((string) $request->query('shopee_model_id', ''));
+        if ($shopeeModel !== '' && ctype_digit($shopeeModel) && (int) $shopeeModel > 0) {
+            $query->where('items.shopee_model_id', (int) $shopeeModel);
+        }
+
+        $ttsProduct = trim((string) $request->query('tiktok_shop_product_id', ''));
+        if ($ttsProduct !== '') {
+            $query->where('items.tiktok_shop_product_id', $ttsProduct);
+        }
+
+        $ttsSku = trim((string) $request->query('tiktok_shop_sku_id', ''));
+        if ($ttsSku !== '') {
+            $query->where('items.tiktok_shop_sku_id', $ttsSku);
+        }
     }
 
     /**
