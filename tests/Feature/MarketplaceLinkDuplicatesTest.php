@@ -10,6 +10,7 @@ use App\Services\PermissionGenerator;
 beforeEach(function () {
     app(PermissionGenerator::class)->generateForModule('Omnichannel');
     app(PermissionGenerator::class)->generateForModule('ShopeeStock');
+    app(PermissionGenerator::class)->generateForModule('Item');
 });
 
 it('lists duplicate jubelio link groups on the omnichannel page', function () {
@@ -59,4 +60,55 @@ it('service returns empty groups when no duplicates exist', function () {
     $grouped = app(MarketplaceLinkDuplicateReportService::class)->groupedDuplicates();
 
     expect($grouped['jubelio'])->toBe([]);
+});
+
+it('clearing shopee link on one duplicate removes the duplicate group', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo(['omnichannel-view', 'items-edit']);
+
+    $shopeeItemId = 12345678;
+    $shopeeModelId = 987654;
+    $keep = Item::factory()->create([
+        'code' => 'DUP-SHOPEE-KEEP',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $shopeeModelId,
+    ]);
+    $clear = Item::factory()->create([
+        'code' => 'DUP-SHOPEE-CLEAR',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $shopeeModelId,
+    ]);
+
+    $before = app(MarketplaceLinkDuplicateReportService::class)->groupedDuplicates();
+    expect($before['shopee'])->not->toBe([]);
+
+    $this->actingAs($user)
+        ->post(route('items.marketplace-link.clear', $clear), ['channel' => 'shopee'])
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    expect($clear->fresh()->shopee_item_id)->toBeNull()
+        ->and($clear->fresh()->shopee_model_id)->toBeNull()
+        ->and((int) $keep->fresh()->shopee_item_id)->toBe($shopeeItemId);
+
+    $after = app(MarketplaceLinkDuplicateReportService::class)->groupedDuplicates();
+    expect($after['shopee'])->toBe([]);
+});
+
+it('forbids clearing marketplace link without items-edit permission', function () {
+    User::factory()->create(); // consumes id 1 (superadmin bypass)
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-view');
+
+    $item = Item::factory()->create([
+        'code' => 'NO-EDIT-CLEAR',
+        'shopee_item_id' => 111,
+        'shopee_model_id' => 222,
+    ]);
+
+    $this->actingAs($user)
+        ->post(route('items.marketplace-link.clear', $item), ['channel' => 'shopee'])
+        ->assertForbidden();
+
+    expect((int) $item->fresh()->shopee_item_id)->toBe(111);
 });

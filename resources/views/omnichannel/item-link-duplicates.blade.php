@@ -4,6 +4,12 @@
 
 @section('content')
 @php
+use App\Services\Marketplace\MarketplaceItemLinkClearService;
+$clearLabels = [
+    'shopee' => 'Clear Shopee link',
+    'tiktok' => 'Clear TikTok link',
+    'jubelio' => 'Clear Jubelio link',
+];
 $breadcrumbs = [
     ['title' => 'Omnichannel', 'href' => route('omnichannel.index')],
     ['title' => 'Item links', 'href' => route('omnichannel.item-links.index')],
@@ -31,6 +37,13 @@ $sections = [
             ← Item links
         </a>
     </div>
+
+    @if(! empty($flash['success']))
+        <div class="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800" data-testid="omnichannel-item-link-duplicates-flash-success">{{ $flash['success'] }}</div>
+    @endif
+    @if(! empty($flash['error']))
+        <div class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" data-testid="omnichannel-item-link-duplicates-flash-error">{{ $flash['error'] }}</div>
+    @endif
 
     @foreach($sections as $channel => $meta)
         @php $groups = $grouped[$channel] ?? []; @endphp
@@ -64,6 +77,21 @@ $sections = [
                                                     <span class="font-mono text-gray-800">{{ $item['code'] }}</span>
                                                     <span class="text-gray-600">{{ $item['name'] }}</span>
                                                     <span class="text-gray-400">stok Σ {{ rtrim(rtrim(number_format((float) $item['warehouse_qty_sum'], 2, '.', ''), '0'), '.') }}</span>
+                                                    @if($canClearLinks ?? false)
+                                                        <form method="POST"
+                                                              action="{{ route('items.marketplace-link.clear', $item['id']) }}"
+                                                              class="inline"
+                                                              data-testid="omnichannel-item-link-duplicates-clear-form-{{ $channel }}-{{ $item['id'] }}"
+                                                              onsubmit="return confirm('Hapus link {{ MarketplaceItemLinkClearService::channelLabel($channel) }} untuk SKU {{ $item['code'] }}?');">
+                                                            @csrf
+                                                            <input type="hidden" name="channel" value="{{ $channel }}">
+                                                            <button type="submit"
+                                                                    class="rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-medium text-red-800 hover:bg-red-100"
+                                                                    data-testid="omnichannel-item-link-duplicates-clear-{{ $channel }}-{{ $item['id'] }}">
+                                                                {{ $clearLabels[$channel] ?? 'Clear link' }}
+                                                            </button>
+                                                        </form>
+                                                    @endif
                                                 </li>
                                             @endforeach
                                         </ul>

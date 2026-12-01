@@ -16,6 +16,13 @@
     $jubelioHref = route('items.jubelio', $item);
     $shopeeHref = route('items.shopee', $item);
     $tiktokHref = route('items.tiktok-shop', $item);
+
+    $canClearLinks = \Illuminate\Support\Facades\Gate::check(\App\Models\Item::getPermissions()['edit'])
+        && \Illuminate\Support\Facades\Gate::any([
+            \App\Models\Omnichannel::getPermissions()['view'],
+            $shopeePerms['sync'],
+            $tiktokPerms['item_link'],
+        ]);
 @endphp
 @if($showJubelio || $showShopee || $showTikTok)
 <div class="mt-6 overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm" data-testid="item-marketplace-links-card">
@@ -36,11 +43,20 @@
                     @endif
                 </p>
             </div>
-            <a href="{{ $jubelioHref }}"
-               data-testid="item-marketplace-jubelio-link"
-               class="inline-flex shrink-0 items-center justify-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700">
-                {{ $jubelioLinked ? 'Kelola' : 'Link' }}
-            </a>
+            <div class="flex shrink-0 flex-wrap items-center gap-2">
+                <a href="{{ $jubelioHref }}"
+                   data-testid="item-marketplace-jubelio-link"
+                   class="inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700">
+                    {{ $jubelioLinked ? 'Kelola' : 'Link' }}
+                </a>
+                @if($canClearLinks && $jubelioLinked)
+                    <form method="POST" action="{{ route('items.marketplace-link.clear', $item) }}" class="inline" data-testid="item-marketplace-jubelio-clear-form" onsubmit="return confirm('Hapus link Jubelio untuk SKU {{ $item->code }}?');">
+                        @csrf
+                        <input type="hidden" name="channel" value="jubelio">
+                        <button type="submit" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 hover:bg-red-100" data-testid="item-marketplace-jubelio-clear">Clear Jubelio link</button>
+                    </form>
+                @endif
+            </div>
         </div>
         @endif
         @if($showShopee)
@@ -57,11 +73,20 @@
                     @endif
                 </p>
             </div>
-            <a href="{{ $shopeeHref }}"
-               data-testid="item-marketplace-shopee-link"
-               class="inline-flex shrink-0 items-center justify-center rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-orange-700">
-                {{ $shopeeLinked ? 'Kelola' : 'Link' }}
-            </a>
+            <div class="flex shrink-0 flex-wrap items-center gap-2">
+                <a href="{{ $shopeeHref }}"
+                   data-testid="item-marketplace-shopee-link"
+                   class="inline-flex items-center justify-center rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-orange-700">
+                    {{ $shopeeLinked ? 'Kelola' : 'Link' }}
+                </a>
+                @if($canClearLinks && $shopeeLinked)
+                    <form method="POST" action="{{ route('items.marketplace-link.clear', $item) }}" class="inline" data-testid="item-marketplace-shopee-clear-form" onsubmit="return confirm('Hapus link Shopee untuk SKU {{ $item->code }}?');">
+                        @csrf
+                        <input type="hidden" name="channel" value="shopee">
+                        <button type="submit" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 hover:bg-red-100" data-testid="item-marketplace-shopee-clear">Clear Shopee link</button>
+                    </form>
+                @endif
+            </div>
         </div>
         @endif
         @if($showTikTok)
@@ -78,11 +103,20 @@
                     @endif
                 </p>
             </div>
-            <a href="{{ $tiktokHref }}"
-               data-testid="item-marketplace-tiktok-link"
-               class="inline-flex shrink-0 items-center justify-center rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-violet-700">
-                {{ $tiktokLinked ? 'Kelola' : 'Link' }}
-            </a>
+            <div class="flex shrink-0 flex-wrap items-center gap-2">
+                <a href="{{ $tiktokHref }}"
+                   data-testid="item-marketplace-tiktok-link"
+                   class="inline-flex items-center justify-center rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-violet-700">
+                    {{ $tiktokLinked ? 'Kelola' : 'Link' }}
+                </a>
+                @if($canClearLinks && $tiktokLinked)
+                    <form method="POST" action="{{ route('items.marketplace-link.clear', $item) }}" class="inline" data-testid="item-marketplace-tiktok-clear-form" onsubmit="return confirm('Hapus link TikTok untuk SKU {{ $item->code }}?');">
+                        @csrf
+                        <input type="hidden" name="channel" value="tiktok">
+                        <button type="submit" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 hover:bg-red-100" data-testid="item-marketplace-tiktok-clear">Clear TikTok link</button>
+                    </form>
+                @endif
+            </div>
         </div>
         @endif
     </div>

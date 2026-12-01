@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Omnichannel;
 use App\Models\ShopeeStock;
 use App\Models\TikTokShop;
+use App\Models\Item;
 use App\Services\Marketplace\MarketplaceLinkDuplicateReportService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Gate;
@@ -21,6 +22,8 @@ class OmnichannelItemLinkDuplicatesController extends Controller
         return view('omnichannel.item-link-duplicates', [
             'grouped' => $grouped,
             'totalGroups' => $totalGroups,
+            'canClearLinks' => Gate::check(Item::getPermissions()['edit']),
+            'flash' => ['success' => session('success'), 'error' => session('error')],
         ]);
     }
 
