@@ -538,6 +538,59 @@ class ShopeeShippingDocumentService
      */
     private function downloadShippingDocumentForType(int $shopId, array $orderList, string $docType): string
     {
+        try {
+            return $this->attemptDownloadShippingDocumentForType($shopId, $orderList, $docType);
+        } catch (\RuntimeException $e) {
+            if (count($orderList) <= 1 || ! $this->exceptionIsIncompatibleDownloadBatch($e)) {
+                throw $e;
+            }
+
+            Log::info('Shopee download_shipping_document incompatible batch — splitting', [
+                'shop_id' => $shopId,
+                'order_count' => count($orderList),
+                'message' => $e->getMessage(),
+            ]);
+
+            return $this->downloadShippingDocumentForTypeRecursive($shopId, $orderList, $docType);
+        }
+    }
+
+    /**
+     * Shopee rejects some mixed-courier / mixed-package batches in one download call.
+     *
+     * @param  list<array{order_sn: string, package_number?: string, shipping_document_type?: string}>  $orderList
+     */
+    private function downloadShippingDocumentForTypeRecursive(int $shopId, array $orderList, string $docType): string
+    {
+        $count = count($orderList);
+        if ($count <= 1) {
+            return $this->attemptDownloadShippingDocumentForType($shopId, $orderList, $docType);
+        }
+
+        if ($count === 2) {
+            $binaries = [];
+            foreach ($orderList as $row) {
+                $binaries[] = $this->downloadShippingDocumentForType($shopId, [$row], $docType);
+            }
+
+            return $this->concatenatePdfBinaries($binaries);
+        }
+
+        $mid = intdiv($count, 2);
+        $left = array_slice($orderList, 0, $mid);
+        $right = array_slice($orderList, $mid);
+
+        return $this->concatenatePdfBinaries([
+            $this->downloadShippingDocumentForType($shopId, $left, $docType),
+            $this->downloadShippingDocumentForType($shopId, $right, $docType),
+        ]);
+    }
+
+    /**
+     * @param  list<array{order_sn: string, package_number?: string, shipping_document_type?: string}>  $orderList
+     */
+    private function attemptDownloadShippingDocumentForType(int $shopId, array $orderList, string $docType): string
+    {
         $payload = [
             'shipping_document_type' => $docType,
             'order_list' => array_map(function (array $row) {
@@ -569,6 +622,16 @@ class ShopeeShippingDocumentService
         }
 
         return $body;
+    }
+
+    private function exceptionIsIncompatibleDownloadBatch(\RuntimeException $exception): bool
+    {
+        $haystack = strtolower($exception->getMessage());
+
+        return str_contains($haystack, 'can not download together')
+            || str_contains($haystack, 'cannot download together')
+            || str_contains($haystack, 'can\'t download together')
+            || str_contains($haystack, 'packages can not download');
     }
 
     /**
