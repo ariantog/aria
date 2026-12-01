@@ -16,6 +16,7 @@ beforeEach(function () {
         'services.shopee_admin.primary_shop_id' => 100,
         'services.shopee_push.shadow_enabled' => false,
         'services.shopee_push.precreate_jubelio_queue' => true,
+        'marketplace.cutover.stop_jubelio_queue' => false,
         'marketplace.webhook.unified_storage' => true,
     ]);
 

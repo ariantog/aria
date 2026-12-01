@@ -365,6 +365,31 @@ $tabs = [
                 Tab ready-to-ship dan cetak AWB tetap alur operasional; <code class="text-xs">awb_printed_at</code> tidak mengontrol posting akuntansi.
             </p>
         </section>
+        <section class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800/50"
+                 data-testid="omnichannel-jubelio-queue-cutover">
+            <h2 class="text-sm font-semibold text-gray-900">Jubelio queue — feed dari omnichannel</h2>
+            <p class="mt-2 text-sm text-gray-600">
+                Pre-create <code class="text-xs">jubelioorders</code> dari push Shopee / cetak AWB dinonaktifkan saat cutover native aktif.
+            </p>
+            <dl class="mt-3 space-y-2 text-sm text-gray-700 dark:text-gray-300">
+                <div class="flex flex-wrap gap-x-2">
+                    <dt class="font-medium"><code>OMNICHANNEL_STOP_JUBELIO_QUEUE</code></dt>
+                    <dd data-testid="omnichannel-stop-jubelio-queue-value">{{ ($stopJubelioQueue ?? true) ? 'true (aktif)' : 'false' }}</dd>
+                </div>
+                <div class="flex flex-wrap gap-x-2">
+                    <dt class="font-medium"><code>JUBELIO_SKIP_NATIVE_MARKETPLACE_SELLS</code></dt>
+                    <dd data-testid="omnichannel-skip-native-jubelio-value">{{ ($skipNativeMarketplaceSellsInJubelio ?? true) ? 'true (aktif)' : 'false' }}</dd>
+                </div>
+                <div class="flex flex-wrap gap-x-2">
+                    <dt class="font-medium"><code>SHOPEE_PRECREATE_JUBELIO_QUEUE</code></dt>
+                    <dd>{{ ($shopeePrecreateJubelioQueue ?? false) ? 'true' : 'false (disarankan)' }}</dd>
+                </div>
+            </dl>
+            <p class="mt-2 text-xs text-gray-500">
+                Saat <code>OMNICHANNEL_STOP_JUBELIO_QUEUE=true</code>, biarkan <code>SHOPEE_PRECREATE_JUBELIO_QUEUE=false</code>.
+                Jubelio cron melewati invoice native (<code>SP-*</code> / <code>TT-*</code>) bila <code>JUBELIO_SKIP_NATIVE_MARKETPLACE_SELLS=true</code>.
+            </p>
+        </section>
         @include('omnichannel.partials.settings-post-sell-harness')
     </div>
     @elseif($tab === 'low-stock')

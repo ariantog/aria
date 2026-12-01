@@ -19,13 +19,23 @@ class TikTokJubelioQueuePrecreator
     public function __construct(
         private JubelioSellInvoiceGuard $sellInvoiceGuard,
         private JubelioResiScanService $resiScanService,
+        private OmnichannelJubelioCutoverGate $cutoverGate,
     ) {}
+
+    public function enabled(): bool
+    {
+        return ! $this->cutoverGate->stopFeedingJubelioQueue();
+    }
 
     /**
      * @param  array<string, list<string>>  $ordersByShopCipher  shop_cipher => order id list
      */
     public function ensureQueueRowsFromAwbPrint(array $ordersByShopCipher, ?int $printerUserId = null): int
     {
+        if (! $this->enabled()) {
+            return 0;
+        }
+
         $count = 0;
 
         foreach ($ordersByShopCipher as $shopCipher => $orderIds) {

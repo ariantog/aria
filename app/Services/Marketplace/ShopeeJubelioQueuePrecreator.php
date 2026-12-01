@@ -27,10 +27,15 @@ class ShopeeJubelioQueuePrecreator
         private JubelioSellInvoiceGuard $sellInvoiceGuard,
         private ShopeeSyncWarehouseResolver $shopeeSyncWarehouseResolver,
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
+        private OmnichannelJubelioCutoverGate $cutoverGate,
     ) {}
 
     public function enabled(): bool
     {
+        if ($this->cutoverGate->stopFeedingJubelioQueue()) {
+            return false;
+        }
+
         return (bool) config('services.shopee_push.precreate_jubelio_queue', false);
     }
 
@@ -130,6 +135,10 @@ class ShopeeJubelioQueuePrecreator
     {
         $orderSn = trim($orderSn);
         if ($orderSn === '' || $shopId <= 0) {
+            return false;
+        }
+
+        if ($this->cutoverGate->stopFeedingJubelioQueue()) {
             return false;
         }
 

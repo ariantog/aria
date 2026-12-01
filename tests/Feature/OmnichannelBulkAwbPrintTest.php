@@ -143,6 +143,8 @@ it('requests then downloads tiktok awb pdf in mock driver', function () {
 });
 
 it('requests then downloads shopee awb pdf for selected orders', function () {
+    config(['marketplace.cutover.stop_jubelio_queue' => false]);
+
     $user = User::factory()->create(['id' => 42]);
     Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
     $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
@@ -235,6 +237,69 @@ it('requests then downloads shopee awb pdf for selected orders', function () {
         ->and($queue->type)->toBe('SELL')
         ->and($queue->source)->toBe(Jubelioorder::SOURCE_SHOPEE_PUSH)
         ->and((int) $queue->user_id)->toBe((int) $user->id);
+});
+
+it('does not precreate jubelio queue on awb when stop feeding jubelio queue is enabled', function () {
+    config([
+        'marketplace.cutover.stop_jubelio_queue' => true,
+        'marketplace.post_sell.enabled' => false,
+    ]);
+
+    $user = User::factory()->create(['id' => 42]);
+    Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $orderSn = 'AWB-STOP-GATE-001';
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $orderSn,
+        'shop_ref' => '100',
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    Http::fake(array_merge(awbShippingDocumentParameterHttpResponse($orderSn), [
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response(
+            awbOrderDetailResponse($orderSn),
+        ),
+        'partner.shopeemobile.com/api/v2/logistics/create_shipping_document*' => Http::response([
+            'error' => '',
+            'response' => [
+                'result_list' => [
+                    ['order_sn' => $orderSn, 'fail_error' => ''],
+                ],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
+            'error' => '',
+            'response' => [
+                'result_list' => [
+                    ['order_sn' => $orderSn, 'status' => 'READY'],
+                ],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => Http::response(
+            '%PDF-1.4 fake-awb-binary',
+            200,
+            ['Content-Type' => 'application/pdf'],
+        ),
+    ]));
+
+    $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents.request'), [
+        'rows' => [
+            ['channel' => 'shopee', 'order_ref' => $orderSn, 'shop_ref' => '100'],
+        ],
+    ])->assertRedirect();
+
+    $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => [
+            ['channel' => 'shopee', 'order_ref' => $orderSn, 'shop_ref' => '100'],
+        ],
+    ])->assertOk();
+
+    expect(Jubelioorder::query()->where('invoice', 'SP-'.$orderSn)->exists())->toBeFalse();
 });
 
 it('does not precreate jubelio queue on awb when native post sells enabled', function () {

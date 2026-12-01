@@ -33,6 +33,7 @@ it('does not precreate jubelio row for flexi shop push', function () {
         'services.shopee_push.shadow_enabled' => false,
         'services.shopee_push.store_inbox' => false,
         'services.shopee_push.precreate_jubelio_queue' => true,
+        'marketplace.cutover.stop_jubelio_queue' => false,
     ]);
 
     $body = '{"data":{"ordersn":"FLEXI_MY_1","status":"PROCESSED","update_time":1660123127},"shop_id":1925605693,"code":3,"timestamp":1660123127}';

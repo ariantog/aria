@@ -6,6 +6,28 @@ use App\Services\Jubelio\JubelioSellInvoiceGuard;
 use App\Services\Marketplace\ShopeeJubelioQueuePrecreator;
 use App\Services\Shopee\ShopeePushSignatureVerifier;
 
+it('does not create jubelioorders when stop jubelio queue cutover is on even if shopee precreate is on', function () {
+    config([
+        'services.shopee_push.partner_key' => 'test-partner-key',
+        'services.shopee_push.verify_signature' => true,
+        'services.shopee_push.shadow_enabled' => false,
+        'services.shopee_push.store_inbox' => false,
+        'services.shopee_push.precreate_jubelio_queue' => true,
+        'marketplace.cutover.stop_jubelio_queue' => true,
+    ]);
+
+    $body = '{"data":{"ordersn":"STOP_GATE_1","status":"PROCESSED","update_time":1660123127},"shop_id":9,"code":3,"timestamp":1660123127}';
+    $callbackUrl = url(route('shopee.push', [], false));
+    $authorization = app(ShopeePushSignatureVerifier::class)->sign($callbackUrl, $body);
+
+    $this->call('POST', route('shopee.push'), [], [], [], [
+        'HTTP_AUTHORIZATION' => $authorization,
+        'CONTENT_TYPE' => 'application/json',
+    ], $body)->assertOk();
+
+    expect(Jubelioorder::where('invoice', 'SP-STOP_GATE_1')->exists())->toBeFalse();
+});
+
 it('does not create jubelioorders when precreate flag is off', function () {
     config([
         'services.shopee_push.partner_key' => 'test-partner-key',
@@ -35,6 +57,7 @@ it('upserts jubelio placeholder on paid status push and is idempotent', function
         'services.shopee_push.shadow_enabled' => false,
         'services.shopee_push.store_inbox' => false,
         'services.shopee_push.precreate_jubelio_queue' => true,
+        'marketplace.cutover.stop_jubelio_queue' => false,
     ]);
 
     $body = '{"data":{"ordersn":"PAID_SN_99","status":"PROCESSED","update_time":1660123127},"shop_id":9,"code":3,"timestamp":1660123127}';
@@ -69,6 +92,7 @@ it('uses on-order placeholder prefix when shopee on_order flag is on', function 
         'services.shopee_push.store_inbox' => false,
         'services.shopee_push.precreate_jubelio_queue' => true,
         'marketplace.on_order.enabled' => true,
+        'marketplace.cutover.stop_jubelio_queue' => false,
     ]);
 
     $body = '{"data":{"ordersn":"ONORD_SN_1","status":"PROCESSED","update_time":1660123127},"shop_id":9,"code":3,"timestamp":1660123127}';
