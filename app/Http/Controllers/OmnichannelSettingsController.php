@@ -15,8 +15,11 @@ use App\Models\Shopeesync;
 use App\Models\TikTokShop;
 use App\Models\TiktokShopSync;
 use App\Services\JubelioService;
+use App\Services\Marketplace\MarketplaceListingPushTargetResolver;
 use App\Services\Marketplace\MarketplaceListingSellableCalculator;
 use App\Services\Marketplace\OmnichannelListingQtyTestPush;
+use App\Services\Marketplace\OmnichannelPostSellEligibility;
+use App\Services\Marketplace\OmnichannelPostSellTestHarnessService;
 use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\Omnichannel\OmnichannelCutoverChecklistPdfService;
 use Illuminate\Http\Response;
@@ -40,12 +43,16 @@ class OmnichannelSettingsController extends Controller
         TikTokShopOAuthService $tikTokOAuth,
         JubelioService $jubelioService,
     ): View {
-        abort_unless(Omnichannel::userCanSettings($request->user()), 403);
-
         $tab = strtolower((string) $request->query('tab', 'connections'));
         if (! in_array($tab, ['warehouse', 'low-stock', 'connections', 'fulfillment', 'listing-sync'], true)) {
             $tab = 'connections';
         }
+
+        abort_unless(
+            Omnichannel::userCanSettings($request->user())
+            || ($tab === 'listing-sync' && Omnichannel::userCanListingPush($request->user())),
+            403,
+        );
 
         $listingSyncPushes = collect();
         $shopeePushInboxForOrders = collect();
@@ -58,13 +65,10 @@ class OmnichannelSettingsController extends Controller
         $pilotListingItems = collect();
         $pilotListingWarehouses = collect();
         $canListingQtyTest = Omnichannel::userCanListingPush($request->user());
+        $listingQtySelectedItem = null;
+        $listingQtyItemSearchUrl = route('omnichannel.settings.listing-qty-item-search');
 
-        if ($tab === 'listing-sync' && $allowlistItemIds !== []) {
-            $pilotListingItems = Item::query()
-                ->whereIn('id', $allowlistItemIds)
-                ->orderBy('code')
-                ->get(['id', 'code', 'name']);
-
+        if ($tab === 'listing-sync') {
             $mappedWarehouseIds = [];
             if (Schema::hasTable('marketplace_warehouse_syncs')) {
                 $mappedWarehouseIds = MarketplaceWarehouseSync::query()
@@ -82,6 +86,14 @@ class OmnichannelSettingsController extends Controller
                     ->filter(static fn (int $id) => $id > 0)
                     ->all();
             }
+            if ($mappedWarehouseIds === [] && Schema::hasTable('tiktok_shop_syncs')) {
+                $mappedWarehouseIds = TiktokShopSync::query()
+                    ->distinct()
+                    ->pluck('warehouse_id')
+                    ->map(static fn ($id) => (int) $id)
+                    ->filter(static fn (int $id) => $id > 0)
+                    ->all();
+            }
 
             if ($mappedWarehouseIds !== []) {
                 $pilotListingWarehouses = Addrbook::query()
@@ -89,6 +101,23 @@ class OmnichannelSettingsController extends Controller
                     ->whereIn('id', $mappedWarehouseIds)
                     ->orderBy('name')
                     ->get(['id', 'name']);
+            }
+
+            if ($allowlistItemIds !== []) {
+                $pilotListingItems = Item::query()
+                    ->whereIn('id', $allowlistItemIds)
+                    ->orderBy('code')
+                    ->get(['id', 'code', 'name']);
+            }
+
+            $lastListingQtyTest = session('listing_qty_test_result');
+            $selectedItemId = (int) old(
+                'item_id',
+                is_array($lastListingQtyTest) ? ($lastListingQtyTest['item_id'] ?? 0) : 0,
+            );
+            if ($selectedItemId > 0) {
+                $listingQtySelectedItem = Item::query()
+                    ->find($selectedItemId, ['id', 'code', 'name']);
             }
         }
 
@@ -171,6 +200,12 @@ class OmnichannelSettingsController extends Controller
                 ->get(['id', 'name', 'arrangement_enabled']);
         }
 
+        $postSellEligibility = app(OmnichannelPostSellEligibility::class);
+        $postSellHarnessLastRun = null;
+        if ($tab === 'fulfillment') {
+            $postSellHarnessLastRun = app(OmnichannelPostSellTestHarnessService::class)->lastRun();
+        }
+
         return view('omnichannel.settings', [
             'tab' => $tab,
             'canEditLowStock' => Omnichannel::userCanSettingsEdit($request->user()),
@@ -208,12 +243,47 @@ class OmnichannelSettingsController extends Controller
             'canListingQtyTest' => $canListingQtyTest,
             'pilotListingItems' => $pilotListingItems,
             'pilotListingWarehouses' => $pilotListingWarehouses,
+            'listingQtySelectedItem' => $listingQtySelectedItem,
+            'listingQtyItemSearchUrl' => $listingQtyItemSearchUrl,
             'listingQtyTestResult' => session('listing_qty_test_result'),
+            'postSellEnabled' => $postSellEligibility->masterEnabled(),
+            'postSellEnvDryRun' => $postSellEligibility->configDryRun(),
+            'postSellGate' => $postSellEligibility->gateMode(),
+            'postSellHarnessLastRun' => $postSellHarnessLastRun,
+            'postSellHarnessDefaultLimit' => OmnichannelPostSellTestHarnessService::DEFAULT_LIMIT,
+            'postSellHarnessMaxLimit' => OmnichannelPostSellTestHarnessService::MAX_LIMIT,
             'flash' => [
                 'success' => session('success'),
                 'error' => session('error') ?? session('errorMessage'),
             ],
         ]);
+    }
+
+    public function runPostSellDryRun(
+        Request $request,
+        OmnichannelPostSellTestHarnessService $harness,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanSettingsEdit($request->user()), 403);
+
+        $validated = $request->validate([
+            'limit' => ['nullable', 'integer', 'min:1', 'max:'.OmnichannelPostSellTestHarnessService::MAX_LIMIT],
+        ]);
+
+        $limit = (int) ($validated['limit'] ?? OmnichannelPostSellTestHarnessService::DEFAULT_LIMIT);
+
+        try {
+            $payload = $harness->runShopeeDryRun($limit, $request->user());
+        } catch (\Throwable $e) {
+            report($e);
+
+            return redirect()
+                ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
+                ->with('error', 'Dry-run gagal: '.$e->getMessage());
+        }
+
+        return redirect()
+            ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
+            ->with('success', $harness->summaryMessage($payload));
     }
 
     public function updateLowStock(Request $request, OmnichannelSettingStore $settings): RedirectResponse
@@ -293,10 +363,49 @@ class OmnichannelSettingsController extends Controller
         return $pdf->download();
     }
 
+    public function listingQtyItemSearch(Request $request): \Illuminate\Http\JsonResponse
+    {
+        abort_unless(Omnichannel::userCanListingPush($request->user()), 403);
+
+        $search = trim((string) $request->query('search', ''));
+        $id = (int) $request->query('id', 0);
+
+        $query = Item::query();
+
+        if ($id > 0) {
+            $query->where('id', $id);
+        } elseif ($search === '' || strlen($search) <= 2) {
+            return response()->json([]);
+        } else {
+            $query->search($search);
+        }
+
+        $query->where(function ($q) {
+            $q->where(function ($inner) {
+                $inner->where('shopee_item_id', '>', 0)
+                    ->where('shopee_model_id', '>', 0);
+            })->orWhere(function ($inner) {
+                $inner->whereNotNull('tiktok_shop_product_id')
+                    ->where('tiktok_shop_product_id', '!=', '')
+                    ->whereNotNull('tiktok_shop_sku_id')
+                    ->where('tiktok_shop_sku_id', '!=', '');
+            });
+        });
+
+        $items = $query->orderBy('code')->limit(15)->get(['id', 'code', 'name']);
+
+        return response()->json($items->map(static fn (Item $item) => [
+            'id' => $item->id,
+            'name' => $item->code.' — '.$item->name,
+            'code' => $item->code,
+        ])->values());
+    }
+
     public function pushListingQtyTest(
         Request $request,
         OmnichannelListingQtyTestPush $testPush,
         MarketplaceListingSellableCalculator $sellable,
+        MarketplaceListingPushTargetResolver $targets,
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanListingPush($request->user()), 403);
 
@@ -317,6 +426,31 @@ class OmnichannelSettingsController extends Controller
         $channel = filled($validated['channel'] ?? null)
             ? strtolower((string) $validated['channel'])
             : null;
+
+        if (! $this->itemHasListingChannelLink($item, $channel)) {
+            return redirect()
+                ->route('omnichannel.settings.index', ['tab' => 'listing-sync'])
+                ->with(
+                    'error',
+                    'SKU '.$item->code.' belum punya link marketplace'.($channel ? ' ('.$channel.')' : '').' — tautkan di Item Links dulu.',
+                );
+        }
+
+        $warehouseTargets = $targets->targetsForWarehouse($warehouseId);
+        if ($channel !== null && $channel !== '') {
+            $warehouseTargets = array_values(array_filter(
+                $warehouseTargets,
+                static fn (array $target): bool => strtolower((string) ($target['channel'] ?? '')) === $channel,
+            ));
+        }
+        if ($warehouseTargets === []) {
+            return redirect()
+                ->route('omnichannel.settings.index', ['tab' => 'listing-sync'])
+                ->with(
+                    'error',
+                    'Gudang #'.$warehouseId.' tidak punya mapping marketplace'.($channel ? ' untuk channel '.$channel : '').'.',
+                );
+        }
 
         $result = $testPush->push(
             $item,
@@ -362,5 +496,17 @@ class OmnichannelSettingsController extends Controller
             ->route('omnichannel.settings.index', ['tab' => 'listing-sync'])
             ->with('error', $errorText)
             ->with('listing_qty_test_result', $resultPayload);
+    }
+
+    private function itemHasListingChannelLink(Item $item, ?string $channel): bool
+    {
+        $hasShopee = (int) ($item->shopee_item_id ?? 0) > 0 && (int) ($item->shopee_model_id ?? 0) > 0;
+        $hasTiktok = filled($item->tiktok_shop_product_id) && filled($item->tiktok_shop_sku_id);
+
+        return match ($channel) {
+            'shopee' => $hasShopee,
+            'tiktok' => $hasTiktok,
+            default => $hasShopee || $hasTiktok,
+        };
     }
 }

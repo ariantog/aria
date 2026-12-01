@@ -76,7 +76,7 @@ When Jubelio cron posts that sell (`submit_type = 2`), `TransactionService` dedu
 
 Permissions: `omnichannel-view`, `omnichannel-orders`, `omnichannel-orders-awb-reprint`, `omnichannel-settings`, `omnichannel-settings-edit`, `omnichannel-listing-push` via `App\Models\Omnichannel` + `PermissionGenerator`. Listing push from transaction show: `doc/transaction-marketplace-listing-sync.md`.
 
-**Listing sync audit tab — pilot qty test:** With `MARKETPLACE_STOCK_PUSH_ITEM_IDS` set, open **Omnichannel → Settings → Listing sync audit**. Pick allowlisted SKU + mapped gudang; use **Set qty**, **Tambah (+N)**, or **Kurangi (−N)**. Add/subtract are relative to the **Aria sellable hint** (physical − on_order − low-stock buffer); only marketplace listing APIs run — never `warehouse_item`. Requires `omnichannel-listing-push` or `omnichannel-settings`. Audit rows use trigger `settings_pilot_test`; flash links to table row ids.
+**Listing sync audit tab — maintainer qty test:** Open **Omnichannel → Settings → Listing sync audit**. Search any **linked** SKU (Shopee and/or TikTok item links) + mapped gudang; use **Set qty**, **Tambah (+N)**, or **Kurangi (−N)**. Add/subtract are relative to the **Aria sellable hint** (physical − on_order − low-stock buffer); only marketplace listing APIs run — never `warehouse_item`. Requires `omnichannel-listing-push` or `omnichannel-settings`. **`MARKETPLACE_STOCK_PUSH_ITEM_IDS` is not required** for this panel (env allowlist still gates automatic return/webhook listing sync). Audit rows use trigger `settings_pilot_test`; flash links to table row ids.
 
 **Legacy route:** `/omnichannel` (shadow compare index)
 

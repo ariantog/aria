@@ -176,7 +176,9 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/settings/low-stock', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateLowStock'])->name('omnichannel.settings.low-stock.update');
     Route::post('omnichannel/settings/tokopedia', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateTokopedia'])->name('omnichannel.settings.tokopedia.update');
     Route::post('omnichannel/settings/flexi-staging', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateFlexiStaging'])->name('omnichannel.settings.flexi-staging.update');
+    Route::get('omnichannel/settings/listing-qty-item-search', [App\Http\Controllers\OmnichannelSettingsController::class, 'listingQtyItemSearch'])->name('omnichannel.settings.listing-qty-item-search');
     Route::post('omnichannel/settings/listing-qty-test', [App\Http\Controllers\OmnichannelSettingsController::class, 'pushListingQtyTest'])->name('omnichannel.settings.listing-qty-test');
+    Route::post('omnichannel/settings/post-sell-dry-run', [App\Http\Controllers\OmnichannelSettingsController::class, 'runPostSellDryRun'])->name('omnichannel.settings.post-sell-dry-run');
     Route::get('omnichannel/tiktok/{orderRef}', [App\Http\Controllers\OmnichannelOrdersController::class, 'showTikTokPage'])
         ->where('orderRef', '.+')
         ->name('omnichannel.tiktok.show');

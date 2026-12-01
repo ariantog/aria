@@ -116,7 +116,7 @@ class MarketplaceListingStockPusher
     }
 
     /**
-     * Maintainer test UI: push explicit listing qty for pilot allowlist SKUs only (no warehouse_item writes).
+     * Maintainer test UI: push explicit listing qty (no warehouse_item writes; no pilot allowlist).
      *
      * @return array{pushed: int, skipped: int, errors: list<string>, audit_ids: list<int>}
      */
@@ -130,12 +130,6 @@ class MarketplaceListingStockPusher
 
         if ($warehouseId <= 0) {
             $stats['errors'][] = 'Gudang tidak valid.';
-
-            return $stats;
-        }
-
-        if (! $this->allowlist->allowsItem($item)) {
-            $stats['errors'][] = 'Item '.$item->id.' ('.$item->code.') tidak ada di MARKETPLACE_STOCK_PUSH_ITEM_IDS — push ditolak.';
 
             return $stats;
         }
@@ -401,6 +395,7 @@ class MarketplaceListingStockPusher
         return ! in_array($trigger, [
             self::TRIGGER_TRANSACTION_MANUAL,
             self::TRIGGER_RETURN_MANUAL_SHOPEE,
+            self::TRIGGER_SETTINGS_PILOT,
         ], true);
     }
 

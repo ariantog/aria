@@ -1,40 +1,34 @@
 <div class="rounded-xl border border-blue-200 bg-white shadow-sm dark:border-blue-800 dark:bg-gray-800/50"
      data-testid="omnichannel-listing-qty-test"
      x-data="{
-        itemId: @js(old('item_id', ($listingQtyTestResult['item_id'] ?? ''))),
-        warehouseId: @js(old('warehouse_id', ($listingQtyTestResult['warehouse_id'] ?? ''))),
         mode: @js(old('mode', 'set')),
         qty: @js(old('qty', '0')),
         channel: @js(old('channel', '')),
-        hints: @js(collect($pilotListingItems ?? [])->mapWithKeys(fn ($item) => [
-            (string) $item->id => [
-                'code' => $item->code,
-                'name' => $item->name,
-            ],
-        ])),
-        sellableByWarehouse: @js([]),
+        warehouseId: @js(old('warehouse_id', $listingQtyTestResult['warehouse_id'] ?? '')),
         canSubmit() {
-            return this.itemId !== '' && this.warehouseId !== '' && this.qty !== '' && Number(this.qty) >= 0;
-        },
-        selectedItemLabel() {
-            const h = this.hints[String(this.itemId)];
-            return h ? h.code + ' — ' + h.name : '';
+            return this.warehouseId !== '' && Number(this.warehouseId) > 0
+                && this.qty !== '' && Number(this.qty) >= 0;
         },
      }">
     <div class="border-b border-blue-100 px-3 py-2.5 dark:border-blue-900">
-        <h2 class="text-sm font-medium text-gray-700 dark:text-gray-200">Pilot — uji push listing qty</h2>
+        <h2 class="text-sm font-medium text-gray-700 dark:text-gray-200">Uji push listing qty (maintainer)</h2>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            Hanya SKU di <code class="text-[10px]">MARKETPLACE_STOCK_PUSH_ITEM_IDS</code>. Menulis ke API listing marketplace saja — tidak mengubah <code>warehouse_item</code>.
+            Pilih SKU yang sudah punya <strong>link marketplace</strong> + gudang dengan mapping sync. Menulis ke API listing saja — tidak mengubah <code>warehouse_item</code>.
             Mode <strong>tambah / kurangi</strong> dihitung dari <strong>Aria sellable hint</strong> (fisik − on_order − buffer).
+            @if(($allowlistItemIds ?? []) !== [])
+                <span class="mt-1 block text-[10px] text-amber-800 dark:text-amber-300">
+                    <code>MARKETPLACE_STOCK_PUSH_ITEM_IDS</code> ({{ implode(', ', $allowlistItemIds) }}) hanya untuk auto-sync return/webhook — panel ini tidak memerlukannya.
+                </span>
+            @else
+                <span class="mt-1 block text-[10px] text-gray-500">Allowlist pilot kosong — auto listing sync tetap off; panel uji manual tetap bisa dipakai.</span>
+            @endif
         </p>
     </div>
     <div class="p-3">
         @if(! ($canListingQtyTest ?? false))
             <p class="text-sm text-gray-600">Perlu permission <code>omnichannel-listing-push</code> atau <code>omnichannel-settings</code>.</p>
-        @elseif(($allowlistItemIds ?? []) === [])
-            <p class="text-sm text-amber-800">Allowlist kosong — set <code>MARKETPLACE_STOCK_PUSH_ITEM_IDS</code> di env sebelum uji.</p>
-        @elseif(($pilotListingItems ?? collect())->isEmpty())
-            <p class="text-sm text-amber-800">Tidak ada item pilot yang ditemukan untuk ID allowlist.</p>
+        @elseif(($pilotListingWarehouses ?? collect())->isEmpty())
+            <p class="text-sm text-amber-800">Belum ada gudang dengan mapping marketplace (`marketplace_warehouse_syncs` / legacy sync).</p>
         @else
             @if($listingQtyTestResult ?? null)
             <div class="mb-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700 dark:border-gray-600 dark:bg-gray-900/40 dark:text-gray-200"
@@ -66,19 +60,21 @@
                   class="flex flex-col gap-3" data-testid="listing-qty-test-form">
                 @csrf
                 <div class="flex flex-wrap items-end gap-2">
-                    @include('omnichannel.partials.form-field', [
-                        'type' => 'select',
-                        'name' => 'item_id',
-                        'id' => 'listing_qty_item_id',
-                        'label' => 'Pilot SKU',
-                        'required' => true,
-                        'testid' => 'listing-qty-item',
-                        'selected' => old('item_id', $listingQtyTestResult['item_id'] ?? null),
-                        'options' => collect($pilotListingItems)->mapWithKeys(fn ($item) => [
-                            $item->id => $item->code.' — '.$item->name,
-                        ])->all(),
-                        'attributes' => 'x-model="itemId"',
-                    ])
+                    <div class="flex min-w-[12rem] flex-col gap-1" data-testid="listing-qty-item">
+                        <span class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">SKU (linked)</span>
+                        @include('jubelio.partials.lookup-combobox', [
+                            'endpoint' => $listingQtyItemSearchUrl,
+                            'placeholder' => 'Cari kode / nama SKU…',
+                            'hiddenField' => 'item_id',
+                            'initialId' => old('item_id', $listingQtyTestResult['item_id'] ?? null),
+                            'initialName' => $listingQtySelectedItem
+                                ? ($listingQtySelectedItem->code.' — '.$listingQtySelectedItem->name)
+                                : null,
+                        ])
+                        @error('item_id')
+                        <p class="text-[10px] text-red-600">{{ $message }}</p>
+                        @enderror
+                    </div>
                     @include('omnichannel.partials.form-field', [
                         'type' => 'select',
                         'name' => 'warehouse_id',
@@ -107,9 +103,15 @@
                         'attributes' => 'x-model="channel"',
                     ])
                 </div>
-                <p class="text-[10px] text-gray-500" x-show="itemId && warehouseId" x-cloak>
-                    SKU terpilih: <span x-text="selectedItemLabel()"></span> — sellable hint dihitung server saat submit (lihat flash / hasil terakhir).
+                @if(($pilotListingItems ?? collect())->isNotEmpty())
+                <p class="text-[10px] text-gray-500">
+                    Shortcut pilot allowlist:
+                    @foreach($pilotListingItems as $shortcut)
+                        <span class="font-mono">{{ $shortcut->code }}</span>@if(! $loop->last), @endif
+                    @endforeach
+                    — gunakan pencarian di atas.
                 </p>
+                @endif
                 <div class="flex flex-wrap items-end gap-2">
                     <input type="hidden" name="mode" x-model="mode">
                     @include('omnichannel.partials.form-field', [
