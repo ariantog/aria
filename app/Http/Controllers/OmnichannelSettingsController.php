@@ -13,6 +13,8 @@ use App\Models\Shopeesync;
 use App\Models\TikTokShop;
 use App\Models\TiktokShopSync;
 use App\Services\JubelioService;
+use App\Services\Marketplace\OmnichannelPostSellEligibility;
+use App\Services\Marketplace\OmnichannelPostSellTestHarnessService;
 use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\Omnichannel\OmnichannelCutoverChecklistPdfService;
 use Illuminate\Http\Response;
@@ -130,6 +132,12 @@ class OmnichannelSettingsController extends Controller
                 ->get(['id', 'name', 'arrangement_enabled']);
         }
 
+        $postSellEligibility = app(OmnichannelPostSellEligibility::class);
+        $postSellHarnessLastRun = null;
+        if ($tab === 'fulfillment') {
+            $postSellHarnessLastRun = app(OmnichannelPostSellTestHarnessService::class)->lastRun();
+        }
+
         return view('omnichannel.settings', [
             'tab' => $tab,
             'canEditLowStock' => Omnichannel::userCanSettingsEdit($request->user()),
@@ -164,11 +172,44 @@ class OmnichannelSettingsController extends Controller
             'listingPushTableExists' => $listingPushTableExists,
             'allowlistItemIds' => $allowlistItemIds,
             'returnListingSyncEnabled' => (bool) config('marketplace.listing_push.return_listing_sync', false),
+            'postSellEnabled' => $postSellEligibility->masterEnabled(),
+            'postSellEnvDryRun' => $postSellEligibility->configDryRun(),
+            'postSellGate' => $postSellEligibility->gateMode(),
+            'postSellHarnessLastRun' => $postSellHarnessLastRun,
+            'postSellHarnessDefaultLimit' => OmnichannelPostSellTestHarnessService::DEFAULT_LIMIT,
+            'postSellHarnessMaxLimit' => OmnichannelPostSellTestHarnessService::MAX_LIMIT,
             'flash' => [
                 'success' => session('success'),
                 'error' => session('error') ?? session('errorMessage'),
             ],
         ]);
+    }
+
+    public function runPostSellDryRun(
+        Request $request,
+        OmnichannelPostSellTestHarnessService $harness,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanSettingsEdit($request->user()), 403);
+
+        $validated = $request->validate([
+            'limit' => ['nullable', 'integer', 'min:1', 'max:'.OmnichannelPostSellTestHarnessService::MAX_LIMIT],
+        ]);
+
+        $limit = (int) ($validated['limit'] ?? OmnichannelPostSellTestHarnessService::DEFAULT_LIMIT);
+
+        try {
+            $payload = $harness->runShopeeDryRun($limit, $request->user());
+        } catch (\Throwable $e) {
+            report($e);
+
+            return redirect()
+                ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
+                ->with('error', 'Dry-run gagal: '.$e->getMessage());
+        }
+
+        return redirect()
+            ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
+            ->with('success', $harness->summaryMessage($payload));
     }
 
     public function updateLowStock(Request $request, OmnichannelSettingStore $settings): RedirectResponse
