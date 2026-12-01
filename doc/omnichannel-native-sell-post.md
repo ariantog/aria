@@ -78,6 +78,8 @@ List/detail show **submit source** via `Transaction::submitTypeLabel()` on the l
 
 **Finding native posted sells in the UI:** On **Omnichannel → Current orders**, click the green **Posted (native omnichannel)** KPI — it applies `sell_post=native_posted` and lists only rows whose linked SELL has `submit_type = SUBMIT_TYPE_MARKETPLACE` (not Jubelio-backfilled links). On **Transactions**, filter with `submit_source=marketplace` (option **Omnichannel cron**); combine with `type=2` (Sell) to see marketplace cron sells only. Sell rows show a small **Omni** badge when `submit_type` is marketplace.
 
+**AWB vs native post:** Cetak AWB does **not** create a native SELL. Native posting runs on **platform shipped** (`SHIPPED` / in transit) via `omnichannel:post-shipped-orders` when `OMNICHANNEL_POST_SELLS=true`. Until then, **Unduh AWB** used to insert a **pending** `jubelioorders` row, which caused `MarketplaceSellPostGuard` to block native and let `jubelio:order-jubelio-to-aria` post first (Jubelio `submit_type`). When `OMNICHANNEL_POST_SELLS=true`, AWB download **skips** that Jubelio precreate.
+
 ## Duplicate invoice → finished (not ERROR_DUPLICATE)
 
 When either cron would create a duplicate SELL for the same marketplace invoice (`SP-…` / `TT-…`):

@@ -18,6 +18,7 @@ class MarketplaceChannelOrderAwbPromoter
         private MarketplaceWebhookStatusPresenter $statusPresenter,
         private ShopeeJubelioQueuePrecreator $shopeeJubelioQueuePrecreator,
         private TikTokJubelioQueuePrecreator $tikTokJubelioQueuePrecreator,
+        private OmnichannelPostSellEligibility $postSellEligibility,
     ) {}
 
     /**
@@ -133,6 +134,10 @@ class MarketplaceChannelOrderAwbPromoter
         array $tiktokOrdersByShopCipher = [],
         ?int $printerUserId = null,
     ): int {
+        if ($this->postSellEligibility->masterEnabled()) {
+            return 0;
+        }
+
         return $this->shopeeJubelioQueuePrecreator->ensureQueueRowsFromAwbPrint($shopeeOrdersByShopId, $printerUserId)
             + $this->tikTokJubelioQueuePrecreator->ensureQueueRowsFromAwbPrint($tiktokOrdersByShopCipher, $printerUserId);
     }
