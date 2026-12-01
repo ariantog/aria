@@ -365,6 +365,7 @@ $tabs = [
                 Tab ready-to-ship dan cetak AWB tetap alur operasional; <code class="text-xs">awb_printed_at</code> tidak mengontrol posting akuntansi.
             </p>
         </section>
+        @include('omnichannel.partials.settings-post-sell-harness')
     </div>
     @elseif($tab === 'low-stock')
     <div class="max-w-lg rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800/50" data-testid="omnichannel-settings-low-stock">
