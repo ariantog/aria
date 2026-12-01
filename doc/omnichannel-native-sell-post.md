@@ -21,32 +21,29 @@ Registered in Cron Manager as **Omnichannel post shipped marketplace sells** (`e
 | `OMNICHANNEL_POST_SELLS` | `false` | Master enable for real posts |
 | `OMNICHANNEL_POST_SELL_DRY_RUN` | `false` | Log would-post without transactions |
 
-Batch size, rolling window, and default channels live in `config/marketplace.php` (`post_sell.max_age_days`, `batch_size`, `channels`).
+Batch size, rolling window, and channels live in `config/marketplace.php` (`post_sell.max_age_days`, `batch_size`, `channels` — default `shopee` + `tiktok`).
 
-### Gate precedence (config vs UI vs seed)
+**Tokopedia ingress:** rows use `marketplace_channel_orders.channel = tiktok` with `commerce_platform = TOKOPEDIA`. Posting, eligibility allowlist, and item match all use the **TikTok** path (`tiktok` channel string), not Jubelio `jubelio_item_id`.
 
-1. **Effective gate** at runtime: `OmnichannelSettingStore::resolvePostSellGate()` → value in `omnichannel_settings` key `post_sell_gate` when set to `shipped` or `awb_printed`.
-2. **Otherwise** fall back to `config('marketplace.post_sell.gate')` (literal `shipped` in config).
-3. **New installs / bootstrap:** `OmnichannelSettingSeeder` (with `DatabaseSeeder` and `ProductionBootstrapSeeder`) writes `post_sell_gate = shipped` only when the key is missing or invalid — does not overwrite an operator choice.
-4. **Omnichannel → Settings → Fulfillment** saves the DB override (permission `omnichannel-settings-edit`). UI marks **Shipped (platform)** as the recommended default.
+### Gate (fixed)
 
-## Gate: shipped (default)
+Runtime gate is always **platform shipped**: `OmnichannelSettingStore::resolvePostSellGate()` returns `shipped`. Legacy `post_sell_gate = awb_printed` in `omnichannel_settings` is normalized to `shipped` on read. AWB print / `awb_printed_at` is ops-only.
+
+`OmnichannelSettingSeeder` seeds `post_sell_gate = shipped` when unset or non-shipped.
+
+## Gate: shipped
 
 Uses ops buckets from `MarketplaceChannelOrderOpsBucket` / webhook status map:
 
 - **Shopee:** `SHIPPED`, `TO_CONFIRM_RECEIVE`, `COMPLETED` (in transit + completed).
 - **TikTok / Tokopedia:** `PARTIALLY_SHIPPING`, `IN_TRANSIT`, `DELIVERED`, `COMPLETED`.
 
-## Gate: awb_printed
-
-Requires `marketplace_channel_orders.awb_printed_at` and excludes cancelled / unprocessed buckets (Shopee-led AWB workflow).
-
 ## Lines & mapping
 
 - Lines from `marketplace_order_shadows` (`line_summary` or stored detail) or `marketplace_on_order_reservations`.
-- **Item resolution (fail closed):** native SELL/RETURN posts only **`items` linked to the marketplace line identity**, not bare `code` / `legacy_code` lookup.
-  - **Shopee:** match `items.shopee_item_id` + `items.shopee_model_id` from the order line (`item_id` / `model_id` in Shopee `item_list`, or the same fields in stored `line_summary`). When both seller SKU and a linked row exist, `model_sku` must match `items.code` (or `legacy_code`).
-  - **TikTok:** match `items.tiktok_shop_product_id` + `items.tiktok_shop_sku_id` from line `product_id` / `sku_id` (or stored webhook payload).
+- **Item resolution (fail closed):** load lines → `OmnichannelPostSellItemMatcher` → linked `items` row → SELL (same shape as Jubelio match-by-link-id, different id columns). **No** silent match on bare `code` / `legacy_code` when marketplace ids are missing or the row is unlinked.
+  - **Shopee:** `items.shopee_item_id` + `items.shopee_model_id` from line `item_id` / `model_id` (Shopee `item_list` or stored `line_summary`). When seller SKU and a linked row both exist, SKU must agree with `items.code` (or `legacy_code`).
+  - **TikTok Shop & Tokopedia:** `items.tiktok_shop_product_id` + `items.tiktok_shop_sku_id` from line `product_id` / `sku_id` (Tokopedia orders still post with `channel = tiktok`).
   - **On-order reservations** carry `item_id`; the matcher still requires Shopee/TikTok link columns on that row.
   - If marketplace IDs are present but no linked item → post the whole order fails (e.g. `SKU belum terhubung Shopee: model_id …`, `Item tidak ditemukan untuk tiktok_shop_sku_id …`).
   - Seller SKU alone with an **unlinked** catalog row → error (never silent code match).
@@ -64,7 +61,7 @@ Requires `marketplace_channel_orders.awb_printed_at` and excludes cancelled / un
 
 ## Dashboard (ops)
 
-**Omnichannel → Current orders** and **Omnichannel index** (when the user has `omnichannel-orders`) show native fulfillment KPIs from `marketplace_channel_orders` + `config('marketplace.post_sell')` / Settings **Fulfillment** gate:
+**Omnichannel → Current orders** and **Omnichannel index** (when the user has `omnichannel-orders`) show native fulfillment KPIs from `marketplace_channel_orders` + `config('marketplace.post_sell')` (shipped gate):
 
 | Card | Meaning |
 |------|---------|

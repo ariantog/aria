@@ -57,21 +57,16 @@ class OmnichannelSettingStore
     }
 
     /**
-     * Runtime post-sell gate: config default (shipped), overridden when omnichannel_settings has a valid value.
+     * Native SELL always posts on platform shipped (ops AWB print does not control posting).
      */
     public function resolvePostSellGate(): string
     {
-        $configDefault = strtolower(trim((string) config('marketplace.post_sell.gate', self::POST_SELL_GATE_SHIPPED)));
-        if (! in_array($configDefault, [self::POST_SELL_GATE_SHIPPED, self::POST_SELL_GATE_AWB_PRINTED], true)) {
-            $configDefault = self::POST_SELL_GATE_SHIPPED;
-        }
-
         $stored = strtolower(trim((string) $this->getString(self::KEY_POST_SELL_GATE, '')));
-        if (in_array($stored, [self::POST_SELL_GATE_SHIPPED, self::POST_SELL_GATE_AWB_PRINTED], true)) {
-            return $stored;
+        if ($stored === self::POST_SELL_GATE_AWB_PRINTED) {
+            $this->set(self::KEY_POST_SELL_GATE, self::POST_SELL_GATE_SHIPPED);
         }
 
-        return $configDefault;
+        return self::POST_SELL_GATE_SHIPPED;
     }
 
     /**
@@ -84,7 +79,7 @@ class OmnichannelSettingStore
         }
 
         $stored = strtolower(trim((string) $this->getString(self::KEY_POST_SELL_GATE, '')));
-        if (in_array($stored, [self::POST_SELL_GATE_SHIPPED, self::POST_SELL_GATE_AWB_PRINTED], true)) {
+        if ($stored === self::POST_SELL_GATE_SHIPPED) {
             return false;
         }
 

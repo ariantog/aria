@@ -62,9 +62,7 @@ return [
      * Native marketplace SELL posting (replaces jubelio:order-jubelio-to-aria for enabled channels).
      *
      * Gate shipped: Shopee SHIPPED, TO_CONFIRM_RECEIVE, COMPLETED; TikTok/Tokopedia IN_TRANSIT family + COMPLETED.
-     * Gate awb_printed: awb_printed_at set, not cancelled (Shopee-led; TikTok may stay on shipped gate).
-     *
-     * post_sell.gate is config-only (default shipped); runtime override via omnichannel_settings UI.
+     * Runtime gate is always shipped (AWB print in Aria is ops-only).
      */
     'post_sell' => [
         'enabled' => filter_var(
@@ -78,7 +76,7 @@ return [
         'gate' => 'shipped',
         'max_age_days' => 30,
         'batch_size' => 25,
-        'channels' => ['shopee'],
+        'channels' => ['shopee', 'tiktok'],
     ],
 
     /**

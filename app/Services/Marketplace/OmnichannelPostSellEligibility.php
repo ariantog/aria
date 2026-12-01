@@ -5,7 +5,6 @@ namespace App\Services\Marketplace;
 use App\Models\MarketplaceChannelOrder;
 use App\Services\Jubelio\JubelioSellInvoiceGuard;
 use Carbon\Carbon;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Eligibility for omnichannel native SELL posting from marketplace_channel_orders.
@@ -16,7 +15,6 @@ class OmnichannelPostSellEligibility
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private JubelioSellInvoiceGuard $sellInvoiceGuard,
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
-        private OmnichannelSettingStore $settings,
         private MarketplaceSellPostGuard $sellPostGuard,
     ) {}
 
@@ -32,7 +30,7 @@ class OmnichannelPostSellEligibility
 
     public function gateMode(): string
     {
-        return $this->settings->resolvePostSellGate();
+        return OmnichannelSettingStore::POST_SELL_GATE_SHIPPED;
     }
 
     /**
@@ -83,10 +81,6 @@ class OmnichannelPostSellEligibility
             return false;
         }
 
-        if ($this->gateMode() === 'awb_printed') {
-            return $this->passesAwbPrintedGate($order);
-        }
-
         return $this->passesShippedGate($order);
     }
 
@@ -105,9 +99,7 @@ class OmnichannelPostSellEligibility
             return 'Order dibatalkan.';
         }
         if (! $this->passesGate($order)) {
-            return $this->gateMode() === 'awb_printed'
-                ? 'Order belum memenuhi gate AWB printed.'
-                : 'Order belum memenuhi gate shipped.';
+            return 'Order belum memenuhi gate shipped.';
         }
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
             return 'Gudang Aria belum dipetakan.';
@@ -151,33 +143,6 @@ class OmnichannelPostSellEligibility
         return in_array($bucket, [
             MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
             MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED,
-        ], true);
-    }
-
-    private function passesAwbPrintedGate(MarketplaceChannelOrder $order): bool
-    {
-        if (! Schema::hasColumn('marketplace_channel_orders', 'awb_printed_at')) {
-            return false;
-        }
-
-        if ($order->awb_printed_at === null) {
-            return false;
-        }
-
-        $bucket = $this->opsBucket->opsBucketForOrderStatus(
-            (string) $order->channel,
-            $order->commerce_platform,
-            $order->order_status,
-            true,
-        );
-
-        if ($bucket === null) {
-            return true;
-        }
-
-        return ! in_array($bucket, [
-            MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED,
-            MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
         ], true);
     }
 

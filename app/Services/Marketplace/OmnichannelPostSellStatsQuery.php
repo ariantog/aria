@@ -88,10 +88,6 @@ class OmnichannelPostSellStatsQuery
                 });
         });
 
-        if ($this->eligibility->gateMode() === 'awb_printed') {
-            $query->whereNotNull('awb_printed_at');
-        }
-
         $query->where(function (Builder $outer): void {
             $first = true;
             foreach ([
