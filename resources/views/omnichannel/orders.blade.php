@@ -690,17 +690,37 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             @php
                                 $sellState = $postSellRow['state'] ?? (empty($postSellRow['posted']) ? null : 'posted');
                                 $sellTxnId = (int) ($postSellRow['posted_transaction_id'] ?? 0);
+                                $sellInvoice = trim((string) ($postSellRow['invoice'] ?? ''));
                                 $sellReject = $postSellRow['reject_reason'] ?? null;
                                 $sellRejectShort = $sellReject !== null && $sellReject !== ''
                                     ? \Illuminate\Support\Str::limit($sellReject, 48)
                                     : null;
+                                $sellTxnUrl = $sellTxnId > 0 ? route('transactions.show', $sellTxnId) : null;
                             @endphp
                             @if($sellState === 'posted')
+                            @if($sellTxnUrl)
+                            <a href="{{ $sellTxnUrl }}"
+                               class="inline-flex rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900 hover:bg-emerald-100"
+                               data-testid="omnichannel-order-sell-state-posted-{{ $row->id }}"
+                               title="Buka SELL #{{ $sellTxnId }}">Posted</a>
+                            @else
                             <span class="inline-flex rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900"
                                   data-testid="omnichannel-order-sell-state-posted-{{ $row->id }}">Posted</span>
+                            @endif
                             @elseif($sellState === 'linked')
+                            @if($sellTxnUrl)
+                            <a href="{{ $sellTxnUrl }}"
+                               class="inline-flex rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900 hover:bg-sky-100"
+                               data-testid="omnichannel-order-sell-state-linked-{{ $row->id }}"
+                               title="SELL sudah ada di Aria — buka #{{ $sellTxnId }}">Linked</a>
+                            @else
                             <span class="inline-flex rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900"
                                   data-testid="omnichannel-order-sell-state-linked-{{ $row->id }}">Linked</span>
+                            @endif
+                            @elseif($sellState === 'jubelio_queue')
+                            <span class="inline-flex rounded-full bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-900"
+                                  data-testid="omnichannel-order-sell-state-jubelio-{{ $row->id }}"
+                                  title="Ada di antrian Jubelio, belum ada SELL di transactions">Jubelio queue</span>
                             @elseif($sellState === 'eligible')
                             <span class="inline-flex rounded-full bg-green-50 px-1.5 py-0.5 text-[10px] font-semibold text-green-800"
                                   data-testid="omnichannel-order-sell-state-eligible-{{ $row->id }}">Eligible</span>
@@ -714,14 +734,25 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             @else
                             <span class="text-gray-400">—</span>
                             @endif
-                            @if(in_array($sellState, ['posted', 'linked'], true))
+                            @if(in_array($sellState, ['posted', 'linked', 'jubelio_queue'], true))
+                            @if($sellInvoice !== '')
+                            @if($sellTxnUrl)
+                            <a href="{{ route('transactions.index', ['invoice' => $sellInvoice]) }}"
+                               class="mt-0.5 block max-w-[7rem] truncate font-mono text-[10px] text-blue-700 hover:underline"
+                               title="Invoice Aria: {{ $sellInvoice }}"
+                               data-testid="omnichannel-order-sell-invoice-{{ $row->id }}">{{ $sellInvoice }}</a>
+                            @else
+                            <span class="mt-0.5 block max-w-[7rem] truncate font-mono text-[10px] text-gray-600"
+                                  title="Invoice Aria (belum ada SELL): {{ $sellInvoice }}">{{ $sellInvoice }}</span>
+                            @endif
+                            @endif
                             @if(! empty($postSellRow['submit_type_label']))
                             <span class="mt-0.5 block text-[10px] text-gray-600">{{ $postSellRow['submit_type_label'] }}</span>
                             @endif
-                            @if($sellTxnId > 0)
-                            <a href="{{ route('transactions.show', $sellTxnId) }}"
+                            @if($sellTxnId > 0 && $sellTxnUrl)
+                            <a href="{{ $sellTxnUrl }}"
                                class="mt-0.5 block text-[10px] font-medium text-blue-700 hover:underline"
-                               data-testid="omnichannel-order-sell-txn-link-{{ $row->id }}">#{{ $sellTxnId }}</a>
+                               data-testid="omnichannel-order-sell-txn-link-{{ $row->id }}">SELL #{{ $sellTxnId }}</a>
                             @endif
                             @endif
                         </td>

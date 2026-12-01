@@ -17,6 +17,7 @@ use App\Services\Marketplace\OmnichannelUserWarehouseScope;
 use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use App\Services\Marketplace\OmnichannelOrderDetailReader;
+use App\Services\Marketplace\OmnichannelOrderSellPostListState;
 use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Models\MarketplaceMissedPushGap;
@@ -45,6 +46,7 @@ class OmnichannelOrdersController extends Controller
         OmnichannelPostSellEligibility $postSellEligibility,
         OmnichannelPostSellDashboardStats $postSellDashboardStats,
         OmnichannelUserWarehouseScope $warehouseScope,
+        OmnichannelOrderSellPostListState $sellPostListState,
     ): View|RedirectResponse {
         $viewer = $request->user();
         abort_unless(Omnichannel::userCanOrders($viewer), 403);
@@ -133,43 +135,29 @@ class OmnichannelOrdersController extends Controller
                 ? Transaction::query()->whereIn('id', $txnIds)->get()->keyBy('id')
                 : collect();
 
+            $invoices = [];
+            foreach ($rows as $row) {
+                $invoice = $postSellEligibility->resolveInvoice($row);
+                if ($invoice !== '') {
+                    $invoices[] = $invoice;
+                }
+            }
+            $invoices = array_values(array_unique($invoices));
+            $txnsByInvoice = $invoices !== []
+                ? Transaction::query()
+                    ->where('type', Transaction::TYPE_SELL)
+                    ->whereIn('invoice', $invoices)
+                    ->orderByDesc('id')
+                    ->get()
+                    ->unique('invoice')
+                    ->keyBy('invoice')
+                    ->all()
+                : [];
+
             foreach ($rows as $row) {
                 $postedId = (int) ($row->posted_transaction_id ?? 0);
-                $rejectReason = $postSellEligibility->rejectReason($row);
-                $txn = $postedId > 0 ? $txnsById->get($postedId) : null;
-                if ($txn === null) {
-                    $invoice = $postSellEligibility->resolveInvoice($row);
-                    if ($invoice !== '') {
-                        $txn = Transaction::query()
-                            ->where('type', Transaction::TYPE_SELL)
-                            ->where('invoice', $invoice)
-                            ->orderByDesc('id')
-                            ->first();
-                    }
-                }
-
-                $txnId = $txn?->id ?? ($postedId > 0 ? $postedId : null);
-                $duplicateInvoice = $rejectReason === 'Transaction sudah ada.';
-
-                if ($postedId > 0 || ($txn !== null && ! $duplicateInvoice)) {
-                    $state = 'posted';
-                } elseif ($duplicateInvoice) {
-                    $state = 'linked';
-                } elseif ($rejectReason === null) {
-                    $state = 'eligible';
-                } else {
-                    $state = 'blocked';
-                }
-
-                $postSellByOrderId[$row->id] = [
-                    'state' => $state,
-                    'posted' => $state === 'posted' || $state === 'linked',
-                    'posted_transaction_id' => $txnId > 0 ? $txnId : null,
-                    'submit_type_label' => $txn !== null
-                        ? Transaction::submitTypeLabel((int) $txn->submit_type)
-                        : null,
-                    'reject_reason' => $state === 'blocked' ? $rejectReason : null,
-                ];
+                $prefetched = $postedId > 0 ? $txnsById->get($postedId) : null;
+                $postSellByOrderId[$row->id] = $sellPostListState->resolve($row, $prefetched, $txnsByInvoice);
             }
         }
 
