@@ -53,7 +53,7 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
     }
 }
 $hasActiveFilters = collect(request()->query())
-    ->only(['channel', 'view', 'date_from', 'date_to', 'order_ref', 'order_status', 'shop_ref', 'warehouse_id', 'per_page', 'ops_bucket', 'sell_post', 'shipping_agent'])
+    ->only(['channel', 'view', 'date_from', 'date_to', 'order_ref', 'order_status', 'shop_ref', 'warehouse_id', 'per_page', 'ops_bucket', 'sell_post', 'shipping_agent', 'awb_state'])
     ->filter(fn ($value) => $value !== null && $value !== '')
     ->isNotEmpty();
 $postSellKpiQueryBase = array_filter(
@@ -67,6 +67,7 @@ $opsBucketService = $opsBucketService ?? null;
 $showShopColumn = $showShopColumn ?? ($shopOptions->count() > 1 && blank($filters['shop_ref'] ?? ''));
 $ordersTableColspan = $showShopColumn ? 14 : 13;
 $showShippingAgentColumn = ! $isEventsView && Schema::hasColumn('marketplace_channel_orders', 'shipping_agent');
+$showAwbStateFilter = ! $isEventsView && \App\Services\Marketplace\OmnichannelAwbStateOrderFilter::columnsAvailable();
 $eventsTableColspan = $showShopColumn ? 11 : 10;
 @endphp
 
@@ -354,6 +355,7 @@ $eventsTableColspan = $showShopColumn ? 11 : 10;
         'defaultOpen' => $hasActiveFilters,
         'shippingAgentOptions' => $shippingAgentOptions ?? [],
         'showShippingAgentFilter' => ! $isEventsView && ($showShippingAgentColumn ?? false),
+        'showAwbStateFilter' => $showAwbStateFilter ?? false,
     ])
 
     @if(session('error'))
