@@ -127,6 +127,47 @@ it('maps shopee tracking push to tracking prefix ingest status', function () {
         ->and($presenter->skipsChannelOrderStatusUpsert($status))->toBeTrue();
 });
 
+it('treats shopee in_cancel as non-terminal cancelled status', function () {
+    $presenter = app(MarketplaceWebhookStatusPresenter::class);
+
+    expect($presenter->isTerminalCancelledStatus('shopee', 'IN_CANCEL'))->toBeFalse()
+        ->and($presenter->isTerminalCancelledStatus('shopee', 'CANCELLED'))->toBeTrue()
+        ->and($presenter->isTerminalCancelledStatus('tiktok', 'CANCEL'))->toBeTrue();
+});
+
+it('replaces stuck shopee in_cancel when shipped webhook arrives', function () {
+    $recorder = app(MarketplaceWebhookRecorder::class);
+    $orderRef = 'IN-CANCEL-THEN-SHIP';
+
+    $recorder->recordShopee(
+        ['code' => 3, 'data' => ['ordersn' => $orderRef, 'status' => 'IN_CANCEL'], 'timestamp' => 2],
+        true,
+        1,
+        3,
+        $orderRef,
+        'IN_CANCEL',
+    );
+
+    $recorder->recordShopee(
+        ['code' => 3, 'data' => ['ordersn' => $orderRef, 'status' => 'SHIPPED'], 'timestamp' => 3],
+        true,
+        1,
+        3,
+        $orderRef,
+        'SHIPPED',
+    );
+
+    expect(MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->value('order_status'))
+        ->toBe('SHIPPED');
+});
+
+it('does not downgrade shopee shipped summary to in_cancel', function () {
+    $presenter = app(MarketplaceWebhookStatusPresenter::class);
+
+    expect($presenter->shouldReplaceChannelOrderStatus('shopee', 'SHIPPED', 'IN_CANCEL'))->toBeFalse()
+        ->and($presenter->shouldReplaceChannelOrderStatus('shopee', 'PROCESSED', 'IN_CANCEL'))->toBeTrue();
+});
+
 it('maps tiktok unpaid and awaiting shipment buckets', function () {
     $presenter = app(MarketplaceWebhookStatusPresenter::class);
 

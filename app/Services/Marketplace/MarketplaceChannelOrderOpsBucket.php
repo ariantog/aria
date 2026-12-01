@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\Schema;
  * Unprocessed = paid-valid rows that still need AWB/pick (Shopee PROCESSED; TikTok AWAITING_SHIPMENT).
  * Shopee READY_TO_SHIP / RETRY_SHIP from webhooks stay Unprocessed until awb_printed_at is set (Cetak AWB).
  * Ready to ship = Shopee printed AWB + those statuses; TikTok AWAITING_COLLECTION only (no awb_printed_at gate yet).
+ * Request batal = Shopee IN_CANCEL still awaiting seller accept/reject (Jubelio Request Batal parity): no native SELL
+ * posted yet and AWB not printed — excludes stale IN_CANCEL after reject+ship or post-sell.
  */
 class MarketplaceChannelOrderOpsBucket
 {
@@ -251,7 +253,13 @@ class MarketplaceChannelOrderOpsBucket
             }
         }
 
-        return "channel = '{$channelEsc}'{$platformSql} AND {$statusExpr} IN ({$upperList})";
+        $clause = "channel = '{$channelEsc}'{$platformSql} AND {$statusExpr} IN ({$upperList})";
+
+        if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
+            $clause .= $this->activeCancelRequestPredicateSql();
+        }
+
+        return $clause;
     }
 
     /**
@@ -345,6 +353,7 @@ class MarketplaceChannelOrderOpsBucket
         ?string $commercePlatform,
         ?string $orderStatus,
         ?bool $awbPrinted = null,
+        ?int $postedTransactionId = null,
     ): ?string {
         if ($orderStatus === null || trim($orderStatus) === '') {
             return null;
@@ -376,6 +385,11 @@ class MarketplaceChannelOrderOpsBucket
             if (in_array($upper, $statuses, true)) {
                 if ($this->shopeeReadyTabRequiresAwb($statusKey, $upper) && $awbPrinted !== true) {
                     return self::BUCKET_UNPROCESSED;
+                }
+
+                if ($bucket === self::BUCKET_REQUEST_CANCEL
+                    && ! $this->qualifiesForActiveCancelRequest($awbPrinted, $postedTransactionId)) {
+                    return null;
                 }
 
                 return $bucket;
@@ -456,6 +470,10 @@ class MarketplaceChannelOrderOpsBucket
                 return;
             }
 
+            if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
+                $this->applyActiveCancelRequestConstraints($inner);
+            }
+
             $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);
         });
     }
@@ -466,6 +484,13 @@ class MarketplaceChannelOrderOpsBucket
      */
     private function applyShopeeAwbScopedStatuses(Builder $inner, string $opsBucket, array $upperStatuses): void
     {
+        if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
+            $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);
+            $this->applyActiveCancelRequestConstraints($inner);
+
+            return;
+        }
+
         if ($opsBucket === self::BUCKET_UNPROCESSED) {
             $unprocessedStatuses = array_map(
                 static fn (string $s) => strtoupper($s),
@@ -522,6 +547,56 @@ class MarketplaceChannelOrderOpsBucket
         );
 
         return in_array($upperOrderStatus, $ready, true);
+    }
+
+    /**
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    private function activeCancelRequestPredicateSql(): string
+    {
+        $parts = [];
+        if (Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
+            $parts[] = '(posted_transaction_id IS NULL OR posted_transaction_id <= 0)';
+        }
+        if ($this->shopeeAwbGateEnabled()) {
+            $parts[] = 'awb_printed_at IS NULL';
+        }
+
+        if ($parts === []) {
+            return '';
+        }
+
+        return ' AND '.implode(' AND ', $parts);
+    }
+
+    /**
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    private function applyActiveCancelRequestConstraints(Builder $query): void
+    {
+        if (Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
+            $query->where(function (Builder $posted): void {
+                $posted->whereNull('posted_transaction_id')
+                    ->orWhere('posted_transaction_id', '<=', 0);
+            });
+        }
+
+        if ($this->shopeeAwbGateEnabled()) {
+            $query->whereNull('awb_printed_at');
+        }
+    }
+
+    private function qualifiesForActiveCancelRequest(?bool $awbPrinted, ?int $postedTransactionId): bool
+    {
+        if ($postedTransactionId !== null && $postedTransactionId > 0) {
+            return false;
+        }
+
+        if ($this->shopeeAwbGateEnabled() && $awbPrinted === true) {
+            return false;
+        }
+
+        return true;
     }
 
     /**

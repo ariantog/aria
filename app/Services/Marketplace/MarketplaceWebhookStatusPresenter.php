@@ -28,7 +28,7 @@ class MarketplaceWebhookStatusPresenter
             'SHIPPED' => 70,
             'TO_CONFIRM_RECEIVE' => 70,
             'COMPLETED' => 90,
-            'IN_CANCEL' => 100,
+            'IN_CANCEL' => 55,
             'CANCELLED' => 100,
             'CANCELED' => 100,
         ],
@@ -238,6 +238,16 @@ class MarketplaceWebhookStatusPresenter
             return false;
         }
 
+        if ($channel === self::CHANNEL_SHOPEE && $incomingKey === 'IN_CANCEL') {
+            $shippedRank = $this->summaryStatusRank($channel, 'SHIPPED');
+            $currentRankForGate = $this->summaryStatusRank($channel, $current);
+            if ($shippedRank !== null
+                && $currentRankForGate !== null
+                && $currentRankForGate >= $shippedRank) {
+                return false;
+            }
+        }
+
         $currentRank = $this->summaryStatusRank($channel, $current);
         $incomingRank = $this->summaryStatusRank($channel, $incoming);
 
@@ -387,9 +397,17 @@ class MarketplaceWebhookStatusPresenter
 
     public function isTerminalCancelledStatus(string $channel, string $upperStatus): bool
     {
-        $bucket = $this->normalizeBucket($channel, null, $upperStatus);
+        if (in_array($upperStatus, ['CANCELLED', 'CANCELED'], true)) {
+            return true;
+        }
 
-        return $bucket === 'cancelled';
+        $channel = strtolower($channel);
+
+        if ($channel === self::CHANNEL_TIKTOK && $upperStatus === 'CANCEL') {
+            return true;
+        }
+
+        return false;
     }
 
     /**
