@@ -30,13 +30,6 @@ class OmnichannelPostSellStatsScope
             return false;
         }
 
-        if ($this->eligibility->gateMode() === 'awb_printed') {
-            if (! Schema::hasColumn('marketplace_channel_orders', 'awb_printed_at')
-                || $order->awb_printed_at === null) {
-                return false;
-            }
-        }
-
         $bucket = $this->opsBucket->opsBucketForOrderStatus(
             (string) $order->channel,
             $order->commerce_platform ?? null,

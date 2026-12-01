@@ -9,6 +9,7 @@ use App\Models\Transaction;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
+use App\Services\Marketplace\OmnichannelPostSellItemMatcher;
 use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use Illuminate\Support\Facades\Artisan;
@@ -20,7 +21,7 @@ beforeEach(function () {
         'marketplace.post_sell.gate' => 'shipped',
         'marketplace.post_sell.max_age_days' => 30,
         'marketplace.post_sell.batch_size' => 10,
-        'marketplace.post_sell.channels' => ['shopee'],
+        'marketplace.post_sell.channels' => ['shopee', 'tiktok'],
     ]);
 });
 
@@ -86,6 +87,47 @@ function seedNativePostFixture(array $orderOverrides = []): array
     return compact('warehouse', 'customer', 'item', 'order');
 }
 
+it('default post_sell channels include tiktok for tokopedia ingress', function () {
+    expect(config('marketplace.post_sell.channels'))->toContain('shopee')
+        ->and(config('marketplace.post_sell.channels'))->toContain('tiktok');
+});
+
+it('eligibility allows tiktok channel on allowlist', function () {
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'commerce_platform' => 'TOKOPEDIA',
+        'order_ref' => 'TKP-ALLOW',
+        'order_status' => 'IN_TRANSIT',
+        'aria_warehouse_id' => 1,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    expect(app(OmnichannelPostSellEligibility::class)->passesChannelAllowlist($order))->toBeTrue();
+});
+
+it('matches tokopedia ingress lines via tiktok link columns', function () {
+    $item = Item::factory()->create([
+        'tiktok_shop_product_id' => 'PROD-TKP-900',
+        'tiktok_shop_sku_id' => 'SKU-TKP-900',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+    ]);
+
+    $result = app(OmnichannelPostSellItemMatcher::class)->match('tiktok', [
+        [
+            'tiktok_shop_product_id' => 'PROD-TKP-900',
+            'tiktok_shop_sku_id' => 'SKU-TKP-900',
+            'qty' => 2,
+            'amount' => 100000,
+        ],
+    ]);
+
+    expect($result['error'])->toBeNull()
+        ->and($result['items'])->toHaveCount(1)
+        ->and($result['items'][0]['itemId'])->toBe($item->id);
+});
+
 it('eligibility accepts shipped gate without awb_printed_at', function () {
     $order = createMarketplaceChannelOrder([
         'channel' => 'shopee',
@@ -103,14 +145,16 @@ it('eligibility accepts shipped gate without awb_printed_at', function () {
     expect($eligibility->passesGate($order))->toBeTrue();
 });
 
-it('gate mode prefers omnichannel_settings over config', function () {
-    config(['marketplace.post_sell.gate' => 'shipped']);
+it('gate mode is always shipped even when settings stored awb_printed', function () {
     app(OmnichannelSettingStore::class)->set(
         OmnichannelSettingStore::KEY_POST_SELL_GATE,
         OmnichannelSettingStore::POST_SELL_GATE_AWB_PRINTED,
     );
 
-    expect(app(OmnichannelPostSellEligibility::class)->gateMode())->toBe('awb_printed');
+    $store = app(OmnichannelSettingStore::class);
+    expect(app(OmnichannelPostSellEligibility::class)->gateMode())->toBe('shipped')
+        ->and($store->resolvePostSellGate())->toBe('shipped')
+        ->and($store->getString(OmnichannelSettingStore::KEY_POST_SELL_GATE))->toBe('shipped');
 });
 
 it('eligibility rejects unshipped shopee order under shipped gate', function () {
@@ -129,10 +173,10 @@ it('eligibility rejects unshipped shopee order under shipped gate', function () 
     expect($eligibility->passesGate($order))->toBeFalse();
 });
 
-it('eligibility accepts awb_printed gate when awb_printed_at set', function () {
+it('eligibility rejects ready_to_ship with awb_printed_at only under shipped gate', function () {
     $order = createMarketplaceChannelOrder([
         'channel' => 'shopee',
-        'order_ref' => 'AWB-GATE',
+        'order_ref' => 'AWB-NO-SHIP',
         'order_status' => 'READY_TO_SHIP',
         'aria_warehouse_id' => 1,
         'awb_printed_at' => now(),
@@ -140,10 +184,7 @@ it('eligibility accepts awb_printed gate when awb_printed_at set', function () {
         'first_received_at' => now(),
     ]);
 
-    config(['marketplace.post_sell.gate' => 'awb_printed']);
-    $eligibility = app(OmnichannelPostSellEligibility::class);
-
-    expect($eligibility->passesGate($order))->toBeTrue();
+    expect(app(OmnichannelPostSellEligibility::class)->passesGate($order))->toBeFalse();
 });
 
 it('dry run does not create a transaction', function () {

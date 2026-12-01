@@ -15,6 +15,11 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
+/**
+ * Native marketplace SELL: resolve lines → {@see OmnichannelPostSellItemMatcher} on linked catalog rows → `TransactionService` SELL.
+ * Parallel to Jubelio inbound (match by link id, not bare SKU): Shopee `shopee_item_id` + `shopee_model_id`; TikTok Shop and Tokopedia
+ * ingress (`channel` = tiktok) use `tiktok_shop_product_id` + `tiktok_shop_sku_id`.
+ */
 class OmnichannelShippedOrderPoster
 {
     public function __construct(

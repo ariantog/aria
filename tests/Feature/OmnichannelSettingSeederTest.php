@@ -14,7 +14,7 @@ it('seeds post_sell_gate shipped when unset', function () {
         ->and($store->resolvePostSellGate())->toBe('shipped');
 });
 
-it('does not overwrite existing post_sell_gate on seed', function () {
+it('seed normalizes legacy awb_printed post_sell_gate to shipped', function () {
     app(OmnichannelSettingStore::class)->set(
         OmnichannelSettingStore::KEY_POST_SELL_GATE,
         OmnichannelSettingStore::POST_SELL_GATE_AWB_PRINTED,
@@ -23,8 +23,8 @@ it('does not overwrite existing post_sell_gate on seed', function () {
     $this->seed(OmnichannelSettingSeeder::class);
 
     $store = app(OmnichannelSettingStore::class);
-    expect($store->getString(OmnichannelSettingStore::KEY_POST_SELL_GATE))->toBe('awb_printed')
-        ->and($store->resolvePostSellGate())->toBe('awb_printed');
+    expect($store->getString(OmnichannelSettingStore::KEY_POST_SELL_GATE))->toBe('shipped')
+        ->and($store->resolvePostSellGate())->toBe('shipped');
 });
 
 it('seedPostSellGateShippedIfUnset is idempotent', function () {
