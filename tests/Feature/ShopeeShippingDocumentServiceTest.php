@@ -3,7 +3,29 @@
 use App\Models\Setting;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\Shopee\ShopeeShippingDocumentService;
+use App\Services\Shopee\Support\ShopeeAwbPortraitPdf;
 use Illuminate\Support\Facades\Http;
+use setasign\Fpdi\PdfParser\StreamReader;
+
+/**
+ * Build a valid single-page portrait A6 PDF for merge tests.
+ */
+function shopeeTestAwbPdf(string $label): string
+{
+    $pdf = new ShopeeAwbPortraitPdf('P', 'mm');
+    $pdf->AddPage('P', [105, 148]);
+    $pdf->SetFont('Helvetica', '', 10);
+    $pdf->Cell(80, 8, $label);
+
+    return $pdf->Output('S');
+}
+
+function shopeeTestPdfPageCount(string $binary): int
+{
+    $reader = new ShopeeAwbPortraitPdf;
+
+    return $reader->setSourceFile(StreamReader::createByString($binary));
+}
 
 beforeEach(function () {
     config([
@@ -888,7 +910,7 @@ it('splits incompatible Shopee download batches and merges PDFs', function () {
             $sn = trim((string) ($list[0]['order_sn'] ?? 'single'));
 
             return Http::response(
-                '%PDF-1.4 awb-'.$sn,
+                shopeeTestAwbPdf('AWB-'.$sn),
                 200,
                 ['Content-Type' => 'application/pdf'],
             );
@@ -899,7 +921,8 @@ it('splits incompatible Shopee download batches and merges PDFs', function () {
     $pdfs = $service->downloadPdfBatchesForShop(100, $orderSns, assumeDocumentsPrepared: true);
 
     expect($pdfs)->toHaveCount(1)
-        ->and($pdfs[0])->toContain('%PDF');
+        ->and($pdfs[0])->toStartWith('%PDF')
+        ->and(shopeeTestPdfPageCount($pdfs[0]))->toBe(count($orderSns));
 
     $downloadRequests = collect(Http::recorded())->filter(
         fn ($pair) => str_contains($pair[0]->url(), '/api/v2/logistics/download_shipping_document')
@@ -911,6 +934,79 @@ it('splits incompatible Shopee download batches and merges PDFs', function () {
     expect($downloadRequests->count())->toBeGreaterThan(1)
         ->and($batchSizes)->toContain(4)
         ->and(collect($batchSizes)->filter(fn (int $n) => $n === 1)->count())->toBe(4);
+});
+
+it('merges five split Shopee awb pdfs with correct page count', function () {
+    $orderSns = [
+        '261201QB6E33M1',
+        '261201QB6E33M2',
+        '261201QB6E33M3',
+        '261201QB6E33M4',
+        '261201QB6E33M5',
+    ];
+
+    $orderDetailResponse = function ($request) use ($orderSns) {
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+        $sn = trim((string) ($query['order_sn_list'] ?? ''));
+        if ($sn === '' || ! in_array($sn, $orderSns, true)) {
+            return Http::response(['error' => 'error_not_found', 'message' => 'order not found'], 200);
+        }
+
+        return Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $sn,
+                        'order_status' => 'READY_TO_SHIP',
+                        'tracking_number' => 'SPX-'.$sn,
+                        'package_list' => [],
+                    ],
+                ],
+            ],
+        ]);
+    };
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
+            'error' => '',
+            'response' => ['result_list' => []],
+        ]),
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => $orderDetailResponse,
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
+            'error' => '',
+            'response' => [
+                'result_list' => array_map(
+                    fn (string $sn) => ['order_sn' => $sn, 'status' => 'READY'],
+                    $orderSns,
+                ),
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => function ($request) {
+            $list = $request->data()['order_list'] ?? [];
+            if (count($list) > 1) {
+                $other = trim((string) ($list[1]['order_sn'] ?? '?'));
+
+                return Http::response([
+                    'error' => 'logistics.error',
+                    'message' => 'Packages can not download together. Detail: The first one can not download with '.$other,
+                ], 200, ['Content-Type' => 'application/json']);
+            }
+            $sn = trim((string) ($list[0]['order_sn'] ?? 'single'));
+
+            return Http::response(
+                shopeeTestAwbPdf('AWB-'.$sn),
+                200,
+                ['Content-Type' => 'application/pdf'],
+            );
+        },
+    ]);
+
+    $service = app(ShopeeShippingDocumentService::class);
+    $pdfs = $service->downloadPdfBatchesForShop(100, $orderSns, assumeDocumentsPrepared: true);
+
+    expect($pdfs)->toHaveCount(1)
+        ->and(shopeeTestPdfPageCount($pdfs[0]))->toBe(5);
 });
 
 it('rethrows incompatible download error for a single order', function () {

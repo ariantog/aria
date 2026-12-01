@@ -134,7 +134,9 @@ class ShopeeShippingDocumentService
                 } else {
                     $this->ensureShippingDocumentsReady($shopId, $apiChunk);
                 }
-                $pdfs[] = $this->downloadShippingDocument($shopId, $apiChunk);
+                foreach ($this->downloadShippingDocument($shopId, $apiChunk) as $pdfBinary) {
+                    $pdfs[] = $pdfBinary;
+                }
             }
         }
 
@@ -507,8 +509,9 @@ class ShopeeShippingDocumentService
 
     /**
      * @param  list<array{order_sn: string, package_number?: string, tracking_number?: string}>  $orderList
+     * @return list<string> One merged PDF, or one per order when merge fails after courier split
      */
-    private function downloadShippingDocument(int $shopId, array $orderList): string
+    private function downloadShippingDocument(int $shopId, array $orderList): array
     {
         $orderList = $this->ensureOrderListHasDocumentTypes($shopId, $orderList);
         $byType = [];
@@ -519,27 +522,48 @@ class ShopeeShippingDocumentService
 
         $binaries = [];
         foreach ($byType as $docType => $rowsForType) {
-            $binaries[] = $this->downloadShippingDocumentForType($shopId, $rowsForType, $docType);
+            foreach ($this->downloadShippingDocumentForType($shopId, $rowsForType, $docType) as $binary) {
+                $binaries[] = $binary;
+            }
         }
 
-        $body = $binaries[0];
-        if (count($binaries) > 1) {
-            $body = $this->concatenatePdfBinaries($binaries);
+        if ($binaries === []) {
+            throw new \RuntimeException('Gagal mengunduh dokumen pengiriman — tidak ada PDF.');
         }
 
         $minimalTransform = count($byType) === 1
             && $this->documentTypeResolver->isThermalType((string) array_key_first($byType));
 
-        return $this->awbPdfPortraitNormalizer->normalize($body, $minimalTransform);
+        if (count($binaries) === 1) {
+            return [$this->awbPdfPortraitNormalizer->normalize($binaries[0], $minimalTransform)];
+        }
+
+        try {
+            $merged = $this->concatenatePdfBinaries($binaries, $minimalTransform);
+
+            return [$this->awbPdfPortraitNormalizer->normalize($merged, $minimalTransform)];
+        } catch (\RuntimeException $e) {
+            Log::warning('Shopee AWB gabungan gagal — mengembalikan PDF per order', [
+                'shop_id' => $shopId,
+                'order_count' => count($binaries),
+                'message' => $e->getMessage(),
+            ]);
+
+            return array_map(
+                fn (string $binary) => $this->awbPdfPortraitNormalizer->normalize($binary, $minimalTransform),
+                $binaries,
+            );
+        }
     }
 
     /**
      * @param  list<array{order_sn: string, package_number?: string, shipping_document_type?: string}>  $orderList
+     * @return list<string>
      */
-    private function downloadShippingDocumentForType(int $shopId, array $orderList, string $docType): string
+    private function downloadShippingDocumentForType(int $shopId, array $orderList, string $docType): array
     {
         try {
-            return $this->attemptDownloadShippingDocumentForType($shopId, $orderList, $docType);
+            return [$this->attemptDownloadShippingDocumentForType($shopId, $orderList, $docType)];
         } catch (\RuntimeException $e) {
             if (count($orderList) <= 1 || ! $this->exceptionIsIncompatibleDownloadBatch($e)) {
                 throw $e;
@@ -559,31 +583,34 @@ class ShopeeShippingDocumentService
      * Shopee rejects some mixed-courier / mixed-package batches in one download call.
      *
      * @param  list<array{order_sn: string, package_number?: string, shipping_document_type?: string}>  $orderList
+     * @return list<string>
      */
-    private function downloadShippingDocumentForTypeRecursive(int $shopId, array $orderList, string $docType): string
+    private function downloadShippingDocumentForTypeRecursive(int $shopId, array $orderList, string $docType): array
     {
         $count = count($orderList);
         if ($count <= 1) {
-            return $this->attemptDownloadShippingDocumentForType($shopId, $orderList, $docType);
+            return [$this->attemptDownloadShippingDocumentForType($shopId, $orderList, $docType)];
         }
 
         if ($count === 2) {
             $binaries = [];
             foreach ($orderList as $row) {
-                $binaries[] = $this->downloadShippingDocumentForType($shopId, [$row], $docType);
+                foreach ($this->downloadShippingDocumentForType($shopId, [$row], $docType) as $binary) {
+                    $binaries[] = $binary;
+                }
             }
 
-            return $this->concatenatePdfBinaries($binaries);
+            return $binaries;
         }
 
         $mid = intdiv($count, 2);
         $left = array_slice($orderList, 0, $mid);
         $right = array_slice($orderList, $mid);
 
-        return $this->concatenatePdfBinaries([
+        return array_merge(
             $this->downloadShippingDocumentForType($shopId, $left, $docType),
             $this->downloadShippingDocumentForType($shopId, $right, $docType),
-        ]);
+        );
     }
 
     /**
@@ -1541,40 +1568,62 @@ class ShopeeShippingDocumentService
     /**
      * @param  list<string>  $binaries
      */
-    private function concatenatePdfBinaries(array $binaries): string
+    private function concatenatePdfBinaries(array $binaries, bool $minimalTransform = false): string
     {
         if ($binaries === []) {
-            return '';
+            throw new \RuntimeException('Gagal menggabungkan AWB — tidak ada file PDF.');
         }
 
         if (count($binaries) === 1) {
             return $binaries[0];
         }
 
-        try {
-            $out = new ShopeeAwbPortraitPdf;
-            $out->SetAutoPageBreak(false);
+        $prepared = [];
+        foreach ($binaries as $index => $binary) {
+            if (! str_starts_with($binary, '%PDF')) {
+                throw new \RuntimeException(
+                    'Gagal menggabungkan AWB — file PDF ke-'.($index + 1).' tidak valid.',
+                );
+            }
+            $prepared[] = $this->awbPdfPortraitNormalizer->normalize($binary, $minimalTransform);
+        }
 
-            foreach ($binaries as $binary) {
-                if (! str_starts_with($binary, '%PDF')) {
-                    continue;
-                }
+        try {
+            $out = new ShopeeAwbPortraitPdf('P', 'mm');
+            $out->SetAutoPageBreak(false);
+            $pagesWritten = 0;
+
+            foreach ($prepared as $binary) {
                 $pageCount = $out->setSourceFile(StreamReader::createByString($binary));
                 for ($pageNo = 1; $pageNo <= $pageCount; $pageNo++) {
                     $tpl = $out->importPage($pageNo);
                     $size = $out->getTemplateSize($tpl);
-                    $out->AddPage($size['orientation'] ?? 'P', [$size['width'], $size['height']]);
-                    $out->useImportedPage($tpl, 0, 0, (float) $size['width'], (float) $size['height']);
+                    $orientation = $size['orientation'] ?? 'P';
+                    $width = (float) $size['width'];
+                    $height = (float) $size['height'];
+                    $out->AddPage($orientation, [$width, $height]);
+                    $out->useImportedPage($tpl, 0, 0, $width, $height);
+                    $pagesWritten++;
                 }
             }
 
+            if ($pagesWritten < 1) {
+                throw new \RuntimeException('Gagal menggabungkan AWB — tidak ada halaman yang dapat dibaca.');
+            }
+
             return $out->Output('S');
+        } catch (\RuntimeException $e) {
+            throw $e;
         } catch (\Throwable $e) {
-            Log::warning('Shopee AWB PDF merge failed — returning first batch only', [
+            Log::warning('Shopee AWB PDF merge failed', [
                 'message' => $e->getMessage(),
             ]);
 
-            return $binaries[0];
+            throw new \RuntimeException(
+                'Gagal menggabungkan beberapa label AWB menjadi satu PDF. Coba unduh lagi atau pilih order lebih sedikit.',
+                0,
+                $e,
+            );
         }
     }
 }
