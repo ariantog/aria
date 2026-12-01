@@ -19,6 +19,7 @@ class Omnichannel
             'settings' => 'omnichannel-settings',
             'settings-edit' => 'omnichannel-settings-edit',
             'listing-push' => 'omnichannel-listing-push',
+            'orders-scope-edit' => 'omnichannel-orders-scope-edit',
         ];
     }
 

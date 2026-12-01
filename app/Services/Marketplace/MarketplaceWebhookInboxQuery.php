@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceWebhookEvent;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -14,6 +15,7 @@ class MarketplaceWebhookInboxQuery
     public function __construct(
         protected MarketplaceWebhookShopWarehouseResolver $shopResolver,
         protected MarketplaceChannelOrderOpsBucket $opsBucket,
+        protected OmnichannelUserWarehouseScope $warehouseScope,
     ) {}
 
     /**
@@ -108,13 +110,15 @@ class MarketplaceWebhookInboxQuery
     /**
      * @param  array<string, mixed>  $filters
      */
-    public function ordersQuery(array $filters): Builder
+    public function ordersQuery(array $filters, ?User $viewer = null): Builder
     {
         $opsBucket = $filters['ops_bucket'] ?? null;
         $query = MarketplaceChannelOrder::query()
             ->with([
                 'lastWebhookEvent:id,channel,payload,commerce_platform',
             ]);
+
+        $this->warehouseScope->applyOrdersScope($query, $viewer);
 
         $this->applyChannel($query, $filters['channel']);
         $this->applyDateRange($query, MarketplaceChannelOrderOrderedAtResolver::ordersDateColumn(), $filters);
@@ -141,12 +145,13 @@ class MarketplaceWebhookInboxQuery
      *
      * @param  array<string, mixed>  $filters
      */
-    public function ordersQueryForStats(array $filters): Builder
+    public function ordersQueryForStats(array $filters, ?User $viewer = null): Builder
     {
         $filtersWithoutOps = $filters;
         $filtersWithoutOps['ops_bucket'] = null;
 
         $query = MarketplaceChannelOrder::query();
+        $this->warehouseScope->applyOrdersScope($query, $viewer);
         $this->applyChannel($query, $filtersWithoutOps['channel']);
         $this->applyDateRange($query, MarketplaceChannelOrderOrderedAtResolver::ordersDateColumn(), $filtersWithoutOps);
         $this->applyShopAndWarehouse($query, 'shop_ref', $filtersWithoutOps);

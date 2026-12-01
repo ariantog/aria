@@ -4,6 +4,7 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use App\Support\FillsProductionColumnDefaults;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -122,6 +123,7 @@ class User extends Authenticatable
         'password',
         'active',
         'location_id',
+        'all_omnichannel_warehouses',
     ];
 
     /**
@@ -151,6 +153,23 @@ class User extends Authenticatable
         ];
     }
 
+    /**
+     * Null/missing means legacy default: all mapped gudang (incl. unmapped order queue).
+     */
+    protected function allOmnichannelWarehouses(): Attribute
+    {
+        return Attribute::make(
+            get: function (mixed $value, array $attributes): bool {
+                if (! array_key_exists('all_omnichannel_warehouses', $attributes) || $attributes['all_omnichannel_warehouses'] === null) {
+                    return true;
+                }
+
+                return filter_var($attributes['all_omnichannel_warehouses'], FILTER_VALIDATE_BOOLEAN);
+            },
+            set: fn (mixed $value) => filter_var($value, FILTER_VALIDATE_BOOLEAN) ? 1 : 0,
+        );
+    }
+
     public function location()
     {
         return $this->belongsTo(Location::class);
@@ -166,6 +185,13 @@ class User extends Authenticatable
         return $this->belongsToMany(StaffRole::class, 'staff_role_user', 'user_id', 'staff_role_id')
             ->withTimestamps()
             ->orderBy('staff_roles.sort_order');
+    }
+
+    public function omnichannelWarehouses(): BelongsToMany
+    {
+        return $this->belongsToMany(Addrbook::class, 'user_omnichannel_warehouses', 'user_id', 'warehouse_id')
+            ->withTimestamps()
+            ->orderBy('customers.name');
     }
 
     public static function getPermissions(): array
@@ -188,6 +214,8 @@ class User extends Authenticatable
             // Operational staff roles (checklist assignment)
             'staff-roles-view' => 'users-staff-roles-view',
             'staff-roles-edit' => 'users-staff-roles-edit',
+
+            'omnichannel-warehouses-edit' => 'users-omnichannel-warehouses-edit',
         ];
     }
 

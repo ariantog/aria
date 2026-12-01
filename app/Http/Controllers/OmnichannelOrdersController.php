@@ -13,6 +13,7 @@ use App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
+use App\Services\Marketplace\OmnichannelUserWarehouseScope;
 use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use App\Services\Marketplace\OmnichannelOrderDetailReader;
@@ -43,8 +44,10 @@ class OmnichannelOrdersController extends Controller
         MarketplaceChannelOrderOpsBucket $opsBucket,
         OmnichannelPostSellEligibility $postSellEligibility,
         OmnichannelPostSellDashboardStats $postSellDashboardStats,
+        OmnichannelUserWarehouseScope $warehouseScope,
     ): View|RedirectResponse {
-        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+        $viewer = $request->user();
+        abort_unless(Omnichannel::userCanOrders($viewer), 403);
 
         if ($request->query('view') === 'missed_push') {
             $query = $request->query();
@@ -64,12 +67,12 @@ class OmnichannelOrdersController extends Controller
         $postSellDashboardCounts = null;
 
         if ($filters['view'] === 'orders' && $ordersTableExists) {
-            $statsBaseQuery = $inboxQuery->ordersQueryForStats($filters);
+            $statsBaseQuery = $inboxQuery->ordersQueryForStats($filters, $viewer);
             $opsBucketStats = $opsBucket->aggregateBucketCounts($statsBaseQuery, $filters['channel']);
             $nativePostedCount = $opsBucketStats['native_posted'] ?? null;
             unset($opsBucketStats['native_posted']);
             $postSellDashboardCounts = $postSellDashboardStats->counts();
-            $rows = $inboxQuery->ordersQuery($filters)
+            $rows = $inboxQuery->ordersQuery($filters, $viewer)
                 ->paginate($filters['per_page'])
                 ->withQueryString();
             if (Schema::hasColumn('marketplace_channel_orders', 'awb_printed_by')) {
@@ -86,7 +89,10 @@ class OmnichannelOrdersController extends Controller
             $channelForShops = 'tiktok';
         }
 
-        $warehouseOptions = $shopResolver->warehouseOptions();
+        $warehouseOptions = $warehouseScope->filterWarehouseOptionsForUser(
+            $shopResolver->warehouseOptions(),
+            $viewer,
+        );
         $shopOptions = $shopResolver->distinctMappedShopRefsForChannel($channelForShops);
         if ($shopOptions->isEmpty()) {
             $shopOptions = $shopResolver->distinctShopRefsForChannel($channelForShops);
