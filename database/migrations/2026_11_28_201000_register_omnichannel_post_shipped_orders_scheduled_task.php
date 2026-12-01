@@ -18,7 +18,7 @@ return new class extends Migration
                 'name' => 'Omnichannel post shipped marketplace sells',
                 'frequency' => 'everyFiveMinutes',
                 'active' => false,
-                'description' => 'Posts SELL from marketplace_channel_orders when OMNICHANNEL_POST_SELLS=true (gate via OMNICHANNEL_POST_SELL_GATE). Run with OMNICHANNEL_POST_SELL_DRY_RUN=true first; disable jubelio:order-jubelio-to-aria per channel after shadow validation.',
+                'description' => 'Posts SELL from marketplace_channel_orders when OMNICHANNEL_POST_SELLS=true (gate via omnichannel_settings / config post_sell.gate). Run with OMNICHANNEL_POST_SELL_DRY_RUN=true first; disable jubelio:order-jubelio-to-aria per channel after shadow validation.',
             ]
         );
     }

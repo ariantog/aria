@@ -32,10 +32,11 @@ TikTok/Tokopedia listing writes use Partner **Update Inventory** (`TikTokShopOpe
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `OMNICHANNEL_POST_RETURNS` | `false` | Master gate for native RETURN posting |
-| `OMNICHANNEL_POST_RETURN_REQUIRE_PHYSICAL_VERIFY` | `true` | Cron/post button require verify |
+| `OMNICHANNEL_POST_RETURN_DRY_RUN` | `false` | Shadow RETURN posts |
 | `OMNICHANNEL_RETURN_LISTING_SYNC` | `false` | Step 2 + 4: Shopee return webhook listing correct **and** post-verify multi-channel listing push |
 | `MARKETPLACE_STOCK_PUSH_ITEM_IDS` | *(empty)* | Optional pilot allowlist for **automatic** return listing sync (webhook correct + post-verify push only). Manual **Push Shopee listing** and transaction show push ignore this list. |
-| `MARKETPLACE_LISTING_PUSH_IDEMPOTENCY_TTL_MINUTES` | `120` | Skip duplicate successful pushes with same idempotency key |
+
+Config (`config/marketplace.php` → `post_return`): `require_physical_verify` default `true`; listing `idempotency_ttl_minutes` default `120`.
 
 **Verify behaviour**
 

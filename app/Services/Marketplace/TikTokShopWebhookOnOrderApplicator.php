@@ -24,7 +24,7 @@ class TikTokShopWebhookOnOrderApplicator
 
     public function enabled(): bool
     {
-        return (bool) config('marketplace.tiktok_on_order.enabled', false);
+        return (bool) config('marketplace.on_order.enabled', false);
     }
 
     /**

@@ -14,7 +14,7 @@ Collapsible **Omnichannel** menu (like Transactions):
 
 **Orders / Webhooks UI:** `GET /omnichannel/orders` defaults to **`view=events`** so every stored webhook (including non-order pushes) is visible first. Switch to **Current orders** for the `marketplace_channel_orders` summary; expand an order row for lazy detail. Channel filter **Tokopedia (TikTok Partner)** matches rows with `commerce_platform=TOKOPEDIA` (case-insensitive) on unified tables; **TikTok Shop** excludes Tokopedia-tagged rows. The **Shop** list column and filter dropdown appear only when **mapped** sync rows (`shopee_syncs`, `tiktok_shop_syncs`, `marketplace_warehouse_syncs`) expose **more than one** `shop_ref` for the active channel scope — not raw webhook history (single-shop aria3 installs hide the column). A `shop_ref` filter hides the column while keeping the filter visible. **Aria warehouse** / **Platform WH** on Current orders hydrate after first paint via `POST /omnichannel/orders/warehouse-labels` (typically 1–2s; spinner while pending). For Shopee, that endpoint fetches stale `get_order_detail` into shadow when needed (same as opening shadow compare) so refresh alone can resolve gudang without a manual shadow click.
 
-**Unified storage flag:** `MARKETPLACE_WEBHOOK_UNIFIED_STORAGE` (`config/marketplace.php`) — default stays **off** in production until maintainer enables dual-write; the UI reads unified tables whenever rows exist (backfill or flag on). Do not change the production default in code.
+**Unified storage flag:** `MARKETPLACE_WEBHOOK_UNIFIED_STORAGE` (`config/marketplace.php`) — dual-write **on** when unset (config default `true`); set `false` in env only to roll back. The UI reads unified tables whenever rows exist (backfill or flag on).
 
 **Compare vs Orders:** **Orders** reads `marketplace_channel_orders` (all channels, webhook-derived state). **Compare** remains the Shopee shadow/Jubelio line-compare dashboard on `marketplace_order_shadows` — not folded into Orders so lazy API enrich on shadow detail stays isolated.
 
@@ -28,7 +28,7 @@ Collapsible **Omnichannel** menu (like Transactions):
 
 After a successful **Cetak AWB (Shopee)** (`POST /omnichannel/orders/shipping-documents`), Aria upserts a **`jubelioorders` SELL** row per printed order (`SP-{ordersn}`, `source = 4` shopee push placeholder) when the row does not already exist — same invoice key as resi scan / optional push pre-create. **No SELL transaction** is posted.
 
-When Jubelio cron posts that sell (`submit_type = 2`), `TransactionService` deducts physical stock and **releases matching `warehouse_item.on_order`** only when the queue row used **`shopee-push-on-order:{ordersn}`** (new ingress while `SHOPEE_PUSH_ON_ORDER_ENABLED=true`) or when **`marketplace_on_order_reservations`** exist for the order ref after the webhook replaced the placeholder. **Legacy `shopee-push:{ordersn}` rows do not release** on_order on sell. Safe to enable `SHOPEE_PUSH_ON_ORDER_ENABLED=true` once this ships on production.
+When Jubelio cron posts that sell (`submit_type = 2`), `TransactionService` deducts physical stock and **releases matching `warehouse_item.on_order`** only when the queue row used **`shopee-push-on-order:{ordersn}`** (new ingress while `MARKETPLACE_ON_ORDER_ENABLED=true`) or when **`marketplace_on_order_reservations`** exist for the order ref after the webhook replaced the placeholder. **Legacy `shopee-push:{ordersn}` rows do not release** on_order on sell. Safe to enable `MARKETPLACE_ON_ORDER_ENABLED=true` once this ships on production.
 
 ### Bulk AWB print (Shopee + TikTok / Tokopedia)
 
@@ -87,7 +87,7 @@ When **`SHOPEE_PRECREATE_JUBELIO_QUEUE=true`** (default **false**), push code **
 | Field | Value |
 |-------|--------|
 | `invoice` | `SP-{ordersn}` (same as Jubelio / resi scan) |
-| `jubelio_order_id` | `shopee-push-on-order:{ordersn}` when `SHOPEE_PUSH_ON_ORDER_ENABLED=true`, else `shopee-push:{ordersn}` until Jubelio webhook |
+| `jubelio_order_id` | `shopee-push-on-order:{ordersn}` when `MARKETPLACE_ON_ORDER_ENABLED=true`, else `shopee-push:{ordersn}` until Jubelio webhook |
 | `source` | `4` (Shopee push) |
 | `order_status` | `READY TO SHIP` (cron hold — not eligible to post until webhook sets SHIPPED/COMPLETED) |
 | `warehouse_id` / store/loc | Best effort from `shopee_syncs` + `jubeliosyncs`; may stay 0 until webhook |
@@ -121,12 +121,11 @@ Response includes `created`, `updated`, and `skipped` arrays.
 | Layer | Behaviour |
 |-------|------------|
 | Schema | `warehouse_item.on_order` decimal, default `0` — migrate `2026_11_22_150000_add_on_order_to_warehouse_item.php` |
-| Reserve (Shopee) | `SHOPEE_PUSH_ON_ORDER_ENABLED` (default **false** until Jubelio SELL releases `on_order` / OMN-66 ships) on push code **3** in **awaiting shipment** bucket + `item_list`; queued via `PersistShopeePushInboxJob` after HTTP ack |
-| Reserve (TikTok) | `TIKTOK_SHOP_ON_ORDER_ENABLED` on awaiting-shipment webhooks (`TikTokShopWebhookOnOrderApplicator`) |
+| Reserve (Shopee + TikTok) | `MARKETPLACE_ON_ORDER_ENABLED` (default **false** until Jubelio SELL releases `on_order` / cutover) — Shopee push code **3** in **awaiting shipment** bucket + `item_list`; TikTok awaiting-shipment webhooks (`TikTokShopWebhookOnOrderApplicator`); queued after HTTP ack |
 | Release | Physical deduct path in `InventoryService` (Jubelio SELL post) |
 | UI | Gudang **Items**, global **/items** & **/assetlancar** index, item show warehouse grid, and warehouse stock export show **Aria on order** when `warehouse_item.on_order` exists (distinct from Jubelio on order) |
 
-**Shopee push HTTP path:** `POST /shopee/push` verifies signature, returns **200** immediately, then `PersistShopeePushInboxJob` (queue worker required) runs shadow stub, optional inbox/unified storage, warehouse snapshot on channel orders, status ingest, and on_order. Disable on_order only: `SHOPEE_PUSH_ON_ORDER_ENABLED=false`.
+**Shopee push HTTP path:** `POST /shopee/push` verifies signature, returns **200** immediately, then `PersistShopeePushInboxJob` (queue worker required) runs shadow stub, optional inbox/unified storage, warehouse snapshot on channel orders, status ingest, and on_order. Disable on_order: `MARKETPLACE_ON_ORDER_ENABLED=false`.
 
 ### Warehouse mapping audit (v1)
 
