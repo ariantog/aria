@@ -120,9 +120,6 @@ $gross = $import->fakturGross();
                             @if($paymentVariance < 0)
                                 <span class="text-xs text-gray-500">(MDS/Central potong)</span>
                             @endif
-                            @if($import->varianceExpenseAccount)
-                                <span class="text-xs text-gray-500">→ {{ $import->varianceExpenseAccount->name }}</span>
-                            @endif
                             @if($import->varianceTransaction)
                                 <a href="{{ route('transactions.show', $import->varianceTransaction) }}" class="ml-1 text-xs text-blue-600 hover:underline">Tx #{{ $import->varianceTransaction->id }}</a>
                             @endif
@@ -141,6 +138,35 @@ $gross = $import->fakturGross();
                             <span class="text-amber-800">#{{ $import->cash_in_transaction_id }} tidak ditemukan (sudah dihapus?)</span>
                         @else
                             <span class="text-gray-400">Belum di-link</span>
+                        @endif
+                    </dd>
+                </div>
+                <div>
+                    <dt class="text-gray-500">Akun biaya selisih</dt>
+                    <dd data-testid="faktur-variance-expense-linked">
+                        @if($import->varianceExpenseAccount)
+                            <a href="{{ $import->varianceExpenseAccount->transactionsUrl() }}" class="text-blue-600 hover:underline">
+                                {{ $import->varianceExpenseAccount->name }}
+                            </a>
+                            @php
+                                $linkedSelisih = $import->varianceTransaction
+                                    ? abs((float) $import->varianceTransaction->total)
+                                    : (($import->cashInTransaction && $import->variance_expense_addrbook_id)
+                                        ? \App\Support\FakturPaymentTotals::selisihAmount(
+                                            $import,
+                                            abs((float) $import->cashInTransaction->total),
+                                            (int) $import->variance_expense_addrbook_id,
+                                        )
+                                        : null);
+                            @endphp
+                            @if($linkedSelisih !== null && $linkedSelisih >= 0.01)
+                                <span class="text-gray-500"> · {{ $fmt($linkedSelisih) }}</span>
+                            @endif
+                            @if($import->varianceTransaction)
+                                <a href="{{ route('transactions.show', $import->varianceTransaction) }}" class="ml-1 text-xs text-blue-600 hover:underline">Tx #{{ $import->varianceTransaction->id }}</a>
+                            @endif
+                        @else
+                            <span class="text-gray-400">—</span>
                         @endif
                     </dd>
                 </div>
