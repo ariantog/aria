@@ -23,6 +23,9 @@
             @if(($filters['view'] ?? 'events') === 'orders' && filled($filters['ops_bucket'] ?? null))
             <input type="hidden" name="ops_bucket" value="{{ $filters['ops_bucket'] }}">
             @endif
+            @if(($filters['view'] ?? 'events') === 'orders' && filled($filters['sell_post'] ?? null))
+            <input type="hidden" name="sell_post" value="{{ $filters['sell_post'] }}">
+            @endif
             <div class="flex flex-col gap-1">
                 <label for="channel" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Marketplace</label>
                 <select name="channel" id="channel" class="{{ $formControlClassSm }}">

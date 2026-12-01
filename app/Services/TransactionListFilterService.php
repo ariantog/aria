@@ -9,6 +9,35 @@ use Illuminate\Http\Request;
 
 class TransactionListFilterService
 {
+    public const SUBMIT_SOURCE_MANUAL = 'manual';
+
+    public const SUBMIT_SOURCE_JUBELIO = 'jubelio';
+
+    public const SUBMIT_SOURCE_MARKETPLACE = 'marketplace';
+
+    /** @var array<string, int> */
+    public const SUBMIT_SOURCE_TO_TYPE = [
+        self::SUBMIT_SOURCE_MANUAL => Transaction::SUBMIT_TYPE_MANUAL,
+        self::SUBMIT_SOURCE_JUBELIO => Transaction::SUBMIT_TYPE_JUBELIO,
+        self::SUBMIT_SOURCE_MARKETPLACE => Transaction::SUBMIT_TYPE_MARKETPLACE,
+    ];
+
+    public static function normalizeSubmitSource(?string $value): ?string
+    {
+        $source = strtolower(trim((string) $value));
+        if ($source === '') {
+            return null;
+        }
+
+        return array_key_exists($source, self::SUBMIT_SOURCE_TO_TYPE) ? $source : null;
+    }
+
+    public static function submitSourceToType(?string $source): ?int
+    {
+        $normalized = self::normalizeSubmitSource($source);
+
+        return $normalized !== null ? self::SUBMIT_SOURCE_TO_TYPE[$normalized] : null;
+    }
     public function filteredTransactionsQuery(Request $request, User $user): Builder
     {
         return $this->applyCommonFilters(
@@ -30,7 +59,11 @@ class TransactionListFilterService
                 });
             })
             ->when($request->query('from'), fn ($q, $v) => $q->whereDate('date', '>=', $v))
-            ->when($request->query('to'), fn ($q, $v) => $q->whereDate('date', '<=', $v));
+            ->when($request->query('to'), fn ($q, $v) => $q->whereDate('date', '<=', $v))
+            ->when(
+                self::submitSourceToType($request->query('submit_source')),
+                fn (Builder $q, int $submitType) => $q->where('submit_type', $submitType),
+            );
     }
 
     public function resolvePerPage(Request $request): int
