@@ -104,6 +104,13 @@
                             <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium {{ $badgeCls }}">
                                 <span class="h-1.5 w-1.5 flex-shrink-0 rounded-full {{ $dotCls }}"></span>{{ $label }}
                             </span>
+                            @if($typeValue === \App\Models\Transaction::TYPE_SELL)
+                                @if((int) $tx->submit_type === \App\Models\Transaction::SUBMIT_TYPE_JUBELIO)
+                                    <span class="ml-1 inline-flex rounded border border-amber-500/20 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700" data-testid="tx-list-submit-source-{{ $tx->id }}">Jubelio</span>
+                                @elseif((int) $tx->submit_type === \App\Models\Transaction::SUBMIT_TYPE_MARKETPLACE)
+                                    <span class="ml-1 inline-flex rounded border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700" data-testid="tx-list-submit-source-{{ $tx->id }}">Omni</span>
+                                @endif
+                            @endif
                         </td>
                         <td class="px-3 py-2.5" data-copy-col="invoice">
                             <a href="{{ route('transactions.show', $tx->id) }}" class="font-mono text-xs text-blue-600 hover:underline">{{ $tx->invoice ?: '—' }}</a>

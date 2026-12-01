@@ -112,4 +112,23 @@ class TransactionFilterSortTest extends TestCase
 
         $this->assertStringNotContainsString('TRX-001', $html);
     }
+
+    public function test_it_filters_by_submit_source_marketplace(): void
+    {
+        Transaction::factory()->create([
+            'type' => Transaction::TYPE_SELL,
+            'invoice' => 'OMNI-FILTER-1',
+            'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        ]);
+        Transaction::factory()->create([
+            'type' => Transaction::TYPE_SELL,
+            'invoice' => 'JUB-FILTER-1',
+            'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+        ]);
+
+        $html = $this->indexHtml(['submit_source' => 'marketplace']);
+
+        $this->assertStringContainsString('OMNI-FILTER-1', $html);
+        $this->assertStringNotContainsString('JUB-FILTER-1', $html);
+    }
 }

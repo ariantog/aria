@@ -61,7 +61,7 @@ class TransactionsController extends Controller
         } else {
             $transactions->orderBy('date', 'desc')->orderBy('id', 'desc');
         }
-        $filters = $request->only(['from', 'to', 'sort', 'direction', 'type', 'invoice', 'total', 'per_page']);
+        $filters = $request->only(['from', 'to', 'sort', 'direction', 'type', 'invoice', 'total', 'per_page', 'submit_source']);
         $can = $this->transactionPermissions();
         if ($request->expectsJson() || $request->ajax()) {
             return response()->json($transactions->paginate($perPage)->withQueryString());

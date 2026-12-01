@@ -52,9 +52,14 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
     }
 }
 $hasActiveFilters = collect(request()->query())
-    ->only(['channel', 'view', 'date_from', 'date_to', 'order_ref', 'order_status', 'shop_ref', 'warehouse_id', 'per_page', 'ops_bucket'])
+    ->only(['channel', 'view', 'date_from', 'date_to', 'order_ref', 'order_status', 'shop_ref', 'warehouse_id', 'per_page', 'ops_bucket', 'sell_post'])
     ->filter(fn ($value) => $value !== null && $value !== '')
     ->isNotEmpty();
+$postSellKpiQueryBase = array_filter(
+    array_merge(request()->query(), ['view' => 'orders']),
+    fn ($v) => $v !== null && $v !== '',
+);
+unset($postSellKpiQueryBase['sell_post'], $postSellKpiQueryBase['ops_bucket']);
 $activeOpsBucket = $filters['ops_bucket'] ?? null;
 $opsBucketStats = $opsBucketStats ?? [];
 $opsBucketService = $opsBucketService ?? null;
@@ -305,7 +310,7 @@ $eventsTableColspan = $showShopColumn ? 11 : 10;
             array_merge(request()->query(), ['view' => 'orders']),
             fn ($v) => $v !== null && $v !== '',
         );
-        unset($opsCardQueryBase['ops_bucket']);
+        unset($opsCardQueryBase['ops_bucket'], $opsCardQueryBase['sell_post']);
     @endphp
     <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 md:gap-4" data-testid="omnichannel-ops-bucket-cards">
         @foreach($opsCardPresets as $card)
@@ -332,6 +337,8 @@ $eventsTableColspan = $showShopColumn ? 11 : 10;
     @include('omnichannel.partials.post-sell-stats', [
         'nativePostedCount' => $nativePostedCount ?? null,
         'postSellDashboardCounts' => $postSellDashboardCounts ?? null,
+        'kpiQueryBase' => $postSellKpiQueryBase,
+        'activeSellPost' => $filters['sell_post'] ?? null,
     ])
     @endif
 

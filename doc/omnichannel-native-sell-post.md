@@ -74,6 +74,8 @@ Counts are served from `omnichannel_post_sell_stats` (incremental on webhook ups
 
 List/detail show **submit source** via `Transaction::submitTypeLabel()` on the linked SELL (`SUBMIT_TYPE_JUBELIO` = Jubelio cron, `SUBMIT_TYPE_MARKETPLACE` = omnichannel cron).
 
+**Finding native posted sells in the UI:** On **Omnichannel → Current orders**, click the green **Posted (native omnichannel)** KPI — it applies `sell_post=native_posted` and lists only rows whose linked SELL has `submit_type = SUBMIT_TYPE_MARKETPLACE` (not Jubelio-backfilled links). On **Transactions**, filter with `submit_source=marketplace` (option **Omnichannel cron**); combine with `type=2` (Sell) to see marketplace cron sells only. Sell rows show a small **Omni** badge when `submit_type` is marketplace.
+
 ## Duplicate invoice → finished (not ERROR_DUPLICATE)
 
 When either cron would create a duplicate SELL for the same marketplace invoice (`SP-…` / `TT-…`):

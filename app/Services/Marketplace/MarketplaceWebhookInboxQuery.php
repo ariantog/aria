@@ -16,6 +16,7 @@ class MarketplaceWebhookInboxQuery
         protected MarketplaceWebhookShopWarehouseResolver $shopResolver,
         protected MarketplaceChannelOrderOpsBucket $opsBucket,
         protected OmnichannelUserWarehouseScope $warehouseScope,
+        protected OmnichannelSellPostOrderFilter $sellPostOrderFilter,
     ) {}
 
     /**
@@ -77,6 +78,10 @@ class MarketplaceWebhookInboxQuery
             }
         }
 
+        $sellPost = OmnichannelSellPostOrderFilter::normalize(
+            $view === 'orders' ? (string) $request->query('sell_post', '') : '',
+        );
+
         return [
             'channel' => $channel,
             'view' => $view,
@@ -88,6 +93,7 @@ class MarketplaceWebhookInboxQuery
             'order_ref' => $orderRef,
             'per_page' => $perPage,
             'ops_bucket' => $opsBucket,
+            'sell_post' => $sellPost,
         ];
     }
 
@@ -129,6 +135,10 @@ class MarketplaceWebhookInboxQuery
         $skipOpsBucket = filled($filters['order_ref'] ?? null);
         if (is_string($opsBucket) && $opsBucket !== '' && ! $skipOpsBucket) {
             $this->opsBucket->applyOpsBucketFilter($query, $opsBucket, $filters['channel']);
+        }
+
+        if (filled($filters['sell_post'] ?? null)) {
+            $this->sellPostOrderFilter->apply($query, $filters['sell_post']);
         }
 
         if ($opsBucket === MarketplaceChannelOrderOpsBucket::BUCKET_ALL && ! $skipOpsBucket) {
