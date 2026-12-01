@@ -1,0 +1,90 @@
+<?php
+
+namespace App\Services\Marketplace;
+
+use App\Models\MarketplaceChannelOrder;
+use App\Models\Transaction;
+
+/**
+ * Derives SELL column state on Omnichannel → Current orders (display only).
+ */
+class OmnichannelOrderSellPostListState
+{
+    public const STATE_POSTED = 'posted';
+
+    public const STATE_LINKED = 'linked';
+
+    public const STATE_JUBELIO_QUEUE = 'jubelio_queue';
+
+    public const STATE_ELIGIBLE = 'eligible';
+
+    public const STATE_BLOCKED = 'blocked';
+
+    public function __construct(
+        private OmnichannelPostSellEligibility $eligibility,
+        private MarketplaceSellPostGuard $sellPostGuard,
+    ) {}
+
+    /**
+     * @param  array<string, Transaction>  $txnsByInvoice
+     * @return array{
+     *     state: string,
+     *     posted: bool,
+     *     posted_transaction_id: ?int,
+     *     invoice: string,
+     *     submit_type_label: ?string,
+     *     reject_reason: ?string,
+     * }
+     */
+    public function resolve(
+        MarketplaceChannelOrder $order,
+        ?Transaction $prefetchedTxn = null,
+        array $txnsByInvoice = [],
+    ): array {
+        $postedId = (int) ($order->posted_transaction_id ?? 0);
+        $invoice = $this->eligibility->resolveInvoice($order);
+
+        $txn = $prefetchedTxn;
+        if ($txn === null && $invoice !== '' && isset($txnsByInvoice[$invoice])) {
+            $txn = $txnsByInvoice[$invoice];
+        }
+        $txnId = $txn?->id;
+        if ($txn === null && $postedId > 0) {
+            $txn = Transaction::query()->find($postedId);
+            $txnId = $txn?->id ?? $postedId;
+        }
+
+        $jubelioBlocks = $invoice !== ''
+            && $this->sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref);
+
+        if ($postedId > 0) {
+            $state = self::STATE_POSTED;
+        } elseif ($txn !== null) {
+            $state = self::STATE_LINKED;
+        } elseif ($jubelioBlocks) {
+            $state = self::STATE_JUBELIO_QUEUE;
+        } else {
+            $rejectReason = $this->eligibility->rejectReason($order);
+            if ($rejectReason === null) {
+                $state = self::STATE_ELIGIBLE;
+            } else {
+                $state = self::STATE_BLOCKED;
+            }
+        }
+
+        $rejectReason = $state === self::STATE_BLOCKED
+            ? $this->eligibility->rejectReason($order)
+            : null;
+
+        return [
+            'state' => $state,
+            'posted' => in_array($state, [self::STATE_POSTED, self::STATE_LINKED], true),
+            'posted_transaction_id' => $txnId > 0 ? $txnId : null,
+            'invoice' => $invoice,
+            'submit_type_label' => $txn !== null
+                ? Transaction::submitTypeLabel((int) $txn->submit_type)
+                : null,
+            'reject_reason' => $rejectReason,
+        ];
+    }
+}

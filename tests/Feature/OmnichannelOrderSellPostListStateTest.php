@@ -1,0 +1,61 @@
+<?php
+
+use App\Models\Jubelioorder;
+use App\Models\MarketplaceChannelOrder;
+use App\Models\Transaction;
+use App\Services\Marketplace\OmnichannelOrderSellPostListState;
+use Illuminate\Support\Facades\Schema;
+
+it('shows jubelio queue when jubelio row exists without aria sell', function () {
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => '261201QEA61CCW',
+        'shop_ref' => '100',
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    Jubelioorder::create([
+        'jubelio_order_id' => 'awb-precreate',
+        'source' => 4,
+        'invoice' => 'SP-261201QEA61CCW',
+        'type' => 'SELL',
+        'order_status' => 'PROCESSED',
+        'status' => 0,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', '261201QEA61CCW')->firstOrFail();
+    $state = app(OmnichannelOrderSellPostListState::class)->resolve($order);
+
+    expect($state['state'])->toBe(OmnichannelOrderSellPostListState::STATE_JUBELIO_QUEUE)
+        ->and($state['posted_transaction_id'])->toBeNull()
+        ->and($state['invoice'])->toBe('SP-261201QEA61CCW');
+});
+
+it('shows linked with transaction id when sell exists but channel row not backfilled', function () {
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => '261201LINKED',
+        'shop_ref' => '100',
+        'order_status' => 'SHIPPED',
+        'posted_transaction_id' => 0,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    $invoice = app(\App\Services\Marketplace\OmnichannelPostSellEligibility::class)->resolveInvoice($order);
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $invoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+    ]);
+
+    $state = app(OmnichannelOrderSellPostListState::class)->resolve($order, null, [$invoice => $txn]);
+
+    expect($state['state'])->toBe(OmnichannelOrderSellPostListState::STATE_LINKED)
+        ->and($state['posted_transaction_id'])->toBe($txn->id)
+        ->and($state['invoice'])->toBe($invoice);
+});
