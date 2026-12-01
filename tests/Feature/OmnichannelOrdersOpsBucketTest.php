@@ -6,6 +6,7 @@ use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use App\Services\PermissionGenerator;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 
 beforeEach(function () {
     app(PermissionGenerator::class)->generateForModule('Omnichannel');
@@ -46,7 +47,8 @@ it('defaults current orders view to unprocessed ops bucket', function () {
     $this->actingAs($this->admin)
         ->get(route('omnichannel.orders.index', ['view' => 'orders']))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-ops-bucket-cards"', false)
+        ->assertSee('data-testid="omnichannel-orders-status-tabs"', false)
+        ->assertSee('data-testid="omnichannel-ops-tab-unprocessed"', false)
         ->assertSee('OPS-UNPROC-S', false)
         ->assertSee('OPS-UNPROC-T', false)
         ->assertSee('OPS-READY-NOAWB', false)
@@ -114,8 +116,74 @@ it('exposes stat card counts per ops bucket', function () {
             'ops_bucket' => 'all',
         ]))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-ops-bucket-unprocessed"', false)
+        ->assertSee('data-testid="omnichannel-ops-tab-unprocessed"', false)
         ->assertSee('>3<', false);
+});
+
+it('filters request cancel bucket to shopee in_cancel only', function () {
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'OPS-REQ-CANCEL',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'IN_CANCEL',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'OPS-TERM-CANCEL',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'CANCELLED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => 'request_cancel',
+        ]))
+        ->assertOk()
+        ->assertSee('OPS-REQ-CANCEL', false)
+        ->assertDontSee('OPS-TERM-CANCEL', false)
+        ->assertSee('data-testid="omnichannel-ops-tab-request_cancel"', false);
+});
+
+it('filters need awb print bucket to ready unprinted labels', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_document_ready_at')) {
+        $this->markTestSkipped('AWB document columns missing');
+    }
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'NEED-PRINT',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'PROCESSED',
+        'awb_document_ready_at' => now(),
+        'awb_printed_at' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'ALREADY-PRINTED',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'READY_TO_SHIP',
+        'awb_document_ready_at' => now(),
+        'awb_printed_at' => now(),
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => 'need_awb_print',
+        ]))
+        ->assertOk()
+        ->assertSee('NEED-PRINT', false)
+        ->assertDontSee('ALREADY-PRINTED', false)
+        ->assertSee('data-testid="omnichannel-ops-tab-need_awb_print"', false);
 });
 
 it('keeps shopee ready_to_ship without awb in unprocessed bucket', function () {

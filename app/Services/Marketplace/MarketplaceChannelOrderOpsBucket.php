@@ -28,15 +28,35 @@ class MarketplaceChannelOrderOpsBucket
 
     public const BUCKET_CANCELLED = 'cancelled';
 
+    /** Label PDF ready at marketplace but not yet printed in Aria (Cetak AWB). */
+    public const BUCKET_NEED_AWB_PRINT = 'need_awb_print';
+
+    /** Buyer requested cancel; seller still must accept/reject (Shopee IN_CANCEL). */
+    public const BUCKET_REQUEST_CANCEL = 'request_cancel';
+
     public const DEFAULT_ORDERS_VIEW = self::BUCKET_UNPROCESSED;
+
+    /**
+     * Primary status tabs on Current orders (Jubelio-style). Overflow tabs follow in the Blade partial.
+     *
+     * @var list<string>
+     */
+    public const PRIMARY_TAB_BUCKETS = [
+        self::BUCKET_ALL,
+        self::BUCKET_UNPROCESSED,
+        self::BUCKET_NEED_AWB_PRINT,
+        self::BUCKET_REQUEST_CANCEL,
+    ];
 
     /** @var list<string> */
     public const ALLOWED = [
         self::BUCKET_ALL,
         self::BUCKET_UNPROCESSED,
+        self::BUCKET_NEED_AWB_PRINT,
         self::BUCKET_READY_TO_SHIP,
         self::BUCKET_IN_TRANSIT,
         self::BUCKET_COMPLETED,
+        self::BUCKET_REQUEST_CANCEL,
         self::BUCKET_CANCELLED,
     ];
 
@@ -46,7 +66,8 @@ class MarketplaceChannelOrderOpsBucket
         self::BUCKET_READY_TO_SHIP => ['READY_TO_SHIP', 'RETRY_SHIP'],
         self::BUCKET_IN_TRANSIT => ['SHIPPED', 'TO_CONFIRM_RECEIVE'],
         self::BUCKET_COMPLETED => ['COMPLETED'],
-        self::BUCKET_CANCELLED => ['IN_CANCEL', 'CANCELLED', 'CANCELED'],
+        self::BUCKET_REQUEST_CANCEL => ['IN_CANCEL'],
+        self::BUCKET_CANCELLED => ['CANCELLED', 'CANCELED'],
     ];
 
     /** @var array<string, list<string>> */
@@ -166,6 +187,14 @@ class MarketplaceChannelOrderOpsBucket
 
     private function bucketMembershipPredicateSql(string $opsBucket, string $channelFilter): string
     {
+        if ($opsBucket === self::BUCKET_NEED_AWB_PRINT) {
+            if (! $this->awbDocumentColumnsAvailable()) {
+                return '0';
+            }
+
+            return 'awb_document_ready_at IS NOT NULL AND awb_printed_at IS NULL';
+        }
+
         $scopes = $this->scopesForChannelFilter($channelFilter);
         $parts = [];
         foreach ($scopes as $scope) {
@@ -246,6 +275,17 @@ class MarketplaceChannelOrderOpsBucket
             return;
         }
 
+        if ($opsBucket === self::BUCKET_NEED_AWB_PRINT) {
+            if ($this->awbDocumentColumnsAvailable()) {
+                $query->whereNotNull('awb_document_ready_at')
+                    ->whereNull('awb_printed_at');
+            } else {
+                $query->whereRaw('1 = 0');
+            }
+
+            return;
+        }
+
         $query->where(function (Builder $outer) use ($opsBucket, $channelFilter): void {
             $first = true;
             foreach ($this->scopesForChannelFilter($channelFilter) as $scope) {
@@ -297,12 +337,14 @@ class MarketplaceChannelOrderOpsBucket
     public function cardTitle(string $bucket): string
     {
         return match ($bucket) {
-            self::BUCKET_ALL => 'All',
-            self::BUCKET_UNPROCESSED => 'Unprocessed',
-            self::BUCKET_READY_TO_SHIP => 'Ready to ship',
-            self::BUCKET_IN_TRANSIT => 'In transit',
-            self::BUCKET_COMPLETED => 'Completed',
-            self::BUCKET_CANCELLED => 'Cancelled',
+            self::BUCKET_ALL => 'Semua',
+            self::BUCKET_UNPROCESSED => 'Siap proses',
+            self::BUCKET_NEED_AWB_PRINT => 'Perlu cetak AWB',
+            self::BUCKET_READY_TO_SHIP => 'Siap kirim',
+            self::BUCKET_IN_TRANSIT => 'Dalam pengiriman',
+            self::BUCKET_COMPLETED => 'Selesai',
+            self::BUCKET_REQUEST_CANCEL => 'Request batal',
+            self::BUCKET_CANCELLED => 'Dibatalkan',
             default => $bucket,
         };
     }
@@ -470,6 +512,13 @@ class MarketplaceChannelOrderOpsBucket
     private function shopeeAwbGateEnabled(): bool
     {
         return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'awb_printed_at');
+    }
+
+    private function awbDocumentColumnsAvailable(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'awb_document_ready_at')
             && Schema::hasColumn('marketplace_channel_orders', 'awb_printed_at');
     }
 
