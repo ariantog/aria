@@ -17,6 +17,7 @@ class MarketplaceChannelOrderWarehousePersist
     public function __construct(
         private MarketplaceWebhookShopWarehouseResolver $shopWarehouseResolver,
         private MarketplaceWarehouseSyncResolver $warehouseSyncResolver,
+        private MarketplaceShippingAgentResolver $shippingAgentResolver,
     ) {}
 
     public function hasPersistedWarehouseSnapshot(MarketplaceChannelOrder $order): bool
@@ -238,6 +239,14 @@ class MarketplaceChannelOrderWarehousePersist
             $dirty = true;
         }
 
+        if ($this->hasShippingAgentColumn() && ! filled($order->shipping_agent ?? null)) {
+            $agent = $this->shippingAgentResolver->extractFromChannelPayload($channel, $payload);
+            if (filled($agent)) {
+                $order->shipping_agent = mb_substr($agent, 0, 64);
+                $dirty = true;
+            }
+        }
+
         if ($dirty && $save) {
             $order->save();
         }
@@ -410,5 +419,11 @@ class MarketplaceChannelOrderWarehousePersist
     {
         return Schema::hasTable('marketplace_channel_orders')
             && Schema::hasColumn('marketplace_channel_orders', 'platform_warehouse_id');
+    }
+
+    private function hasShippingAgentColumn(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'shipping_agent');
     }
 }

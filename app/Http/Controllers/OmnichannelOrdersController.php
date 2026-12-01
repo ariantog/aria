@@ -101,6 +101,11 @@ class OmnichannelOrdersController extends Controller
         $showShopFilter = $shopOptions->count() > 1;
         $showShopColumn = $showShopFilter && blank($filters['shop_ref']);
 
+        $shippingAgentOptions = [];
+        if ($filters['view'] === 'orders' && $ordersTableExists) {
+            $shippingAgentOptions = $inboxQuery->distinctShippingAgentOptions($filters, $viewer);
+        }
+
         $postSellByOrderId = [];
         $pendingWarehouseIds = [];
         $initialWarehouseLabels = [];
@@ -185,6 +190,7 @@ class OmnichannelOrdersController extends Controller
             'statusPresenter' => $statusPresenter,
             'opsBucketStats' => $opsBucketStats,
             'opsBucketService' => $opsBucket,
+            'shippingAgentOptions' => $shippingAgentOptions,
             'nativePostedCount' => $nativePostedCount,
             'postSellDashboardCounts' => $postSellDashboardCounts,
             'postSellByOrderId' => $postSellByOrderId,

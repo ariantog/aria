@@ -17,6 +17,7 @@ $crumbLabel = match ($activeView) {
 
 @section('content')
 @php
+use Illuminate\Support\Facades\Schema;
 $breadcrumbs = [
     ['title' => 'Omnichannel', 'href' => route('omnichannel.orders.index', ['view' => $filters['view'] ?? 'events'])],
     ['title' => $crumbLabel, 'href' => route('omnichannel.orders.index', ['view' => $filters['view'] ?? 'events'])],
@@ -52,7 +53,7 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
     }
 }
 $hasActiveFilters = collect(request()->query())
-    ->only(['channel', 'view', 'date_from', 'date_to', 'order_ref', 'order_status', 'shop_ref', 'warehouse_id', 'per_page', 'ops_bucket', 'sell_post'])
+    ->only(['channel', 'view', 'date_from', 'date_to', 'order_ref', 'order_status', 'shop_ref', 'warehouse_id', 'per_page', 'ops_bucket', 'sell_post', 'shipping_agent'])
     ->filter(fn ($value) => $value !== null && $value !== '')
     ->isNotEmpty();
 $postSellKpiQueryBase = array_filter(
@@ -64,7 +65,8 @@ $activeOpsBucket = $filters['ops_bucket'] ?? null;
 $opsBucketStats = $opsBucketStats ?? [];
 $opsBucketService = $opsBucketService ?? null;
 $showShopColumn = $showShopColumn ?? ($shopOptions->count() > 1 && blank($filters['shop_ref'] ?? ''));
-$ordersTableColspan = $showShopColumn ? 13 : 12;
+$ordersTableColspan = $showShopColumn ? 14 : 13;
+$showShippingAgentColumn = ! $isEventsView && Schema::hasColumn('marketplace_channel_orders', 'shipping_agent');
 $eventsTableColspan = $showShopColumn ? 11 : 10;
 @endphp
 
@@ -350,6 +352,8 @@ $eventsTableColspan = $showShopColumn ? 11 : 10;
         'showShopFilter' => $showShopFilter ?? false,
         'resetQuery' => $resetQuery,
         'defaultOpen' => $hasActiveFilters,
+        'shippingAgentOptions' => $shippingAgentOptions ?? [],
+        'showShippingAgentFilter' => ! $isEventsView && ($showShippingAgentColumn ?? false),
     ])
 
     @if(session('error'))
@@ -569,6 +573,9 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                         <th class="{{ $th }}">order_ref</th>
                         <th class="{{ $th }} w-28">status</th>
                         <th class="{{ $th }} w-32">AWB</th>
+                        @if($showShippingAgentColumn)
+                        <th class="{{ $th }} w-24" data-testid="omnichannel-orders-kurir-header">Kurir</th>
+                        @endif
                         <th class="{{ $th }} w-28">SELL</th>
                         @if($showShopColumn)
                         <th class="{{ $th }} w-32">Shop</th>
@@ -667,6 +674,16 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             —
                             @endif
                         </td>
+                        @if($showShippingAgentColumn)
+                        <td class="{{ $td }} text-[11px]" data-testid="omnichannel-order-shipping-agent-{{ $row->id }}">
+                            @if(filled($row->shipping_agent ?? null))
+                            <span class="inline-flex max-w-[6.5rem] truncate rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-700"
+                                  title="{{ $row->shipping_agent }}">{{ $row->shipping_agent }}</span>
+                            @else
+                            <span class="text-gray-400">—</span>
+                            @endif
+                        </td>
+                        @endif
                         <td class="{{ $td }} text-[11px]" data-testid="omnichannel-order-sell-post-{{ $row->id }}">
                             @php
                                 $sellState = $postSellRow['state'] ?? (empty($postSellRow['posted']) ? null : 'posted');

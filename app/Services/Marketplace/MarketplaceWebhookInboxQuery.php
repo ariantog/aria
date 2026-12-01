@@ -17,6 +17,7 @@ class MarketplaceWebhookInboxQuery
         protected MarketplaceChannelOrderOpsBucket $opsBucket,
         protected OmnichannelUserWarehouseScope $warehouseScope,
         protected OmnichannelSellPostOrderFilter $sellPostOrderFilter,
+        protected MarketplaceShippingAgentResolver $shippingAgentResolver,
     ) {}
 
     /**
@@ -82,6 +83,13 @@ class MarketplaceWebhookInboxQuery
             $view === 'orders' ? (string) $request->query('sell_post', '') : '',
         );
 
+        $shippingAgent = null;
+        if ($view === 'orders') {
+            $shippingAgent = $this->shippingAgentResolver->normalizeFilterParam(
+                (string) $request->query('shipping_agent', ''),
+            );
+        }
+
         return [
             'channel' => $channel,
             'view' => $view,
@@ -94,6 +102,7 @@ class MarketplaceWebhookInboxQuery
             'per_page' => $perPage,
             'ops_bucket' => $opsBucket,
             'sell_post' => $sellPost,
+            'shipping_agent' => $shippingAgent,
         ];
     }
 
@@ -141,6 +150,10 @@ class MarketplaceWebhookInboxQuery
             $this->sellPostOrderFilter->apply($query, $filters['sell_post']);
         }
 
+        if (filled($filters['shipping_agent'] ?? null)) {
+            $query->where('shipping_agent', $filters['shipping_agent']);
+        }
+
         if ($opsBucket === MarketplaceChannelOrderOpsBucket::BUCKET_ALL && ! $skipOpsBucket) {
             $this->opsBucket->applyAllBucketSort($query);
         } else {
@@ -168,7 +181,47 @@ class MarketplaceWebhookInboxQuery
         $this->applyOrderStatus($query, 'order_status', $filtersWithoutOps['order_status']);
         $this->applyOrderRef($query, $filtersWithoutOps);
 
+        if (filled($filtersWithoutOps['shipping_agent'] ?? null)) {
+            $query->where('shipping_agent', $filtersWithoutOps['shipping_agent']);
+        }
+
         return $query;
+    }
+
+    /**
+     * Distinct shipping agents for the orders filter dropdown (scoped date window, max 50).
+     *
+     * @param  array<string, mixed>  $filters
+     * @return list<string>
+     */
+    public function distinctShippingAgentOptions(array $filters, ?User $viewer = null): array
+    {
+        if (! Schema::hasTable('marketplace_channel_orders')
+            || ! Schema::hasColumn('marketplace_channel_orders', 'shipping_agent')) {
+            return [];
+        }
+
+        $scoped = $filters;
+        $scoped['shipping_agent'] = null;
+        $scoped['ops_bucket'] = null;
+        $scoped['sell_post'] = null;
+
+        $query = $this->ordersQueryForStats($scoped, $viewer);
+        $query->getQuery()->orders = null;
+        $query->reorder();
+
+        return $query
+            ->whereNotNull('shipping_agent')
+            ->where('shipping_agent', '!=', '')
+            ->select('shipping_agent')
+            ->distinct()
+            ->orderBy('shipping_agent')
+            ->limit(50)
+            ->pluck('shipping_agent')
+            ->map(fn ($v) => (string) $v)
+            ->filter()
+            ->values()
+            ->all();
     }
 
     /**
