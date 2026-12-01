@@ -13,28 +13,14 @@ class OmnichannelJubelioCutoverGate
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
     ) {}
 
+    /** Omnichannel ingress never creates jubelioorders (AWB / Shopee push). */
     public function stopFeedingJubelioQueue(): bool
     {
-        return filter_var(
-            config('marketplace.cutover.stop_jubelio_queue', true),
-            FILTER_VALIDATE_BOOLEAN
-        );
-    }
-
-    public function skipNativeMarketplaceSellsInJubelioCron(): bool
-    {
-        return filter_var(
-            config('marketplace.cutover.skip_native_marketplace_sells', true),
-            FILTER_VALIDATE_BOOLEAN
-        );
+        return true;
     }
 
     public function jubelioShouldSkipNativeMarketplaceSell(Jubelioorder $order): bool
     {
-        if (! $this->skipNativeMarketplaceSellsInJubelioCron()) {
-            return false;
-        }
-
         if ($order->type !== 'SELL') {
             return false;
         }

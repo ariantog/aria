@@ -143,8 +143,6 @@ it('requests then downloads tiktok awb pdf in mock driver', function () {
 });
 
 it('requests then downloads shopee awb pdf for selected orders', function () {
-    config(['marketplace.cutover.stop_jubelio_queue' => false]);
-
     $user = User::factory()->create(['id' => 42]);
     Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
     $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
@@ -232,19 +230,10 @@ it('requests then downloads shopee awb pdf for selected orders', function () {
         ->and((int) $channelOrder->awb_printed_by)->toBe((int) $user->id)
         ->and($channelOrder->awb_printed_at)->not->toBeNull();
 
-    $queue = Jubelioorder::query()->where('invoice', 'SP-'.$orderSn)->first();
-    expect($queue)->not->toBeNull()
-        ->and($queue->type)->toBe('SELL')
-        ->and($queue->source)->toBe(Jubelioorder::SOURCE_SHOPEE_PUSH)
-        ->and((int) $queue->user_id)->toBe((int) $user->id);
+    expect(Jubelioorder::query()->where('invoice', 'SP-'.$orderSn)->exists())->toBeFalse();
 });
 
-it('does not precreate jubelio queue on awb when stop feeding jubelio queue is enabled', function () {
-    config([
-        'marketplace.cutover.stop_jubelio_queue' => true,
-        'marketplace.post_sell.enabled' => false,
-    ]);
-
+it('does not precreate jubelio queue on awb print', function () {
     $user = User::factory()->create(['id' => 42]);
     Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
     $user->givePermissionTo(Omnichannel::getPermissions()['orders']);

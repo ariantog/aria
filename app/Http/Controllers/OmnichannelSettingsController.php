@@ -252,9 +252,6 @@ class OmnichannelSettingsController extends Controller
             'postSellHarnessLastRun' => $postSellHarnessLastRun,
             'postSellHarnessDefaultLimit' => OmnichannelPostSellTestHarnessService::DEFAULT_LIMIT,
             'postSellHarnessMaxLimit' => OmnichannelPostSellTestHarnessService::MAX_LIMIT,
-            'stopJubelioQueue' => (bool) config('marketplace.cutover.stop_jubelio_queue', true),
-            'skipNativeMarketplaceSellsInJubelio' => (bool) config('marketplace.cutover.skip_native_marketplace_sells', true),
-            'shopeePrecreateJubelioQueue' => (bool) config('services.shopee_push.precreate_jubelio_queue', false),
             'flash' => [
                 'success' => session('success'),
                 'error' => session('error') ?? session('errorMessage'),

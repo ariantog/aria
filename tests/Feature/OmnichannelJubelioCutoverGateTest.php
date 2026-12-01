@@ -7,26 +7,14 @@ use App\Services\Jubelio\JubelioOrderSyncStatus;
 use App\Services\Marketplace\OmnichannelJubelioCutoverGate;
 use App\Services\Marketplace\ShopeeJubelioQueuePrecreator;
 
-it('stop feeding jubelio queue defaults true', function () {
+it('always stops feeding jubelio queue from omnichannel', function () {
     expect(app(OmnichannelJubelioCutoverGate::class)->stopFeedingJubelioQueue())->toBeTrue();
 });
 
-it('disables shopee precreate when stop jubelio queue is on even if shopee precreate env is on', function () {
-    config([
-        'marketplace.cutover.stop_jubelio_queue' => true,
-        'services.shopee_push.precreate_jubelio_queue' => true,
-    ]);
+it('disables shopee precreate even when shopee precreate env is on', function () {
+    config(['services.shopee_push.precreate_jubelio_queue' => true]);
 
     expect(app(ShopeeJubelioQueuePrecreator::class)->enabled())->toBeFalse();
-});
-
-it('allows shopee precreate only when stop gate is off and shopee precreate env is on', function () {
-    config([
-        'marketplace.cutover.stop_jubelio_queue' => false,
-        'services.shopee_push.precreate_jubelio_queue' => true,
-    ]);
-
-    expect(app(ShopeeJubelioQueuePrecreator::class)->enabled())->toBeTrue();
 });
 
 it('detects native marketplace invoices', function () {
@@ -38,8 +26,6 @@ it('detects native marketplace invoices', function () {
 });
 
 it('process jubelio order skips native sp push row without jubelio api or transaction', function () {
-    config(['marketplace.cutover.skip_native_marketplace_sells' => true]);
-
     $this->mock(\App\Services\JubelioService::class, function ($mock) {
         $mock->shouldNotReceive('fetchSalesOrder');
     });

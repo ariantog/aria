@@ -20,8 +20,6 @@ Registered in Cron Manager as **Omnichannel post shipped marketplace sells** (`e
 |----------|---------|---------|
 | `OMNICHANNEL_POST_SELLS` | `false` | Master enable for real posts |
 | `OMNICHANNEL_POST_SELL_DRY_RUN` | `false` | Log would-post without transactions |
-| `OMNICHANNEL_STOP_JUBELIO_QUEUE` | `true` | No new `jubelioorders` from Shopee push precreate or AWB print |
-| `JUBELIO_SKIP_NATIVE_MARKETPLACE_SELLS` | `true` | `ProcessJubelioOrder` skips `SP-*` / `TT-*` SELL rows (native cron owns posting) |
 
 Batch size, rolling window, and channels live in `config/marketplace.php` (`post_sell.max_age_days`, `batch_size`, `channels` — default `shopee` + `tiktok`).
 
@@ -80,16 +78,11 @@ List/detail show **submit source** via `Transaction::submitTypeLabel()` on the l
 
 **Finding native posted sells in the UI:** On **Omnichannel → Current orders**, click the green **Posted (native omnichannel)** KPI — it applies `sell_post=native_posted` and lists only rows whose linked SELL has `submit_type = SUBMIT_TYPE_MARKETPLACE` (not Jubelio-backfilled links). On **Transactions**, filter with `submit_source=marketplace` (option **Omnichannel cron**); combine with `type=2` (Sell) to see marketplace cron sells only. Sell rows show a small **Omni** badge when `submit_type` is marketplace.
 
-**AWB vs native post:** Cetak AWB does **not** create a native SELL. Native posting runs on **platform shipped** (`SHIPPED` / in transit) via `omnichannel:post-shipped-orders` when `OMNICHANNEL_POST_SELLS=true`. Until cutover, **Unduh AWB** could insert a **pending** `jubelioorders` row, which caused `MarketplaceSellPostGuard` to block native and let `jubelio:order-jubelio-to-aria` post first (Jubelio `submit_type`). When `OMNICHANNEL_POST_SELLS=true` **or** `OMNICHANNEL_STOP_JUBELIO_QUEUE=true` (default), AWB download **skips** Jubelio precreate (`OmnichannelJubelioCutoverGate`).
+**AWB vs native post:** Cetak AWB does **not** create a native SELL. Native posting runs on **platform shipped** (`SHIPPED` / in transit) via `omnichannel:post-shipped-orders` when `OMNICHANNEL_POST_SELLS=true`. **Unduh AWB** does not insert `jubelioorders` (omnichannel never feeds Jubelio queue). When `OMNICHANNEL_POST_SELLS=true`, native posting also skips AWB-triggered legacy paths.
 
-### Jubelio queue cutover (default on)
+### Jubelio queue cutover (always on)
 
-| Flag | Default | Effect |
-|------|---------|--------|
-| `OMNICHANNEL_STOP_JUBELIO_QUEUE` | `true` | `ShopeeJubelioQueuePrecreator`, `TikTokJubelioQueuePrecreator`, AWB promoter stop creating queue rows |
-| `JUBELIO_SKIP_NATIVE_MARKETPLACE_SELLS` | `true` | Jubelio cron finishes `SP-*` / `TT-*` SELL rows with success + message *Native omnichannel posting* — no transaction |
-
-Keep `SHOPEE_PRECREATE_JUBELIO_QUEUE=false` in prod when stop flag is true. Readout: Omnichannel → Settings → **Fulfillment**.
+`OmnichannelJubelioCutoverGate` is fixed: omnichannel ingress never creates `jubelioorders`; Jubelio cron defers `SP-*` / `TT-*` SELL rows to native posting (success message, no transaction). No env toggle. Readout: Omnichannel → Settings → **Fulfillment**.
 
 ## Duplicate invoice → finished (not ERROR_DUPLICATE)
 

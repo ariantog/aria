@@ -55,20 +55,6 @@ return [
     ],
 
     /**
-     * Jubelio ↔ omnichannel native fulfillment cutover (default: stop feeding Jubelio from omnichannel).
-     */
-    'cutover' => [
-        'stop_jubelio_queue' => filter_var(
-            env('OMNICHANNEL_STOP_JUBELIO_QUEUE', true),
-            FILTER_VALIDATE_BOOLEAN
-        ),
-        'skip_native_marketplace_sells' => filter_var(
-            env('JUBELIO_SKIP_NATIVE_MARKETPLACE_SELLS', true),
-            FILTER_VALIDATE_BOOLEAN
-        ),
-    ],
-
-    /**
      * Map platform-native order_status strings to coarse ops buckets (UI chips).
      * Tokopedia rows use TikTok vocabulary via commerce_platform=TOKOPEDIA.
      */
