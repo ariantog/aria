@@ -712,6 +712,40 @@ class ItemsController extends Controller
         return redirect()->route('items.tiktok-shop', $item->id)->with('success', 'Koneksi TikTok Shop diperbarui');
     }
 
+    public function clearMarketplaceLink(
+        Item $item,
+        Request $request,
+        \App\Services\Marketplace\MarketplaceItemLinkClearService $clearer,
+    ) {
+        Gate::authorize(Item::getPermissions()['edit']);
+
+        abort_unless(Gate::any([
+            \App\Models\Omnichannel::getPermissions()['view'],
+            ShopeeStock::getPermissions()['sync'],
+            TikTokShop::getPermissions()['item_link'],
+        ]), 403);
+
+        $validated = $request->validate([
+            'channel' => 'required|string|in:shopee,tiktok,jubelio',
+        ]);
+
+        $channel = (string) $validated['channel'];
+        $result = $clearer->clear($item, $channel);
+
+        if (! ($result['ok'] ?? false)) {
+            return back()->with('error', (string) ($result['message'] ?? 'Gagal menghapus link.'));
+        }
+
+        $label = \App\Services\Marketplace\MarketplaceItemLinkClearService::channelLabel($channel);
+        $code = (string) ($result['code'] ?? $item->code);
+
+        if ($result['unchanged'] ?? false) {
+            return back()->with('success', 'SKU '.$code.' sudah tidak punya link '.$label.'.');
+        }
+
+        return back()->with('success', 'Link '.$label.' dihapus untuk SKU '.$code.'.');
+    }
+
     public function group(Request $request)
     {
         Gate::authorize(ItemGroup::getPermissions()['view']);
