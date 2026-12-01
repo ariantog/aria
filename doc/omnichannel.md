@@ -244,7 +244,7 @@ Code: `MarketplaceWebhookStatusPresenter` (ranks, COD, skip tracking/fulfillment
 
 ### Current orders ops buckets (`view=orders`)
 
-The **Current orders** tab groups rows like Jubelio’s pending / ready queue (not only `last_event_at` sort). Query param **`ops_bucket`**: `all` | `unprocessed` | `need_awb_print` | `ready_to_ship` | `in_transit` | `completed` | `request_cancel` | `cancelled`. **Default** when the param is omitted: **`unprocessed`** (events view ignores this). The list shows **Jubelio-style status tabs** (pill chips with counts): **Semua**, **Siap proses**, **Perlu cetak AWB**, **Request batal**; additional buckets live under the **⋯** menu.
+The **Current orders** tab groups rows like Jubelio’s pending / ready queue (not only `last_event_at` sort). Query param **`ops_bucket`**: `all` | `unprocessed` | `need_awb_print` | `ready_to_ship` | `in_transit` | `completed` | `request_cancel` | `cancelled`. **Default** when the param is omitted: **`unprocessed`** (events view ignores this). Stat cards on the list include **Request batal** (`request_cancel`). Filter **AWB → Siap unduh** or `ops_bucket=need_awb_print` for rows that still need **Cetak AWB**.
 
 | Bucket | Shopee `order_status` | TikTok / Tokopedia |
 |--------|----------------------|-------------------|

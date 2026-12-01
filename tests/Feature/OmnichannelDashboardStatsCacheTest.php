@@ -180,7 +180,7 @@ it('orders index renders cached post sell stat chips with ops bucket cards', fun
         ->assertOk()
         ->assertSee('data-testid="omnichannel-native-post-sell-stats"', false)
         ->assertSee('data-testid="omnichannel-post-sell-eligible-count"', false)
-        ->assertSee('data-testid="omnichannel-orders-status-tabs"', false);
+        ->assertSee('data-testid="omnichannel-ops-bucket-cards"', false);
 });
 
 it('full scan query still matches eligibility for dashboard regression', function () {

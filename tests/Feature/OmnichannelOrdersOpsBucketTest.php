@@ -47,8 +47,8 @@ it('defaults current orders view to unprocessed ops bucket', function () {
     $this->actingAs($this->admin)
         ->get(route('omnichannel.orders.index', ['view' => 'orders']))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-orders-status-tabs"', false)
-        ->assertSee('data-testid="omnichannel-ops-tab-unprocessed"', false)
+        ->assertSee('data-testid="omnichannel-ops-bucket-cards"', false)
+        ->assertSee('data-testid="omnichannel-ops-bucket-unprocessed"', false)
         ->assertSee('OPS-UNPROC-S', false)
         ->assertSee('OPS-UNPROC-T', false)
         ->assertSee('OPS-READY-NOAWB', false)
@@ -116,7 +116,7 @@ it('exposes stat card counts per ops bucket', function () {
             'ops_bucket' => 'all',
         ]))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-ops-tab-unprocessed"', false)
+        ->assertSee('data-testid="omnichannel-ops-bucket-unprocessed"', false)
         ->assertSee('>3<', false);
 });
 
@@ -146,7 +146,7 @@ it('filters request cancel bucket to shopee in_cancel only', function () {
         ->assertOk()
         ->assertSee('OPS-REQ-CANCEL', false)
         ->assertDontSee('OPS-TERM-CANCEL', false)
-        ->assertSee('data-testid="omnichannel-ops-tab-request_cancel"', false);
+        ->assertSee('data-testid="omnichannel-ops-bucket-request_cancel"', false);
 });
 
 it('filters need awb print bucket to ready unprinted labels', function () {
@@ -182,8 +182,7 @@ it('filters need awb print bucket to ready unprinted labels', function () {
         ]))
         ->assertOk()
         ->assertSee('NEED-PRINT', false)
-        ->assertDontSee('ALREADY-PRINTED', false)
-        ->assertSee('data-testid="omnichannel-ops-tab-need_awb_print"', false);
+        ->assertDontSee('ALREADY-PRINTED', false);
 });
 
 it('keeps shopee ready_to_ship without awb in unprocessed bucket', function () {
