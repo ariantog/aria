@@ -26,6 +26,9 @@
             @if(($filters['view'] ?? 'events') === 'orders' && filled($filters['sell_post'] ?? null))
             <input type="hidden" name="sell_post" value="{{ $filters['sell_post'] }}">
             @endif
+            @if(($showShippingAgentFilter ?? false) === false && filled($filters['shipping_agent'] ?? null))
+            <input type="hidden" name="shipping_agent" value="{{ $filters['shipping_agent'] }}">
+            @endif
             <div class="flex flex-col gap-1">
                 <label for="channel" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Marketplace</label>
                 <select name="channel" id="channel" class="{{ $formControlClassSm }}">
@@ -75,6 +78,17 @@
                     <option value="">Semua</option>
                     @foreach($shopOptions as $shop)
                     <option value="{{ $shop }}" @selected($filters['shop_ref'] === $shop)>{{ $shop }}</option>
+                    @endforeach
+                </select>
+            </div>
+            @endif
+            @if($showShippingAgentFilter ?? false)
+            <div class="flex flex-col gap-1" data-testid="omnichannel-orders-shipping-agent-filter">
+                <label for="shipping_agent" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Kurir</label>
+                <select name="shipping_agent" id="shipping_agent" class="max-w-[10rem] {{ $formControlClassSm }}" data-testid="omnichannel-orders-shipping-agent-select">
+                    <option value="">Semua</option>
+                    @foreach($shippingAgentOptions ?? [] as $agent)
+                    <option value="{{ $agent }}" @selected(($filters['shipping_agent'] ?? null) === $agent)>{{ $agent }}</option>
                     @endforeach
                 </select>
             </div>

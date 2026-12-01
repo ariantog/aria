@@ -25,6 +25,7 @@ class MarketplaceChannelOrder extends Model
         'platform_warehouse_id',
         'platform_location_id',
         'aria_warehouse_id',
+        'shipping_agent',
         'detail_enriched_at',
         'detail_enrich_error',
         'last_event_at',

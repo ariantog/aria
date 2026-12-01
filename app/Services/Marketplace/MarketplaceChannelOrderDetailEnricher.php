@@ -119,6 +119,11 @@ class MarketplaceChannelOrderDetailEnricher
             return false;
         }
 
+        if (Schema::hasColumn('marketplace_channel_orders', 'shipping_agent')
+            && ! filled($order->shipping_agent)) {
+            return false;
+        }
+
         return $order->detail_enriched_at !== null;
     }
 
@@ -149,6 +154,9 @@ class MarketplaceChannelOrderDetailEnricher
         ];
         if (isset($orderRow['package_list'])) {
             $payload['package_list'] = $orderRow['package_list'];
+        }
+        if (isset($orderRow['shipping_carrier'])) {
+            $payload['shipping_carrier'] = $orderRow['shipping_carrier'];
         }
 
         return $payload;
