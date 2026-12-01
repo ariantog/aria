@@ -8,7 +8,6 @@ use App\Models\Jubeliosync;
 use App\Models\MarketplaceListingStockPush;
 use App\Models\Omnichannel;
 use App\Models\ShopeePushInbox;
-use App\Models\MarketplaceWarehouseSync;
 use App\Models\ShopeeStock;
 use App\Models\Shopeesync;
 use App\Models\TikTokShop;
