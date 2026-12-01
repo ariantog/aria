@@ -68,7 +68,7 @@ it('uses on-order placeholder prefix when shopee on_order flag is on', function 
         'services.shopee_push.shadow_enabled' => false,
         'services.shopee_push.store_inbox' => false,
         'services.shopee_push.precreate_jubelio_queue' => true,
-        'marketplace.shopee_on_order.enabled' => true,
+        'marketplace.on_order.enabled' => true,
     ]);
 
     $body = '{"data":{"ordersn":"ONORD_SN_1","status":"PROCESSED","update_time":1660123127},"shop_id":9,"code":3,"timestamp":1660123127}';
@@ -132,10 +132,10 @@ it('sell invoice guard sees shopee pre-row as taken', function () {
 it('precreator placeholder id follows shopee on_order flag', function () {
     $service = app(ShopeeJubelioQueuePrecreator::class);
 
-    config(['marketplace.shopee_on_order.enabled' => false]);
+    config(['marketplace.on_order.enabled' => false]);
     expect($service->placeholderJubelioOrderId('SN1'))->toBe('shopee-push:SN1');
 
-    config(['marketplace.shopee_on_order.enabled' => true]);
+    config(['marketplace.on_order.enabled' => true]);
     expect($service->placeholderJubelioOrderId('SN1'))->toBe('shopee-push-on-order:SN1');
 });
 

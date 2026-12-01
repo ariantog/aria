@@ -24,14 +24,15 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `MARKETPLACE_WEBHOOK_UNIFIED_STORAGE` | `false` | When `true`, dual-write on Shopee push (inbox path) and `PersistTikTokShopWebhookInboxJob` |
-| `MARKETPLACE_WEBHOOK_EVENTS_RETENTION_DAYS` | `90` | Retention for prune command (unified events + legacy inbox tables) |
+| `MARKETPLACE_WEBHOOK_UNIFIED_STORAGE` | `true` when unset | Dual-write on Shopee push (inbox path) and `PersistTikTokShopWebhookInboxJob`; set `false` on aria3 only if rolling back dual-write |
+
+Retention for prune command: `config/marketplace.php` → `webhook.events_retention_days` (default **90**).
 
 Legacy inbox flags are unchanged (`SHOPEE_PUSH_STORE_INBOX`, `TIKTOK_SHOP_WEBHOOK_STORE_INBOX`).
 
 ## Prune
 
-Deletes rows older than the retention window (default `MARKETPLACE_WEBHOOK_EVENTS_RETENTION_DAYS`, 90), in batches of 5000:
+Deletes rows older than the retention window (`webhook.events_retention_days`, default 90), in batches of 5000:
 
 | Table | Timestamp column |
 |-------|------------------|

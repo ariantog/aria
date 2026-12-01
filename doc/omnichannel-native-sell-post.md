@@ -14,24 +14,21 @@ Options: `--channel=shopee`, `--dry-run`, `--limit=N`.
 
 Registered in Cron Manager as **Omnichannel post shipped marketplace sells** (`everyFiveMinutes`, **inactive** by default).
 
-## Environment
+## Environment (deploy / safety only)
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `OMNICHANNEL_POST_SELLS` | `false` | Master enable for real posts |
 | `OMNICHANNEL_POST_SELL_DRY_RUN` | `false` | Log would-post without transactions |
-| `OMNICHANNEL_POST_SELL_GATE` | `shipped` | `shipped` or `awb_printed` (config default) |
 
-### Gate precedence (env vs UI vs seed)
+Batch size, rolling window, and default channels live in `config/marketplace.php` (`post_sell.max_age_days`, `batch_size`, `channels`).
+
+### Gate precedence (config vs UI vs seed)
 
 1. **Effective gate** at runtime: `OmnichannelSettingStore::resolvePostSellGate()` → value in `omnichannel_settings` key `post_sell_gate` when set to `shipped` or `awb_printed`.
-2. **Otherwise** fall back to `config('marketplace.post_sell.gate')` from `OMNICHANNEL_POST_SELL_GATE` (default `shipped`).
+2. **Otherwise** fall back to `config('marketplace.post_sell.gate')` (literal `shipped` in config).
 3. **New installs / bootstrap:** `OmnichannelSettingSeeder` (with `DatabaseSeeder` and `ProductionBootstrapSeeder`) writes `post_sell_gate = shipped` only when the key is missing or invalid — does not overwrite an operator choice.
 4. **Omnichannel → Settings → Fulfillment** saves the DB override (permission `omnichannel-settings-edit`). UI marks **Shipped (platform)** as the recommended default.
-
-| `OMNICHANNEL_POST_SELL_MAX_AGE_DAYS` | `30` | Rolling window |
-| `OMNICHANNEL_POST_SELL_BATCH_SIZE` | `25` | Per run |
-| `OMNICHANNEL_POST_SELL_CHANNELS` | `shopee` | Comma list (`shopee`, `tiktok`) |
 
 ## Gate: shipped (default)
 
@@ -112,9 +109,8 @@ During Jubelio → native cutover, **both** `jubelio:order-jubelio-to-aria` and 
 |----------|---------|---------|
 | `OMNICHANNEL_POST_RETURNS` | `false` | Master enable for real RETURN posts |
 | `OMNICHANNEL_POST_RETURN_DRY_RUN` | `false` | Log would-post without transactions |
-| `OMNICHANNEL_POST_RETURN_MAX_AGE_DAYS` | `30` | Rolling window |
-| `OMNICHANNEL_POST_RETURN_BATCH_SIZE` | `25` | Per run |
-| `OMNICHANNEL_POST_RETURN_CHANNELS` | `shopee` | Comma list |
+
+Return batch/window/channels and `require_physical_verify` (default `true`) are in `config/marketplace.php` → `post_return`.
 
 ### Physical verify (Shopee / TikTok / Tokopedia)
 
@@ -126,7 +122,7 @@ Marketplace webhooks may report return **before** goods arrive at the warehouse.
 | `return_verified_by` | `users.id` |
 | `return_verify_note` | Optional note |
 
-`OMNICHANNEL_POST_RETURN_REQUIRE_PHYSICAL_VERIFY` (default `true`) — when `false`, legacy auto-post from signal only (not recommended for the three native channels).
+`post_return.require_physical_verify` in config (default `true`) — when set `false` in code, legacy auto-post from signal only (not recommended for the three native channels).
 
 Workflow: **pending_verification** (return signal, no verify) → **verified** → **posted** (`posted_return_transaction_id`).
 

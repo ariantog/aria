@@ -22,7 +22,7 @@ Audit table: `marketplace_listing_stock_pushes`. UI: **Omnichannel → Settings 
 |-----------|------------------------|-------|------------------------|----------|-------------------------|
 | **0** | URL verify | Yes | No | No | No |
 | **1** | Shop authorization | Yes | No | No | No |
-| **3** | **Order status update** | Yes | Yes | If `SHOPEE_PUSH_ON_ORDER_ENABLED` | If `OMNICHANNEL_RETURN_LISTING_SYNC` + return status |
+| **3** | **Order status update** | Yes | Yes | If `MARKETPLACE_ON_ORDER_ENABLED` | If `OMNICHANNEL_RETURN_LISTING_SYNC` + return status |
 | **4** | Tracking number | Yes | No | No | No |
 | **7** | Reserved stock | Yes | No | No | No (observability — correlate with listing bumps) |
 | **8** | Item promotion / stock-related* | Yes | No | No | No |

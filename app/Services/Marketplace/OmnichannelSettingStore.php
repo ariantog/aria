@@ -57,7 +57,7 @@ class OmnichannelSettingStore
     }
 
     /**
-     * Runtime post-sell gate: env/config default, overridden when omnichannel_settings has a valid value.
+     * Runtime post-sell gate: config default (shipped), overridden when omnichannel_settings has a valid value.
      */
     public function resolvePostSellGate(): string
     {

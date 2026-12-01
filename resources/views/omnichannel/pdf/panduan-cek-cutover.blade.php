@@ -136,7 +136,7 @@
         <tbody>
             <tr><td class="mono">OMNICHANNEL_POST_SELLS</td><td><code>false</code> → <code>true</code> setelah dry-run OK</td></tr>
             <tr><td class="mono">OMNICHANNEL_POST_SELL_DRY_RUN</td><td><code>true</code> saat uji (tidak buat transaksi)</td></tr>
-            <tr><td class="mono">OMNICHANNEL_POST_SELL_GATE</td><td><code>shipped</code> (default; UI bisa override)</td></tr>
+            <tr><td class="mono">post_sell_gate (Settings UI)</td><td><code>shipped</code> (disarankan; default config)</td></tr>
         </tbody>
     </table>
     <h3>Checklist fulfillment native</h3>

@@ -15,7 +15,7 @@ beforeEach(function () {
         'services.shopee_push.shadow_enabled' => false,
         'services.shopee_push.store_inbox' => false,
         'services.shopee_push.precreate_jubelio_queue' => false,
-        'marketplace.shopee_on_order.enabled' => true,
+        'marketplace.on_order.enabled' => true,
     ]);
 });
 
@@ -112,7 +112,7 @@ it('does not double on_order on duplicate shopee push when reservations exist', 
 });
 
 it('skips on_order when shopee push on_order flag is off', function () {
-    config(['marketplace.shopee_on_order.enabled' => false]);
+    config(['marketplace.on_order.enabled' => false]);
 
     $warehouse = Addrbook::factory()->warehouse()->create();
     Shopeesync::create([

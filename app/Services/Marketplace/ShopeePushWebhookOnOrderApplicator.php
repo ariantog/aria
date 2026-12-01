@@ -24,7 +24,7 @@ class ShopeePushWebhookOnOrderApplicator
 
     public function enabled(): bool
     {
-        return (bool) config('marketplace.shopee_on_order.enabled', false);
+        return (bool) config('marketplace.on_order.enabled', false);
     }
 
     /**

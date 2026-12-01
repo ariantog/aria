@@ -17,7 +17,7 @@ beforeEach(function () {
         'tiktok_shop.driver' => 'mock',
         'tiktok_shop.enrich_commerce_platform' => false,
         'marketplace.webhook.unified_storage' => false,
-        'marketplace.tiktok_on_order.enabled' => true,
+        'marketplace.on_order.enabled' => true,
     ]);
 });
 
@@ -96,7 +96,7 @@ it('increases on_order not physical qty on tiktok awaiting shipment webhook', fu
 });
 
 it('skips on_order when feature flag is off', function () {
-    config(['marketplace.tiktok_on_order.enabled' => false]);
+    config(['marketplace.on_order.enabled' => false]);
 
     $warehouse = Addrbook::factory()->warehouse()->create();
     TiktokShopSync::create([

@@ -16,7 +16,7 @@ it('increases on_order not physical qty on shopee push when item_list present wi
         'services.shopee_push.shadow_enabled' => false,
         'services.shopee_push.store_inbox' => false,
         'services.shopee_push.precreate_jubelio_queue' => false,
-        'marketplace.shopee_on_order.enabled' => true,
+        'marketplace.on_order.enabled' => true,
     ]);
 
     $warehouse = Addrbook::factory()->warehouse()->create();
@@ -99,7 +99,7 @@ it('does not double on_order when shopee push on_order is idempotent', function 
         'services.shopee_push.shadow_enabled' => false,
         'services.shopee_push.store_inbox' => false,
         'services.shopee_push.precreate_jubelio_queue' => false,
-        'marketplace.shopee_on_order.enabled' => true,
+        'marketplace.on_order.enabled' => true,
     ]);
 
     $warehouse = Addrbook::factory()->warehouse()->create();

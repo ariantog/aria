@@ -369,9 +369,9 @@ $postSellGateSelected = old(
             <p class="mt-2 text-xs text-gray-500">
                 Nilai efektif saat ini: <strong class="font-mono">{{ $postSellGateEffective ?? 'shipped' }}</strong>.
                 @if(! in_array($postSellGateStored ?? '', ['shipped', 'awb_printed'], true))
-                Belum disimpan di UI — memakai default env/config (<code class="text-xs">OMNICHANNEL_POST_SELL_GATE</code> = <span class="font-mono">{{ $configPostSellGate ?? 'shipped' }}</span>).
+                Belum disimpan di UI — memakai default config (<span class="font-mono">{{ $configPostSellGate ?? 'shipped' }}</span>).
                 @else
-                Tersimpan di <code class="text-xs">omnichannel_settings</code> (mengoverride env).
+                Tersimpan di <code class="text-xs">omnichannel_settings</code> (mengoverride config).
                 @endif
             </p>
             @if(! $settingsTableExists)

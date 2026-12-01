@@ -19,7 +19,7 @@ Performance model follows **Jubelio index** (`JubelioController@index`): one bou
 | **Web read** | `OmnichannelPostSellStatsStore::countsForDashboard()` returns snapshot only; **never** `rebuildFull()` / `computeCountsFromDatabase()` on HTTP. Missing or stale → last snapshot or zeros + `stats_stale=true`; optional `RefreshOmnichannelPostSellStatsJob` (debounced). |
 | **Reconcile** | `php artisan omnichannel:refresh-post-sell-stats` — full cursor recount. Run once after deploy/migration before relying on snapshot; then hourly scheduled task (if enabled). |
 
-Env: `OMNICHANNEL_DASHBOARD_POST_SELL_FRESH_SECONDS`, `OMNICHANNEL_DASHBOARD_OPS_BUCKET_TTL_SECONDS` (legacy cache class unused on orders index), `OMNICHANNEL_DASHBOARD_COMPARE_TTL_SECONDS`, `OMNICHANNEL_DASHBOARD_SHOP_WAREHOUSE_TTL_SECONDS`.
+TTLs: `config/marketplace.php` → `dashboard_cache` (`post_sell_fresh_seconds` 180, `ops_bucket_ttl_seconds` 90, `compare_stats_ttl_seconds` 120, `shop_warehouse_resolver_ttl_seconds` 120).
 
 ## Shadow compare index (`/omnichannel`)
 

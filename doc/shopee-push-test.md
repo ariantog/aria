@@ -103,7 +103,7 @@ php artisan migrate --path=database/migrations/2026_11_19_140000_create_shopee_p
 
 Inbox persistence is **on by default** (`SHOPEE_PUSH_STORE_INBOX` defaults to true). Set `SHOPEE_PUSH_STORE_INBOX=false` to skip `shopee_push_inbox` writes.
 
-Every accepted push code is stored (no per-code allowlist). Trim old rows with `php artisan marketplace:prune-webhook-events` (same retention as `MARKETPLACE_WEBHOOK_EVENTS_RETENTION_DAYS`).
+Every accepted push code is stored (no per-code allowlist). Trim old rows with `php artisan marketplace:prune-webhook-events` (retention: `config('marketplace.webhook.events_retention_days')`, default 90).
 
 **Code 0 does not create omnichannel shadows** — only code **3** (and the simulate artisan command) upsert `marketplace_order_shadows`.
 
