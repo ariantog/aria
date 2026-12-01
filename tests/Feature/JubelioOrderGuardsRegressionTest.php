@@ -65,7 +65,8 @@ it('does not post duplicate sells from the jubelio cron path', function () {
     app(ProcessJubelioOrder::class)->execute($duplicate);
 
     expect(Transaction::where('invoice', 'SP-CRON-DUP')->count())->toBe(1)
-        ->and($duplicate->fresh()->error_type)->toBe(JubelioOrderSyncStatus::ERROR_DUPLICATE);
+        ->and($duplicate->fresh()->error_type)->toBe(JubelioOrderSyncStatus::SUCCESS)
+        ->and($duplicate->fresh()->status)->toBe(2);
 });
 
 it('does not queue shipped webhook when outside the max age window', function () {

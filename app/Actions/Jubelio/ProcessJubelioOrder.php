@@ -69,7 +69,15 @@ class ProcessJubelioOrder
                     $sellInvoice,
                 );
             }
-            if ($this->jubelioDuplicateSellBlocked($sellInvoice, (int) $order->id)) {
+            if ($this->sellInvoiceGuard->sellInvoiceInTransactions($sellInvoice)) {
+                return $this->marketplaceSellPostGuard->finishJubelioSellOnExistingInvoice(
+                    $order,
+                    $runCount,
+                    $executedByUserId,
+                    $sellInvoice,
+                );
+            }
+            if ($this->jubelioQueueSellInvoiceTaken($sellInvoice, (int) $order->id)) {
                 $this->markDuplicate($order, $runCount, $executedByUserId);
 
                 return ['success' => false, 'message' => 'Transaction sudah ada'];
@@ -193,7 +201,15 @@ class ProcessJubelioOrder
             );
         }
 
-        if ($this->jubelioDuplicateSellBlocked($arrayInvoice, (int) $order->id)) {
+        if ($this->sellInvoiceGuard->sellInvoiceInTransactions($arrayInvoice)) {
+            return $this->marketplaceSellPostGuard->finishJubelioSellOnExistingInvoice(
+                $order,
+                $runCount,
+                $executedByUserId,
+                $arrayInvoice,
+            );
+        }
+        if ($this->jubelioQueueSellInvoiceTaken($arrayInvoice, (int) $order->id)) {
             $this->markDuplicate($order, $runCount, $executedByUserId);
 
             return ['success' => false, 'message' => 'Transaction sudah ada'];
@@ -641,12 +657,11 @@ class ProcessJubelioOrder
         ]);
     }
 
-    protected function jubelioDuplicateSellBlocked(string $invoice, int $jubelioOrderId): bool
+    /**
+     * Another Jubelio SELL queue row already finished success for this invoice (no txn yet).
+     */
+    protected function jubelioQueueSellInvoiceTaken(string $invoice, int $jubelioOrderId): bool
     {
-        if ($this->sellInvoiceGuard->sellInvoiceInTransactions($invoice)) {
-            return true;
-        }
-
         return $this->marketplaceSellPostGuard->invoiceTaken($invoice, $jubelioOrderId);
     }
 }
