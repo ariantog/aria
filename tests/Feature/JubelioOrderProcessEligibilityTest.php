@@ -39,7 +39,7 @@ it('does not create a transaction when processing an old completed jubelio sell'
         ->and($order->isPermanentlySkipped())->toBeTrue();
 });
 
-it('marks duplicate without calling jubelio api when sell transaction already exists', function () {
+it('finishes success without calling jubelio api when sell transaction already exists', function () {
     $warehouse = \App\Models\Addrbook::factory()->warehouse()->create();
     $customer = \App\Models\Addrbook::factory()->customer()->create();
 
@@ -67,8 +67,10 @@ it('marks duplicate without calling jubelio api when sell transaction already ex
 
     $result = app(ProcessJubelioOrder::class)->execute($order);
 
-    expect($result['success'])->toBeFalse()
-        ->and($order->fresh()->error_type)->toBe(JubelioOrderSyncStatus::ERROR_DUPLICATE);
+    expect($result['success'])->toBeTrue()
+        ->and($result['message'])->toContain('Transaksi sudah ada')
+        ->and($order->fresh()->error_type)->toBe(JubelioOrderSyncStatus::SUCCESS)
+        ->and($order->fresh()->status)->toBe(2);
 });
 
 it('does not skip when api payload has channel_status completed and internal_status is shipped', function () {

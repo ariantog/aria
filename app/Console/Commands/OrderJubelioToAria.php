@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Actions\Jubelio\ProcessJubelioOrder;
 use App\Models\Jubelioorder;
 use App\Services\Jubelio\JubelioOrderReadyToShip;
+use App\Services\Marketplace\MarketplaceSellPostGuard;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -15,7 +16,7 @@ class OrderJubelioToAria extends Command
 
     protected $description = 'Proses order jubelio ke aria transaction';
 
-    public function handle(ProcessJubelioOrder $processor): int
+    public function handle(ProcessJubelioOrder $processor, MarketplaceSellPostGuard $sellPostGuard): int
     {
         Log::info('V2 - Proses order Jubelio ke Aria Transaction dijalankan pada: '.now());
 
@@ -40,6 +41,11 @@ class OrderJubelioToAria extends Command
             });
 
             $this->info('Reset data selesai.');
+        }
+
+        $reconciled = $sellPostGuard->reconcileJubelioQueueSellsWithExistingTransactions(500);
+        if ($reconciled > 0) {
+            Log::info("Jubelio queue reconcile: {$reconciled} SELL row(s) finished (invoice already in transactions).");
         }
 
         $query = JubelioOrderReadyToShip::scopeExcludingCourierHold(

@@ -228,9 +228,54 @@ class MarketplaceSellPostGuard
         ];
     }
 
-  /**
-   * Backfill posted_transaction_id and mark matching Jubelio SELL queue rows success when txn already exists.
-   */
+    /**
+     * Lightweight cron pass: finish pending or error-duplicate Jubelio SELL rows when invoice is already in transactions.
+     *
+     * @return int Rows updated
+     */
+    public function reconcileJubelioQueueSellsWithExistingTransactions(int $limit = 500): int
+    {
+        if ($limit <= 0) {
+            return 0;
+        }
+
+        $updated = 0;
+
+        Jubelioorder::query()
+            ->where('type', 'SELL')
+            ->where(function ($query): void {
+                $query->where('status', 0)
+                    ->orWhere(function ($duplicate): void {
+                        $duplicate->where('status', 2)
+                            ->where('error_type', JubelioOrderSyncStatus::ERROR_DUPLICATE);
+                    });
+            })
+            ->whereNotNull('invoice')
+            ->where('invoice', '!=', '')
+            ->orderBy('id')
+            ->limit($limit)
+            ->get()
+            ->each(function (Jubelioorder $jubelioOrder) use (&$updated): void {
+                $invoice = trim((string) $jubelioOrder->invoice);
+                if ($invoice === '' || ! $this->sellInvoiceGuard->sellInvoiceInTransactions($invoice)) {
+                    return;
+                }
+
+                $this->finishJubelioSellOnExistingInvoice(
+                    $jubelioOrder,
+                    (int) $jubelioOrder->run_count,
+                    null,
+                    $invoice,
+                );
+                $updated++;
+            });
+
+        return $updated;
+    }
+
+    /**
+     * Backfill posted_transaction_id and mark matching Jubelio SELL queue rows success when txn already exists.
+     */
     public function reconcileNativeSkipBecauseInvoiceExists(MarketplaceChannelOrder $order, string $invoice): void
     {
         $transactionId = $this->existingSellTransactionId($invoice);

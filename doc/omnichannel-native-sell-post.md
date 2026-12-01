@@ -100,6 +100,8 @@ During Jubelio → native cutover, **both** `jubelio:order-jubelio-to-aria` and 
 
 **Maintainer:** still disable Jubelio order posting per channel once native post is trusted (`OMNICHANNEL_POST_SELLS=true`). Mutual exclusion is a safety net, not a substitute for turning off duplicate pipelines.
 
+At the start of each `jubelio:order-jubelio-to-aria` run, a bounded reconcile pass (no Jubelio API) finishes pending `jubelioorders` SELL rows—and upgrades legacy `ERROR_DUPLICATE` rows—when the invoice already exists in `transactions` (Jubelio, manual, marketplace, or native `submit_type`), so the queue does not stay on the pending tab after cutover.
+
 ## Native marketplace RETURN posting
 
 `php artisan omnichannel:post-shipped-orders --returns`

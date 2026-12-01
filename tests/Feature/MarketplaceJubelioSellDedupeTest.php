@@ -137,6 +137,134 @@ it('jubelio process marks duplicate when native already posted marketplace chann
         ->and($order->fresh()->status)->toBe(2);
 });
 
+it('jubelio process finishes success when manual sell transaction already exists', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-MANUAL-LOCK',
+        'submit_type' => Transaction::SUBMIT_TYPE_MANUAL,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    $this->mock(\App\Services\JubelioService::class, function ($mock) {
+        $mock->shouldNotReceive('fetchSalesOrder');
+    });
+
+    $order = Jubelioorder::create([
+        'jubelio_order_id' => 'manual-lock',
+        'source' => 2,
+        'invoice' => 'SP-MANUAL-LOCK',
+        'type' => 'SELL',
+        'order_status' => 'SHIPPED',
+        'status' => 0,
+    ]);
+
+    $result = app(ProcessJubelioOrder::class)->execute($order);
+
+    expect($result['success'])->toBeTrue()
+        ->and($result['transaction_id'])->toBe($txn->id)
+        ->and($order->fresh()->error_type)->toBe(JubelioOrderSyncStatus::SUCCESS)
+        ->and($order->fresh()->status)->toBe(2);
+});
+
+it('jubelio process finishes success when jubelio cron sell already exists', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-JUB-LOCK',
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    $this->mock(\App\Services\JubelioService::class, function ($mock) {
+        $mock->shouldNotReceive('fetchSalesOrder');
+    });
+
+    $order = Jubelioorder::create([
+        'jubelio_order_id' => 'jub-lock',
+        'source' => 2,
+        'invoice' => 'SP-JUB-LOCK',
+        'type' => 'SELL',
+        'order_status' => 'SHIPPED',
+        'status' => 0,
+    ]);
+
+    $result = app(ProcessJubelioOrder::class)->execute($order);
+
+    expect($result['success'])->toBeTrue()
+        ->and($order->fresh()->error_type)->toBe(JubelioOrderSyncStatus::SUCCESS);
+});
+
+it('cron reconcile finishes pending jubelio sell without jubelio api', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-CRON-RECON',
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    $this->mock(\App\Services\JubelioService::class, function ($mock) {
+        $mock->shouldNotReceive('fetchSalesOrder');
+    });
+
+    $order = Jubelioorder::create([
+        'jubelio_order_id' => 'cron-recon',
+        'source' => 2,
+        'invoice' => 'SP-CRON-RECON',
+        'type' => 'SELL',
+        'order_status' => 'SHIPPED',
+        'status' => 0,
+        'run_count' => 0,
+    ]);
+
+    $this->artisan('jubelio:order-jubelio-to-aria')->assertSuccessful();
+
+    $order->refresh();
+    expect($order->status)->toBe(2)
+        ->and($order->error_type)->toBe(JubelioOrderSyncStatus::SUCCESS);
+});
+
+it('cron reconcile upgrades error duplicate when transaction exists', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-DUP-UPGRADE',
+        'submit_type' => Transaction::SUBMIT_TYPE_MANUAL,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    $order = Jubelioorder::create([
+        'jubelio_order_id' => 'dup-upgrade',
+        'source' => 2,
+        'invoice' => 'SP-DUP-UPGRADE',
+        'type' => 'SELL',
+        'order_status' => 'SHIPPED',
+        'status' => 2,
+        'error_type' => JubelioOrderSyncStatus::ERROR_DUPLICATE,
+        'error' => 'Transaction sudah ada',
+        'run_count' => 1,
+    ]);
+
+    $updated = app(\App\Services\Marketplace\MarketplaceSellPostGuard::class)
+        ->reconcileJubelioQueueSellsWithExistingTransactions(500);
+
+    expect($updated)->toBe(1)
+        ->and($order->fresh()->error_type)->toBe(JubelioOrderSyncStatus::SUCCESS);
+});
+
 it('serial race second native post skips after transaction already exists', function () {
     $order = seedOmnichannelPostRow('RACE-002');
     $warehouse = Addrbook::findOrFail($order->aria_warehouse_id);
