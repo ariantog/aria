@@ -60,13 +60,23 @@ function seedListingQtyPilotFixture(): array
     return compact('warehouse', 'item');
 }
 
+it('forbids listing qty push page without permission', function () {
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-view');
+
+    actingAs($user)
+        ->get(route('omnichannel.listing-qty-push.index'))
+        ->assertForbidden();
+});
+
 it('forbids listing qty test without permission', function () {
     User::factory()->create();
     $user = User::factory()->create();
     $user->givePermissionTo('omnichannel-view');
 
     actingAs($user)
-        ->post(route('omnichannel.settings.listing-qty-test'), [
+        ->post(route('omnichannel.listing-qty-push.store'), [
             'item_id' => 1,
             'warehouse_id' => 1,
             'mode' => 'set',
@@ -97,13 +107,13 @@ it('pushes linked SKU even when allowlist excludes item', function () {
     $user->givePermissionTo('omnichannel-listing-push');
 
     actingAs($user)
-        ->post(route('omnichannel.settings.listing-qty-test'), [
+        ->post(route('omnichannel.listing-qty-push.store'), [
             'item_id' => $fixture['item']->id,
             'warehouse_id' => $fixture['warehouse']->id,
             'mode' => 'set',
             'qty' => 9,
         ])
-        ->assertRedirect(route('omnichannel.settings.index', ['tab' => 'listing-sync']))
+        ->assertRedirect(route('omnichannel.listing-qty-push.index'))
         ->assertSessionHas('success');
 
     expect(MarketplaceListingStockPush::query()
@@ -122,13 +132,13 @@ it('rejects SKU without marketplace link', function () {
     $user->givePermissionTo('omnichannel-listing-push');
 
     actingAs($user)
-        ->post(route('omnichannel.settings.listing-qty-test'), [
+        ->post(route('omnichannel.listing-qty-push.store'), [
             'item_id' => $fixture['item']->id,
             'warehouse_id' => $fixture['warehouse']->id,
             'mode' => 'set',
             'qty' => 5,
         ])
-        ->assertRedirect(route('omnichannel.settings.index', ['tab' => 'listing-sync']))
+        ->assertRedirect(route('omnichannel.listing-qty-push.index'))
         ->assertSessionHas('error', fn (string $msg) => str_contains($msg, 'belum punya link marketplace'));
 
     expect(MarketplaceListingStockPush::query()->count())->toBe(0);
@@ -156,13 +166,13 @@ it('pushes explicit listing qty for pilot SKU and records audit', function () {
     $user->givePermissionTo('omnichannel-listing-push');
 
     actingAs($user)
-        ->post(route('omnichannel.settings.listing-qty-test'), [
+        ->post(route('omnichannel.listing-qty-push.store'), [
             'item_id' => $fixture['item']->id,
             'warehouse_id' => $fixture['warehouse']->id,
             'mode' => 'set',
             'qty' => 9,
         ])
-        ->assertRedirect(route('omnichannel.settings.index', ['tab' => 'listing-sync']))
+        ->assertRedirect(route('omnichannel.listing-qty-push.index'))
         ->assertSessionHas('success')
         ->assertSessionHas('listing_qty_test_result');
 
@@ -176,9 +186,14 @@ it('pushes explicit listing qty for pilot SKU and records audit', function () {
         ->and($row->outcome)->toBe('success');
 
     actingAs($user)
+        ->get(route('omnichannel.listing-qty-push.index'))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-listing-qty-push-page"', false)
+        ->assertSee('data-testid="listing-qty-test-form"', false);
+
+    actingAs($user)
         ->get(route('omnichannel.settings.index', ['tab' => 'listing-sync']))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-listing-qty-test"', false)
         ->assertSee('data-testid="listing-push-row-'.$row->id.'"', false);
 });
 
@@ -206,7 +221,7 @@ it('computes add mode from sellable hint', function () {
     $user->givePermissionTo('omnichannel-settings');
 
     actingAs($user)
-        ->post(route('omnichannel.settings.listing-qty-test'), [
+        ->post(route('omnichannel.listing-qty-push.store'), [
             'item_id' => $fixture['item']->id,
             'warehouse_id' => $fixture['warehouse']->id,
             'mode' => 'add',
@@ -224,13 +239,27 @@ it('listing qty item search requires permission', function () {
     $user->givePermissionTo('omnichannel-view');
 
     actingAs($user)
-        ->get(route('omnichannel.settings.listing-qty-item-search', ['search' => 'PILOT']))
+        ->get(route('omnichannel.listing-qty-push.item-search', ['search' => 'PILOT']))
         ->assertForbidden();
 });
 
-it('shows listing qty test without allowlist env', function () {
-    $fixture = seedListingQtyPilotFixture();
+it('shows listing qty push page without allowlist env', function () {
+    seedListingQtyPilotFixture();
     config(['marketplace.listing_push.allowlist_item_ids' => []]);
+
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-listing-push');
+
+    actingAs($user)
+        ->get(route('omnichannel.listing-qty-push.index'))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-listing-qty-push-page"', false)
+        ->assertSee('data-testid="listing-qty-test-form"', false);
+});
+
+it('settings listing sync tab links to dedicated page', function () {
+    seedListingQtyPilotFixture();
 
     User::factory()->create();
     $user = User::factory()->create();
@@ -239,7 +268,13 @@ it('shows listing qty test without allowlist env', function () {
     actingAs($user)
         ->get(route('omnichannel.settings.index', ['tab' => 'listing-sync']))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-listing-qty-test"', false)
-        ->assertSee('data-testid="listing-qty-test-form"', false)
-        ->assertDontSee('set MARKETPLACE_STOCK_PUSH_ITEM_IDS', false);
+        ->assertSee('data-testid="omnichannel-listing-qty-test-link"', false)
+        ->assertSee(route('omnichannel.listing-qty-push.index'), false)
+        ->assertDontSee('data-testid="listing-qty-test-form"', false);
+});
+
+it('generates omnichannel-listing-push permission', function () {
+    app(PermissionGenerator::class)->generateForModule('Omnichannel');
+
+    expect(Permission::query()->where('name', 'omnichannel-listing-push')->exists())->toBeTrue();
 });

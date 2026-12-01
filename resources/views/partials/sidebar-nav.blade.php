@@ -151,6 +151,9 @@
         || $canOmnichannelView
         || $hasPerm('tiktok-shop-view');
     $canOmnichannelSettings = $hasPerm('omnichannel-settings') || $canOmnichannelView;
+    $canOmnichannelListingPush = $hasPerm('omnichannel-listing-push')
+        || $hasPerm('omnichannel-settings')
+        || $isSuperAdmin;
     $canOmnichannelItemLinks = $hasPerm('omnichannel-view')
         || $hasPerm('shopee-stock-sync')
         || $hasPerm('tiktok-shop-item-link')
@@ -170,6 +173,9 @@
     if ($canOmnichannelItemLinks) {
         $omnichannelNavLabels[] = 'Item links';
     }
+    if ($canOmnichannelListingPush) {
+        $omnichannelNavLabels[] = 'Listing qty push';
+    }
     if ($canOmnichannelSettings) {
         $omnichannelNavLabels[] = 'Settings';
     }
@@ -178,7 +184,8 @@
         || $canOmnichannelView
         || $canOmnichannelOrders
         || $canOmnichannelSettings
-        || $canOmnichannelItemLinks;
+        || $canOmnichannelItemLinks
+        || $canOmnichannelListingPush;
 
     $jubelioNavLabels = ['Jubelio'];
     if ($hasPerm('jubelio-view') || $isSuperAdmin) {
@@ -629,6 +636,7 @@
     $omniCurrentOrdersNavActive = $omnichannelOrdersRouteActive && $omnichannelOrdersView === 'orders';
     $omniMissedPushNavActive = $isActive('/omnichannel/missed-push');
     $omniFetchOrderNavActive = $isActive('/omnichannel/fetch-order');
+    $omniListingQtyPushNavActive = $isActive('/omnichannel/listing-qty-push');
     $omniReturnsNavActive = $isActive('/omnichannel/returns');
 @endphp
 <div x-data="{ open: {{ $omniActive ? 'true' : 'false' }} }"
@@ -655,6 +663,9 @@
         @endif
         @if($canOmnichannelView)
         <a href="{{ route('omnichannel.index') }}" x-show="navLinkVisible('Compare', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $currentUrl === 'omnichannel' || str_starts_with($currentUrl, 'omnichannel/shopee') ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Compare</a>
+        @endif
+        @if($canOmnichannelListingPush ?? false)
+        <a href="{{ route('omnichannel.listing-qty-push.index') }}" x-show="navLinkVisible('Listing qty push', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniListingQtyPushNavActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Listing qty push</a>
         @endif
         @if($canOmnichannelSettings)
         <a href="{{ route('omnichannel.settings.index') }}" x-show="navLinkVisible('Settings', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $isActive('/omnichannel/settings') ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Settings</a>
