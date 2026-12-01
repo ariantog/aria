@@ -816,3 +816,144 @@ it('sends thermal air waybill type from get_shipping_document_parameter on creat
         return ($list[0]['shipping_document_type'] ?? '') === 'THERMAL_AIR_WAYBILL';
     });
 });
+
+it('splits incompatible Shopee download batches and merges PDFs', function () {
+    $orderSns = [
+        '261201QB6E33M5',
+        '261201QB6E33M6',
+        '261201QB6E33M7',
+        '261201QB6E33M8',
+    ];
+
+    $orderDetailResponse = function ($request) use ($orderSns) {
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+        $sn = trim((string) ($query['order_sn_list'] ?? ''));
+        if ($sn === '' || ! in_array($sn, $orderSns, true)) {
+            return Http::response(['error' => 'error_not_found', 'message' => 'order not found'], 200);
+        }
+
+        return Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $sn,
+                        'order_status' => 'READY_TO_SHIP',
+                        'tracking_number' => 'SPX-'.$sn,
+                        'package_list' => [],
+                    ],
+                ],
+            ],
+        ]);
+    };
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
+            'error' => '',
+            'response' => ['result_list' => []],
+        ]),
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => $orderDetailResponse,
+        'partner.shopeemobile.com/api/v2/logistics/get_tracking_number*' => Http::response([
+            'error' => '',
+            'response' => ['tracking_number' => 'SPX-MIXED'],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
+            'error' => '',
+            'response' => [
+                'result_list' => array_map(
+                    fn (string $sn) => ['order_sn' => $sn, 'status' => 'READY'],
+                    $orderSns,
+                ),
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/create_shipping_document*' => Http::response([
+            'error' => '',
+            'response' => [
+                'result_list' => array_map(
+                    fn (string $sn) => ['order_sn' => $sn, 'fail_error' => ''],
+                    $orderSns,
+                ),
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => function ($request) {
+            $list = $request->data()['order_list'] ?? [];
+            if (count($list) > 1) {
+                $other = trim((string) ($list[1]['order_sn'] ?? '?'));
+
+                return Http::response([
+                    'error' => 'logistics.error',
+                    'message' => 'Packages can not download together. Detail: The first one can not download with '.$other,
+                ], 200, ['Content-Type' => 'application/json']);
+            }
+            $sn = trim((string) ($list[0]['order_sn'] ?? 'single'));
+
+            return Http::response(
+                '%PDF-1.4 awb-'.$sn,
+                200,
+                ['Content-Type' => 'application/pdf'],
+            );
+        },
+    ]);
+
+    $service = app(ShopeeShippingDocumentService::class);
+    $pdfs = $service->downloadPdfBatchesForShop(100, $orderSns, assumeDocumentsPrepared: true);
+
+    expect($pdfs)->toHaveCount(1)
+        ->and($pdfs[0])->toContain('%PDF');
+
+    $downloadRequests = collect(Http::recorded())->filter(
+        fn ($pair) => str_contains($pair[0]->url(), '/api/v2/logistics/download_shipping_document')
+    );
+    $batchSizes = $downloadRequests->map(
+        fn ($pair) => count($pair[0]->data()['order_list'] ?? []),
+    )->all();
+
+    expect($downloadRequests->count())->toBeGreaterThan(1)
+        ->and($batchSizes)->toContain(4)
+        ->and(collect($batchSizes)->filter(fn (int $n) => $n === 1)->count())->toBe(4);
+});
+
+it('rethrows incompatible download error for a single order', function () {
+    $orderSn = '261201QB6E33M5';
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
+            'error' => '',
+            'response' => ['result_list' => []],
+        ]),
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderSn,
+                        'order_status' => 'READY_TO_SHIP',
+                        'tracking_number' => 'SPX-ONE',
+                        'package_list' => [],
+                    ],
+                ],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
+            'error' => '',
+            'response' => [
+                'result_list' => [
+                    ['order_sn' => $orderSn, 'status' => 'READY'],
+                ],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => Http::response([
+            'error' => 'logistics.error',
+            'message' => 'Packages can not download together. Detail: courier mismatch',
+        ], 200, ['Content-Type' => 'application/json']),
+    ]);
+
+    $service = app(ShopeeShippingDocumentService::class);
+
+    try {
+        $service->downloadPdfBatchesForShop(100, [$orderSn], assumeDocumentsPrepared: true);
+        expect(false)->toBeTrue('Expected RuntimeException');
+    } catch (\RuntimeException $e) {
+        expect(strtolower($e->getMessage()))->toContain('can not download together');
+    }
+});
