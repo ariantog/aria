@@ -62,7 +62,7 @@ it('forbids omnichannel orders without permission', function () {
         ->assertForbidden();
 });
 
-it('shows mapped gudang in gudang column with platform wh on current orders', function () {
+it('shows mapped gudang in aria warehouse column on current orders', function () {
     $admin = User::factory()->create();
     $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Gudang Demo']);
 
@@ -134,7 +134,7 @@ it('shows mapped gudang in gudang column with platform wh on current orders', fu
         ->assertSee('unmapped-shop', false)
         ->assertSee('>Shop</th>', false)
         ->assertSee('>Aria warehouse</th>', false)
-        ->assertSee('>Platform WH</th>', false);
+        ->assertDontSee('>Platform WH</th>', false);
 });
 
 it('resolves tiktok gudang on orders list from last webhook payload and matrix', function () {
