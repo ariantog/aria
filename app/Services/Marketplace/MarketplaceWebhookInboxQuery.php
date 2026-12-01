@@ -18,6 +18,7 @@ class MarketplaceWebhookInboxQuery
         protected OmnichannelUserWarehouseScope $warehouseScope,
         protected OmnichannelSellPostOrderFilter $sellPostOrderFilter,
         protected MarketplaceShippingAgentResolver $shippingAgentResolver,
+        protected OmnichannelAwbStateOrderFilter $awbStateOrderFilter,
     ) {}
 
     /**
@@ -90,6 +91,13 @@ class MarketplaceWebhookInboxQuery
             );
         }
 
+        $awbState = null;
+        if ($view === 'orders') {
+            $awbState = OmnichannelAwbStateOrderFilter::normalize(
+                (string) $request->query('awb_state', ''),
+            );
+        }
+
         return [
             'channel' => $channel,
             'view' => $view,
@@ -103,6 +111,7 @@ class MarketplaceWebhookInboxQuery
             'ops_bucket' => $opsBucket,
             'sell_post' => $sellPost,
             'shipping_agent' => $shippingAgent,
+            'awb_state' => $awbState,
         ];
     }
 
@@ -154,6 +163,10 @@ class MarketplaceWebhookInboxQuery
             $query->where('shipping_agent', $filters['shipping_agent']);
         }
 
+        if (filled($filters['awb_state'] ?? null)) {
+            $this->awbStateOrderFilter->apply($query, $filters['awb_state']);
+        }
+
         if ($opsBucket === MarketplaceChannelOrderOpsBucket::BUCKET_ALL && ! $skipOpsBucket) {
             $this->opsBucket->applyAllBucketSort($query);
         } else {
@@ -183,6 +196,10 @@ class MarketplaceWebhookInboxQuery
 
         if (filled($filtersWithoutOps['shipping_agent'] ?? null)) {
             $query->where('shipping_agent', $filtersWithoutOps['shipping_agent']);
+        }
+
+        if (filled($filtersWithoutOps['awb_state'] ?? null)) {
+            $this->awbStateOrderFilter->apply($query, $filtersWithoutOps['awb_state']);
         }
 
         return $query;

@@ -29,6 +29,9 @@
             @if(($showShippingAgentFilter ?? false) === false && filled($filters['shipping_agent'] ?? null))
             <input type="hidden" name="shipping_agent" value="{{ $filters['shipping_agent'] }}">
             @endif
+            @if(($showAwbStateFilter ?? false) === false && filled($filters['awb_state'] ?? null))
+            <input type="hidden" name="awb_state" value="{{ $filters['awb_state'] }}">
+            @endif
             <div class="flex flex-col gap-1">
                 <label for="channel" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Marketplace</label>
                 <select name="channel" id="channel" class="{{ $formControlClassSm }}">
@@ -90,6 +93,18 @@
                     @foreach($shippingAgentOptions ?? [] as $agent)
                     <option value="{{ $agent }}" @selected(($filters['shipping_agent'] ?? null) === $agent)>{{ $agent }}</option>
                     @endforeach
+                </select>
+            </div>
+            @endif
+            @if($showAwbStateFilter ?? false)
+            <div class="flex flex-col gap-1" data-testid="omnichannel-orders-awb-state-filter">
+                <label for="awb_state" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">AWB</label>
+                <select name="awb_state" id="awb_state" class="max-w-[11rem] {{ $formControlClassSm }}" data-testid="omnichannel-orders-awb-state-select">
+                    <option value="" @selected(blank($filters['awb_state'] ?? null))>Semua</option>
+                    <option value="ready" @selected(($filters['awb_state'] ?? null) === 'ready')>Siap unduh</option>
+                    <option value="pending" @selected(($filters['awb_state'] ?? null) === 'pending')>Menunggu label</option>
+                    <option value="none" @selected(($filters['awb_state'] ?? null) === 'none')>Belum minta AWB</option>
+                    <option value="printed" @selected(($filters['awb_state'] ?? null) === 'printed')>Sudah cetak</option>
                 </select>
             </div>
             @endif
