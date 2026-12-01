@@ -282,3 +282,29 @@ it('requires expense account when bank amount is below faktur gross', function (
 
     expect($data['import']->fresh()->cash_in_transaction_id)->toBeNull();
 });
+
+it('shows linked variance expense account on faktur show after cash in with selisih', function () {
+    $data = seedFakturCashInScenario();
+    $expense = Addrbook::create(['name' => 'Biaya MDS Konsinyasi', 'type' => Addrbook::TYPE_ACCOUNT]);
+    $bankAmount = 20_000_000.0;
+
+    $this->actingAs($this->user)
+        ->post(route('reports.tax.faktur.cash-in.store', $data['import']), array_merge(
+            fakturCashInPostPayload($data, $bankAmount),
+            ['variance_expense_addrbook_id' => $expense->id],
+        ))
+        ->assertRedirect();
+
+    $import = $data['import']->fresh();
+
+    expect($import->variance_expense_addrbook_id)->toBe($expense->id)
+        ->and($import->variance_transaction_id)->not->toBeNull();
+
+    $this->actingAs($this->user)
+        ->get(route('reports.tax.faktur.show', $import))
+        ->assertOk()
+        ->assertSee('data-testid="faktur-variance-expense-linked"', false)
+        ->assertSee('Biaya MDS Konsinyasi', false)
+        ->assertSee('Akun biaya selisih:', false)
+        ->assertSee('Tx selisih #'.$import->variance_transaction_id, false);
+});

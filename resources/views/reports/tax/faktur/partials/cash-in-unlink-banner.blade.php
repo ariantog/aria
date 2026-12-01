@@ -7,6 +7,14 @@
             <div>
                 @if($mode === 'live' && $import->cashInTransaction)
                     <p class="font-medium">Cash In #{{ $import->cashInTransaction->id }} ter-link ke faktur ini.</p>
+                    @if($import->varianceExpenseAccount)
+                        <p class="text-xs text-amber-900/80">
+                            Akun biaya selisih: <span class="font-medium">{{ $import->varianceExpenseAccount->name }}</span>
+                            @if($import->varianceTransaction)
+                                · <a href="{{ route('transactions.show', $import->varianceTransaction) }}" class="text-blue-700 underline">Tx selisih #{{ $import->varianceTransaction->id }}</a>
+                            @endif
+                        </p>
+                    @endif
                     <p class="text-xs text-amber-900/80">Lepas link jika ingin buat atau link Cash In lain. Transaksi Cash In tidak ikut terhapus.</p>
                 @elseif($mode === 'stale')
                     <p class="font-medium">Link Cash In #{{ $import->cash_in_transaction_id }} tidak valid (transaksi sudah dihapus atau bukan Cash In).</p>
