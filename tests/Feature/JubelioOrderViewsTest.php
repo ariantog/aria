@@ -314,7 +314,7 @@ it('uses qty_picked when jubelio sell payload has zero qty', function () {
     ]);
 
     mockJubelioSalesOrder('zero-qty-1', [
-        'salesorder_no' => 'SP-ZERO-QTY-FALLBACK',
+        'salesorder_no' => 'INV-ZERO-QTY-FALLBACK',
         'store_id' => 11,
         'location_id' => 4,
         'sub_total' => 144000,
@@ -334,7 +334,7 @@ it('uses qty_picked when jubelio sell payload has zero qty', function () {
     $order = Jubelioorder::create([
         'jubelio_order_id' => 'zero-qty-1',
         'source' => 1,
-        'invoice' => 'SP-ZERO-QTY-FALLBACK',
+        'invoice' => 'INV-ZERO-QTY-FALLBACK',
         'type' => 'SELL',
         'order_status' => 'SHIPPED',
         'run_count' => 0,
@@ -343,7 +343,7 @@ it('uses qty_picked when jubelio sell payload has zero qty', function () {
 
     app(ProcessJubelioOrder::class)->execute($order);
 
-    $transaction = Transaction::where('invoice', 'SP-ZERO-QTY-FALLBACK')->first();
+    $transaction = Transaction::where('invoice', 'INV-ZERO-QTY-FALLBACK')->first();
     expect($transaction)->not->toBeNull();
 
     $detail = $transaction->details->first();
@@ -1313,7 +1313,7 @@ it('ignores inflated jubelio sub_total when line prices already match grand tota
     ]);
 
     mockJubelioSalesOrder('shopee-disc-1', [
-        'salesorder_no' => 'SP-SHOPEE-DISC',
+        'salesorder_no' => 'INV-SHOPEE-DISC',
         'store_id' => 501,
         'location_id' => 502,
         'sub_total' => 122590,
@@ -1327,7 +1327,7 @@ it('ignores inflated jubelio sub_total when line prices already match grand tota
     $order = Jubelioorder::create([
         'jubelio_order_id' => 'shopee-disc-1',
         'source' => 1,
-        'invoice' => 'SP-SHOPEE-DISC',
+        'invoice' => 'INV-SHOPEE-DISC',
         'type' => 'SELL',
         'order_status' => 'SHIPPED',
         'run_count' => 0,
@@ -1336,7 +1336,7 @@ it('ignores inflated jubelio sub_total when line prices already match grand tota
 
     app(\App\Actions\Jubelio\ProcessJubelioOrder::class)->execute($order);
 
-    $transaction = Transaction::where('invoice', 'SP-SHOPEE-DISC')->first();
+    $transaction = Transaction::where('invoice', 'INV-SHOPEE-DISC')->first();
 
     expect($transaction)->not->toBeNull()
         ->and((float) $transaction->total)->toBe(-79000.0)
@@ -1370,7 +1370,7 @@ it('applies marketplace discount adjustment when line prices use list amounts', 
     ]);
 
     mockJubelioSalesOrder('shopee-list-1', [
-        'salesorder_no' => 'SP-LIST-PRICE',
+        'salesorder_no' => 'INV-LIST-PRICE',
         'store_id' => 601,
         'location_id' => 602,
         'sub_total' => 122590,
@@ -1384,7 +1384,7 @@ it('applies marketplace discount adjustment when line prices use list amounts', 
     $order = Jubelioorder::create([
         'jubelio_order_id' => 'shopee-list-1',
         'source' => 1,
-        'invoice' => 'SP-LIST-PRICE',
+        'invoice' => 'INV-LIST-PRICE',
         'type' => 'SELL',
         'order_status' => 'SHIPPED',
         'run_count' => 0,
@@ -1393,7 +1393,7 @@ it('applies marketplace discount adjustment when line prices use list amounts', 
 
     app(\App\Actions\Jubelio\ProcessJubelioOrder::class)->execute($order);
 
-    $transaction = Transaction::where('invoice', 'SP-LIST-PRICE')->first();
+    $transaction = Transaction::where('invoice', 'INV-LIST-PRICE')->first();
 
     expect($transaction)->not->toBeNull()
         ->and((float) $transaction->adjustment)->toBe(-79000.0)
@@ -1423,7 +1423,7 @@ it('books seller income for marketplace orders with fee breakdown', function () 
     ]);
 
     mockJubelioSalesOrder('shopee-income-1', [
-        'salesorder_no' => 'SP-SELLER-INCOME',
+        'salesorder_no' => 'INV-SELLER-INCOME',
         'store_id' => 701,
         'location_id' => 702,
         'sub_total' => 64000,
@@ -1437,7 +1437,7 @@ it('books seller income for marketplace orders with fee breakdown', function () 
     $order = Jubelioorder::create([
         'jubelio_order_id' => 'shopee-income-1',
         'source' => 1,
-        'invoice' => 'SP-SELLER-INCOME',
+        'invoice' => 'INV-SELLER-INCOME',
         'type' => 'SELL',
         'order_status' => 'SHIPPED',
         'run_count' => 0,
@@ -1446,7 +1446,7 @@ it('books seller income for marketplace orders with fee breakdown', function () 
 
     app(\App\Actions\Jubelio\ProcessJubelioOrder::class)->execute($order);
 
-    $transaction = Transaction::where('invoice', 'SP-SELLER-INCOME')->first();
+    $transaction = Transaction::where('invoice', 'INV-SELLER-INCOME')->first();
 
     expect($transaction)->not->toBeNull()
         ->and((float) $transaction->adjustment)->toBe(-21065.0)

@@ -10,7 +10,7 @@ it('does not create a transaction when processing an old completed jubelio sell'
     config(['services.jubelio.order_queue_max_age_days' => 30]);
 
     mockJubelioSalesOrder('222945', [
-        'salesorder_no' => 'SP-250302JA65X2S0',
+        'salesorder_no' => 'INV-250302JA65X2S0',
         'store_id' => 18695,
         'location_id' => 4,
         'internal_status' => 'COMPLETED',
@@ -21,7 +21,7 @@ it('does not create a transaction when processing an old completed jubelio sell'
     $order = Jubelioorder::create([
         'jubelio_order_id' => '222945',
         'source' => 2,
-        'invoice' => 'SP-250302JA65X2S0',
+        'invoice' => 'INV-250302JA65X2S0',
         'type' => 'SELL',
         'order_status' => 'COMPLETED',
         'run_count' => 0,
@@ -31,7 +31,7 @@ it('does not create a transaction when processing an old completed jubelio sell'
     $result = app(ProcessJubelioOrder::class)->execute($order);
 
     expect($result['success'])->toBeFalse()
-        ->and(Transaction::where('invoice', 'SP-250302JA65X2S0')->exists())->toBeFalse();
+        ->and(Transaction::where('invoice', 'INV-250302JA65X2S0')->exists())->toBeFalse();
 
     $order->refresh();
     expect($order->status)->toBe(2)
