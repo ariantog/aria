@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Schema;
 
 class OmnichannelRefreshPostSellStatsCommand extends Command
 {
-    protected $signature = 'omnichannel:refresh-post-sell-stats';
+    protected $signature = 'omnichannel:refresh-post-sell-stats|omnichannel:reconcile-post-sell-stats';
 
     protected $description = 'Rebuild omnichannel_post_sell_stats snapshot from marketplace_channel_orders (reconcile drift).';
 
