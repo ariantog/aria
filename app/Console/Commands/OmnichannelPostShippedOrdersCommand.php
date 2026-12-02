@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
+use App\Services\Marketplace\OmnichannelPostShippedCronRunService;
 use App\Services\Marketplace\OmnichannelPostSellStatsScope;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use App\Services\Marketplace\OmnichannelReturnOrderPoster;
@@ -30,22 +31,46 @@ class OmnichannelPostShippedOrdersCommand extends Command
 
     protected $description = 'Post native marketplace SELL or RETURN transactions from marketplace_channel_orders.';
 
+    private float $tickStartedAt = 0;
+
     public function handle(
         OmnichannelShippedOrderPoster $sellPoster,
         OmnichannelReturnOrderPoster $returnPoster,
         OmnichannelPostSellEligibility $sellEligibility,
         OmnichannelPostReturnEligibility $returnEligibility,
         MarketplaceSellPostGuard $sellPostGuard,
+        OmnichannelPostShippedCronRunService $cronRun,
     ): int {
+        $this->tickStartedAt = microtime(true);
+
         if ($this->option('returns')) {
-            return $this->runReturns($returnPoster, $returnEligibility);
+            return $this->runReturns($returnPoster, $returnEligibility, $cronRun);
         }
 
+        return $this->runSell($sellPoster, $sellEligibility, $sellPostGuard, $cronRun);
+    }
+
+    private function runSell(
+        OmnichannelShippedOrderPoster $sellPoster,
+        OmnichannelPostSellEligibility $sellEligibility,
+        MarketplaceSellPostGuard $sellPostGuard,
+        OmnichannelPostShippedCronRunService $cronRun,
+    ): int {
         $enabled = $sellEligibility->masterEnabled();
         $dryRun = (bool) $this->option('dry-run');
+        $effectiveDryRun = $dryRun || $sellEligibility->configDryRun();
 
         if (! $enabled && ! $dryRun) {
-            $this->error('OMNICHANNEL_POST_SELLS is false. Use --dry-run to shadow-test without posting.');
+            $message = 'OMNICHANNEL_POST_SELLS is false. Use --dry-run to shadow-test without posting.';
+            $this->error($message);
+            $this->recordTick($cronRun, 'sell', 'failure', $message, [
+                'processed' => 0,
+                'posted' => 0,
+                'skipped' => 0,
+                'dry_run' => 0,
+                'errors' => [],
+                'skip_reasons' => [],
+            ], $sellEligibility, 0, 'early-disabled', null);
 
             return self::FAILURE;
         }
@@ -82,14 +107,10 @@ class OmnichannelPostShippedOrdersCommand extends Command
             $runMode = 'cron';
         } else {
             $maxPerRun = 1;
+            $runMode = 'single-order';
         }
 
-        $channel = $this->option('channel');
-        if (is_string($channel) && $channel !== '') {
-            $channel = strtolower(trim($channel));
-        } else {
-            $channel = null;
-        }
+        $channel = $this->normalizedChannelOption();
 
         $deferFixed = $sellPostGuard->reconcileMisclassifiedNativeDeferSuccess(500);
         if ($deferFixed > 0) {
@@ -115,7 +136,7 @@ class OmnichannelPostShippedOrdersCommand extends Command
         $this->info(sprintf(
             'SELL gate=%s, dry_run=%s, mode=%s, batch_size=%d, max_per_run=%d, channels=%s',
             $sellEligibility->gateMode(),
-            $dryRun || $sellEligibility->configDryRun() ? 'yes' : 'no',
+            $effectiveDryRun ? 'yes' : 'no',
             $modeDetail,
             $batchSize,
             $orderRef !== null ? 1 : $maxPerRun,
@@ -152,18 +173,30 @@ class OmnichannelPostShippedOrdersCommand extends Command
             $this->warn($error);
         }
 
+        $this->recordTick($cronRun, 'sell', 'success', null, $stats, $sellEligibility, $reconciled, $modeDetail, $channel);
+
         return self::SUCCESS;
     }
 
     private function runReturns(
         OmnichannelReturnOrderPoster $poster,
         OmnichannelPostReturnEligibility $eligibility,
+        OmnichannelPostShippedCronRunService $cronRun,
     ): int {
         $enabled = $eligibility->masterEnabled();
         $dryRun = (bool) $this->option('dry-run');
+        $effectiveDryRun = $dryRun || $eligibility->configDryRun();
 
         if (! $enabled && ! $dryRun) {
-            $this->error('OMNICHANNEL_POST_RETURNS is false. Use --dry-run to shadow-test without posting.');
+            $message = 'OMNICHANNEL_POST_RETURNS is false. Use --dry-run to shadow-test without posting.';
+            $this->error($message);
+            $this->recordTick($cronRun, 'return', 'failure', $message, [
+                'processed' => 0,
+                'posted' => 0,
+                'skipped' => 0,
+                'dry_run' => 0,
+                'errors' => [],
+            ], null, 0, 'return-early-disabled', $this->normalizedChannelOption(), false);
 
             return self::FAILURE;
         }
@@ -172,16 +205,11 @@ class OmnichannelPostShippedOrdersCommand extends Command
             ? max(1, (int) $this->option('limit'))
             : (int) config('marketplace.post_return.batch_size', 25);
 
-        $channel = $this->option('channel');
-        if (is_string($channel) && $channel !== '') {
-            $channel = strtolower(trim($channel));
-        } else {
-            $channel = null;
-        }
+        $channel = $this->normalizedChannelOption();
 
         $this->info(sprintf(
             'RETURN gate=cancelled/TO_RETURN, dry_run=%s, batch=%d, channels=%s',
-            $dryRun || $eligibility->configDryRun() ? 'yes' : 'no',
+            $effectiveDryRun ? 'yes' : 'no',
             $limit,
             implode(',', $eligibility->allowedChannels())
         ));
@@ -201,6 +229,54 @@ class OmnichannelPostShippedOrdersCommand extends Command
             $this->warn($error);
         }
 
+        $this->recordTick($cronRun, 'return', 'success', null, $stats, null, 0, 'return-batch', $channel, $enabled, $effectiveDryRun);
+
         return self::SUCCESS;
+    }
+
+  /**
+   * @param  array<string, mixed>  $stats
+   */
+    private function recordTick(
+        OmnichannelPostShippedCronRunService $cronRun,
+        string $path,
+        string $exit,
+        ?string $failureMessage,
+        array $stats,
+        ?OmnichannelPostSellEligibility $sellEligibility,
+        int $reconciled,
+        string $mode,
+        ?string $channel,
+        ?bool $returnEnabled = null,
+        ?bool $returnDryRun = null,
+    ): void {
+        $durationMs = (int) round((microtime(true) - $this->tickStartedAt) * 1000);
+
+        $enabled = $returnEnabled ?? ($sellEligibility?->masterEnabled() ?? false);
+        $dryRun = $returnDryRun ?? ((bool) $this->option('dry-run') || ($sellEligibility?->configDryRun() ?? false));
+
+        $cronRun->finishTick([
+            'path' => $path,
+            'trigger' => $cronRun->detectTrigger($this),
+            'mode' => $mode,
+            'channel' => $channel,
+            'enabled' => $enabled,
+            'dry_run' => $dryRun,
+            'reconciled' => $reconciled,
+            'stats' => $stats,
+            'exit' => $exit,
+            'failure_message' => $failureMessage,
+            'duration_ms' => $durationMs,
+        ]);
+    }
+
+    private function normalizedChannelOption(): ?string
+    {
+        $channel = $this->option('channel');
+        if (is_string($channel) && $channel !== '') {
+            return strtolower(trim($channel));
+        }
+
+        return null;
     }
 }

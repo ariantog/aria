@@ -376,6 +376,7 @@ $tabs = [
                 <code class="text-xs">SHOPEE_PRECREATE_JUBELIO_QUEUE</code> tidak dipakai untuk alur omnichannel ini.
             </p>
         </section>
+        @include('omnichannel.partials.settings-post-shipped-cron-run')
         @include('omnichannel.partials.settings-post-sell-harness')
     </div>
     @elseif($tab === 'low-stock')

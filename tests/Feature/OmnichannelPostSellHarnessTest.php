@@ -35,6 +35,7 @@ it('shows post sell harness on fulfillment settings tab', function () {
         ->get(route('omnichannel.settings.index', ['tab' => 'fulfillment']))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-post-sell-test-harness"', false)
+        ->assertSee('data-testid="omnichannel-post-shipped-cron-last-run"', false)
         ->assertSee('data-testid="omnichannel-post-sell-cutover-checklist"', false)
         ->assertSee('OMNICHANNEL_POST_SELLS', false)
         ->assertSee(route('omnichannel.item-links.index'), false)

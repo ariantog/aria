@@ -15,6 +15,7 @@ use App\Models\TiktokShopSync;
 use App\Services\JubelioService;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellTestHarnessService;
+use App\Services\Marketplace\OmnichannelPostShippedCronRunService;
 use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\Omnichannel\OmnichannelCutoverChecklistPdfService;
 use Illuminate\Http\Response;
@@ -140,8 +141,13 @@ class OmnichannelSettingsController extends Controller
 
         $postSellEligibility = app(OmnichannelPostSellEligibility::class);
         $postSellHarnessLastRun = null;
+        $postShippedCronLastRun = null;
+        $postShippedCronHealth = [];
         if ($tab === 'fulfillment') {
             $postSellHarnessLastRun = app(OmnichannelPostSellTestHarnessService::class)->lastRun();
+            $cronRun = app(OmnichannelPostShippedCronRunService::class);
+            $postShippedCronLastRun = $cronRun->lastRun();
+            $postShippedCronHealth = $cronRun->healthSnapshot();
         }
 
         return view('omnichannel.settings', [
@@ -183,6 +189,8 @@ class OmnichannelSettingsController extends Controller
             'postSellEnvDryRun' => $postSellEligibility->configDryRun(),
             'postSellGate' => $postSellEligibility->gateMode(),
             'postSellHarnessLastRun' => $postSellHarnessLastRun,
+            'postShippedCronLastRun' => $postShippedCronLastRun,
+            'postShippedCronHealth' => $postShippedCronHealth,
             'postSellHarnessDefaultLimit' => OmnichannelPostSellTestHarnessService::DEFAULT_LIMIT,
             'postSellHarnessMaxLimit' => OmnichannelPostSellTestHarnessService::MAX_LIMIT,
             'flash' => [
