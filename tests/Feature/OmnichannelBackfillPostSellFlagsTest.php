@@ -1,0 +1,129 @@
+<?php
+
+use App\Models\MarketplaceChannelOrder;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use Illuminate\Support\Facades\Artisan;
+
+beforeEach(function () {
+    config([
+        'marketplace.post_sell.enabled' => true,
+        'marketplace.post_sell.max_age_days' => 30,
+        'marketplace.post_sell.channels' => ['shopee'],
+    ]);
+});
+
+it('backfill dry run prints chunk progress without writing', function () {
+    $now = now();
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'BF-DRY-1',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => 0,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+        'post_sell_shipped' => false,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', 'BF-DRY-1')->firstOrFail();
+    $order->forceFill([
+        'post_sell_kpi_error' => false,
+        'ops_bucket_code' => 'unprocessed',
+    ])->saveQuietly();
+    $before = $order->fresh()->only([
+        'post_sell_shipped',
+        'post_sell_kpi_error',
+        'ops_bucket_code',
+        'has_sell_invoice',
+    ]);
+
+    $exit = Artisan::call('omnichannel:backfill-post-sell-flags', ['--dry-run' => true]);
+    $output = Artisan::output();
+
+    $after = $order->fresh()->only([
+        'post_sell_shipped',
+        'post_sell_kpi_error',
+        'ops_bucket_code',
+        'has_sell_invoice',
+    ]);
+
+    expect($exit)->toBe(0)
+        ->and($output)->toContain('Dry-run')
+        ->and($output)->toContain('chunk id')
+        ->and($output)->toContain('scanned=')
+        ->and($after)->toBe($before);
+});
+
+it('backfill default limits to post sell rolling window', function () {
+    $recent = now();
+    $stale = now()->subDays(45);
+
+    $inWindow = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'BF-WIN',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => 0,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $recent,
+        'first_received_at' => $recent,
+        'marketplace_ordered_at' => $recent,
+        'post_sell_shipped' => false,
+        'post_sell_kpi_error' => false,
+    ]);
+
+    $outOfWindow = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'BF-OLD',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => 0,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $stale,
+        'first_received_at' => $stale,
+        'marketplace_ordered_at' => $stale,
+        'post_sell_shipped' => false,
+        'post_sell_kpi_error' => false,
+    ]);
+
+    Artisan::call('omnichannel:backfill-post-sell-flags');
+
+    $inWindow->refresh();
+    $outOfWindow->refresh();
+
+    expect((bool) $inWindow->post_sell_shipped)->toBeTrue()
+        ->and((bool) $inWindow->post_sell_kpi_error)->toBeTrue()
+        ->and((bool) $outOfWindow->post_sell_shipped)->toBeFalse()
+        ->and((bool) $outOfWindow->post_sell_kpi_error)->toBeFalse();
+});
+
+it('backfill all scans historical rows outside rolling window', function () {
+    $stale = now()->subDays(45);
+
+    $outOfWindow = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'BF-ALL',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => 0,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $stale,
+        'first_received_at' => $stale,
+        'marketplace_ordered_at' => $stale,
+    ]);
+
+    $outOfWindow->forceFill([
+        'post_sell_shipped' => true,
+        'post_sell_kpi_error' => true,
+        'ops_bucket_code' => 'unprocessed',
+    ])->saveQuietly();
+
+    Artisan::call('omnichannel:backfill-post-sell-flags', ['--all' => true]);
+
+    $outOfWindow->refresh();
+    expect((bool) $outOfWindow->post_sell_shipped)->toBeFalse()
+        ->and((bool) $outOfWindow->post_sell_kpi_error)->toBeFalse()
+        ->and($outOfWindow->ops_bucket_code)->toBe('in_transit');
+});

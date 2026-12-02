@@ -3,16 +3,29 @@
 namespace App\Console\Commands;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Models\Transaction;
 use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
+use App\Services\Marketplace\OmnichannelPostSellEligibility;
+use App\Services\Marketplace\OmnichannelPostSellStatsInvoiceIndex;
+use App\Services\Marketplace\OmnichannelPostSellStatsScope;
 use Illuminate\Console\Command;
+use Illuminate\Support\Collection;
+
 class OmnichannelBackfillPostSellFlagsCommand extends Command
 {
-    protected $signature = 'omnichannel:backfill-post-sell-flags {--chunk=500 : Rows per batch}';
+    protected $signature = 'omnichannel:backfill-post-sell-flags
+                            {--chunk=500 : Rows per batch}
+                            {--all : Scan entire marketplace_channel_orders (maintainer; default is post-sell rolling window only)}
+                            {--dry-run : Count rows that would be updated without writing}';
 
     protected $description = 'Backfill post-sell / ops denormalized flags on marketplace_channel_orders';
 
-    public function handle(MarketplaceChannelOrderPostSellFlags $flags): int
-    {
+    public function handle(
+        MarketplaceChannelOrderPostSellFlags $flags,
+        OmnichannelPostSellStatsScope $scope,
+        OmnichannelPostSellEligibility $eligibility,
+        OmnichannelPostSellStatsInvoiceIndex $invoiceIndex,
+    ): int {
         if (! $flags->columnsReady()) {
             $this->warn('Kolom post_sell_shipped / has_sell_invoice belum ada — jalankan migrasi terlebih dahulu.');
 
@@ -20,46 +33,164 @@ class OmnichannelBackfillPostSellFlagsCommand extends Command
         }
 
         $chunk = max(1, (int) $this->option('chunk'));
-        $updated = 0;
+        $dryRun = (bool) $this->option('dry-run');
+        $scanAll = (bool) $this->option('all');
 
-        MarketplaceChannelOrder::query()
-            ->orderBy('id')
-            ->chunkById($chunk, function ($orders) use ($flags, &$updated): void {
-                foreach ($orders as $order) {
-                    $next = $flags->computeForOrder($order);
-                    $patch = [
-                        'post_sell_shipped' => $next['post_sell_shipped'],
-                        'has_sell_invoice' => $next['has_sell_invoice'],
-                    ];
-                    if ($flags->opsBucketColumnReady()) {
-                        $patch['ops_bucket_code'] = $next['ops_bucket_code'] ?? null;
-                    }
-                    if ($flags->kpiColumnsReady()) {
-                        $patch['native_marketplace_posted'] = $next['native_marketplace_posted'] ?? false;
-                        $patch['post_sell_kpi_eligible'] = $next['post_sell_kpi_eligible'] ?? false;
-                        $patch['post_sell_kpi_error'] = $next['post_sell_kpi_error'] ?? false;
-                    }
+        $query = MarketplaceChannelOrder::query()->orderBy('id');
+        if (! $scanAll) {
+            $query->whereIn('channel', $eligibility->allowedChannels());
+            $scope->constrainRollingWindow($query);
+        }
 
-                    $dirty = false;
-                    foreach ($patch as $column => $value) {
-                        $current = $order->getAttribute($column);
-                        if ((string) $current !== (string) $value) {
-                            $dirty = true;
-                            break;
-                        }
-                    }
+        $startedAt = microtime(true);
+        $rowsScanned = 0;
+        $rowsUpdated = 0;
+        $lastId = 0;
 
-                    if (! $dirty) {
-                        continue;
-                    }
+        if ($dryRun) {
+            $this->info('Dry-run — tidak ada baris yang ditulis.');
+        }
 
-                    MarketplaceChannelOrder::query()->whereKey($order->id)->update($patch);
-                    $updated++;
+        $scopeLabel = $scanAll
+            ? 'seluruh marketplace_channel_orders'
+            : 'post-sell rolling window ('.implode(', ', $eligibility->allowedChannels()).')';
+        $this->line("Memindai: {$scopeLabel}, chunk={$chunk}.");
+
+        $query->chunkById($chunk, function (Collection $orders) use (
+            $flags,
+            $invoiceIndex,
+            $dryRun,
+            &$rowsScanned,
+            &$rowsUpdated,
+            &$lastId,
+            $startedAt,
+        ): void {
+            /** @var Collection<int, MarketplaceChannelOrder> $orders */
+            $rowsScanned += $orders->count();
+            $lastId = (int) $orders->last()->id;
+
+            $sellTaken = $this->sellInvoicesTakenForChunk($orders, $invoiceIndex);
+            $nativePostedTxnIds = $this->nativeMarketplacePostedTxnIdsForChunk($orders);
+
+            foreach ($orders as $order) {
+                $hasSell = $this->orderHasSellFromBatch($order, $sellTaken);
+                $nativePosted = isset($nativePostedTxnIds[(int) ($order->posted_transaction_id ?? 0)]);
+
+                $next = $flags->computeForOrderBackfill($order, $hasSell, $nativePosted);
+                $patch = [
+                    'post_sell_shipped' => $next['post_sell_shipped'],
+                    'has_sell_invoice' => $next['has_sell_invoice'],
+                ];
+                if ($flags->opsBucketColumnReady()) {
+                    $patch['ops_bucket_code'] = $next['ops_bucket_code'] ?? null;
                 }
-            });
+                if ($flags->kpiColumnsReady()) {
+                    $patch['native_marketplace_posted'] = $next['native_marketplace_posted'] ?? false;
+                    $patch['post_sell_kpi_eligible'] = $next['post_sell_kpi_eligible'] ?? false;
+                    $patch['post_sell_kpi_error'] = $next['post_sell_kpi_error'] ?? false;
+                }
 
-        $this->info("Backfill selesai — {$updated} baris diperbarui (denormalized omnichannel flags).");
+                if (! $this->patchDiffersFromModel($order, $patch)) {
+                    continue;
+                }
+
+                $rowsUpdated++;
+                if ($dryRun) {
+                    continue;
+                }
+
+                MarketplaceChannelOrder::query()->whereKey($order->id)->update($patch);
+            }
+
+            $elapsed = round(microtime(true) - $startedAt, 1);
+            $this->line(sprintf(
+                '… chunk id≤%d | scanned=%d updated=%d elapsed=%ss',
+                $lastId,
+                $rowsScanned,
+                $rowsUpdated,
+                $elapsed,
+            ));
+        });
+
+        $elapsed = round(microtime(true) - $startedAt, 1);
+        $verb = $dryRun ? 'akan diperbarui (dry-run)' : 'diperbarui';
+        $this->info("Backfill selesai — {$rowsUpdated} baris {$verb}, {$rowsScanned} dipindai, {$elapsed}s.");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    private function sellInvoicesTakenForChunk(Collection $orders, OmnichannelPostSellStatsInvoiceIndex $invoiceIndex): array
+    {
+        $invoices = $orders
+            ->pluck('expected_sell_invoice')
+            ->map(static fn ($v) => trim((string) $v))
+            ->filter(static fn (string $v) => $v !== '')
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($invoices === []) {
+            return [];
+        }
+
+        $taken = $invoiceIndex->anySellInvoicesTaken($invoices);
+
+        return array_fill_keys($taken, true);
+    }
+
+    /**
+     * @return array<int, true>
+     */
+    private function nativeMarketplacePostedTxnIdsForChunk(Collection $orders): array
+    {
+        $candidateIds = $orders
+            ->pluck('posted_transaction_id')
+            ->map(static fn ($v) => (int) $v)
+            ->filter(static fn (int $id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($candidateIds === []) {
+            return [];
+        }
+
+        $nativeIds = Transaction::query()
+            ->whereIn('id', $candidateIds)
+            ->where('type', Transaction::TYPE_SELL)
+            ->where('submit_type', Transaction::SUBMIT_TYPE_MARKETPLACE)
+            ->pluck('id')
+            ->map(static fn ($v) => (int) $v)
+            ->all();
+
+        return array_fill_keys($nativeIds, true);
+    }
+
+    /**
+     * @param  array<string, true>  $sellTaken
+     */
+    private function orderHasSellFromBatch(MarketplaceChannelOrder $order, array $sellTaken): bool
+    {
+        $invoice = trim((string) ($order->expected_sell_invoice ?? ''));
+
+        return $invoice !== '' && isset($sellTaken[$invoice]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $patch
+     */
+    private function patchDiffersFromModel(MarketplaceChannelOrder $order, array $patch): bool
+    {
+        foreach ($patch as $column => $value) {
+            $current = $order->getAttribute($column);
+            if ((string) $current !== (string) $value) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
