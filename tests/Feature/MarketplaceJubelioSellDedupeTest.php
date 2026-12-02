@@ -170,6 +170,44 @@ it('jubelio process finishes success when manual sell transaction already exists
         ->and($order->fresh()->status)->toBe(2);
 });
 
+it('jubelio process finishes success when native posted bare tiktok invoice without store suffix', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $bareInvoice = 'TT-587480464896329306';
+    $queueInvoice = 'TT-587480464896329306-32327';
+
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $bareInvoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    $this->mock(\App\Services\JubelioService::class, function ($mock) {
+        $mock->shouldNotReceive('fetchSalesOrder');
+    });
+
+    $order = Jubelioorder::create([
+        'jubelio_order_id' => 'tt-bare-dedupe',
+        'source' => 2,
+        'invoice' => $queueInvoice,
+        'type' => 'SELL',
+        'order_status' => 'SHIPPED',
+        'status' => 0,
+    ]);
+
+    $result = app(ProcessJubelioOrder::class)->execute($order);
+
+    expect($result['success'])->toBeTrue()
+        ->and($result['transaction_id'])->toBe($txn->id)
+        ->and($result['message'])->toContain((string) $txn->id)
+        ->and(Transaction::where('type', Transaction::TYPE_SELL)->where('invoice', $queueInvoice)->count())->toBe(0)
+        ->and(Transaction::where('type', Transaction::TYPE_SELL)->where('invoice', $bareInvoice)->count())->toBe(1)
+        ->and($order->fresh()->error_type)->toBe(JubelioOrderSyncStatus::SUCCESS)
+        ->and($order->fresh()->status)->toBe(2);
+});
+
 it('jubelio process finishes success when jubelio cron sell already exists', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $customer = Addrbook::factory()->customer()->create();

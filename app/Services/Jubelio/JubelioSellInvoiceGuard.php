@@ -39,6 +39,61 @@ class JubelioSellInvoiceGuard
     }
 
     /**
+     * True when a SELL transaction exists for this invoice or any JubelioResiScan alternate (e.g. bare TT without store suffix).
+     */
+    public function sellInvoiceTakenWithAlternates(string $invoice, ?int $exceptJubelioOrderId = null): bool
+    {
+        if ($this->matchingSellInvoiceInTransactions($invoice) !== null) {
+            return true;
+        }
+
+        return $this->sellInvoiceInQueue($invoice, $exceptJubelioOrderId);
+    }
+
+    /**
+     * Invoice string on an existing SELL transaction, including alternate shapes (queue suffix vs native bare prefix).
+     */
+    public function matchingSellInvoiceInTransactions(string $invoice): ?string
+    {
+        $invoice = trim($invoice);
+        if ($invoice === '') {
+            return null;
+        }
+
+        $exact = Transaction::query()
+            ->where('type', Transaction::TYPE_SELL)
+            ->where('invoice', $invoice)
+            ->orderByDesc('id')
+            ->value('invoice');
+
+        if (filled($exact)) {
+            return (string) $exact;
+        }
+
+        $resiScan = app(JubelioResiScanService::class);
+        $marketplaceKey = $this->inferMarketplaceKeyFromInvoice($invoice);
+        $jubelioStoreId = $this->inferJubelioStoreIdFromInvoice($invoice);
+        $candidates = $resiScan->invoiceMatchCandidates($marketplaceKey, $invoice, $jubelioStoreId);
+
+        $alternates = array_values(array_filter(
+            $candidates,
+            static fn (string $candidate) => $candidate !== $invoice,
+        ));
+
+        if ($alternates === []) {
+            return null;
+        }
+
+        $matched = Transaction::query()
+            ->where('type', Transaction::TYPE_SELL)
+            ->whereIn('invoice', $alternates)
+            ->orderByDesc('id')
+            ->value('invoice');
+
+        return filled($matched) ? (string) $matched : null;
+    }
+
+    /**
      * @param  list<string>  $invoices
      * @return list<string>
      */
@@ -61,5 +116,38 @@ class JubelioSellInvoiceGuard
             ->all();
 
         return array_values(array_unique(array_merge($inTransactions, $inJubelio)));
+    }
+
+    private function inferMarketplaceKeyFromInvoice(string $invoice): string
+    {
+        if (preg_match('/^([A-Z]{2,3})-/i', $invoice, $matches) !== 1) {
+            return 'shopee';
+        }
+
+        $prefix = strtoupper($matches[1]);
+        foreach (app(JubelioResiScanService::class)->marketplacesConfig() as $key => $row) {
+            if (strtoupper((string) ($row['invoice_prefix'] ?? '')) === $prefix) {
+                return (string) $key;
+            }
+        }
+
+        return match ($prefix) {
+            'TT' => 'tiktok',
+            'TP' => 'tokopedia',
+            'SP' => 'shopee',
+            'LZ' => 'lazada',
+            default => 'shopee',
+        };
+    }
+
+    private function inferJubelioStoreIdFromInvoice(string $invoice): ?int
+    {
+        if (preg_match('/^(TT|TP|LZ)-(.+)-(\d+)$/i', $invoice, $matches) !== 1) {
+            return null;
+        }
+
+        $storeId = (int) $matches[3];
+
+        return $storeId > 0 ? $storeId : null;
     }
 }

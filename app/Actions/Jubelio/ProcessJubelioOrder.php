@@ -71,12 +71,13 @@ class ProcessJubelioOrder
                     $sellInvoice,
                 );
             }
-            if ($this->sellInvoiceGuard->sellInvoiceInTransactions($sellInvoice)) {
+            $existingSellInvoice = $this->sellInvoiceGuard->matchingSellInvoiceInTransactions($sellInvoice);
+            if ($existingSellInvoice !== null) {
                 return $this->marketplaceSellPostGuard->finishJubelioSellOnExistingInvoice(
                     $order,
                     $runCount,
                     $executedByUserId,
-                    $sellInvoice,
+                    $existingSellInvoice,
                 );
             }
             if ($this->jubelioCutoverGate->jubelioShouldSkipNativeMarketplaceSell($order)) {
@@ -210,12 +211,13 @@ class ProcessJubelioOrder
             );
         }
 
-        if ($this->sellInvoiceGuard->sellInvoiceInTransactions($arrayInvoice)) {
+        $existingSellInvoice = $this->sellInvoiceGuard->matchingSellInvoiceInTransactions($arrayInvoice);
+        if ($existingSellInvoice !== null) {
             return $this->marketplaceSellPostGuard->finishJubelioSellOnExistingInvoice(
                 $order,
                 $runCount,
                 $executedByUserId,
-                $arrayInvoice,
+                $existingSellInvoice,
             );
         }
         if ($this->jubelioQueueSellInvoiceTaken($arrayInvoice, (int) $order->id)) {
@@ -561,7 +563,7 @@ class ProcessJubelioOrder
                 if ($type === Transaction::TYPE_SELL
                     && is_string($dataJubelio->invoice ?? null)
                     && $dataJubelio->invoice !== ''
-                    && ($this->sellInvoiceGuard->sellInvoiceInTransactions($dataJubelio->invoice)
+                    && ($this->sellInvoiceGuard->matchingSellInvoiceInTransactions($dataJubelio->invoice) !== null
                         || $this->marketplaceSellPostGuard->jubelioBlockedByNativePost($dataJubelio->invoice))) {
                     throw new \RuntimeException('Transaction sudah ada');
                 }
