@@ -69,6 +69,12 @@ class OmnichannelSellPostOrderFilter
      */
     public function applyNativePosted(Builder $query): void
     {
+        if (Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')) {
+            $query->where('marketplace_channel_orders.native_marketplace_posted', true);
+
+            return;
+        }
+
         $query->where('marketplace_channel_orders.posted_transaction_id', '>', 0)
             ->whereExists(function ($sub): void {
                 $sub->selectRaw('1')
@@ -253,6 +259,12 @@ class OmnichannelSellPostOrderFilter
      */
     protected function applyEligible(Builder $query, bool $expectedInvoiceOnly = false): void
     {
+        if ($this->kpiFlagsAvailable()) {
+            $query->where('marketplace_channel_orders.post_sell_kpi_eligible', true);
+
+            return;
+        }
+
         $this->applyNotPosted($query);
         $this->constrainShippedGate($query);
         $this->whereSellInvoiceInTransactionsExists($query, exists: false, expectedInvoiceOnly: $expectedInvoiceOnly);
@@ -277,6 +289,12 @@ class OmnichannelSellPostOrderFilter
      */
     protected function applyBlocked(Builder $query, bool $expectedInvoiceOnly = false): void
     {
+        if ($this->kpiFlagsAvailable()) {
+            $query->where('marketplace_channel_orders.post_sell_kpi_error', true);
+
+            return;
+        }
+
         $this->applyNotPosted($query);
         $this->whereSellInvoiceInTransactionsExists($query, exists: false, expectedInvoiceOnly: $expectedInvoiceOnly);
         $query->where(function (Builder $outer): void {
@@ -389,6 +407,12 @@ class OmnichannelSellPostOrderFilter
     protected function hasExpectedSellInvoiceColumn(): bool
     {
         return Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice');
+    }
+
+    protected function kpiFlagsAvailable(): bool
+    {
+        return Schema::hasColumn('marketplace_channel_orders', 'post_sell_kpi_eligible')
+            && Schema::hasColumn('marketplace_channel_orders', 'post_sell_kpi_error');
     }
 
     /**

@@ -9,7 +9,7 @@ class OmnichannelBackfillPostSellFlagsCommand extends Command
 {
     protected $signature = 'omnichannel:backfill-post-sell-flags {--chunk=500 : Rows per batch}';
 
-    protected $description = 'Backfill post_sell_shipped and has_sell_invoice on marketplace_channel_orders';
+    protected $description = 'Backfill post-sell / ops denormalized flags on marketplace_channel_orders';
 
     public function handle(MarketplaceChannelOrderPostSellFlags $flags): int
     {
@@ -27,25 +27,38 @@ class OmnichannelBackfillPostSellFlagsCommand extends Command
             ->chunkById($chunk, function ($orders) use ($flags, &$updated): void {
                 foreach ($orders as $order) {
                     $next = $flags->computeForOrder($order);
-                    $shipped = (bool) ($order->post_sell_shipped ?? false);
-                    $hasInvoice = (bool) ($order->has_sell_invoice ?? false);
+                    $patch = [
+                        'post_sell_shipped' => $next['post_sell_shipped'],
+                        'has_sell_invoice' => $next['has_sell_invoice'],
+                    ];
+                    if ($flags->opsBucketColumnReady()) {
+                        $patch['ops_bucket_code'] = $next['ops_bucket_code'] ?? null;
+                    }
+                    if ($flags->kpiColumnsReady()) {
+                        $patch['native_marketplace_posted'] = $next['native_marketplace_posted'] ?? false;
+                        $patch['post_sell_kpi_eligible'] = $next['post_sell_kpi_eligible'] ?? false;
+                        $patch['post_sell_kpi_error'] = $next['post_sell_kpi_error'] ?? false;
+                    }
 
-                    if ($shipped === $next['post_sell_shipped'] && $hasInvoice === $next['has_sell_invoice']) {
+                    $dirty = false;
+                    foreach ($patch as $column => $value) {
+                        $current = $order->getAttribute($column);
+                        if ((string) $current !== (string) $value) {
+                            $dirty = true;
+                            break;
+                        }
+                    }
+
+                    if (! $dirty) {
                         continue;
                     }
 
-                    MarketplaceChannelOrder::query()
-                        ->whereKey($order->id)
-                        ->update([
-                            'post_sell_shipped' => $next['post_sell_shipped'],
-                            'has_sell_invoice' => $next['has_sell_invoice'],
-                        ]);
-
+                    MarketplaceChannelOrder::query()->whereKey($order->id)->update($patch);
                     $updated++;
                 }
             });
 
-        $this->info("Backfill selesai — {$updated} baris diperbarui (post_sell_shipped / has_sell_invoice).");
+        $this->info("Backfill selesai — {$updated} baris diperbarui (denormalized omnichannel flags).");
 
         return self::SUCCESS;
     }

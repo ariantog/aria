@@ -74,7 +74,7 @@ class OmnichannelOrdersController extends Controller
 
         if ($filters['view'] === 'orders' && $ordersTableExists) {
             $statsBaseQuery = $inboxQuery->ordersQueryForStats($filters, $viewer);
-            $opsBucketStats = $opsBucketStatsCache->countBuckets($statsBaseQuery, $filters);
+            $opsBucketStats = $opsBucketStatsCache->countBuckets($statsBaseQuery, $filters, $viewer);
             $postSellDashboardCounts = $postSellDashboardStats->counts();
             $rows = $inboxQuery->ordersQuery($filters, $viewer)
                 ->paginate($filters['per_page'])

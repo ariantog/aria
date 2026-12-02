@@ -2,11 +2,17 @@
 
 namespace App\Services\Marketplace;
 
+use App\Jobs\WarmOmnichannelOpsBucketStatsJob;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 
 class OmnichannelOpsBucketStatsCache
 {
+    public const STALE_KEY_PREFIX = 'omnichannel.ops_buckets.stale.';
+
+    public const WARM_LOCK_PREFIX = 'omnichannel.ops_buckets.warm_lock.';
+
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private OmnichannelDashboardCacheBuster $buster,
@@ -17,21 +23,89 @@ class OmnichannelOpsBucketStatsCache
      * @param  array<string, mixed>  $filters
      * @return array<string, int>
      */
-    public function countBuckets(Builder $baseQuery, array $filters): array
+    public function countBuckets(Builder $baseQuery, array $filters, ?User $viewer = null): array
     {
         $ttl = max(30, (int) config('marketplace.dashboard_cache.ops_bucket_ttl_seconds', 90));
         $fingerprint = $this->fingerprint($filters);
         $version = $this->buster->opsBucketVersion();
         $cacheKey = "omnichannel.ops_buckets.v{$version}.{$fingerprint}";
-
+        $staleKey = self::STALE_KEY_PREFIX.$fingerprint;
         $channelFilter = (string) ($filters['channel'] ?? 'all');
 
-        return Cache::remember($cacheKey, $ttl, function () use ($baseQuery, $channelFilter) {
-            $counts = $this->opsBucket->aggregateBucketCounts(clone $baseQuery, $channelFilter);
-            unset($counts['native_posted']);
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached)) {
+            return $cached;
+        }
 
-            return $counts;
-        });
+        if ($this->shouldWarmSynchronously()) {
+            return Cache::remember($cacheKey, $ttl, function () use ($baseQuery, $channelFilter) {
+                $counts = $this->opsBucket->aggregateBucketCounts(clone $baseQuery, $channelFilter);
+                unset($counts['native_posted']);
+
+                return $counts;
+            });
+        }
+
+        $this->queueWarmJob($filters, $viewer, $version, $cacheKey, $staleKey);
+
+        $stale = Cache::get($staleKey);
+        if (is_array($stale)) {
+            return $stale;
+        }
+
+        return $this->opsBucket->emptyBucketCounts();
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     */
+    private function queueWarmJob(
+        array $filters,
+        ?User $viewer,
+        int $version,
+        string $cacheKey,
+        string $staleKey,
+    ): void {
+        $fingerprint = $this->fingerprint($filters);
+        $lockKey = self::WARM_LOCK_PREFIX.$fingerprint;
+
+        if (! Cache::add($lockKey, 1, 45)) {
+            return;
+        }
+
+        WarmOmnichannelOpsBucketStatsJob::dispatch(
+            $this->warmableFilters($filters),
+            $viewer?->id,
+            $version,
+            $cacheKey,
+            $staleKey,
+        );
+    }
+
+    private function shouldWarmSynchronously(): bool
+    {
+        return (bool) config('marketplace.dashboard_cache.ops_bucket_sync_warm', false);
+    }
+
+    /**
+     * Serialize only filter fields needed to rebuild stats (ordersQueryForStats).
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    private function warmableFilters(array $filters): array
+    {
+        $copy = $filters;
+        unset($copy['ops_bucket'], $copy['sell_post'], $copy['per_page']);
+
+        foreach (['date_from', 'date_to'] as $key) {
+            $value = $copy[$key] ?? null;
+            if ($value instanceof \Carbon\CarbonInterface) {
+                $copy[$key] = $value->toIso8601String();
+            }
+        }
+
+        return $copy;
     }
 
     /**

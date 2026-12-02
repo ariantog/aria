@@ -16,6 +16,7 @@ use App\Services\Marketplace\OmnichannelPostSellStatsQuery;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use Illuminate\Support\Carbon;
 use App\Jobs\RefreshOmnichannelPostSellStatsJob;
+use App\Jobs\WarmOmnichannelOpsBucketStatsJob;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
@@ -31,6 +32,7 @@ beforeEach(function () {
         'marketplace.post_sell.channels' => ['shopee'],
         'marketplace.dashboard_cache.compare_stats_ttl_seconds' => 300,
         'marketplace.dashboard_cache.post_sell_fresh_seconds' => 60,
+        'marketplace.dashboard_cache.ops_bucket_sync_warm' => true,
     ]);
 
     if (! Schema::hasTable('omnichannel_post_sell_stats')) {
@@ -290,6 +292,20 @@ it('persists expected_sell_invoice on channel order save when column exists', fu
     $order->refresh();
 
     expect($order->expected_sell_invoice)->toBe('SP-INV-COL-PERSIST');
+});
+
+it('queues async ops bucket warm on http cache miss instead of sync aggregate', function () {
+    Queue::fake();
+    config(['marketplace.dashboard_cache.ops_bucket_sync_warm' => false]);
+
+    $user = User::factory()->create();
+    app(\App\Services\PermissionGenerator::class)->generateForModule('Omnichannel');
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.orders.index', ['view' => 'orders']))
+        ->assertOk();
+
+    Queue::assertPushed(WarmOmnichannelOpsBucketStatsJob::class);
 });
 
 it('queues debounced stats refresh instead of sync rebuild on missing snapshot row', function () {
