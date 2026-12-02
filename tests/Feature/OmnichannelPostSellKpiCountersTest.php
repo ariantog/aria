@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelPostSellStatsClassifier;
+use App\Services\Marketplace\OmnichannelPostSellStatsChannelRecount;
 use App\Services\Marketplace\OmnichannelPostSellStatsQuery;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use App\Services\Marketplace\OmnichannelSellPostOrderFilter;
@@ -144,6 +145,79 @@ it('orders inbox native_posted filter returns same count as stats query posted',
 
     expect($scan['posted'])->toBe(1)
         ->and($listCount)->toBe(1);
+});
+
+it('channel split recount totals match list filters and sum of per-channel breakdown', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_02_120000_add_expected_sell_invoice_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+
+    config([
+        'marketplace.post_sell.channels' => ['shopee', 'tiktok'],
+    ]);
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $now = now();
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'CH-SPLIT-SH',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => 'CH-SPLIT-TT',
+        'shop_ref' => '9002',
+        'order_status' => 'IN_TRANSIT',
+        'aria_warehouse_id' => 0,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    $recount = app(OmnichannelPostSellStatsChannelRecount::class);
+    expect($recount->canUseChannelRecount())->toBeTrue();
+
+    $byChannel = $recount->computeCountsByChannel();
+    $fromChannels = [
+        'posted' => 0,
+        'eligible_to_post' => 0,
+        'errors' => 0,
+    ];
+    foreach ($byChannel as $channelCounts) {
+        $fromChannels['posted'] += $channelCounts['posted'];
+        $fromChannels['eligible_to_post'] += $channelCounts['eligible_to_post'];
+        $fromChannels['errors'] += $channelCounts['errors'];
+    }
+
+    $scan = app(OmnichannelPostSellStatsQuery::class)->computeCountsFromDatabase();
+
+    $filter = app(OmnichannelSellPostOrderFilter::class);
+    $statsQuery = app(OmnichannelPostSellStatsQuery::class);
+
+    $eligibleList = $statsQuery->statsScopeQuery();
+    $filter->constrainEligibleForPosting($eligibleList, true);
+    $filter->constrainNoPendingJubelioSellQueue($eligibleList, true);
+
+    $errorsList = $statsQuery->statsScopeQuery();
+    $filter->apply($errorsList, OmnichannelSellPostOrderFilter::FILTER_BLOCKED, true);
+
+    expect($scan)->toBe($fromChannels)
+        ->and($scan['eligible_to_post'])->toBe($eligibleList->count())
+        ->and($scan['errors'])->toBe($errorsList->count())
+        ->and($byChannel['shopee']['eligible_to_post'])->toBe(1)
+        ->and($byChannel['tiktok']['errors'])->toBe(1);
 });
 
 it('full scan fast path counts match list filters when expected sell invoice is set', function () {

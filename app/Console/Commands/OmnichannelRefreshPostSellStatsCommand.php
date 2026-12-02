@@ -33,9 +33,10 @@ class OmnichannelRefreshPostSellStatsCommand extends Command
         $this->info('Recounting post-sell KPIs (posted / eligible / post errors)…');
         $row = $store->rebuildFull(function (string $phase): void {
             $messages = [
-                'posted' => 'Counting posted…',
-                'eligible_to_post' => 'Counting eligible to post…',
-                'errors' => 'Counting post errors…',
+                'indexing' => 'Loading sell-invoice indexes (transactions / Jubelio queue)…',
+                'posted' => 'Counting posted (per channel)…',
+                'eligible_to_post' => 'Counting eligible to post (per channel)…',
+                'errors' => 'Counting post errors (per channel)…',
             ];
             $this->line($messages[$phase] ?? "Counting {$phase}…");
         });
