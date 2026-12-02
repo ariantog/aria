@@ -349,6 +349,188 @@ it('sell invoice exists filter matches transaction via expected_sell_invoice col
     expect($query->count())->toBe(1);
 });
 
+it('classifier excludes eligible when has_sell_invoice flag is true', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'has_sell_invoice')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_03_120000_add_post_sell_flags_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $now = now();
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'CLS-HAS-INV',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    MarketplaceChannelOrder::query()
+        ->whereKey($order->id)
+        ->update(['has_sell_invoice' => true, 'post_sell_shipped' => true]);
+    $order->refresh();
+
+    $classifier = app(OmnichannelPostSellStatsClassifier::class);
+
+    expect($classifier->classify($order))->toBeNull();
+});
+
+it('recordOrderChange decrements eligible when has_sell_invoice flips on model', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_03_120000_add_post_sell_flags_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $now = now();
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'SNAP-MANUAL',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    $beforeAttrs = $order->fresh()->getAttributes();
+
+    app(OmnichannelPostSellStatsStore::class)->rebuildFull();
+    $before = app(OmnichannelPostSellStatsStore::class)->countsForDashboard();
+
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update(['has_sell_invoice' => true]);
+    $order = $order->fresh();
+
+    app(OmnichannelPostSellStatsStore::class)->recordOrderChange($order, $beforeAttrs);
+
+    $after = app(OmnichannelPostSellStatsStore::class)->countsForDashboard();
+
+    expect($after['eligible_to_post'])->toBe($before['eligible_to_post'] - 1);
+});
+
+it('transaction observer calls stats store after sell invoice flag refresh', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_03_120000_add_post_sell_flags_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $now = now();
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'OBS-CALL',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', 'OBS-CALL')->first();
+
+    $store = \Mockery::mock(OmnichannelPostSellStatsStore::class)->makePartial();
+    $store->shouldReceive('recordOrdersAfterBulkHasSellInvoiceRefresh')
+        ->once()
+        ->with(\Mockery::on(fn (array $changes) => $changes !== [] && (int) ($changes[0]['id'] ?? 0) === (int) $order->id));
+    app()->instance(OmnichannelPostSellStatsStore::class, $store);
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $order->expected_sell_invoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+});
+
+it('sell transaction bulk flag refresh decrements eligible kpi snapshot', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_03_120000_add_post_sell_flags_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $now = now();
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'SNAP-DECR',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', 'SNAP-DECR')->first();
+    expect($order->post_sell_shipped)->toBeTrue()
+        ->and($order->has_sell_invoice)->toBeFalse();
+
+    $store = app(OmnichannelPostSellStatsStore::class);
+    $before = $store->countsForDashboard();
+    expect($before['eligible_to_post'])->toBeGreaterThanOrEqual(1);
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $order->expected_sell_invoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    $order->refresh();
+    expect($order->has_sell_invoice)->toBeTrue();
+
+    $after = $store->countsForDashboard();
+    expect($after['eligible_to_post'])->toBe($before['eligible_to_post'] - 1);
+});
+
+it('reconcile post sell stats artisan alias rebuilds snapshot', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $now = now();
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'RECON-CMD',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    Artisan::call('omnichannel:reconcile-post-sell-stats');
+
+    $counts = app(OmnichannelPostSellStatsStore::class)->countsForDashboard();
+    expect($counts['eligible_to_post'])->toBeGreaterThanOrEqual(1)
+        ->and($counts['stats_stale'])->toBeFalse();
+});
+
 it('maintains post sell flags on order save and transaction sell create', function () {
     if (! Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
         Artisan::call('migrate', [

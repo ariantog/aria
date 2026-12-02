@@ -61,17 +61,19 @@ class MarketplaceChannelOrderPostSellFlags
 
     /**
      * After a SELL transaction is written, refresh has_sell_invoice for matching channel orders.
+     *
+     * @return list<array{id: int, before: array<string, mixed>}>
      */
-    public function refreshHasSellInvoiceForExpectedInvoice(string $invoice): int
+    public function refreshHasSellInvoiceForExpectedInvoice(string $invoice): array
     {
         if (! $this->columnsReady()
             || ! Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice')) {
-            return 0;
+            return [];
         }
 
         $invoice = trim($invoice);
         if ($invoice === '') {
-            return 0;
+            return [];
         }
 
         $hasSell = Transaction::query()
@@ -79,9 +81,32 @@ class MarketplaceChannelOrderPostSellFlags
             ->where('invoice', $invoice)
             ->exists();
 
-        return MarketplaceChannelOrder::query()
+        $changed = [];
+
+        MarketplaceChannelOrder::query()
             ->where('expected_sell_invoice', $invoice)
-            ->update(['has_sell_invoice' => $hasSell]);
+            ->orderBy('id')
+            ->chunkById(200, function ($orders) use ($hasSell, &$changed): void {
+                /** @var MarketplaceChannelOrder $order */
+                foreach ($orders as $order) {
+                    $before = $order->getAttributes();
+                    $current = (bool) ($before['has_sell_invoice'] ?? false);
+                    if ($current === $hasSell) {
+                        continue;
+                    }
+
+                    MarketplaceChannelOrder::query()
+                        ->whereKey($order->id)
+                        ->update(['has_sell_invoice' => $hasSell]);
+
+                    $changed[] = [
+                        'id' => (int) $order->id,
+                        'before' => $before,
+                    ];
+                }
+            });
+
+        return $changed;
     }
 
     private function orderHasSellInvoice(MarketplaceChannelOrder $order): bool

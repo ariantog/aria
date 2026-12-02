@@ -173,6 +173,27 @@ class OmnichannelPostSellStatsStore
     /**
      * @param  array<string, mixed>  $attributes
      */
+    /**
+     * Incremental snapshot updates after a bulk has_sell_invoice refresh (bypasses Eloquent observers).
+     *
+     * @param  list<array{id: int, before: array<string, mixed>}>  $changes
+     */
+    public function recordOrdersAfterBulkHasSellInvoiceRefresh(array $changes): void
+    {
+        if ($changes === [] || ! Schema::hasTable('omnichannel_post_sell_stats')) {
+            return;
+        }
+
+        foreach ($changes as $change) {
+            $order = MarketplaceChannelOrder::query()->find((int) $change['id']);
+            if ($order === null) {
+                continue;
+            }
+
+            $this->recordOrderChange($order, $change['before']);
+        }
+    }
+
     public function recordOrderRemoved(array $attributes): void
     {
         if (! Schema::hasTable('omnichannel_post_sell_stats')) {

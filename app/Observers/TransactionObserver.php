@@ -5,6 +5,7 @@ namespace App\Observers;
 use App\Jobs\UpdateTransactionSummaries;
 use App\Models\Transaction;
 use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
+use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use App\Services\TransactionService;
 
 class TransactionObserver
@@ -88,6 +89,12 @@ class TransactionObserver
             return;
         }
 
-        app(MarketplaceChannelOrderPostSellFlags::class)->refreshHasSellInvoiceForExpectedInvoice($invoice);
+        $changes = app(MarketplaceChannelOrderPostSellFlags::class)
+            ->refreshHasSellInvoiceForExpectedInvoice($invoice);
+
+        if ($changes !== []) {
+            app(OmnichannelPostSellStatsStore::class)
+                ->recordOrdersAfterBulkHasSellInvoiceRefresh($changes);
+        }
     }
 }
