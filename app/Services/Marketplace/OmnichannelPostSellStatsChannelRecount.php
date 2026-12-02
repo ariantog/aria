@@ -273,14 +273,13 @@ class OmnichannelPostSellStatsChannelRecount
      */
     private function constrainEligibleWithFlags(Builder $query): void
     {
-        $query->where(function (Builder $posted): void {
-            $posted->whereNull('marketplace_channel_orders.posted_transaction_id')
-                ->orWhere('marketplace_channel_orders.posted_transaction_id', '<=', 0);
-        });
-        $query->where('marketplace_channel_orders.has_sell_invoice', false)
-            ->whereNotNull('marketplace_channel_orders.expected_sell_invoice')
-            ->where('marketplace_channel_orders.expected_sell_invoice', '!=', '');
-        $this->sellPostOrderFilter->constrainEligibleExcludesUnmappedWarehouse($query);
+        if ($this->useKpiFlagRecount()) {
+            $query->where('post_sell_kpi_eligible', true);
+
+            return;
+        }
+
+        $this->sellPostOrderFilter->constrainEligibleWithShippedInvoiceFlags($query);
     }
 
     /**
@@ -288,14 +287,12 @@ class OmnichannelPostSellStatsChannelRecount
      */
     private function constrainBlockedWithFlags(Builder $query): void
     {
-        $query->where(function (Builder $posted): void {
-            $posted->whereNull('marketplace_channel_orders.posted_transaction_id')
-                ->orWhere('marketplace_channel_orders.posted_transaction_id', '<=', 0);
-        });
-        $query->where('marketplace_channel_orders.has_sell_invoice', false)
-            ->where(function (Builder $outer): void {
-                $outer->whereNull('marketplace_channel_orders.aria_warehouse_id')
-                    ->orWhere('marketplace_channel_orders.aria_warehouse_id', '<=', 0);
-            });
+        if ($this->useKpiFlagRecount()) {
+            $query->where('post_sell_kpi_error', true);
+
+            return;
+        }
+
+        $this->sellPostOrderFilter->applyBlockedDenormalized($query);
     }
 }

@@ -21,6 +21,23 @@ beforeEach(function () {
     config(['marketplace.dashboard_cache.ops_bucket_sync_warm' => false]);
 });
 
+it('eligible post sell pill returns ok without sync aggregate', function () {
+    Queue::fake();
+    config(['marketplace.dashboard_cache.ops_bucket_sync_warm' => false]);
+
+    $user = User::factory()->create();
+    app(\App\Services\PermissionGenerator::class)->generateForModule('Omnichannel');
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => 'all',
+            'sell_post' => 'eligible',
+        ]))
+        ->assertOk()
+        ->assertSee('sell_post=eligible', false);
+});
+
 it('orders index avoids sync post sell rebuild and ops aggregate on http get', function () {
     Queue::fake();
 

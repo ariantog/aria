@@ -159,6 +159,72 @@ it('reconcile jubelio backfill does not increment posted kpi snapshot', function
     expect($after['posted'])->toBe(0);
 });
 
+it('orders inbox eligible pill uses fast flag filter and matches kpi count', function () {
+    $user = User::factory()->create(['id' => 1]);
+    app(\App\Services\PermissionGenerator::class)->generateForModule('Omnichannel');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $now = now();
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'PILL-ELIG-A',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'PILL-ELIG-B',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => 0,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    $kpi = app(OmnichannelPostSellStatsQuery::class)->computeCountsFromDatabase();
+
+    $this->mock(MarketplaceChannelOrderOpsBucket::class, function (\Mockery\MockInterface $mock): void {
+        $mock->shouldReceive('knownOrderStatusHints')->andReturn([]);
+        $mock->shouldReceive('emptyBucketCounts')->andReturn(array_fill_keys(
+            \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::ALLOWED,
+            0,
+        ));
+        $mock->shouldNotReceive('applyOpsBucketFilter');
+        $mock->shouldNotReceive('applyAllBucketSort');
+    });
+
+    $url = route('omnichannel.orders.index', [
+        'view' => 'orders',
+        'ops_bucket' => 'all',
+        'sell_post' => OmnichannelSellPostOrderFilter::FILTER_ELIGIBLE,
+        'date_from' => now()->subDays(14)->toDateString(),
+        'date_to' => now()->toDateString(),
+    ]);
+
+    $this->actingAs($user)
+        ->get($url)
+        ->assertOk()
+        ->assertSee('PILL-ELIG-A', false)
+        ->assertDontSee('PILL-ELIG-B', false);
+
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+    $filters = $inbox->parseFilters(Request::create($url, 'GET'));
+    $listCount = $inbox->ordersQuery($filters, $user)->count();
+
+    expect($kpi['eligible_to_post'])->toBe(1)
+        ->and($listCount)->toBe(1)
+        ->and(app(OmnichannelSellPostOrderFilter::class)->canUseFastEligibleListFilter())->toBeTrue();
+});
+
 it('orders inbox native_posted filter returns same count as stats query posted', function () {
     $user = User::factory()->create(['id' => 1]);
     seedPostedChannelOrderPair('INBOX-N', Transaction::SUBMIT_TYPE_MARKETPLACE);

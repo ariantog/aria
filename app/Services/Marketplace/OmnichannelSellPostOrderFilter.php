@@ -259,9 +259,7 @@ class OmnichannelSellPostOrderFilter
      */
     protected function applyEligible(Builder $query, bool $expectedInvoiceOnly = false): void
     {
-        if ($this->kpiFlagsAvailable()) {
-            $query->where('marketplace_channel_orders.post_sell_kpi_eligible', true);
-
+        if ($this->applyEligibleDenormalized($query, includeShippedScope: true)) {
             return;
         }
 
@@ -269,6 +267,57 @@ class OmnichannelSellPostOrderFilter
         $this->constrainShippedGate($query);
         $this->whereSellInvoiceInTransactionsExists($query, exists: false, expectedInvoiceOnly: $expectedInvoiceOnly);
         $this->constrainEligibleExcludesUnmappedWarehouse($query);
+    }
+
+    /**
+     * Indexed list / KPI mirror — matches {@see OmnichannelPostSellStatsChannelRecount::constrainEligibleWithFlags}.
+     */
+    public function applyEligibleDenormalized(Builder $query, bool $includeShippedScope = false): bool
+    {
+        if ($this->kpiFlagsAvailable()) {
+            if ($includeShippedScope && Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
+                $query->where('marketplace_channel_orders.post_sell_shipped', true);
+            }
+            $query->where('marketplace_channel_orders.post_sell_kpi_eligible', true);
+
+            return true;
+        }
+
+        if (! $this->shippedInvoiceFlagsAvailable()) {
+            return false;
+        }
+
+        if ($includeShippedScope) {
+            $query->where('marketplace_channel_orders.post_sell_shipped', true);
+        }
+
+        $this->constrainEligibleWithShippedInvoiceFlags($query);
+
+        return true;
+    }
+
+    /**
+     * Predicates shared with channel recount (caller may already scope post_sell_shipped).
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    public function constrainEligibleWithShippedInvoiceFlags(Builder $query): void
+    {
+        $this->applyNotPosted($query);
+        $query->where('marketplace_channel_orders.has_sell_invoice', false)
+            ->whereNotNull('marketplace_channel_orders.expected_sell_invoice')
+            ->where('marketplace_channel_orders.expected_sell_invoice', '!=', '');
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')) {
+            $query->where('marketplace_channel_orders.native_marketplace_posted', false);
+        }
+
+        $this->constrainEligibleExcludesUnmappedWarehouse($query);
+    }
+
+    public function canUseFastEligibleListFilter(): bool
+    {
+        return $this->kpiFlagsAvailable() || $this->shippedInvoiceFlagsAvailable();
     }
 
     /**
@@ -289,9 +338,7 @@ class OmnichannelSellPostOrderFilter
      */
     protected function applyBlocked(Builder $query, bool $expectedInvoiceOnly = false): void
     {
-        if ($this->kpiFlagsAvailable()) {
-            $query->where('marketplace_channel_orders.post_sell_kpi_error', true);
-
+        if ($this->applyBlockedDenormalized($query, includeShippedScope: true)) {
             return;
         }
 
@@ -413,6 +460,50 @@ class OmnichannelSellPostOrderFilter
     {
         return Schema::hasColumn('marketplace_channel_orders', 'post_sell_kpi_eligible')
             && Schema::hasColumn('marketplace_channel_orders', 'post_sell_kpi_error');
+    }
+
+    protected function shippedInvoiceFlagsAvailable(): bool
+    {
+        return Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')
+            && Schema::hasColumn('marketplace_channel_orders', 'has_sell_invoice')
+            && Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice');
+    }
+
+    /**
+     * Indexed blocked / post-errors list filter.
+     */
+    public function applyBlockedDenormalized(Builder $query, bool $includeShippedScope = false): bool
+    {
+        if ($this->kpiFlagsAvailable()) {
+            if ($includeShippedScope && Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
+                $query->where('marketplace_channel_orders.post_sell_shipped', true);
+            }
+            $query->where('marketplace_channel_orders.post_sell_kpi_error', true);
+
+            return true;
+        }
+
+        if (! $this->shippedInvoiceFlagsAvailable()) {
+            return false;
+        }
+
+        if ($includeShippedScope) {
+            $query->where('marketplace_channel_orders.post_sell_shipped', true);
+        }
+
+        $this->applyNotPosted($query);
+        $query->where('marketplace_channel_orders.has_sell_invoice', false)
+            ->where(function (Builder $outer): void {
+                $outer->whereNull('marketplace_channel_orders.aria_warehouse_id')
+                    ->orWhere('marketplace_channel_orders.aria_warehouse_id', '<=', 0);
+            });
+
+        return true;
+    }
+
+    public function usesExpectedSellInvoiceFastPath(): bool
+    {
+        return $this->hasExpectedSellInvoiceColumn();
     }
 
     /**
