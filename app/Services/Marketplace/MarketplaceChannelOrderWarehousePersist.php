@@ -142,37 +142,76 @@ class MarketplaceChannelOrderWarehousePersist
                 $this->applyResolvedFields($order, $payload, save: true);
             }
 
-            $this->backfillAriaWarehouseFromPersistedPlatform($order);
+            $this->resolveAndPersistAriaWarehouseFromAvailableContext($order);
         }
     }
 
     public function backfillAriaWarehouseFromPersistedPlatform(MarketplaceChannelOrder $order): void
     {
+        if ($this->resolveAndPersistAriaWarehouseFromAvailableContext($order)) {
+            return;
+        }
+    }
+
+    /**
+     * Resolve Aria gudang from persisted platform keys, shadow/webhook payload, or sole shop mapping — no live API.
+     */
+    public function resolveAndPersistAriaWarehouseFromAvailableContext(MarketplaceChannelOrder $order): bool
+    {
         if (! $this->hasAriaWarehouseColumn() || (int) ($order->aria_warehouse_id ?? 0) > 0) {
-            return;
+            return false;
         }
 
-        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-            return;
-        }
-
-        $locationId = trim((string) ($order->platform_location_id ?? ''));
-        if ($locationId === '') {
-            return;
-        }
-
-        $shopId = $this->shopRefToPositiveInt($order->shop_ref);
-        $warehouseId = $this->warehouseSyncResolver->ariaWarehouseForShopeePickup($shopId, [
-            'shopee_location_id' => strtoupper($locationId),
-            'shopee_warehouse_id' => (int) ($order->platform_warehouse_id ?? 0),
-        ]);
+        $warehouseId = $this->shopWarehouseResolver->resolveAriaWarehouseIdForListRow(
+            $order,
+            $this->shopWarehouseResolver->shopRefToWarehouseMap(),
+        );
 
         if ($warehouseId <= 0) {
-            return;
+            return false;
         }
 
         $order->aria_warehouse_id = $warehouseId;
         $order->save();
+
+        return true;
+    }
+
+    /**
+     * Warehouse hints from shadow snapshot or stored webhook — no Shopee/TikTok live API.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function localWarehousePayloadForOrder(MarketplaceChannelOrder $order): ?array
+    {
+        $channel = strtolower((string) $order->channel);
+        $ref = trim((string) $order->order_ref);
+        if ($ref === '') {
+            return null;
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $shadowPayloads = $this->loadShadowPushPayloads(collect([$order]));
+            if (isset($shadowPayloads[$ref])) {
+                return $shadowPayloads[$ref];
+            }
+
+            $webhookPayloads = $this->loadWebhookPayloadsWithWarehouseHint(collect([$order]));
+            if (isset($webhookPayloads[$ref])) {
+                return $webhookPayloads[$ref];
+            }
+
+            if ($order->relationLoaded('lastWebhookEvent') || $order->last_webhook_event_id) {
+                $order->loadMissing('lastWebhookEvent');
+                $last = $order->lastWebhookEvent;
+                if ($last !== null && is_array($last->payload)
+                    && $this->payloadHasWarehouseHint($channel, $last->payload)) {
+                    return $last->payload;
+                }
+            }
+        }
+
+        return null;
     }
 
     private function shopRefToPositiveInt(?string $shopRef): ?int

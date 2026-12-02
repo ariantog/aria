@@ -348,3 +348,45 @@ it('resolves distinct tiktok platform warehouse labels per mapped aria gudang fo
     expect($resolver->platformWarehouseLabelForListRow($orderA))->toBe('CITOS - Tiktok')
         ->and($resolver->platformWarehouseLabelForListRow($orderB))->toBe('Pusat - Tiktok');
 });
+
+it('maps shop_ref to warehouse from marketplace_warehouse_syncs when shop has single gudang', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $shopRef = '166612345';
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => '111',
+        'platform_location_id' => 'LOC1',
+        'platform_warehouse_name' => 'Only WH',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    $resolver = app(MarketplaceWebhookShopWarehouseResolver::class);
+
+    expect($resolver->shopRefToWarehouseMap())->toMatchArray([
+        (string) (int) $shopRef => $warehouse->id,
+    ]);
+});
+
+it('does not map shop_ref when marketplace_warehouse_syncs has multiple gudang', function () {
+    $warehouseA = Addrbook::factory()->warehouse()->create();
+    $warehouseB = Addrbook::factory()->warehouse()->create();
+    $shopRef = '166699999';
+
+    foreach ([['LOC-A', $warehouseA->id], ['LOC-B', $warehouseB->id]] as [$loc, $whId]) {
+        MarketplaceWarehouseSync::query()->create([
+            'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+            'shop_ref' => $shopRef,
+            'platform_warehouse_id' => '0',
+            'platform_location_id' => $loc,
+            'platform_warehouse_name' => $loc,
+            'warehouse_id' => $whId,
+        ]);
+    }
+
+    $resolver = app(MarketplaceWebhookShopWarehouseResolver::class);
+    $map = $resolver->shopRefToWarehouseMap();
+
+    expect(array_key_exists((string) (int) $shopRef, $map))->toBeFalse();
+});
