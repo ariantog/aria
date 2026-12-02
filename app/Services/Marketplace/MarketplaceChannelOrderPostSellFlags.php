@@ -123,17 +123,19 @@ class MarketplaceChannelOrderPostSellFlags
 
     /**
      * After a SELL transaction is written, refresh has_sell_invoice for matching channel orders.
+     *
+     * @return list<array{id: int, before: array<string, mixed>}>
      */
-    public function refreshHasSellInvoiceForExpectedInvoice(string $invoice): int
+    public function refreshHasSellInvoiceForExpectedInvoice(string $invoice): array
     {
         if (! $this->columnsReady()
             || ! Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice')) {
-            return 0;
+            return [];
         }
 
         $invoice = trim($invoice);
         if ($invoice === '') {
-            return 0;
+            return [];
         }
 
         $hasSell = Transaction::query()
@@ -141,31 +143,53 @@ class MarketplaceChannelOrderPostSellFlags
             ->where('invoice', $invoice)
             ->exists();
 
-        $query = MarketplaceChannelOrder::query()->where('expected_sell_invoice', $invoice);
+        $changed = [];
+        $recomputeKpi = $this->kpiColumnsReady() || $this->opsBucketColumnReady();
 
-        if (! $this->kpiColumnsReady() && ! $this->opsBucketColumnReady()) {
-            return $query->update(['has_sell_invoice' => $hasSell]);
-        }
+        MarketplaceChannelOrder::query()
+            ->where('expected_sell_invoice', $invoice)
+            ->orderBy('id')
+            ->chunkById(200, function ($orders) use ($hasSell, $recomputeKpi, &$changed): void {
+                /** @var MarketplaceChannelOrder $order */
+                foreach ($orders as $order) {
+                    $before = $order->getAttributes();
+                    $current = (bool) ($before['has_sell_invoice'] ?? false);
+                    $needsHasSellUpdate = $current !== $hasSell;
 
-        $updated = 0;
-        foreach ($query->cursor() as $order) {
-            $order->has_sell_invoice = $hasSell;
-            $next = $this->computeForOrder($order);
-            $patch = ['has_sell_invoice' => $hasSell];
-            if ($this->kpiColumnsReady()) {
-                $patch['native_marketplace_posted'] = $next['native_marketplace_posted'] ?? false;
-                $patch['post_sell_kpi_eligible'] = $next['post_sell_kpi_eligible'] ?? false;
-                $patch['post_sell_kpi_error'] = $next['post_sell_kpi_error'] ?? false;
-            }
-            if ($this->opsBucketColumnReady()) {
-                $patch['ops_bucket_code'] = $next['ops_bucket_code'] ?? null;
-            }
+                    if (! $needsHasSellUpdate && ! $recomputeKpi) {
+                        continue;
+                    }
 
-            MarketplaceChannelOrder::query()->whereKey($order->id)->update($patch);
-            $updated++;
-        }
+                    if ($recomputeKpi) {
+                        $order->has_sell_invoice = $hasSell;
+                        $next = $this->computeForOrder($order);
+                        $patch = ['has_sell_invoice' => $hasSell];
+                        if ($this->kpiColumnsReady()) {
+                            $patch['native_marketplace_posted'] = $next['native_marketplace_posted'] ?? false;
+                            $patch['post_sell_kpi_eligible'] = $next['post_sell_kpi_eligible'] ?? false;
+                            $patch['post_sell_kpi_error'] = $next['post_sell_kpi_error'] ?? false;
+                        }
+                        if ($this->opsBucketColumnReady()) {
+                            $patch['ops_bucket_code'] = $next['ops_bucket_code'] ?? null;
+                        }
 
-        return $updated;
+                        MarketplaceChannelOrder::query()->whereKey($order->id)->update($patch);
+                    } elseif ($needsHasSellUpdate) {
+                        MarketplaceChannelOrder::query()
+                            ->whereKey($order->id)
+                            ->update(['has_sell_invoice' => $hasSell]);
+                    }
+
+                    if ($needsHasSellUpdate) {
+                        $changed[] = [
+                            'id' => (int) $order->id,
+                            'before' => $before,
+                        ];
+                    }
+                }
+            });
+
+        return $changed;
     }
 
     private function orderHasSellInvoice(MarketplaceChannelOrder $order): bool

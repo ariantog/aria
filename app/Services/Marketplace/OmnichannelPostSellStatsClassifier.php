@@ -20,6 +20,7 @@ class OmnichannelPostSellStatsClassifier
         private OmnichannelPostSellEligibility $eligibility,
         private MarketplaceSellPostGuard $sellPostGuard,
         private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
+        private MarketplaceChannelOrderPostSellFlags $postSellFlags,
     ) {}
 
     /**
@@ -39,7 +40,11 @@ class OmnichannelPostSellStatsClassifier
             return null;
         }
 
-        if ($this->sellPostGuard->resolveExistingSellInvoice($order) !== null) {
+        if ($this->postSellFlags->columnsReady()) {
+            if ((bool) ($order->has_sell_invoice ?? false)) {
+                return null;
+            }
+        } elseif ($this->sellPostGuard->resolveExistingSellInvoice($order) !== null) {
             return null;
         }
 
