@@ -89,9 +89,12 @@ class OmnichannelPostSellStatsStore
         ], $meta);
     }
 
-    public function rebuildFull(): OmnichannelPostSellStat
+    /**
+     * @param  (callable('posted'|'eligible_to_post'|'errors'): void)|null  $onBeforeCount
+     */
+    public function rebuildFull(?callable $onBeforeCount = null): OmnichannelPostSellStat
     {
-        $fresh = $this->statsQuery->computeCountsFromDatabase();
+        $fresh = $this->statsQuery->computeCountsFromDatabase($onBeforeCount);
         $scopeKey = $this->scope->scopeKey();
 
         OmnichannelPostSellStat::query()->updateOrInsert(
