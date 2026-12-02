@@ -78,6 +78,8 @@ class OmnichannelDiagnosePostSellLinesCommand extends Command
             }
         }
 
+        $unitLineConfig = $tikTokLineSummary->tiktokUnitLineQtyDefaultEnabled();
+
         $this->table(['Field', 'Value'], [
             ['channel', (string) $order->channel],
             ['order_ref', $orderRef],
@@ -88,6 +90,7 @@ class OmnichannelDiagnosePostSellLinesCommand extends Command
             ['marketplace_warehouse_syncs.shop_cipher', $marketplaceSyncCipher],
             ['tiktok_shop_syncs.shop_cipher', filled($cipherFromSync) ? (string) $cipherFromSync : '—'],
             ['config shop_cipher', (string) config('tiktok_shop.shop_cipher', '') ?: '—'],
+            ['tiktok_unit_line_qty_default', $unitLineConfig ? 'true' : 'false'],
         ]);
 
         $webhookEvents = 0;
@@ -150,11 +153,19 @@ class OmnichannelDiagnosePostSellLinesCommand extends Command
         $firstOrder = $tikTokOpenApi->extractFirstOrder($detail);
         $rawRows = $tikTokLineSummary->collectRawLineRowsFromDetailResponse($detail);
         $parsed = $tikTokLineSummary->fromOrderDetailResponse($detail);
+        $parsedUnitSimulated = $tikTokLineSummary->fromOrderDetailResponse($detail, true);
+        $parsedStrict = $tikTokLineSummary->fromOrderDetailResponse($detail, false);
 
         $orderKeys = is_array($firstOrder) ? implode(', ', array_keys($firstOrder)) : '—';
         $this->line('extractFirstOrder: '.(is_array($firstOrder) ? 'ada' : 'null'));
         $this->line('Order keys: '.$orderKeys);
-        $this->line('Raw line row count: '.count($rawRows).', parsed line count: '.count($parsed));
+        $this->line(sprintf(
+            'Raw line row count: %d, parsed (config): %d, parsed (strict): %d, parsed (unit-line simulated): %d',
+            count($rawRows),
+            count($parsed),
+            count($parsedStrict),
+            count($parsedUnitSimulated),
+        ));
 
         if ($rawRows !== []) {
             $preview = [];
@@ -168,9 +179,13 @@ class OmnichannelDiagnosePostSellLinesCommand extends Command
                     (string) ($row['sku_id'] ?? ''),
                     (string) ($row['quantity'] ?? $row['qty'] ?? $row['sku_count'] ?? '—'),
                     $tikTokLineSummary->previewResolvedQtyForRawRow($row),
+                    $tikTokLineSummary->previewResolvedQtyForRawRow($row, true),
                 ];
             }
-            $this->table(['seller_sku/sku', 'product_id', 'sku_id', 'qty (raw)', 'qty resolved'], $preview);
+            $this->table(
+                ['seller_sku/sku', 'product_id', 'sku_id', 'qty (raw)', 'qty resolved (config)', 'qty (unit sim)'],
+                $preview,
+            );
         }
 
         if ($parsed !== []) {

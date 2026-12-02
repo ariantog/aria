@@ -79,7 +79,46 @@ it('reads line rows from nested packages on order detail', function (): void {
         ->and($lines[0]['sku'])->toBe('PKG-SKU-1');
 });
 
-it('defaults qty to 1 when 202507 line_items row has no quantity field', function (): void {
+it('webhook payload skips rows without quantity even when unit-line config is on', function (): void {
+    config(['marketplace.post_sell.tiktok_unit_line_qty_default' => true]);
+    $summary = app(TikTokOrderLineSummary::class);
+
+    $lines = $summary->fromWebhookPayload([
+        'data' => [
+            'line_items' => [[
+                'seller_sku' => 'WEBHOOK-NO-QTY',
+                'product_id' => 'P-W',
+                'sku_id' => 'S-W',
+            ]],
+        ],
+    ]);
+
+    expect($lines)->toBe([]);
+});
+
+it('skips 202507 line_items without quantity when unit-line config is off', function (): void {
+    config(['marketplace.post_sell.tiktok_unit_line_qty_default' => false]);
+    $summary = app(TikTokOrderLineSummary::class);
+
+    $lines = $summary->fromOrderDetailResponse([
+        'code' => 0,
+        'data' => [
+            'orders' => [[
+                'id' => '587255622899303710',
+                'line_items' => [[
+                    'seller_sku' => 'LIFTINGBELT-09-PINK-M',
+                    'product_id' => 'PROD-LIFT',
+                    'sku_id' => 'SKU-LIFT',
+                ]],
+            ]],
+        ],
+    ]);
+
+    expect($lines)->toBe([]);
+});
+
+it('defaults qty to 1 when 202507 line_items row has no quantity field and unit-line config is on', function (): void {
+    config(['marketplace.post_sell.tiktok_unit_line_qty_default' => true]);
     $summary = app(TikTokOrderLineSummary::class);
 
     $lines = $summary->fromOrderDetailResponse([
@@ -101,7 +140,8 @@ it('defaults qty to 1 when 202507 line_items row has no quantity field', functio
         ->and($lines[0]['qty'])->toBe(1.0);
 });
 
-it('aggregates multiple unit rows with same sku_id into summed qty', function (): void {
+it('aggregates multiple unit rows with same sku_id into summed qty when unit-line on', function (): void {
+    config(['marketplace.post_sell.tiktok_unit_line_qty_default' => true]);
     $summary = app(TikTokOrderLineSummary::class);
 
     $lines = $summary->fromOrderDetailResponse([

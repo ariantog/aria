@@ -38,34 +38,61 @@ class TikTokOrderLineSummary
             return [];
         }
 
-        return $this->normalizeRows($candidates);
+        return $this->normalizeRows($candidates, applyUnitLineQtyDefault: false);
+    }
+
+    public function tiktokUnitLineQtyDefaultEnabled(): bool
+    {
+        return (bool) config('marketplace.post_sell.tiktok_unit_line_qty_default', false);
     }
 
     /**
      * @param  array<string, mixed>|null  $apiResponse  TikTok getOrderDetail body
      * @return list<array{sku: string, qty: float}>
      */
-    public function fromOrderDetailResponse(?array $apiResponse): array
+    public function fromOrderDetailResponse(?array $apiResponse, ?bool $applyUnitLineQtyDefault = null): array
     {
         $rawRows = $this->collectRawLineRowsFromDetailResponse($apiResponse);
         if ($rawRows === []) {
             return [];
         }
 
-        return $this->aggregateOrderDetailLines($this->normalizeRows($rawRows));
+        $applyUnit = $applyUnitLineQtyDefault ?? $this->tiktokUnitLineQtyDefaultEnabled();
+
+        return $this->aggregateOrderDetailLines($this->normalizeRows($rawRows, $applyUnit));
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rawRows
+     */
+    public function countRawRowsWithExplicitPositiveQty(array $rawRows): int
+    {
+        $count = 0;
+        foreach ($rawRows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            if ($this->readQuantityFromLineRow($row) > 0) {
+                $count++;
+            }
+        }
+
+        return $count;
     }
 
     /**
      * Qty shown in diagnose preview — mirrors {@see normalizeRows()} per raw API row (pre-aggregation).
      */
-    public function previewResolvedQtyForRawRow(array $row): string
+    public function previewResolvedQtyForRawRow(array $row, ?bool $applyUnitLineQtyDefault = null): string
     {
         if (! is_array($row)) {
             return '—';
         }
 
+        $applyUnit = $applyUnitLineQtyDefault ?? $this->tiktokUnitLineQtyDefaultEnabled();
+
         $rawQty = $this->readQuantityFromLineRow($row);
-        $normalized = $this->normalizeRows([$row]);
+        $normalized = $this->normalizeRows([$row], $applyUnit);
         if ($normalized === []) {
             return $rawQty > 0 ? (string) $rawQty : '—';
         }
@@ -75,7 +102,7 @@ class TikTokOrderLineSummary
             return '—';
         }
 
-        if ($rawQty <= 0) {
+        if ($rawQty <= 0 && $applyUnit) {
             return (string) ((int) $qty === $qty ? (int) $qty : $qty).' (default/unit)';
         }
 
@@ -155,9 +182,9 @@ class TikTokOrderLineSummary
 
     /**
      * @param  list<array<string, mixed>>  $rows
-     * @return list<array{sku: string, qty: float}>
+     * @return list<array{sku: string, qty: float, product_name?: ?string, variant_sku?: ?string, tiktok_shop_product_id?: ?string, tiktok_shop_sku_id?: ?string}>
      */
-    protected function normalizeRows(array $rows): array
+    protected function normalizeRows(array $rows, bool $applyUnitLineQtyDefault = false): array
     {
         $lines = [];
 
@@ -188,6 +215,10 @@ class TikTokOrderLineSummary
             }
 
             if ($qty <= 0) {
+                if (! $applyUnitLineQtyDefault) {
+                    continue;
+                }
+
                 $hasSellerSku = trim((string) ($row['seller_sku'] ?? $row['sku'] ?? $row['sku_code'] ?? $row['product_sku'] ?? $row['seller_sku_code'] ?? '')) !== '';
                 $hasProductSkuIds = $productId !== '' && $skuId !== '';
                 if ($hasSellerSku || $hasProductSkuIds || $sku !== '') {
