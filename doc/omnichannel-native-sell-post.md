@@ -82,7 +82,7 @@ List/detail show **submit source** via `Transaction::submitTypeLabel()` on the l
 
 ### Jubelio queue cutover (always on)
 
-`OmnichannelJubelioCutoverGate` is fixed: omnichannel ingress never creates `jubelioorders`; Jubelio cron defers `SP-*` / `TT-*` SELL rows to native posting (success message, no transaction). No env toggle. Readout: Omnichannel → Settings → **Fulfillment**.
+`OmnichannelJubelioCutoverGate` is fixed: omnichannel ingress never creates `jubelioorders`; Jubelio cron defers `SP-*` / `TT-*` SELL rows to native posting (`error_type = ERROR_SKIPPED`, message *Native omnichannel posting*, no transaction). Native cron must not treat that row as “already posted”. No env toggle. Readout: Omnichannel → Settings → **Fulfillment**.
 
 ## Duplicate invoice → finished (not ERROR_DUPLICATE)
 
@@ -103,7 +103,7 @@ During Jubelio → native cutover, **both** `jubelio:order-jubelio-to-aria` and 
 |-------|-------------------------|---------------------------|
 | Invoice | SELL already in `transactions` | Same |
 | Channel order | `posted_transaction_id` on `marketplace_channel_orders` | Matching row has `posted_transaction_id > 0` |
-| Jubelio queue | `jubelioorders` SELL **pending** (`status=0`) or **success** for same `invoice` | Another successful queue row (via `invoiceTaken`) |
+| Jubelio queue | `jubelioorders` SELL **pending** (`status=0`) or **success with a real sell txn** for same `invoice` (not native-defer Skipped) | Another successful queue row with txn (via `invoiceTaken`) |
 | Race | `lockForUpdate` on channel order row + re-check inside DB transaction before insert | Re-check in `ProcessJubelioOrder::createTransaction` before insert |
 
 **Maintainer:** still disable Jubelio order posting per channel once native post is trusted (`OMNICHANNEL_POST_SELLS=true`). Mutual exclusion is a safety net, not a substitute for turning off duplicate pipelines.
