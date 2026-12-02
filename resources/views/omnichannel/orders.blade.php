@@ -337,25 +337,29 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
             array_merge(request()->query(), ['view' => 'orders']),
             fn ($v) => $v !== null && $v !== '',
         );
+        $showPostSellKpi = isset($postSellDashboardCounts) || isset($nativePostedCount);
     @endphp
-    <div class="flex flex-wrap items-center justify-end gap-2" data-testid="omnichannel-siap-proses-export-toolbar">
-        <a href="{{ route('omnichannel.orders.export-siap-proses', $siapProsesExportQuery) }}"
-           class="inline-flex h-9 items-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800/50 dark:text-gray-200"
-           data-testid="omnichannel-siap-proses-export">
-            Export Siap proses (CSV)
-        </a>
-        <p class="text-[10px] text-gray-500 dark:text-gray-400">Semua baris filter aktif · antrean Siap proses · satu baris per SKU.</p>
+    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2" data-testid="omnichannel-orders-post-sell-toolbar">
+        <div class="min-w-0 flex-1">
+            @if($showPostSellKpi)
+            @include('omnichannel.partials.post-sell-stats', [
+                'nativePostedCount' => $nativePostedCount ?? null,
+                'postSellDashboardCounts' => $postSellDashboardCounts ?? null,
+                'kpiQueryBase' => $postSellKpiQueryBase,
+                'activeSellPost' => $filters['sell_post'] ?? null,
+            ])
+            @endif
+        </div>
+        <div class="flex flex-wrap items-center justify-end gap-2 sm:shrink-0" data-testid="omnichannel-siap-proses-export-toolbar">
+            <a href="{{ route('omnichannel.orders.export-siap-proses', $siapProsesExportQuery) }}"
+               class="inline-flex h-9 items-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800/50 dark:text-gray-200"
+               data-testid="omnichannel-siap-proses-export">
+                Export Siap proses (CSV)
+            </a>
+            <p class="hidden max-w-xs text-[10px] text-gray-500 sm:block dark:text-gray-400">Semua baris filter aktif · antrean Siap proses · satu baris per SKU.</p>
+        </div>
     </div>
     @endif
-    @endif
-
-    @if(! $isEventsView && ($ordersTableExists ?? true) && (isset($postSellDashboardCounts) || isset($nativePostedCount)))
-    @include('omnichannel.partials.post-sell-stats', [
-        'nativePostedCount' => $nativePostedCount ?? null,
-        'postSellDashboardCounts' => $postSellDashboardCounts ?? null,
-        'kpiQueryBase' => $postSellKpiQueryBase,
-        'activeSellPost' => $filters['sell_post'] ?? null,
-    ])
     @endif
 
     @include('omnichannel.partials.orders-filters', [
