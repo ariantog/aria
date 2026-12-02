@@ -106,7 +106,9 @@ return [
      */
     'dashboard_cache' => [
         'post_sell_fresh_seconds' => 180,
-        'ops_bucket_ttl_seconds' => 90,
+        'ops_bucket_ttl_seconds' => 120,
+        /** Debounce ops tab stat cache bust after marketplace_channel_orders webhooks. */
+        'ops_bucket_bump_debounce_seconds' => 60,
         'compare_stats_ttl_seconds' => 120,
         'shop_warehouse_resolver_ttl_seconds' => 120,
     ],

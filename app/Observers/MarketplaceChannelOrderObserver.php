@@ -30,7 +30,37 @@ class MarketplaceChannelOrderObserver
     {
         $original = $order->getOriginal();
         $this->postSellStats->recordOrderChange($order, $order->wasRecentlyCreated ? null : $original);
-        $this->cacheBuster->bumpOpsBucketVersion();
+
+        if ($order->wasRecentlyCreated || $this->opsBucketStatsInputsChanged($order, $original)) {
+            $this->cacheBuster->bumpOpsBucketVersion();
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $original
+     */
+    private function opsBucketStatsInputsChanged(MarketplaceChannelOrder $order, array $original): bool
+    {
+        $watch = [
+            'order_status',
+            'commerce_platform',
+            'channel',
+            'aria_warehouse_id',
+            'awb_printed_at',
+            'awb_document_ready_at',
+            'posted_transaction_id',
+        ];
+
+        foreach ($watch as $column) {
+            if (! array_key_exists($column, $original)) {
+                continue;
+            }
+            if ($order->getAttribute($column) != $original[$column]) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function deleted(MarketplaceChannelOrder $order): void
