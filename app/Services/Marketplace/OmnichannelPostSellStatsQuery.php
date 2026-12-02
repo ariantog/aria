@@ -68,25 +68,7 @@ class OmnichannelPostSellStatsQuery
         $query = MarketplaceChannelOrder::query()
             ->whereIn('channel', $this->eligibility->allowedChannels());
 
-        $earliest = $this->scope->earliestRollingAnchor();
-        $query->where(function (Builder $outer) use ($earliest): void {
-            $outer->where('marketplace_ordered_at', '>=', $earliest)
-                ->orWhere(function (Builder $inner) use ($earliest): void {
-                    $inner->where(function (Builder $nullAnchor): void {
-                        $nullAnchor->whereNull('marketplace_ordered_at')
-                            ->orWhere('marketplace_ordered_at', '');
-                    })->where('last_event_at', '>=', $earliest);
-                })
-                ->orWhere(function (Builder $inner) use ($earliest): void {
-                    $inner->where(function (Builder $nullBoth): void {
-                        $nullBoth->whereNull('marketplace_ordered_at')
-                            ->orWhere('marketplace_ordered_at', '');
-                    })->where(function (Builder $nullLast): void {
-                        $nullLast->whereNull('last_event_at')
-                            ->orWhere('last_event_at', '');
-                    })->where('first_received_at', '>=', $earliest);
-                });
-        });
+        $this->scope->constrainRollingWindow($query);
 
         $query->where(function (Builder $outer): void {
             $first = true;

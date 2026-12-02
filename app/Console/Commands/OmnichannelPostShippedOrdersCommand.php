@@ -14,7 +14,9 @@ class OmnichannelPostShippedOrdersCommand extends Command
     protected $signature = 'omnichannel:post-shipped-orders
                             {--channel= : Limit to one channel (shopee|tiktok)}
                             {--dry-run : Log would-post actions without creating transactions}
-                            {--limit= : Override batch size}
+                            {--limit= : Batch size per iteration (default config post_sell.batch_size)}
+                            {--max-per-run= : Cap total rows processed in this invocation (default config post_sell.max_per_run)}
+                            {--order-ref= : Post a single eligible order by marketplace order_ref (e.g. 261129JARSXSHP)}
                             {--returns : Post RETURN transactions (cancelled / TO_RETURN gate) instead of SELL}';
 
     protected $description = 'Post native marketplace SELL or RETURN transactions from marketplace_channel_orders.';
@@ -39,9 +41,20 @@ class OmnichannelPostShippedOrdersCommand extends Command
             return self::FAILURE;
         }
 
-        $limit = $this->option('limit') !== null
+        $orderRef = $this->option('order-ref');
+        if (is_string($orderRef) && $orderRef !== '') {
+            $orderRef = trim($orderRef);
+        } else {
+            $orderRef = null;
+        }
+
+        $batchSize = $this->option('limit') !== null
             ? max(1, (int) $this->option('limit'))
             : (int) config('marketplace.post_sell.batch_size', 25);
+
+        $maxPerRun = $this->option('max-per-run') !== null
+            ? max(1, (int) $this->option('max-per-run'))
+            : (int) config('marketplace.post_sell.max_per_run', 500);
 
         $channel = $this->option('channel');
         if (is_string($channel) && $channel !== '') {
@@ -56,23 +69,35 @@ class OmnichannelPostShippedOrdersCommand extends Command
         }
 
         $this->info(sprintf(
-            'SELL gate=%s, dry_run=%s, batch=%d, channels=%s',
+            'SELL gate=%s, dry_run=%s, batch_size=%d, max_per_run=%d, channels=%s',
             $sellEligibility->gateMode(),
             $dryRun || $sellEligibility->configDryRun() ? 'yes' : 'no',
-            $limit,
+            $batchSize,
+            $orderRef !== null ? 1 : $maxPerRun,
             implode(',', $sellEligibility->allowedChannels())
         ));
 
-        $stats = $sellPoster->runBatch($channel, $limit, $dryRun);
+        $stats = $sellPoster->runUntilDrained($channel, $batchSize, $maxPerRun, $dryRun, $orderRef);
 
         $this->table(
             ['Metric', 'Count'],
             collect($stats)
-                ->except('errors')
+                ->except(['errors', 'skip_reasons'])
                 ->map(fn ($v, $k) => [$k, $v])
                 ->values()
                 ->all()
         );
+
+        if ($stats['processed'] > 0 && $stats['posted'] === 0 && ($stats['skip_reasons'] ?? []) !== []) {
+            $this->line('Skip reasons:');
+            $this->table(
+                ['Reason', 'Count'],
+                collect($stats['skip_reasons'])
+                    ->map(fn (int $count, string $reason) => [$reason, $count])
+                    ->values()
+                    ->all()
+            );
+        }
 
         foreach ($stats['errors'] as $error) {
             $this->warn($error);

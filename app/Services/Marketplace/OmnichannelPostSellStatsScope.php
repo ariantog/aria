@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -60,5 +61,34 @@ class OmnichannelPostSellStatsScope
         $maxDays = (int) config('marketplace.post_sell.max_age_days', 30);
 
         return Carbon::now()->subDays($maxDays)->startOfDay();
+    }
+
+    /**
+     * SQL mirror of {@see OmnichannelPostSellEligibility::passesRollingWindow()} anchor checks.
+     *
+     * @param  Builder<MarketplaceChannelOrder>  $query
+     */
+    public function constrainRollingWindow(Builder $query): void
+    {
+        $earliest = $this->earliestRollingAnchor();
+
+        $query->where(function (Builder $outer) use ($earliest): void {
+            $outer->where('marketplace_ordered_at', '>=', $earliest)
+                ->orWhere(function (Builder $inner) use ($earliest): void {
+                    $inner->where(function (Builder $nullAnchor): void {
+                        $nullAnchor->whereNull('marketplace_ordered_at')
+                            ->orWhere('marketplace_ordered_at', '');
+                    })->where('last_event_at', '>=', $earliest);
+                })
+                ->orWhere(function (Builder $inner) use ($earliest): void {
+                    $inner->where(function (Builder $nullBoth): void {
+                        $nullBoth->whereNull('marketplace_ordered_at')
+                            ->orWhere('marketplace_ordered_at', '');
+                    })->where(function (Builder $nullLast): void {
+                        $nullLast->whereNull('last_event_at')
+                            ->orWhere('last_event_at', '');
+                    })->where('first_received_at', '>=', $earliest);
+                });
+        });
     }
 }
