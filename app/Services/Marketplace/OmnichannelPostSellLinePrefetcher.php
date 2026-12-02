@@ -147,6 +147,7 @@ class OmnichannelPostSellLinePrefetcher
             $dataOrders = $detail['data']['orders'] ?? null;
             $hasDataOrders = is_array($dataOrders) && $dataOrders !== [];
             $commercePlatform = is_array($firstOrder) ? ($firstOrder['commerce_platform'] ?? null) : null;
+            $unitQtyDefaultOn = $this->tikTokLineSummary->tiktokUnitLineQtyDefaultEnabled();
 
             Log::warning('Post-sell TikTok prefetch tidak menghasilkan baris', [
                 'order_ref' => $orderRef,
@@ -156,7 +157,14 @@ class OmnichannelPostSellLinePrefetcher
                 'extract_first_order' => $firstOrder !== null,
                 'raw_line_items_count' => count($rawRows),
                 'normalized_line_count' => 0,
+                'tiktok_unit_line_qty_default' => $unitQtyDefaultOn,
             ]);
+
+            if ($rawRows !== [] && ! $unitQtyDefaultOn) {
+                Log::warning('Post-sell TikTok: raw line_items ada tetapi OMNICHANNEL_POST_SELL_TIKTOK_UNIT_LINE_QTY=false — qty 0 tanpa field quantity tidak dinormalisasi (default seharusnya true).', [
+                    'order_ref' => $orderRef,
+                ]);
+            }
 
             if ($firstOrder === null) {
                 return [

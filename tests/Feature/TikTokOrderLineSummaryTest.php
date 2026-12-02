@@ -96,6 +96,30 @@ it('webhook payload skips rows without quantity even when unit-line config is on
     expect($lines)->toBe([]);
 });
 
+it('marketplace config default enables tiktok unit-line qty for order detail parse', function (): void {
+    expect(config('marketplace.post_sell.tiktok_unit_line_qty_default'))->toBeTrue();
+
+    $summary = app(TikTokOrderLineSummary::class);
+    expect($summary->tiktokUnitLineQtyDefaultEnabled())->toBeTrue();
+
+    $lines = $summary->fromOrderDetailResponse([
+        'code' => 0,
+        'data' => [
+            'orders' => [[
+                'id' => 'DEFAULT-UNIT-QTY',
+                'line_items' => [[
+                    'seller_sku' => 'SKU-NO-QTY-FIELD',
+                    'product_id' => 'PROD-DEFAULT',
+                    'sku_id' => 'SKU-DEFAULT',
+                ]],
+            ]],
+        ],
+    ]);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['qty'])->toBe(1.0);
+});
+
 it('skips 202507 line_items without quantity when unit-line config is off', function (): void {
     config(['marketplace.post_sell.tiktok_unit_line_qty_default' => false]);
     $summary = app(TikTokOrderLineSummary::class);
