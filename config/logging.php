@@ -127,6 +127,14 @@ return [
             'path' => storage_path('logs/laravel.log'),
         ],
 
+        'omnichannel_post_sell' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/omnichannel-post-sell.log'),
+            'level' => 'info',
+            'days' => 14,
+            'replace_placeholders' => true,
+        ],
+
     ],
 
 ];

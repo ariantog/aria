@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\ScheduledTask;
+use App\Services\Marketplace\OmnichannelPostShippedCronRunService;
 use App\Support\CronManager;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -100,27 +101,43 @@ class DispatchScheduledTasks extends Command
             return self::FAILURE;
         }
 
-        if (! str_contains($command, ' ')) {
-            return $this->call($command);
-        }
+        $dispatchEnv = OmnichannelPostShippedCronRunService::SCHEDULED_DISPATCH_ENV;
+        $hadDispatchFlag = array_key_exists($dispatchEnv, $_ENV);
+        $previousDispatchFlag = $hadDispatchFlag ? $_ENV[$dispatchEnv] : null;
+        $_ENV[$dispatchEnv] = '1';
+        putenv($dispatchEnv.'=1');
 
-        $parts = preg_split('/\s+/', $command) ?: [];
-        $name = $parts[0];
-        $parameters = [];
+        try {
+            if (! str_contains($command, ' ')) {
+                return $this->call($command);
+            }
 
-        foreach (array_slice($parts, 1) as $part) {
-            if (str_starts_with($part, '--')) {
-                $key = ltrim($part, '-');
-                if (str_contains($key, '=')) {
-                    [$key, $value] = explode('=', $key, 2);
-                    $parameters['--'.$key] = $value;
-                } else {
-                    $parameters['--'.$key] = true;
+            $parts = preg_split('/\s+/', $command) ?: [];
+            $name = $parts[0];
+            $parameters = [];
+
+            foreach (array_slice($parts, 1) as $part) {
+                if (str_starts_with($part, '--')) {
+                    $key = ltrim($part, '-');
+                    if (str_contains($key, '=')) {
+                        [$key, $value] = explode('=', $key, 2);
+                        $parameters['--'.$key] = $value;
+                    } else {
+                        $parameters['--'.$key] = true;
+                    }
                 }
             }
-        }
 
-        return $this->call($name, $parameters);
+            return $this->call($name, $parameters);
+        } finally {
+            if ($hadDispatchFlag) {
+                $_ENV[$dispatchEnv] = $previousDispatchFlag;
+                putenv($dispatchEnv.'='.$previousDispatchFlag);
+            } else {
+                unset($_ENV[$dispatchEnv]);
+                putenv($dispatchEnv);
+            }
+        }
     }
 
     private function shouldRun(ScheduledTask $task): bool
