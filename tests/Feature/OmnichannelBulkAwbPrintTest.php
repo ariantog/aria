@@ -695,7 +695,7 @@ it('downloads awb for ready_to_ship order when shipping document is already read
     });
 });
 
-it('completes awb when create returns tracking_number_invalid but label task becomes ready', function () {
+it('rejects prepared download when shopee document status is failed', function () {
     $user = User::factory()->create(['id' => 50]);
     Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
     $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
@@ -712,6 +712,57 @@ it('completes awb when create returns tracking_number_invalid but label task bec
     ]);
 
     Http::fake([
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
+            'error' => '',
+            'response' => ['result_list' => []],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
+            'error' => '',
+            'response' => [
+                'result_list' => [
+                    [
+                        'order_sn' => $orderSn,
+                        'status' => 'FAILED',
+                        'fail_error' => 'logistics.shipping_document_should_print_first',
+                    ],
+                ],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/create_shipping_document*' => Http::response([
+            'error' => 'must_not_call',
+        ], 500),
+    ]);
+
+    awbMarkDocumentReady($orderSn);
+
+    $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => [
+            ['channel' => 'shopee', 'order_ref' => $orderSn, 'shop_ref' => '100'],
+        ],
+    ])
+        ->assertRedirect()
+        ->assertSessionHas('error');
+
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), '/api/v2/logistics/create_shipping_document'));
+});
+
+it('completes awb when create returns tracking_number_invalid but label task becomes ready', function () {
+    $user = User::factory()->create(['id' => 50]);
+    Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $orderSn = 'AWB-BATCH-FAIL';
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $orderSn,
+        'shop_ref' => '100',
+        'order_status' => 'READY_TO_SHIP',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    Http::fake(array_merge(awbShippingDocumentParameterHttpResponse($orderSn), [
         'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response(
             awbOrderDetailResponse($orderSn, 'READY_TO_SHIP', 'SPXFAIL001'),
         ),
@@ -783,15 +834,29 @@ it('completes awb when create returns tracking_number_invalid but label task bec
                         ['order_sn' => $orderSn, 'status' => 'READY'],
                     ],
                 ],
+            ])
+            ->push([
+                'error' => '',
+                'response' => [
+                    'result_list' => [
+                        ['order_sn' => $orderSn, 'status' => 'READY'],
+                    ],
+                ],
             ]),
         'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => Http::response(
             '%PDF-1.4 batch-invalid-fallback',
             200,
             ['Content-Type' => 'application/pdf'],
         ),
+    ]));
+
+    $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents.request'), [
+        'rows' => [
+            ['channel' => 'shopee', 'order_ref' => $orderSn, 'shop_ref' => '100'],
+        ],
     ]);
 
-    awbMarkDocumentReady($orderSn);
+    $response->assertRedirect()->assertSessionHas('success');
 
     $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
         'rows' => [
@@ -819,10 +884,7 @@ it('continues awb flow when create returns duplicate package error', function ()
         'first_received_at' => now(),
     ]);
 
-    Http::fake([
-        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response(
-            awbOrderDetailResponse($orderSn, 'READY_TO_SHIP', 'SPXDUP001'),
-        ),
+    Http::fake(array_merge(awbShippingDocumentParameterHttpResponse($orderSn), [
         'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::sequence()
             ->push([
                 'error' => '',
@@ -841,24 +903,14 @@ it('continues awb flow when create returns duplicate package error', function ()
                 ],
             ]),
         'partner.shopeemobile.com/api/v2/logistics/create_shipping_document*' => Http::response([
-            'error' => 'common.batch_api_all_failed',
-            'message' => 'Failed, please check result_list for more details.',
-            'response' => [
-                'result_list' => [
-                    [
-                        'order_sn' => $orderSn,
-                        'fail_error' => 'logistics.package_can_not_print',
-                        'fail_message' => 'Failed, duplicated',
-                    ],
-                ],
-            ],
-        ]),
+            'error' => 'must_not_call',
+        ], 500),
         'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => Http::response(
             '%PDF-1.4 dup-recovered',
             200,
             ['Content-Type' => 'application/pdf'],
         ),
-    ]);
+    ]));
 
     awbMarkDocumentReady($orderSn);
 
@@ -867,6 +919,8 @@ it('continues awb flow when create returns duplicate package error', function ()
             ['channel' => 'shopee', 'order_ref' => $orderSn, 'shop_ref' => '100'],
         ],
     ])->assertOk();
+
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), '/api/v2/logistics/create_shipping_document'));
 });
 
 it('continues awb flow when probe returns should_print_first as top-level error', function () {

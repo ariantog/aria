@@ -82,3 +82,52 @@ it('ships package then downloads shipping label pdf from doc_url', function (): 
     expect($pdfs)->toHaveCount(1)
         ->and($pdfs[0])->toContain('%PDF');
 });
+
+it('does not ship package on prepared download when doc url already exists', function (): void {
+    $orderId = '5790999999999';
+    $packageId = 'PKG-PREPARED';
+
+    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderId, $packageId) {
+        $url = (string) $request->url();
+
+        if (str_contains($url, '/order/202507/orders')) {
+            return Http::response([
+                'code' => 0,
+                'data' => [
+                    'orders' => [
+                        [
+                            'id' => $orderId,
+                            'packages' => [['id' => $packageId]],
+                        ],
+                    ],
+                ],
+            ]);
+        }
+
+        if (str_contains($url, '/packages/'.$packageId.'/ship') && $request->method() === 'POST') {
+            return Http::response(['code' => 1, 'message' => 'must_not_ship_on_download'], 400);
+        }
+
+        if (str_contains($url, '/packages/'.$packageId.'/shipping_documents')) {
+            return Http::response([
+                'code' => 0,
+                'data' => ['doc_url' => 'https://label.tiktok.test/'.$packageId.'.pdf'],
+            ]);
+        }
+
+        if (str_contains($url, 'label.tiktok.test')) {
+            return Http::response('%PDF-1.4 prepared-no-ship', 200, ['Content-Type' => 'application/pdf']);
+        }
+
+        return Http::response(['code' => 999, 'message' => 'unexpected'], 400);
+    });
+
+    $service = app(TikTokShopShippingDocumentService::class);
+
+    $pdfs = $service->downloadPdfBatchesForShop('test-shop-cipher', [$orderId], assumeDocumentsPrepared: true);
+
+    expect($pdfs[0])->toContain('%PDF');
+
+    Http::assertNotSent(fn ($request) => str_contains((string) $request->url(), '/ship')
+        && $request->method() === 'POST');
+});
