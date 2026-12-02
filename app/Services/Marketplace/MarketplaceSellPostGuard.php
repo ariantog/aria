@@ -115,22 +115,55 @@ class MarketplaceSellPostGuard
             return false;
         }
 
-        $hasTransaction = $this->sellInvoiceGuard->sellInvoiceInTransactions($invoice);
+        return $this->jubelioQueueBlocksNativeMap([$invoice])[$invoice] ?? false;
+    }
 
-        return Jubelioorder::query()
+    /**
+     * @param  list<string>  $invoices
+     * @return array<string, bool>
+     */
+    public function jubelioQueueBlocksNativeMap(array $invoices): array
+    {
+        $invoices = array_values(array_unique(array_filter(array_map(
+            static fn ($invoice) => trim((string) $invoice),
+            $invoices,
+        ))));
+
+        if ($invoices === []) {
+            return [];
+        }
+
+        $txnInvoices = Transaction::query()
+            ->where('type', Transaction::TYPE_SELL)
+            ->whereIn('invoice', $invoices)
+            ->pluck('invoice')
+            ->flip()
+            ->all();
+
+        $rowsByInvoice = Jubelioorder::query()
             ->where('type', 'SELL')
-            ->where('invoice', $invoice)
+            ->whereIn('invoice', $invoices)
             ->get()
-            ->contains(function (Jubelioorder $row) use ($hasTransaction): bool {
-                if ($this->isJubelioDeferredToNative($row)) {
-                    return false;
-                }
-                if ((int) $row->status === 0) {
-                    return true;
-                }
+            ->groupBy(static fn (Jubelioorder $row) => (string) $row->invoice);
 
-                return $row->isSuccessful() && $hasTransaction;
-            });
+        $blocked = [];
+        foreach ($invoices as $invoice) {
+            $hasTransaction = isset($txnInvoices[$invoice]);
+            $blocked[$invoice] = $rowsByInvoice
+                ->get($invoice, collect())
+                ->contains(function (Jubelioorder $row) use ($hasTransaction): bool {
+                    if ($this->isJubelioDeferredToNative($row)) {
+                        return false;
+                    }
+                    if ((int) $row->status === 0) {
+                        return true;
+                    }
+
+                    return $row->isSuccessful() && $hasTransaction;
+                });
+        }
+
+        return $blocked;
     }
 
     /**

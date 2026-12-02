@@ -27,7 +27,8 @@ it('shows jubelio queue when jubelio row exists without aria sell', function () 
     ]);
 
     $order = MarketplaceChannelOrder::query()->where('order_ref', '261201QEA61CCW')->firstOrFail();
-    $state = app(OmnichannelOrderSellPostListState::class)->resolve($order);
+    $invoice = 'SP-261201QEA61CCW';
+    $state = app(OmnichannelOrderSellPostListState::class)->resolve($order, null, [], [$invoice => true]);
 
     expect($state['state'])->toBe(OmnichannelOrderSellPostListState::STATE_JUBELIO_QUEUE)
         ->and($state['posted_transaction_id'])->toBeNull()

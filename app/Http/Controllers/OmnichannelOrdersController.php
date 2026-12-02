@@ -20,6 +20,7 @@ use App\Services\Marketplace\OmnichannelOpsBucketStatsCache;
 use App\Services\Marketplace\OmnichannelOrderDetailReader;
 use App\Services\Marketplace\OmnichannelOrderSellPostListState;
 use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
+use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelSiapProsesOrdersExport;
 use App\Models\MarketplaceMissedPushGap;
@@ -50,6 +51,7 @@ class OmnichannelOrdersController extends Controller
         OmnichannelPostSellDashboardStats $postSellDashboardStats,
         OmnichannelUserWarehouseScope $warehouseScope,
         OmnichannelOrderSellPostListState $sellPostListState,
+        MarketplaceSellPostGuard $sellPostGuard,
     ): View|RedirectResponse {
         $viewer = $request->user();
         abort_unless(Omnichannel::userCanOrders($viewer), 403);
@@ -154,10 +156,19 @@ class OmnichannelOrdersController extends Controller
                     ->all()
                 : [];
 
+            $jubelioBlocksByInvoice = $invoices !== []
+                ? $sellPostGuard->jubelioQueueBlocksNativeMap($invoices)
+                : [];
+
             foreach ($rows as $row) {
                 $postedId = (int) ($row->posted_transaction_id ?? 0);
                 $prefetched = $postedId > 0 ? $txnsById->get($postedId) : null;
-                $postSellByOrderId[$row->id] = $sellPostListState->resolve($row, $prefetched, $txnsByInvoice);
+                $postSellByOrderId[$row->id] = $sellPostListState->resolve(
+                    $row,
+                    $prefetched,
+                    $txnsByInvoice,
+                    $jubelioBlocksByInvoice,
+                );
             }
         }
 

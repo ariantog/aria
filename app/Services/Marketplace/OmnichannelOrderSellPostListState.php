@@ -27,6 +27,7 @@ class OmnichannelOrderSellPostListState
 
     /**
      * @param  array<string, Transaction>  $txnsByInvoice
+     * @param  array<string, bool>  $jubelioBlocksByInvoice
      * @return array{
      *     state: string,
      *     posted: bool,
@@ -40,6 +41,7 @@ class OmnichannelOrderSellPostListState
         MarketplaceChannelOrder $order,
         ?Transaction $prefetchedTxn = null,
         array $txnsByInvoice = [],
+        array $jubelioBlocksByInvoice = [],
     ): array {
         $postedId = (int) ($order->posted_transaction_id ?? 0);
         $invoice = $this->eligibility->resolveInvoice($order);
@@ -54,8 +56,12 @@ class OmnichannelOrderSellPostListState
             $txnId = $txn?->id ?? $postedId;
         }
 
-        $jubelioBlocks = $invoice !== ''
-            && $this->sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref);
+        if ($invoice !== '' && array_key_exists($invoice, $jubelioBlocksByInvoice)) {
+            $jubelioBlocks = $jubelioBlocksByInvoice[$invoice];
+        } else {
+            $jubelioBlocks = $invoice !== ''
+                && $this->sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref);
+        }
 
         if ($postedId > 0) {
             $state = self::STATE_POSTED;

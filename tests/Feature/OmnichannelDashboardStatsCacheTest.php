@@ -7,8 +7,10 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
+use App\Models\MarketplaceChannelOrder;
 use App\Services\Marketplace\OmnichannelCompareDashboardStats;
 use App\Services\Marketplace\OmnichannelDashboardCacheBuster;
+use App\Services\Marketplace\OmnichannelOpsBucketStatsCache;
 use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\OmnichannelPostSellStatsQuery;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
@@ -110,6 +112,51 @@ it('refreshes post sell stats via artisan reconcile command', function () {
 
     $stats = app(OmnichannelPostSellDashboardStats::class)->counts();
     expect($stats['errors'])->toBe(1);
+});
+
+it('ops bucket stats cache uses single-scan aggregate on miss', function () {
+    $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock): void {
+        $mock->shouldReceive('aggregateBucketCounts')
+            ->once()
+            ->andReturn([
+                MarketplaceChannelOrderOpsBucket::BUCKET_ALL => 2,
+                MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED => 1,
+                MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP => 0,
+                MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT => 1,
+                MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED => 0,
+                MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED => 0,
+                MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT => 0,
+                MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL => 0,
+            ]);
+        $mock->shouldNotReceive('countBuckets');
+    });
+
+    $filters = [
+        'channel' => 'all',
+        'date_from' => null,
+        'date_to' => null,
+        'warehouse_id' => null,
+        'shop_ref' => null,
+        'order_ref' => null,
+    ];
+    $base = MarketplaceChannelOrder::query();
+
+    $counts = app(OmnichannelOpsBucketStatsCache::class)->countBuckets($base, $filters);
+
+    expect($counts[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(2);
+});
+
+it('debounces ops bucket version bumps', function () {
+    $buster = app(OmnichannelDashboardCacheBuster::class);
+    config(['marketplace.dashboard_cache.ops_bucket_bust_debounce_seconds' => 60]);
+
+    $buster->bumpOpsBucketVersion();
+    $first = $buster->opsBucketVersion();
+    $buster->bumpOpsBucketVersion();
+    $second = $buster->opsBucketVersion();
+
+    expect($first)->toBeGreaterThan(0)
+        ->and($second)->toBe($first);
 });
 
 it('aggregates ops bucket counts in one query matching legacy counters', function () {

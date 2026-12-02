@@ -27,7 +27,10 @@ class OmnichannelOpsBucketStatsCache
         $channelFilter = (string) ($filters['channel'] ?? 'all');
 
         return Cache::remember($cacheKey, $ttl, function () use ($baseQuery, $channelFilter) {
-            return $this->opsBucket->aggregateBucketCounts(clone $baseQuery, $channelFilter);
+            $counts = $this->opsBucket->aggregateBucketCounts(clone $baseQuery, $channelFilter);
+            unset($counts['native_posted']);
+
+            return $counts;
         });
     }
 

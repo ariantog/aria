@@ -31,41 +31,43 @@ class MarketplaceChannelOrderObserver
         $original = $order->getOriginal();
         $this->postSellStats->recordOrderChange($order, $order->wasRecentlyCreated ? null : $original);
 
-        if ($order->wasRecentlyCreated || $this->opsBucketStatsInputsChanged($order, $original)) {
+        if ($order->wasRecentlyCreated || $this->opsBucketStatsDirty($order, $original)) {
             $this->cacheBuster->bumpOpsBucketVersion();
         }
-    }
-
-    /**
-     * @param  array<string, mixed>  $original
-     */
-    private function opsBucketStatsInputsChanged(MarketplaceChannelOrder $order, array $original): bool
-    {
-        $watch = [
-            'order_status',
-            'commerce_platform',
-            'channel',
-            'aria_warehouse_id',
-            'awb_printed_at',
-            'awb_document_ready_at',
-            'posted_transaction_id',
-        ];
-
-        foreach ($watch as $column) {
-            if (! array_key_exists($column, $original)) {
-                continue;
-            }
-            if ($order->getAttribute($column) != $original[$column]) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     public function deleted(MarketplaceChannelOrder $order): void
     {
         $this->postSellStats->recordOrderRemoved($order->getAttributes());
         $this->cacheBuster->bumpOpsBucketVersion();
+    }
+
+    /**
+     * Fields that change ops tab bucket membership or native-posted hints (not receipt churn).
+     *
+     * @param  array<string, mixed>  $original
+     */
+    private function opsBucketStatsDirty(MarketplaceChannelOrder $order, array $original): bool
+    {
+        $keys = ['order_status', 'channel', 'commerce_platform', 'shop_ref', 'aria_warehouse_id'];
+
+        foreach (['awb_printed_at', 'awb_document_ready_at', 'posted_transaction_id', 'shipping_agent'] as $column) {
+            if (Schema::hasColumn('marketplace_channel_orders', $column)) {
+                $keys[] = $column;
+            }
+        }
+
+        foreach ($keys as $key) {
+            if (! array_key_exists($key, $original)) {
+                continue;
+            }
+            $before = $original[$key] ?? null;
+            $after = $order->getAttribute($key);
+            if ((string) $before !== (string) $after) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
