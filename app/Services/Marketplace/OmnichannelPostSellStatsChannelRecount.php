@@ -33,7 +33,6 @@ class OmnichannelPostSellStatsChannelRecount
         }
 
         $anySellTaken = $this->invoiceIndex->anySellInvoicesTaken($expectedInvoices);
-        $pendingJubelio = $this->invoiceIndex->pendingJubelioSellInvoices($expectedInvoices);
         $nativePostedTxnIds = $this->invoiceIndex->nativeMarketplacePostedTransactionIds($scopedWarehouseIds);
 
         $posted = 0;
@@ -58,11 +57,7 @@ class OmnichannelPostSellStatsChannelRecount
         }
         foreach ($channels as $channel) {
             $query = $this->channelScopeQuery($channel);
-            $this->sellPostOrderFilter->constrainEligibleForPostingWithInvoiceLists(
-                $query,
-                $anySellTaken,
-                $pendingJubelio,
-            );
+            $this->sellPostOrderFilter->constrainEligibleForPostingWithInvoiceLists($query, $anySellTaken);
             $eligible += $query->count();
         }
 
@@ -92,7 +87,6 @@ class OmnichannelPostSellStatsChannelRecount
         $expectedInvoices = $this->scopedExpectedSellInvoices();
 
         $anySellTaken = $this->invoiceIndex->anySellInvoicesTaken($expectedInvoices);
-        $pendingJubelio = $this->invoiceIndex->pendingJubelioSellInvoices($expectedInvoices);
         $nativePostedTxnIds = $this->invoiceIndex->nativeMarketplacePostedTransactionIds($scopedWarehouseIds);
 
         $byChannel = [];
@@ -106,11 +100,7 @@ class OmnichannelPostSellStatsChannelRecount
             }
 
             $eligibleQuery = $this->channelScopeQuery($channel);
-            $this->sellPostOrderFilter->constrainEligibleForPostingWithInvoiceLists(
-                $eligibleQuery,
-                $anySellTaken,
-                $pendingJubelio,
-            );
+            $this->sellPostOrderFilter->constrainEligibleForPostingWithInvoiceLists($eligibleQuery, $anySellTaken);
 
             $errorsQuery = $this->channelScopeQuery($channel);
             $this->sellPostOrderFilter->constrainBlockedForRecount($errorsQuery, $anySellTaken);

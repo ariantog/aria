@@ -43,16 +43,15 @@ class OmnichannelPostSellStatsClassifier
             return null;
         }
 
-        $reason = $this->eligibility->rejectReason($order);
-        if ($reason === null) {
-            return self::BUCKET_ELIGIBLE;
+        if (! $this->eligibility->passesGate($order)) {
+            return self::BUCKET_ERROR;
         }
 
-        if ($reason === 'Transaction sudah ada.') {
-            return null;
+        if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
+            return self::BUCKET_ERROR;
         }
 
-        return self::BUCKET_ERROR;
+        return self::BUCKET_ELIGIBLE;
     }
 
     /**

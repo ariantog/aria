@@ -54,7 +54,6 @@ class OmnichannelPostSellStatsQuery
         }
         $eligibleQuery = clone $scope;
         $this->sellPostOrderFilter->constrainEligibleForPosting($eligibleQuery, $expectedInvoiceOnly);
-        $this->sellPostOrderFilter->constrainNoPendingJubelioSellQueue($eligibleQuery, $expectedInvoiceOnly);
         $eligible = $eligibleQuery->count();
 
         if ($onBeforeCount !== null) {
