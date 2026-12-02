@@ -20,6 +20,7 @@ class OmnichannelPostSellStatsStore
         private OmnichannelPostSellStatsScope $scope,
         private OmnichannelPostSellStatsClassifier $classifier,
         private OmnichannelPostSellStatsQuery $statsQuery,
+        private MarketplaceChannelOrderPostSellFlags $postSellFlags,
     ) {}
 
     /**
@@ -124,9 +125,9 @@ class OmnichannelPostSellStatsStore
 
         $scopeKey = $this->scope->scopeKey();
         $before = $originalAttributes !== null
-            ? $this->classifier->classifyAttributes($originalAttributes)
+            ? $this->snapshotBucketBefore($originalAttributes)
             : null;
-        $after = $this->classifier->classify($order);
+        $after = $this->snapshotBucketAfter($order);
 
         if ($before === $after) {
             return;
@@ -200,7 +201,7 @@ class OmnichannelPostSellStatsStore
             return;
         }
 
-        $before = $this->classifier->classifyAttributes($attributes);
+        $before = $this->snapshotBucketBefore($attributes);
         if ($before === null) {
             return;
         }
@@ -287,5 +288,26 @@ class OmnichannelPostSellStatsStore
             OmnichannelPostSellStatsClassifier::BUCKET_ERROR => 'errors',
             default => throw new \InvalidArgumentException("Unknown stats bucket {$bucket}"),
         };
+    }
+
+    /**
+     * @param  array<string, mixed>  $attributes
+     */
+    private function snapshotBucketBefore(array $attributes): ?string
+    {
+        if ($this->postSellFlags->kpiColumnsReady()) {
+            return $this->postSellFlags->snapshotBucketFromAttributes($attributes);
+        }
+
+        return $this->classifier->classifyAttributes($attributes);
+    }
+
+    private function snapshotBucketAfter(MarketplaceChannelOrder $order): ?string
+    {
+        if ($this->postSellFlags->kpiColumnsReady()) {
+            return $this->postSellFlags->snapshotBucketFromAttributes($order->getAttributes());
+        }
+
+        return $this->classifier->classify($order);
     }
 }

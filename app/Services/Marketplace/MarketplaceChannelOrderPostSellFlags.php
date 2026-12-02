@@ -13,8 +13,8 @@ class MarketplaceChannelOrderPostSellFlags
 {
     public function __construct(
         private OmnichannelPostSellStatsScope $statsScope,
-        private OmnichannelPostSellStatsClassifier $classifier,
         private MarketplaceChannelOrderOpsBucket $opsBucket,
+        private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
     ) {}
 
     public function columnsReady(): bool
@@ -79,25 +79,14 @@ class MarketplaceChannelOrderPostSellFlags
             return $flags;
         }
 
-        $nativePosted = false;
-        $eligible = false;
-        $error = false;
+        $nativePosted = $this->sellPostOrderFilter->orderMatchesNativePosted($order);
 
-        if ($postSellShipped) {
-            $bucket = $this->classifier->classify($order);
-            match ($bucket) {
-                OmnichannelPostSellStatsClassifier::BUCKET_POSTED => $nativePosted = true,
-                OmnichannelPostSellStatsClassifier::BUCKET_ELIGIBLE => $eligible = true,
-                OmnichannelPostSellStatsClassifier::BUCKET_ERROR => $error = true,
-                default => null,
-            };
-        }
-
-        $flags['native_marketplace_posted'] = $nativePosted;
-        $flags['post_sell_kpi_eligible'] = $eligible;
-        $flags['post_sell_kpi_error'] = $error;
-
-        return $flags;
+        return array_merge($flags, $this->computeKpiFlags(
+            $postSellShipped,
+            $order,
+            $flags['has_sell_invoice'],
+            $nativePosted,
+        ));
     }
 
     /**
@@ -131,7 +120,7 @@ class MarketplaceChannelOrderPostSellFlags
             return $flags;
         }
 
-        return array_merge($flags, $this->computeKpiFlagsForBackfill(
+        return array_merge($flags, $this->computeKpiFlags(
             $postSellShipped,
             $order,
             $hasSellInvoice,
@@ -140,11 +129,42 @@ class MarketplaceChannelOrderPostSellFlags
     }
 
     /**
-     * KPI booleans without {@see OmnichannelPostSellStatsClassifier::classify()} N+1 (warehouse gate only for eligible/error).
+     * Snapshot counter bucket from denormalized KPI flags (same semantics as full KPI-flag recount).
+     *
+     * @param  array<string, mixed>  $attributes
+     * @return OmnichannelPostSellStatsClassifier::BUCKET_*|null
+     */
+    public function snapshotBucketFromAttributes(array $attributes): ?string
+    {
+        if (! $this->kpiColumnsReady()) {
+            return null;
+        }
+
+        if (! (bool) ($attributes['post_sell_shipped'] ?? false)) {
+            return null;
+        }
+
+        if ((bool) ($attributes['native_marketplace_posted'] ?? false)) {
+            return OmnichannelPostSellStatsClassifier::BUCKET_POSTED;
+        }
+
+        if ((bool) ($attributes['post_sell_kpi_eligible'] ?? false)) {
+            return OmnichannelPostSellStatsClassifier::BUCKET_ELIGIBLE;
+        }
+
+        if ((bool) ($attributes['post_sell_kpi_error'] ?? false)) {
+            return OmnichannelPostSellStatsClassifier::BUCKET_ERROR;
+        }
+
+        return null;
+    }
+
+    /**
+     * KPI booleans without per-row classifier / EXISTS (warehouse gate only for eligible/error).
      *
      * @return array{native_marketplace_posted: bool, post_sell_kpi_eligible: bool, post_sell_kpi_error: bool}
      */
-    private function computeKpiFlagsForBackfill(
+    private function computeKpiFlags(
         bool $postSellShipped,
         MarketplaceChannelOrder $order,
         bool $hasSellInvoice,
