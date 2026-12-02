@@ -8,11 +8,11 @@ class OmnichannelDashboardCacheBuster
 {
     public const OPS_BUCKET_VERSION_KEY = 'omnichannel.dashboard.ops_bucket_version';
 
+    public const OPS_BUCKET_BUST_LOCK_KEY = 'omnichannel.dashboard.ops_bucket_bust_lock';
+
     public const COMPARE_STATS_CACHE_KEY = 'omnichannel.dashboard.compare_stats';
 
     public const JUBELIO_PENDING_CACHE_KEY = 'omnichannel.dashboard.jubelio_pending_sell';
-
-    public const OPS_BUCKET_BUST_LOCK_KEY = 'omnichannel.dashboard.ops_bucket_bust_lock';
 
     public function bumpOpsBucketVersion(): void
     {

@@ -42,17 +42,13 @@ class MarketplaceChannelOrderObserver
         $this->cacheBuster->bumpOpsBucketVersion();
     }
 
-  /**
+    /**
      * Fields that change ops tab bucket membership or native-posted hints (not receipt churn).
      *
-     * @param  array<string, mixed>|null  $original
+     * @param  array<string, mixed>  $original
      */
-    private function opsBucketStatsDirty(MarketplaceChannelOrder $order, ?array $original): bool
+    private function opsBucketStatsDirty(MarketplaceChannelOrder $order, array $original): bool
     {
-        if ($original === null) {
-            return true;
-        }
-
         $keys = ['order_status', 'channel', 'commerce_platform', 'shop_ref', 'aria_warehouse_id'];
 
         foreach (['awb_printed_at', 'awb_document_ready_at', 'posted_transaction_id', 'shipping_agent'] as $column) {
@@ -62,6 +58,9 @@ class MarketplaceChannelOrderObserver
         }
 
         foreach ($keys as $key) {
+            if (! array_key_exists($key, $original)) {
+                continue;
+            }
             $before = $original[$key] ?? null;
             $after = $order->getAttribute($key);
             if ((string) $before !== (string) $after) {

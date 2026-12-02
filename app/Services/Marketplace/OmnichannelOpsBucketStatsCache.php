@@ -24,10 +24,10 @@ class OmnichannelOpsBucketStatsCache
         $version = $this->buster->opsBucketVersion();
         $cacheKey = "omnichannel.ops_buckets.v{$version}.{$fingerprint}";
 
-        $channel = (string) ($filters['channel'] ?? 'all');
+        $channelFilter = (string) ($filters['channel'] ?? 'all');
 
-        return Cache::remember($cacheKey, $ttl, function () use ($baseQuery, $channel) {
-            $counts = $this->opsBucket->aggregateBucketCounts($baseQuery, $channel);
+        return Cache::remember($cacheKey, $ttl, function () use ($baseQuery, $channelFilter) {
+            $counts = $this->opsBucket->aggregateBucketCounts(clone $baseQuery, $channelFilter);
             unset($counts['native_posted']);
 
             return $counts;

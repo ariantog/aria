@@ -20,7 +20,7 @@ Performance model follows **Jubelio index** (`JubelioController@index`): one bou
 | **Web read** | `OmnichannelPostSellStatsStore::countsForDashboard()` returns snapshot only; **never** `rebuildFull()` / `computeCountsFromDatabase()` on HTTP. Missing or stale → last snapshot or zeros + `stats_stale=true`; optional `RefreshOmnichannelPostSellStatsJob` (debounced). |
 | **Reconcile** | `php artisan omnichannel:refresh-post-sell-stats` — full SQL recount (`posted` / `eligible` mirror list filters). Jubelio invoice backfill sets `posted_transaction_id` but does **not** count as native posted. `omnichannel:post-shipped-orders` rebuilds stats after invoice reconcile batch. Run refresh after deploy before relying on snapshot; optional hourly scheduled task. |
 
-TTLs: `config/marketplace.php` → `dashboard_cache` (`post_sell_fresh_seconds` 180, `ops_bucket_ttl_seconds` 90, `compare_stats_ttl_seconds` 120, `shop_warehouse_resolver_ttl_seconds` 120).
+TTLs: `config/marketplace.php` → `dashboard_cache` (`post_sell_fresh_seconds` 180, `ops_bucket_ttl_seconds` 90, `ops_bucket_bust_debounce_seconds` 15 via `OMNICHANNEL_OPS_BUCKET_BUST_DEBOUNCE`, `compare_stats_ttl_seconds` 120, `shop_warehouse_resolver_ttl_seconds` 120).
 
 ## Deploy: `expected_sell_invoice` (PR #1263+)
 
