@@ -82,6 +82,7 @@ class MarketplaceChannelOrderDetailEnricher
         }
 
         if ($payload === null) {
+            $this->warehousePersist->resolveAndPersistAriaWarehouseFromAvailableContext($order);
             $this->warehousePersist->markDetailEnrichAttempt($order, success: false, error: $error ?? 'Detail tidak tersedia.');
 
             return;
@@ -135,6 +136,11 @@ class MarketplaceChannelOrderDetailEnricher
         $orderRef = trim((string) $order->order_ref);
         if ($orderRef === '') {
             return null;
+        }
+
+        $localPayload = $this->warehousePersist->localWarehousePayloadForOrder($order);
+        if ($localPayload !== null) {
+            return $localPayload;
         }
 
         $shopId = $this->shopRefToPositiveInt($order->shop_ref);

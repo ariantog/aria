@@ -220,3 +220,92 @@ it('persists warehouse fields from webhook on record', function () {
         ->and($order->platform_location_id)->toBe('IDZ')
         ->and((int) $order->aria_warehouse_id)->toBe($warehouse->id);
 });
+
+it('hydrates shopee aria warehouse when only platform_warehouse_id is stored', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Online - CITOS']);
+    $shopRef = '76610113';
+    $orderRef = '261128EDE2C07E';
+    $platformWh = '100028423';
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => $platformWh,
+        'platform_location_id' => '',
+        'platform_warehouse_name' => 'Online - CITOS',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'platform_warehouse_id' => $platformWh,
+        'aria_warehouse_id' => 0,
+    ]);
+
+    expect(app(MarketplaceChannelOrderWarehousePersist::class)
+        ->resolveAndPersistAriaWarehouseFromAvailableContext($order))->toBeTrue();
+
+    $order->refresh();
+    expect((int) $order->aria_warehouse_id)->toBe($warehouse->id);
+});
+
+it('enriches shopee warehouse from shadow without calling get_order_detail', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Online - Sambisari']);
+    $shopRef = '76610113';
+    $orderRef = '261128SHADOW01';
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDZ',
+        'platform_warehouse_name' => 'Sambisari',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'aria_warehouse_id' => 0,
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => (int) $shopRef,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_MATCHED,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'item_list' => [
+                            ['product_location_id' => ['IDZ']],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    $this->mock(\App\Services\Shopee\ShopeeAdminOpenApiService::class, function ($mock): void {
+        $mock->shouldNotReceive('getOrderDetail');
+    });
+
+    app(\App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher::class)->enrichOrder($order);
+
+    $order->refresh();
+    expect((int) $order->aria_warehouse_id)->toBe($warehouse->id)
+        ->and($order->platform_location_id)->toBe('IDZ');
+});

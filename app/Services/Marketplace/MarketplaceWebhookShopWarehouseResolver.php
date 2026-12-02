@@ -173,6 +173,32 @@ class MarketplaceWebhookShopWarehouseResolver
                 });
         }
 
+        if (Schema::hasTable('marketplace_warehouse_syncs')) {
+            MarketplaceWarehouseSync::query()
+                ->where('channel', MarketplaceWarehouseSync::CHANNEL_SHOPEE)
+                ->where('warehouse_id', '>', 0)
+                ->where('shop_ref', '!=', '')
+                ->orderBy('id')
+                ->get(['shop_ref', 'warehouse_id'])
+                ->groupBy(fn (MarketplaceWarehouseSync $row) => $this->normalizeShopRef((string) $row->shop_ref))
+                ->each(function (Collection $group, string $shopRef) use (&$map): void {
+                    if ($shopRef === '' || array_key_exists($shopRef, $map)) {
+                        return;
+                    }
+
+                    $distinct = $group
+                        ->pluck('warehouse_id')
+                        ->map(fn ($id) => (int) $id)
+                        ->filter(fn (int $id) => $id > 0)
+                        ->unique()
+                        ->values();
+
+                    if ($distinct->count() === 1) {
+                        $map[$shopRef] = (int) $distinct->first();
+                    }
+                });
+        }
+
         return $map;
     }
 
@@ -274,16 +300,9 @@ class MarketplaceWebhookShopWarehouseResolver
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
             && $row instanceof MarketplaceChannelOrder) {
-            $locationId = trim((string) ($row->platform_location_id ?? ''));
-            if ($locationId !== '') {
-                $shopId = $this->shopRefToPositiveInt($row->shop_ref ?? null);
-                $warehouseId = $this->warehouseSyncResolver->ariaWarehouseForShopeePickup($shopId, [
-                    'shopee_location_id' => strtoupper($locationId),
-                    'shopee_warehouse_id' => (int) ($row->platform_warehouse_id ?? 0),
-                ]);
-                if ($warehouseId > 0) {
-                    return $this->ariaWarehouseNameById($warehouseId, $warehouseNames);
-                }
+            $warehouseId = $this->resolveShopeeAriaWarehouseFromPersistedPlatform($row);
+            if ($warehouseId > 0) {
+                return $this->ariaWarehouseNameById($warehouseId, $warehouseNames);
             }
         }
 
@@ -339,16 +358,9 @@ class MarketplaceWebhookShopWarehouseResolver
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
             && $row instanceof MarketplaceChannelOrder) {
-            $locationId = trim((string) ($row->platform_location_id ?? ''));
-            if ($locationId !== '') {
-                $shopId = $this->shopRefToPositiveInt($row->shop_ref ?? null);
-                $warehouseId = $this->warehouseSyncResolver->ariaWarehouseForShopeePickup($shopId, [
-                    'shopee_location_id' => strtoupper($locationId),
-                    'shopee_warehouse_id' => (int) ($row->platform_warehouse_id ?? 0),
-                ]);
-                if ($warehouseId > 0) {
-                    return $warehouseId;
-                }
+            $warehouseId = $this->resolveShopeeAriaWarehouseFromPersistedPlatform($row);
+            if ($warehouseId > 0) {
+                return $warehouseId;
             }
         }
 
@@ -498,10 +510,50 @@ class MarketplaceWebhookShopWarehouseResolver
             return null;
         }
 
+        $channel = strtolower((string) ($row->channel ?? ''));
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return [
+                'item_list' => [
+                    ['product_location_id' => [(string) $platformWarehouseId]],
+                ],
+            ];
+        }
+
         return [
             'data' => [
                 'warehouse_id' => (string) $platformWarehouseId,
             ],
+        ];
+    }
+
+    public function resolveShopeeAriaWarehouseFromPersistedPlatform(MarketplaceChannelOrder $order): int
+    {
+        $pickup = $this->shopeePickupFromPersistedPlatform($order);
+        if ($pickup === null) {
+            return 0;
+        }
+
+        $shopId = $this->shopRefToPositiveInt($order->shop_ref);
+
+        return $this->warehouseSyncResolver->ariaWarehouseForShopeePickup($shopId, $pickup);
+    }
+
+    /**
+     * @return array{shopee_location_id: string, shopee_warehouse_id: int}|null
+     */
+    public function shopeePickupFromPersistedPlatform(MarketplaceChannelOrder $order): ?array
+    {
+        $locationId = strtoupper(trim((string) ($order->platform_location_id ?? '')));
+        $warehouseId = (int) ($order->platform_warehouse_id ?? 0);
+
+        if ($locationId === '' && $warehouseId <= 0) {
+            return null;
+        }
+
+        return [
+            'shopee_location_id' => $locationId,
+            'shopee_warehouse_id' => $warehouseId,
         ];
     }
 
