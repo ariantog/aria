@@ -7,6 +7,7 @@ use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelPostSellLinePrefetcher;
 use App\Services\Marketplace\OmnichannelPostSellLineResolver;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
@@ -147,6 +148,70 @@ it('can load tiktok lines via get_order_detail when enabled', function () {
 
     expect($lines)->toHaveCount(1)
         ->and($lines[0]['qty'])->toBe(2.0);
+});
+
+it('prefetch persists tiktok detail for line resolver and batch post', function () {
+    config([
+        'marketplace.post_sell.fetch_tiktok_lines_on_post' => true,
+        'marketplace.post_sell.prefetch_lines_before_post' => true,
+    ]);
+
+    $order = seedTikTokPostOrder();
+
+    $this->mock(TikTokShopOpenApiService::class, function (MockInterface $mock): void {
+        $mock->shouldReceive('getOrderDetail')
+            ->once()
+            ->andReturn([
+                'data' => [
+                    'orders' => [[
+                        'line_items' => [[
+                            'seller_sku' => 'TT-NATIVE-SKU',
+                            'quantity' => 1,
+                            'product_id' => 'PROD-1',
+                            'sku_id' => 'SKU-1',
+                        ]],
+                    ]],
+                ],
+            ]);
+    });
+
+    $result = app(OmnichannelPostSellLinePrefetcher::class)->prefetchOrder($order);
+    expect($result['warmed'])->toBeTrue();
+
+    $lines = app(OmnichannelPostSellLineResolver::class)->linesForOrder($order->fresh());
+    expect($lines)->toHaveCount(1);
+
+    $stats = app(OmnichannelShippedOrderPoster::class)->runBatch('tiktok', 5, false, $order->order_ref);
+    expect($stats['posted'])->toBe(1)
+        ->and($stats['skipped'])->toBe(0);
+});
+
+it('prefetch command reports warmed rows', function () {
+    config(['marketplace.post_sell.fetch_tiktok_lines_on_post' => true]);
+
+    seedTikTokPostOrder(['order_ref' => '70002TT']);
+
+    $this->mock(TikTokShopOpenApiService::class, function (MockInterface $mock): void {
+        $mock->shouldReceive('getOrderDetail')
+            ->andReturn([
+                'data' => [
+                    'orders' => [[
+                        'line_items' => [[
+                            'seller_sku' => 'TT-NATIVE-SKU',
+                            'quantity' => 1,
+                            'product_id' => 'PROD-1',
+                            'sku_id' => 'SKU-1',
+                        ]],
+                    ]],
+                ],
+            ]);
+    });
+
+    Artisan::call('omnichannel:prefetch-post-sell-lines', [
+        '--order-ref' => '70002TT',
+    ]);
+
+    expect(Artisan::output())->toContain('warmed');
 });
 
 it('resolves tiktok lines from on order reservations', function () {
