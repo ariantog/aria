@@ -187,7 +187,12 @@ class OmnichannelShippedOrderPoster
 
         $rawLines = $this->lineResolver->linesForOrder($order);
         if ($rawLines === []) {
-            return ['posted' => false, 'skipped' => false, 'dry_run' => false, 'error' => 'Baris item tidak ditemukan (shadow/reservasi).'];
+            return [
+                'posted' => false,
+                'skipped' => true,
+                'dry_run' => false,
+                'error' => 'Baris item tidak ditemukan (shadow/reservasi). Perkaya line (Shopee shadow/compare, TikTok webhook item_list, on_order reservasi, atau get_order_detail).',
+            ];
         }
 
         $matched = $this->itemMatcher->match((string) $order->channel, $rawLines);

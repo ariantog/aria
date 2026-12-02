@@ -1,0 +1,168 @@
+<?php
+
+use App\Models\Addrbook;
+use App\Models\Item;
+use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderReservation;
+use App\Models\MarketplaceWebhookEvent;
+use App\Models\WarehouseItem;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelPostSellLineResolver;
+use App\Services\Marketplace\OmnichannelShippedOrderPoster;
+use App\Services\TikTokShop\TikTokShopOpenApiService;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schema;
+use Mockery\MockInterface;
+
+beforeEach(function () {
+    config([
+        'marketplace.post_sell.enabled' => true,
+        'marketplace.post_sell.dry_run' => false,
+        'marketplace.post_sell.channels' => ['shopee', 'tiktok'],
+        'marketplace.post_sell.fetch_tiktok_lines_on_post' => false,
+    ]);
+});
+
+function seedTikTokPostOrder(array $overrides = []): MarketplaceChannelOrder
+{
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'TT-NATIVE-SKU',
+        'tiktok_shop_product_id' => 'PROD-1',
+        'tiktok_shop_sku_id' => 'SKU-1',
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 5,
+        'on_order' => 0,
+    ]);
+
+    \App\Models\Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'TikTok Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    return createMarketplaceChannelOrder(array_merge([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => '70001TT',
+        'shop_ref' => 'shop-cipher-1',
+        'order_status' => 'IN_TRANSIT',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ], $overrides));
+}
+
+it('resolves tiktok lines from older webhook when newest event is status only', function () {
+    if (! Schema::hasTable('marketplace_webhook_events')) {
+        Artisan::call('migrate', ['--force' => true]);
+    }
+
+    $order = seedTikTokPostOrder();
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => '70001TT',
+        'shop_ref' => 'shop-cipher-1',
+        'idempotency_key' => 'tt-lines-new',
+        'received_at' => now(),
+        'payload' => [
+            'data' => [
+                'order_id' => '70001TT',
+                'order_status' => 'IN_TRANSIT',
+            ],
+        ],
+    ]);
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => '70001TT',
+        'shop_ref' => 'shop-cipher-1',
+        'idempotency_key' => 'tt-lines-old',
+        'received_at' => now()->subHour(),
+        'payload' => [
+            'data' => [
+                'order_id' => '70001TT',
+                'order_status' => 'AWAITING_SHIPMENT',
+                'line_items' => [
+                    [
+                        'seller_sku' => 'TT-NATIVE-SKU',
+                        'quantity' => 1,
+                        'product_id' => 'PROD-1',
+                        'sku_id' => 'SKU-1',
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    $lines = app(OmnichannelPostSellLineResolver::class)->linesForOrder($order->fresh());
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['sku'])->toBe('TT-NATIVE-SKU');
+});
+
+it('poster skips with line reason when tiktok has no shadow webhook or reservasi', function () {
+    $order = seedTikTokPostOrder();
+
+    $stats = app(OmnichannelShippedOrderPoster::class)->runBatch('tiktok', 5, false, $order->order_ref);
+
+    expect($stats['posted'])->toBe(0)
+        ->and($stats['skipped'])->toBe(1)
+        ->and($stats['skip_reasons'])->toHaveKey('Baris item tidak ditemukan (shadow/reservasi). Perkaya line (Shopee shadow/compare, TikTok webhook item_list, on_order reservasi, atau get_order_detail).');
+});
+
+it('can load tiktok lines via get_order_detail when enabled', function () {
+    config(['marketplace.post_sell.fetch_tiktok_lines_on_post' => true]);
+
+    $order = seedTikTokPostOrder();
+
+    $this->mock(TikTokShopOpenApiService::class, function (MockInterface $mock): void {
+        $mock->shouldReceive('getOrderDetail')
+            ->once()
+            ->andReturn([
+                'data' => [
+                    'orders' => [[
+                        'line_items' => [[
+                            'seller_sku' => 'TT-NATIVE-SKU',
+                            'quantity' => 2,
+                            'product_id' => 'PROD-1',
+                            'sku_id' => 'SKU-1',
+                        ]],
+                    ]],
+                ],
+            ]);
+    });
+
+    $lines = app(OmnichannelPostSellLineResolver::class)->linesForOrder($order);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['qty'])->toBe(2.0);
+});
+
+it('resolves tiktok lines from on order reservations', function () {
+    $order = seedTikTokPostOrder();
+    $item = Item::query()->where('code', 'TT-NATIVE-SKU')->first();
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => '70001TT',
+        'warehouse_id' => $order->aria_warehouse_id,
+        'item_id' => $item->id,
+        'qty' => 1,
+    ]);
+
+    $lines = app(OmnichannelPostSellLineResolver::class)->linesForOrder($order->fresh());
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['sku'])->toBe('TT-NATIVE-SKU');
+});

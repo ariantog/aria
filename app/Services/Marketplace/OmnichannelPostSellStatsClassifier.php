@@ -48,8 +48,13 @@ class OmnichannelPostSellStatsClassifier
             return null;
         }
 
-        if (! $this->eligibility->passesGate($order)) {
-            return self::BUCKET_ERROR;
+        $expectedInvoice = trim((string) ($order->expected_sell_invoice ?? ''));
+        if ($expectedInvoice === '') {
+            return null;
+        }
+
+        if ($this->sellPostGuard->jubelioQueueBlocksNative($expectedInvoice, $order->order_ref)) {
+            return null;
         }
 
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {

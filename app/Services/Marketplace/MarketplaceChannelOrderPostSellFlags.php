@@ -15,6 +15,7 @@ class MarketplaceChannelOrderPostSellFlags
         private OmnichannelPostSellStatsScope $statsScope,
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
+        private MarketplaceSellPostGuard $sellPostGuard,
     ) {}
 
     public function columnsReady(): bool
@@ -86,6 +87,7 @@ class MarketplaceChannelOrderPostSellFlags
             $order,
             $flags['has_sell_invoice'],
             $nativePosted,
+            $this->jubelioBlocksNativeForOrder($order),
         ));
     }
 
@@ -105,6 +107,7 @@ class MarketplaceChannelOrderPostSellFlags
         MarketplaceChannelOrder $order,
         bool $hasSellInvoice,
         bool $nativeMarketplacePosted,
+        bool $jubelioBlocksNative = false,
     ): array {
         $postSellShipped = $this->statsScope->orderInScope($order);
         $flags = [
@@ -125,6 +128,7 @@ class MarketplaceChannelOrderPostSellFlags
             $order,
             $hasSellInvoice,
             $nativeMarketplacePosted,
+            $jubelioBlocksNative,
         ));
     }
 
@@ -169,6 +173,7 @@ class MarketplaceChannelOrderPostSellFlags
         MarketplaceChannelOrder $order,
         bool $hasSellInvoice,
         bool $nativeMarketplacePosted,
+        bool $jubelioBlocksNative,
     ): array {
         if (! $postSellShipped) {
             return [
@@ -202,6 +207,15 @@ class MarketplaceChannelOrderPostSellFlags
             ];
         }
 
+        $expectedInvoice = trim((string) ($order->expected_sell_invoice ?? ''));
+        if ($expectedInvoice === '' || $jubelioBlocksNative) {
+            return [
+                'native_marketplace_posted' => false,
+                'post_sell_kpi_eligible' => false,
+                'post_sell_kpi_error' => false,
+            ];
+        }
+
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
             return [
                 'native_marketplace_posted' => false,
@@ -215,6 +229,16 @@ class MarketplaceChannelOrderPostSellFlags
             'post_sell_kpi_eligible' => true,
             'post_sell_kpi_error' => false,
         ];
+    }
+
+    private function jubelioBlocksNativeForOrder(MarketplaceChannelOrder $order): bool
+    {
+        $invoice = trim((string) ($order->expected_sell_invoice ?? ''));
+        if ($invoice === '') {
+            return false;
+        }
+
+        return $this->sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref);
     }
 
     public function applyToModel(MarketplaceChannelOrder $order): void

@@ -777,6 +777,103 @@ it('reconcile post sell stats alias command matches refresh command', function (
     expect($stats['errors'])->toBe(1);
 });
 
+it('kpi flags require expected_sell_invoice for eligible and clear when jubelio queue blocks', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_03_140000_add_ops_bucket_and_kpi_flags_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $now = now();
+
+    $missingInvoice = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'KPI-NO-INV',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+    $missingInvoice->forceFill(['expected_sell_invoice' => null]);
+    $missingFlags = app(\App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags::class)
+        ->computeForOrder($missingInvoice);
+
+    expect($missingFlags['post_sell_kpi_eligible'])->toBeFalse()
+        ->and($missingFlags['post_sell_kpi_error'])->toBeFalse();
+
+    $jubelioOrder = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => 'KPI-JUB-BLOCK',
+        'shop_ref' => 'tik-1',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+    $invoice = (string) $jubelioOrder->expected_sell_invoice;
+    \App\Models\Jubelioorder::query()->create([
+        'jubelio_order_id' => 'jub-'.$jubelioOrder->order_ref,
+        'source' => 4,
+        'type' => 'SELL',
+        'invoice' => $invoice,
+        'status' => 0,
+        'order_status' => 'SHIPPED',
+    ]);
+    $jubelioFlags = app(\App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags::class)
+        ->computeForOrder($jubelioOrder->fresh());
+
+    expect($jubelioFlags['post_sell_kpi_eligible'])->toBeFalse()
+        ->and($jubelioFlags['post_sell_kpi_error'])->toBeFalse();
+});
+
+it('backfill sets has_sell_invoice for tiktok TT invoice prefix', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_03_120000_add_post_sell_flags_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+
+    config(['marketplace.post_sell.channels' => ['shopee', 'tiktok']]);
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $now = now();
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => '7799TT',
+        'shop_ref' => 'tik-77',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'TT-7799TT',
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    Artisan::call('omnichannel:backfill-post-sell-flags');
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', '7799TT')->first();
+    expect($order->has_sell_invoice)->toBeTrue()
+        ->and($order->post_sell_kpi_eligible)->toBeFalse();
+});
+
 it('scoped native posted ids exclude jubelio submit type from posted kpi', function () {
     if (! Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
         Artisan::call('migrate', [
