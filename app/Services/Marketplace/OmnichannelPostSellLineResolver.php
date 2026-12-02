@@ -25,7 +25,7 @@ class OmnichannelPostSellLineResolver
     /**
      * @return list<array<string, mixed>>
      */
-    public function linesForOrder(MarketplaceChannelOrder $order): array
+    public function linesForOrder(MarketplaceChannelOrder $order, bool $allowLiveMarketplaceApi = true): array
     {
         $channel = strtolower((string) $order->channel);
         $orderRef = trim((string) $order->order_ref);
@@ -35,10 +35,18 @@ class OmnichannelPostSellLineResolver
         }
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            return $this->linesForTikTok($order);
+            return $this->linesForTikTok($order, $allowLiveMarketplaceApi);
         }
 
         return [];
+    }
+
+    /**
+     * Shadow / webhook / reservation only — no live TikTok or Shopee API.
+     */
+    public function persistedLinesForOrder(MarketplaceChannelOrder $order): array
+    {
+        return $this->linesForOrder($order, allowLiveMarketplaceApi: false);
     }
 
     /**
@@ -73,7 +81,7 @@ class OmnichannelPostSellLineResolver
     /**
      * @return list<array{sku: string, qty: float, amount: float|null}>
      */
-    private function linesForTikTok(MarketplaceChannelOrder $order): array
+    private function linesForTikTok(MarketplaceChannelOrder $order, bool $allowLiveMarketplaceApi): array
     {
         $fromWebhooks = $this->linesFromTikTokWebhookHistory((string) $order->order_ref);
         if ($fromWebhooks !== []) {
@@ -88,7 +96,7 @@ class OmnichannelPostSellLineResolver
             return $fromReservations;
         }
 
-        if ((bool) config('marketplace.post_sell.fetch_tiktok_lines_on_post', true)) {
+        if ($allowLiveMarketplaceApi && (bool) config('marketplace.post_sell.fetch_tiktok_lines_on_post', true)) {
             return $this->linesFromTikTokOrderDetail($order);
         }
 
@@ -119,6 +127,9 @@ class OmnichannelPostSellLineResolver
                 continue;
             }
             $skuLines = $this->tikTokLineSummary->fromWebhookPayload($event->payload);
+            if ($skuLines === []) {
+                $skuLines = $this->tikTokLineSummary->fromOrderDetailResponse($event->payload);
+            }
             if ($skuLines === []) {
                 continue;
             }

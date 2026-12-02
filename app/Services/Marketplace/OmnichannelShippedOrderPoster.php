@@ -32,6 +32,7 @@ class OmnichannelShippedOrderPoster
         private OmnichannelPostSellItemMatcher $itemMatcher,
         private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
         private OmnichannelPostSellStatsScope $postSellStatsScope,
+        private OmnichannelPostSellLinePrefetcher $linePrefetcher,
     ) {}
 
     /**
@@ -56,6 +57,11 @@ class OmnichannelShippedOrderPoster
 
         $dryRun = $forceDryRun || $this->eligibility->configDryRun();
         $orders = $this->candidateQuery($channelFilter, $limit, $orderRef)->get();
+
+        if ($orders->isNotEmpty()
+            && (bool) config('marketplace.post_sell.prefetch_lines_before_post', true)) {
+            $this->linePrefetcher->prefetchForOrders($orders);
+        }
 
         foreach ($orders as $order) {
             $stats['processed']++;

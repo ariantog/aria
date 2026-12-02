@@ -84,6 +84,11 @@ return [
             env('OMNICHANNEL_POST_SELL_FETCH_TIKTOK_LINES', true),
             FILTER_VALIDATE_BOOLEAN
         ),
+        /** Fetch shadow / TikTok detail once per batch before attempting post (same cron tick). */
+        'prefetch_lines_before_post' => filter_var(
+            env('OMNICHANNEL_POST_SELL_PREFETCH_LINES', true),
+            FILTER_VALIDATE_BOOLEAN
+        ),
     ],
 
     /**
