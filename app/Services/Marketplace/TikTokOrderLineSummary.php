@@ -52,7 +52,34 @@ class TikTokOrderLineSummary
             return [];
         }
 
-        return $this->normalizeRows($rawRows);
+        return $this->aggregateOrderDetailLines($this->normalizeRows($rawRows));
+    }
+
+    /**
+     * Qty shown in diagnose preview — mirrors {@see normalizeRows()} per raw API row (pre-aggregation).
+     */
+    public function previewResolvedQtyForRawRow(array $row): string
+    {
+        if (! is_array($row)) {
+            return '—';
+        }
+
+        $rawQty = $this->readQuantityFromLineRow($row);
+        $normalized = $this->normalizeRows([$row]);
+        if ($normalized === []) {
+            return $rawQty > 0 ? (string) $rawQty : '—';
+        }
+
+        $qty = (float) ($normalized[0]['qty'] ?? 0);
+        if ($qty <= 0) {
+            return '—';
+        }
+
+        if ($rawQty <= 0) {
+            return (string) ((int) $qty === $qty ? (int) $qty : $qty).' (default/unit)';
+        }
+
+        return (string) ((int) $qty === $qty ? (int) $qty : $qty);
     }
 
     /**
@@ -139,18 +166,7 @@ class TikTokOrderLineSummary
                 continue;
             }
 
-            $qty = $row['quantity']
-                ?? $row['sku_quantity']
-                ?? $row['product_quantity']
-                ?? $row['qty']
-                ?? $row['sku_count']
-                ?? $row['item_count']
-                ?? 0;
-
-            $qty = (float) $qty;
-            if ($qty <= 0) {
-                continue;
-            }
+            $qty = $this->readQuantityFromLineRow($row);
 
             $productId = trim((string) ($row['product_id'] ?? $row['tiktok_product_id'] ?? ''));
             $skuId = trim((string) ($row['sku_id'] ?? $row['tiktok_sku_id'] ?? ''));
@@ -168,6 +184,17 @@ class TikTokOrderLineSummary
                 $resolved = $this->resolveAriaSkuFromTikTokLink($productId, $skuId);
                 if ($resolved !== null && $resolved !== '') {
                     $sku = strtoupper($resolved);
+                }
+            }
+
+            if ($qty <= 0) {
+                $hasSellerSku = trim((string) ($row['seller_sku'] ?? $row['sku'] ?? $row['sku_code'] ?? $row['product_sku'] ?? $row['seller_sku_code'] ?? '')) !== '';
+                $hasProductSkuIds = $productId !== '' && $skuId !== '';
+                if ($hasSellerSku || $hasProductSkuIds || $sku !== '') {
+                    // TikTok 202507 Get Order Detail: each line_items[] row = one purchased unit when quantity is absent.
+                    $qty = 1.0;
+                } else {
+                    continue;
                 }
             }
 
@@ -189,6 +216,54 @@ class TikTokOrderLineSummary
         }
 
         return $lines;
+    }
+
+    /**
+     * @param  list<array{sku: string, qty: float, product_name?: ?string, variant_sku?: ?string, tiktok_shop_product_id?: ?string, tiktok_shop_sku_id?: ?string}>  $lines
+     * @return list<array{sku: string, qty: float, product_name?: ?string, variant_sku?: ?string, tiktok_shop_product_id?: ?string, tiktok_shop_sku_id?: ?string}>
+     */
+    private function aggregateOrderDetailLines(array $lines): array
+    {
+        if ($lines === []) {
+            return [];
+        }
+
+        $buckets = [];
+        foreach ($lines as $line) {
+            $productId = (string) ($line['tiktok_shop_product_id'] ?? '');
+            $skuId = (string) ($line['tiktok_shop_sku_id'] ?? '');
+            $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
+            $key = $productId.'|'.$skuId.'|'.$sku;
+
+            if (! isset($buckets[$key])) {
+                $buckets[$key] = $line;
+
+                continue;
+            }
+
+            $buckets[$key]['qty'] = (float) $buckets[$key]['qty'] + (float) $line['qty'];
+
+            foreach (['product_name', 'variant_sku', 'tiktok_shop_product_id', 'tiktok_shop_sku_id'] as $field) {
+                if (($buckets[$key][$field] ?? null) === null && ($line[$field] ?? null) !== null) {
+                    $buckets[$key][$field] = $line[$field];
+                }
+            }
+        }
+
+        return array_values($buckets);
+    }
+
+    private function readQuantityFromLineRow(array $row): float
+    {
+        $qty = $row['quantity']
+            ?? $row['sku_quantity']
+            ?? $row['product_quantity']
+            ?? $row['qty']
+            ?? $row['sku_count']
+            ?? $row['item_count']
+            ?? 0;
+
+        return (float) $qty;
     }
 
     private function resolveAriaSkuFromTikTokLink(string $productId, string $skuId): ?string

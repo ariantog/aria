@@ -2,7 +2,6 @@
 
 namespace App\Services\TikTokShop;
 
-use App\Models\TiktokShopSync;
 use App\Services\Marketplace\MarketplaceAwbPickListLineResolver;
 use App\Services\Marketplace\MarketplaceAwbPickListPdfAppender;
 use App\Services\Marketplace\TikTokAwbLabelContextResolver;
@@ -37,28 +36,7 @@ class TikTokShopShippingDocumentService
 
     public function resolveShopCipher(?string $shopRef): ?string
     {
-        $shopRef = trim((string) $shopRef);
-
-        if ($shopRef !== '' && Schema::hasTable('tiktok_shop_syncs')) {
-            $fromSync = TiktokShopSync::query()
-                ->where('shop_ref', $shopRef)
-                ->value('shop_cipher');
-            if (filled($fromSync)) {
-                return trim((string) $fromSync);
-            }
-        }
-
-        foreach ($this->openApi->listAuthorizedShops() as $shop) {
-            $id = trim((string) ($shop['id'] ?? ''));
-            $cipher = trim((string) ($shop['cipher'] ?? ''));
-            if ($shopRef !== '' && ($id === $shopRef || $cipher === $shopRef) && $cipher !== '') {
-                return $cipher;
-            }
-        }
-
-        $fallback = trim((string) config('tiktok_shop.shop_cipher', ''));
-
-        return $fallback !== '' ? $fallback : null;
+        return $this->openApi->resolveShopCipherForOrderDetail(null, $shopRef);
     }
 
     /**

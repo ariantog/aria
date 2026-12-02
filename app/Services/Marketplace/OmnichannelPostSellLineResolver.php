@@ -7,7 +7,6 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWebhookEvent;
-use App\Models\TiktokShopSync;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Illuminate\Support\Facades\Schema;
 
@@ -156,20 +155,11 @@ class OmnichannelPostSellLineResolver
             return [];
         }
 
-        $shopCipher = null;
         $shopRef = filled($order->shop_ref) ? (string) $order->shop_ref : null;
-        if ($shopRef !== null && Schema::hasTable('tiktok_shop_syncs')) {
-            $fromSync = TiktokShopSync::query()->where('shop_ref', $shopRef)->value('shop_cipher');
-            if (filled($fromSync)) {
-                $shopCipher = trim((string) $fromSync);
-            }
-        }
-        if ($shopCipher === null || $shopCipher === '') {
-            $fallback = trim((string) config('tiktok_shop.shop_cipher', ''));
-            $shopCipher = $fallback !== '' ? $fallback : null;
-        }
+        $ariaWarehouseId = (int) ($order->aria_warehouse_id ?? 0);
+        $ariaWarehouseId = $ariaWarehouseId > 0 ? $ariaWarehouseId : null;
 
-        $detail = $this->tikTokOpenApi->getOrderDetail($orderRef, $shopCipher, $shopRef);
+        $detail = $this->tikTokOpenApi->getOrderDetail($orderRef, null, $shopRef, $ariaWarehouseId);
         if ($detail === null) {
             return [];
         }

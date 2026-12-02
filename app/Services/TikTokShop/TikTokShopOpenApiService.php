@@ -2,6 +2,7 @@
 
 namespace App\Services\TikTokShop;
 
+use App\Models\MarketplaceWarehouseSync;
 use App\Models\TiktokShopSync;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -44,8 +45,12 @@ class TikTokShopOpenApiService
     /**
      * @return array<string, mixed>|null Decoded API JSON on success.
      */
-    public function getOrderDetail(string $orderId, ?string $shopCipher = null, ?string $shopRef = null): ?array
-    {
+    public function getOrderDetail(
+        string $orderId,
+        ?string $shopCipher = null,
+        ?string $shopRef = null,
+        ?int $ariaWarehouseId = null,
+    ): ?array {
         $orderId = trim($orderId);
         if ($orderId === '') {
             return null;
@@ -55,7 +60,7 @@ class TikTokShopOpenApiService
             return $this->mockOrderDetail($orderId);
         }
 
-        $cipher = $this->resolveShopCipherForOrderDetail($shopCipher, $shopRef);
+        $cipher = $this->resolveShopCipherForOrderDetail($shopCipher, $shopRef, $ariaWarehouseId);
 
         return $this->liveOrderDetail($orderId, $cipher);
     }
@@ -267,24 +272,86 @@ class TikTokShopOpenApiService
         return $appKey !== '' && $appSecret !== '' && $accessToken !== '' && $cipher !== '';
     }
 
-    public function resolveShopCipherForOrderDetail(?string $shopCipher, ?string $shopRef): ?string
-    {
+    /**
+     * Resolve TikTok shop_cipher for order detail and post-sell flows.
+     *
+     * Priority: explicit cipher → marketplace_warehouse_syncs → tiktok_shop_syncs → authorized shops API → config.
+     */
+    public function resolveShopCipherForOrderDetail(
+        ?string $shopCipher,
+        ?string $shopRef,
+        ?int $ariaWarehouseId = null,
+    ): ?string {
         $cipher = filled($shopCipher) ? trim((string) $shopCipher) : '';
         if ($cipher !== '') {
             return $cipher;
         }
 
         $shopRef = filled($shopRef) ? trim((string) $shopRef) : '';
-        if ($shopRef !== '' && Schema::hasTable('tiktok_shop_syncs')) {
+        if ($shopRef === '') {
+            $fallback = trim((string) config('tiktok_shop.shop_cipher', ''));
+
+            return $fallback !== '' ? $fallback : null;
+        }
+
+        $fromMarketplace = $this->resolveShopCipherFromMarketplaceWarehouseSyncs($shopRef, $ariaWarehouseId);
+        if ($fromMarketplace !== null && $fromMarketplace !== '') {
+            return $fromMarketplace;
+        }
+
+        if (Schema::hasTable('tiktok_shop_syncs')) {
             $fromSync = TiktokShopSync::query()->where('shop_ref', $shopRef)->value('shop_cipher');
             if (filled($fromSync)) {
                 return trim((string) $fromSync);
             }
         }
 
+        if ($this->partnerListReady()) {
+            foreach ($this->listAuthorizedShops() as $shop) {
+                $id = trim((string) ($shop['id'] ?? ''));
+                $shopCipherFromApi = trim((string) ($shop['cipher'] ?? ''));
+                if ($id === $shopRef && $shopCipherFromApi !== '') {
+                    return $shopCipherFromApi;
+                }
+            }
+        }
+
         $fallback = trim((string) config('tiktok_shop.shop_cipher', ''));
 
         return $fallback !== '' ? $fallback : null;
+    }
+
+    protected function resolveShopCipherFromMarketplaceWarehouseSyncs(string $shopRef, ?int $ariaWarehouseId = null): ?string
+    {
+        if ($shopRef === '' || ! Schema::hasTable('marketplace_warehouse_syncs')) {
+            return null;
+        }
+
+        $rows = MarketplaceWarehouseSync::query()
+            ->where('channel', MarketplaceWarehouseSync::CHANNEL_TIKTOK)
+            ->where('shop_ref', $shopRef)
+            ->get()
+            ->filter(fn (MarketplaceWarehouseSync $row) => filled(trim((string) ($row->shop_cipher ?? ''))));
+
+        if ($rows->isEmpty()) {
+            return null;
+        }
+
+        $ariaWarehouseId = $ariaWarehouseId !== null && $ariaWarehouseId > 0 ? $ariaWarehouseId : null;
+
+        if ($ariaWarehouseId !== null) {
+            $match = $rows->first(fn (MarketplaceWarehouseSync $row) => (int) $row->warehouse_id === $ariaWarehouseId);
+            if ($match !== null) {
+                return trim((string) $match->shop_cipher);
+            }
+        }
+
+        $withWarehouse = $rows->filter(fn (MarketplaceWarehouseSync $row) => (int) $row->warehouse_id > 0);
+        if ($withWarehouse->isNotEmpty()) {
+            return trim((string) $withWarehouse->first()->shop_cipher);
+        }
+
+        return trim((string) $rows->first()->shop_cipher);
     }
 
     /**
