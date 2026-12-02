@@ -3,7 +3,6 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
-use App\Models\TiktokShopSync;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Illuminate\Support\Facades\Log;
@@ -178,7 +177,9 @@ class MarketplaceChannelOrderDetailEnricher
         }
 
         $shopRef = filled($order->shop_ref) ? (string) $order->shop_ref : null;
-        $shopCipher = $this->resolveTikTokShopCipher($shopRef);
+        $ariaWarehouseId = (int) ($order->aria_warehouse_id ?? 0);
+        $ariaWarehouseId = $ariaWarehouseId > 0 ? $ariaWarehouseId : null;
+        $shopCipher = $this->tikTokOpenApi->resolveShopCipherForOrderDetail(null, $shopRef, $ariaWarehouseId);
 
         if (! $this->tikTokOpenApi->isMock()
             && ! $this->tikTokOpenApi->liveCredentialsReady($shopCipher, $shopRef)) {
@@ -187,8 +188,9 @@ class MarketplaceChannelOrderDetailEnricher
 
         $apiResponse = $this->tikTokOpenApi->getOrderDetail(
             (string) $order->order_ref,
-            $shopCipher,
+            null,
             $shopRef,
+            $ariaWarehouseId,
         );
 
         if ($apiResponse === null) {
@@ -206,22 +208,6 @@ class MarketplaceChannelOrderDetailEnricher
                 ['orders' => [$orderRow]],
             ),
         ]);
-    }
-
-    protected function resolveTikTokShopCipher(?string $shopRef): ?string
-    {
-        if (filled($shopRef) && Schema::hasTable('tiktok_shop_syncs')) {
-            $cipher = TiktokShopSync::query()
-                ->where('shop_ref', $shopRef)
-                ->value('shop_cipher');
-            if (filled($cipher)) {
-                return trim((string) $cipher);
-            }
-        }
-
-        $fallback = trim((string) config('tiktok_shop.shop_cipher', ''));
-
-        return $fallback !== '' ? $fallback : null;
     }
 
     private function shopRefToPositiveInt(?string $shopRef): ?int
