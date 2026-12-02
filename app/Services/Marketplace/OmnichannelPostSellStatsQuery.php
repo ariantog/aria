@@ -20,9 +20,10 @@ class OmnichannelPostSellStatsQuery
     ) {}
 
     /**
+     * @param  (callable('posted'|'eligible_to_post'|'errors'): void)|null  $onBeforeCount
      * @return array{posted: int, eligible_to_post: int, errors: int}
      */
-    public function computeCountsFromDatabase(): array
+    public function computeCountsFromDatabase(?callable $onBeforeCount = null): array
     {
         if (! Schema::hasTable('marketplace_channel_orders')
             || ! Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
@@ -33,19 +34,33 @@ class OmnichannelPostSellStatsQuery
             ];
         }
 
+        $expectedInvoiceOnly = Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice');
         $scope = $this->statsScopeQuery();
 
+        if ($onBeforeCount !== null) {
+            $onBeforeCount('posted');
+        }
         $postedQuery = clone $scope;
         $this->sellPostOrderFilter->applyNativePosted($postedQuery);
         $posted = $postedQuery->count();
 
+        if ($onBeforeCount !== null) {
+            $onBeforeCount('eligible_to_post');
+        }
         $eligibleQuery = clone $scope;
-        $this->sellPostOrderFilter->constrainEligibleForPosting($eligibleQuery);
-        $this->sellPostOrderFilter->constrainNoPendingJubelioSellQueue($eligibleQuery);
+        $this->sellPostOrderFilter->constrainEligibleForPosting($eligibleQuery, $expectedInvoiceOnly);
+        $this->sellPostOrderFilter->constrainNoPendingJubelioSellQueue($eligibleQuery, $expectedInvoiceOnly);
         $eligible = $eligibleQuery->count();
 
+        if ($onBeforeCount !== null) {
+            $onBeforeCount('errors');
+        }
         $errorsQuery = clone $scope;
-        $this->sellPostOrderFilter->apply($errorsQuery, OmnichannelSellPostOrderFilter::FILTER_BLOCKED);
+        $this->sellPostOrderFilter->apply(
+            $errorsQuery,
+            OmnichannelSellPostOrderFilter::FILTER_BLOCKED,
+            $expectedInvoiceOnly,
+        );
         $errors = $errorsQuery->count();
 
         return [

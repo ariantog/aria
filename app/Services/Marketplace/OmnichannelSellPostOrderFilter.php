@@ -46,7 +46,7 @@ class OmnichannelSellPostOrderFilter
     /**
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
-    public function apply(Builder $query, ?string $sellPost): void
+    public function apply(Builder $query, ?string $sellPost, bool $expectedInvoiceOnly = false): void
     {
         $sellPost = self::normalize($sellPost);
         if ($sellPost === null) {
@@ -55,9 +55,9 @@ class OmnichannelSellPostOrderFilter
 
         match ($sellPost) {
             self::FILTER_NATIVE_POSTED => $this->applyNativePosted($query),
-            self::FILTER_LINKED => $this->applyLinked($query),
-            self::FILTER_ELIGIBLE => $this->applyEligible($query),
-            self::FILTER_BLOCKED => $this->applyBlocked($query),
+            self::FILTER_LINKED => $this->applyLinked($query, $expectedInvoiceOnly),
+            self::FILTER_ELIGIBLE => $this->applyEligible($query, $expectedInvoiceOnly),
+            self::FILTER_BLOCKED => $this->applyBlocked($query, $expectedInvoiceOnly),
             default => null,
         };
     }
@@ -96,13 +96,13 @@ class OmnichannelSellPostOrderFilter
     /**
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
-    protected function applyLinked(Builder $query): void
+    protected function applyLinked(Builder $query, bool $expectedInvoiceOnly = false): void
     {
         $query->where(function (Builder $posted): void {
             $posted->whereNull('marketplace_channel_orders.posted_transaction_id')
                 ->orWhere('marketplace_channel_orders.posted_transaction_id', '<=', 0);
         });
-        $this->whereSellInvoiceExists($query);
+        $this->whereSellInvoiceInTransactionsExists($query, exists: true, expectedInvoiceOnly: $expectedInvoiceOnly);
     }
 
     /**
@@ -110,9 +110,9 @@ class OmnichannelSellPostOrderFilter
      *
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
-    public function constrainEligibleForPosting(Builder $query): void
+    public function constrainEligibleForPosting(Builder $query, bool $expectedInvoiceOnly = false): void
     {
-        $this->applyEligible($query);
+        $this->applyEligible($query, $expectedInvoiceOnly);
     }
 
     /**
@@ -120,19 +120,27 @@ class OmnichannelSellPostOrderFilter
      *
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
-    public function constrainNoPendingJubelioSellQueue(Builder $query): void
+    public function constrainNoPendingJubelioSellQueue(Builder $query, bool $expectedInvoiceOnly = false): void
     {
         if (! Schema::hasTable('jubelioorders')) {
             return;
         }
 
-        $query->whereNotExists(function ($sub): void {
+        $useFast = $expectedInvoiceOnly && $this->hasExpectedSellInvoiceColumn();
+
+        $query->whereNotExists(function ($sub) use ($useFast): void {
             $sub->selectRaw('1')
                 ->from('jubelioorders')
                 ->where('jubelioorders.type', 'SELL')
                 ->where('jubelioorders.status', 0)
-                ->where(function ($inv): void {
-                    $this->applySellInvoiceMatch($inv, 'jubelioorders.invoice');
+                ->where(function ($inv) use ($useFast): void {
+                    if ($useFast) {
+                        $inv->whereNotNull('marketplace_channel_orders.expected_sell_invoice')
+                            ->where('marketplace_channel_orders.expected_sell_invoice', '!=', '')
+                            ->whereColumn('jubelioorders.invoice', 'marketplace_channel_orders.expected_sell_invoice');
+                    } else {
+                        $this->applySellInvoiceMatch($inv, 'jubelioorders.invoice');
+                    }
                 });
         });
     }
@@ -140,21 +148,21 @@ class OmnichannelSellPostOrderFilter
     /**
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
-    protected function applyEligible(Builder $query): void
+    protected function applyEligible(Builder $query, bool $expectedInvoiceOnly = false): void
     {
         $this->applyNotPosted($query);
         $query->where('marketplace_channel_orders.aria_warehouse_id', '>', 0);
         $this->constrainShippedGate($query);
-        $this->whereSellInvoiceExists($query, exists: false);
+        $this->whereSellInvoiceInTransactionsExists($query, exists: false, expectedInvoiceOnly: $expectedInvoiceOnly);
     }
 
     /**
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
-    protected function applyBlocked(Builder $query): void
+    protected function applyBlocked(Builder $query, bool $expectedInvoiceOnly = false): void
     {
         $this->applyNotPosted($query);
-        $this->whereSellInvoiceExists($query, exists: false);
+        $this->whereSellInvoiceInTransactionsExists($query, exists: false, expectedInvoiceOnly: $expectedInvoiceOnly);
         $query->where(function (Builder $outer): void {
             $outer->where(function (Builder $unmapped): void {
                 $unmapped->whereNull('marketplace_channel_orders.aria_warehouse_id')
@@ -205,18 +213,33 @@ class OmnichannelSellPostOrderFilter
     }
 
     /**
+     * Exists / not-exists on transactions.type=SELL matched to the channel order invoice.
+     *
+     * When {@see $expectedInvoiceOnly} is true and `expected_sell_invoice` column exists, match only
+     * `whereColumn(transactions.invoice, expected_sell_invoice)` — skips CONCAT prefix fallbacks.
+     *
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
-    protected function whereSellInvoiceExists(Builder $query, bool $exists = true): void
-    {
+    public function whereSellInvoiceInTransactionsExists(
+        Builder $query,
+        bool $exists = true,
+        bool $expectedInvoiceOnly = false,
+    ): void {
         $method = $exists ? 'whereExists' : 'whereNotExists';
+        $useFast = $expectedInvoiceOnly && $this->hasExpectedSellInvoiceColumn();
 
-        $query->{$method}(function ($sub): void {
+        $query->{$method}(function ($sub) use ($useFast): void {
             $sub->selectRaw('1')
                 ->from('transactions')
                 ->where('transactions.type', Transaction::TYPE_SELL)
-                ->where(function ($inv): void {
-                    $this->applySellInvoiceMatch($inv, 'transactions.invoice');
+                ->where(function ($inv) use ($useFast): void {
+                    if ($useFast) {
+                        $inv->whereNotNull('marketplace_channel_orders.expected_sell_invoice')
+                            ->where('marketplace_channel_orders.expected_sell_invoice', '!=', '')
+                            ->whereColumn('transactions.invoice', 'marketplace_channel_orders.expected_sell_invoice');
+                    } else {
+                        $this->applySellInvoiceMatch($inv, 'transactions.invoice');
+                    }
                 });
         });
     }

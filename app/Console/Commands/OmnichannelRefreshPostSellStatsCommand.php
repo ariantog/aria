@@ -31,7 +31,14 @@ class OmnichannelRefreshPostSellStatsCommand extends Command
         }
 
         $this->info('Recounting post-sell KPIs (posted / eligible / post errors)…');
-        $row = $store->rebuildFull();
+        $row = $store->rebuildFull(function (string $phase): void {
+            $messages = [
+                'posted' => 'Counting posted…',
+                'eligible_to_post' => 'Counting eligible to post…',
+                'errors' => 'Counting post errors…',
+            ];
+            $this->line($messages[$phase] ?? "Counting {$phase}…");
+        });
         $this->info(sprintf(
             'Post-sell stats refreshed at %s — posted=%d eligible=%d errors=%d',
             $row->updated_at?->toDateTimeString() ?? 'n/a',
