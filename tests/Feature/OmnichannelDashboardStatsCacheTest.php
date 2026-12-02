@@ -13,8 +13,10 @@ use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\OmnichannelPostSellStatsQuery;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use Illuminate\Support\Carbon;
+use App\Jobs\RefreshOmnichannelPostSellStatsJob;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Mockery\MockInterface;
 
@@ -219,4 +221,47 @@ it('full scan query still matches eligibility for dashboard regression', functio
 
     $scan = app(OmnichannelPostSellStatsQuery::class)->computeCountsFromDatabase();
     expect($scan['posted'])->toBe(1);
+});
+
+it('persists expected_sell_invoice on channel order save when column exists', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_02_120000_add_expected_sell_invoice_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'INV-COL-PERSIST',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $order->refresh();
+
+    expect($order->expected_sell_invoice)->toBe('SP-INV-COL-PERSIST');
+});
+
+it('queues debounced stats refresh instead of sync rebuild on missing snapshot row', function () {
+    Queue::fake();
+
+    OmnichannelPostSellStat::query()->where('id', OmnichannelPostSellStat::ROW_ID)->delete();
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'STATS-Q-JOB',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => 0,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    Queue::assertPushed(RefreshOmnichannelPostSellStatsJob::class);
+
+    $row = OmnichannelPostSellStat::query()->find(OmnichannelPostSellStat::ROW_ID);
+    expect($row)->not->toBeNull();
 });

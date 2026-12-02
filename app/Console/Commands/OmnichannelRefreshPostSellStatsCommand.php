@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 class OmnichannelRefreshPostSellStatsCommand extends Command
@@ -19,6 +20,14 @@ class OmnichannelRefreshPostSellStatsCommand extends Command
             $this->warn('Tabel snapshot atau marketplace_channel_orders belum ada.');
 
             return self::SUCCESS;
+        }
+
+        if (DB::connection()->getDriverName() === 'mysql') {
+            try {
+                DB::statement('SET SESSION max_statement_time = 0');
+            } catch (\Throwable) {
+                // Server may not support max_statement_time — continue without session override.
+            }
         }
 
         $this->info('Recounting post-sell KPIs (posted / eligible / post errors)…');

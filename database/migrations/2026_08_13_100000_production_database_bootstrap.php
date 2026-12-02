@@ -119,6 +119,7 @@ return new class extends Migration
         (require __DIR__.'/2026_11_23_160000_install_marketplace_warehouse_syncs_table.php')->up();
         (require __DIR__.'/2026_11_30_140000_install_user_omnichannel_warehouses.php')->up();
         (require __DIR__.'/2026_12_01_100000_add_marketplace_link_search_indexes_to_items.php')->up();
+        (require __DIR__.'/2026_12_02_120000_add_expected_sell_invoice_to_marketplace_channel_orders.php')->up();
     }
 
     public function down(): void

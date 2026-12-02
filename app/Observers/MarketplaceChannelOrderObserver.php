@@ -3,15 +3,28 @@
 namespace App\Observers;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelDashboardCacheBuster;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
+use Illuminate\Support\Facades\Schema;
 
 class MarketplaceChannelOrderObserver
 {
     public function __construct(
         private OmnichannelPostSellStatsStore $postSellStats,
         private OmnichannelDashboardCacheBuster $cacheBuster,
+        private MarketplaceSellPostGuard $sellPostGuard,
     ) {}
+
+    public function saving(MarketplaceChannelOrder $order): void
+    {
+        if (! Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice')) {
+            return;
+        }
+
+        $invoice = $this->sellPostGuard->resolveNativeInvoice($order);
+        $order->expected_sell_invoice = $invoice !== '' ? $invoice : null;
+    }
 
     public function saved(MarketplaceChannelOrder $order): void
     {

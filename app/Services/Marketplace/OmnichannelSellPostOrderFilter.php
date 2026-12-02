@@ -132,7 +132,7 @@ class OmnichannelSellPostOrderFilter
                 ->where('jubelioorders.type', 'SELL')
                 ->where('jubelioorders.status', 0)
                 ->where(function ($inv): void {
-                    $this->applyOrderRefInvoiceMatch($inv, 'jubelioorders.invoice');
+                    $this->applySellInvoiceMatch($inv, 'jubelioorders.invoice');
                 });
         });
     }
@@ -216,9 +216,40 @@ class OmnichannelSellPostOrderFilter
                 ->from('transactions')
                 ->where('transactions.type', Transaction::TYPE_SELL)
                 ->where(function ($inv): void {
-                    $this->applyOrderRefInvoiceMatch($inv, 'transactions.invoice');
+                    $this->applySellInvoiceMatch($inv, 'transactions.invoice');
                 });
         });
+    }
+
+    /**
+     * @param  \Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder  $inv
+     */
+    protected function applySellInvoiceMatch($inv, string $invoiceColumn): void
+    {
+        if ($this->hasExpectedSellInvoiceColumn()) {
+            $inv->where(function ($match) use ($invoiceColumn): void {
+                $match->where(function ($stored) use ($invoiceColumn): void {
+                    $stored->whereNotNull('marketplace_channel_orders.expected_sell_invoice')
+                        ->where('marketplace_channel_orders.expected_sell_invoice', '!=', '')
+                        ->whereColumn($invoiceColumn, 'marketplace_channel_orders.expected_sell_invoice');
+                })->orWhere(function ($fallback) use ($invoiceColumn): void {
+                    $fallback->where(function ($empty): void {
+                        $empty->whereNull('marketplace_channel_orders.expected_sell_invoice')
+                            ->orWhere('marketplace_channel_orders.expected_sell_invoice', '=', '');
+                    });
+                    $this->applyOrderRefInvoiceMatch($fallback, $invoiceColumn);
+                });
+            });
+
+            return;
+        }
+
+        $this->applyOrderRefInvoiceMatch($inv, $invoiceColumn);
+    }
+
+    protected function hasExpectedSellInvoiceColumn(): bool
+    {
+        return Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice');
     }
 
     /**

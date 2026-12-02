@@ -16,6 +16,7 @@ use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use App\Services\Marketplace\OmnichannelUserWarehouseScope;
 use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
+use App\Services\Marketplace\OmnichannelOpsBucketStatsCache;
 use App\Services\Marketplace\OmnichannelOrderDetailReader;
 use App\Services\Marketplace\OmnichannelOrderSellPostListState;
 use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
@@ -44,6 +45,7 @@ class OmnichannelOrdersController extends Controller
         MarketplaceWebhookStatusPresenter $statusPresenter,
         MarketplaceChannelOrderWarehousePersist $warehousePersist,
         MarketplaceChannelOrderOpsBucket $opsBucket,
+        OmnichannelOpsBucketStatsCache $opsBucketStatsCache,
         OmnichannelPostSellEligibility $postSellEligibility,
         OmnichannelPostSellDashboardStats $postSellDashboardStats,
         OmnichannelUserWarehouseScope $warehouseScope,
@@ -66,14 +68,11 @@ class OmnichannelOrdersController extends Controller
         $rows = null;
         $statusOptions = $opsBucket->knownOrderStatusHints($filters['channel']);
         $opsBucketStats = [];
-        $nativePostedCount = null;
         $postSellDashboardCounts = null;
 
         if ($filters['view'] === 'orders' && $ordersTableExists) {
             $statsBaseQuery = $inboxQuery->ordersQueryForStats($filters, $viewer);
-            $opsBucketStats = $opsBucket->aggregateBucketCounts($statsBaseQuery, $filters['channel']);
-            $nativePostedCount = $opsBucketStats['native_posted'] ?? null;
-            unset($opsBucketStats['native_posted']);
+            $opsBucketStats = $opsBucketStatsCache->countBuckets($statsBaseQuery, $filters);
             $postSellDashboardCounts = $postSellDashboardStats->counts();
             $rows = $inboxQuery->ordersQuery($filters, $viewer)
                 ->paginate($filters['per_page'])
@@ -180,7 +179,7 @@ class OmnichannelOrdersController extends Controller
             'opsBucketStats' => $opsBucketStats,
             'opsBucketService' => $opsBucket,
             'shippingAgentOptions' => $shippingAgentOptions,
-            'nativePostedCount' => $nativePostedCount,
+            'nativePostedCount' => $postSellDashboardCounts['posted'] ?? null,
             'postSellDashboardCounts' => $postSellDashboardCounts,
             'postSellByOrderId' => $postSellByOrderId,
             'jubelioActive' => (bool) config('services.jubelio.active'),

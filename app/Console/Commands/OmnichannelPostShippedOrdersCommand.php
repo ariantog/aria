@@ -97,7 +97,7 @@ class OmnichannelPostShippedOrdersCommand extends Command
         );
         if ($reconciled > 0) {
             $this->line("Reconciled {$reconciled} native channel order(s) with existing SELL invoice.");
-            app(OmnichannelPostSellStatsStore::class)->rebuildFull();
+            app(OmnichannelPostSellStatsStore::class)->queueDebouncedFullRefresh();
         }
 
         $modeDetail = $orderRef !== null

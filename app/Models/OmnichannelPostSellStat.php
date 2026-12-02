@@ -8,6 +8,8 @@ class OmnichannelPostSellStat extends Model
 {
     public const ROW_ID = 1;
 
+    public const CREATED_AT = null;
+
     public $incrementing = false;
 
     protected $table = 'omnichannel_post_sell_stats';

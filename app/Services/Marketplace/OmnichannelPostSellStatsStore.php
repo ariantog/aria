@@ -131,10 +131,21 @@ class OmnichannelPostSellStatsStore
 
         DB::transaction(function () use ($scopeKey, $before, $after): void {
             $row = OmnichannelPostSellStat::query()->lockForUpdate()->find(OmnichannelPostSellStat::ROW_ID);
-            if ($row === null || $row->scope_key !== $scopeKey) {
-                $this->rebuildFull();
+            $needsRefresh = false;
 
-                return;
+            if ($row === null || $row->scope_key !== $scopeKey) {
+                OmnichannelPostSellStat::query()->updateOrInsert(
+                    ['id' => OmnichannelPostSellStat::ROW_ID],
+                    [
+                        'scope_key' => $scopeKey,
+                        'posted' => 0,
+                        'eligible_to_post' => 0,
+                        'errors' => 0,
+                        'updated_at' => now(),
+                    ],
+                );
+                $row = OmnichannelPostSellStat::query()->lockForUpdate()->findOrFail(OmnichannelPostSellStat::ROW_ID);
+                $needsRefresh = true;
             }
 
             foreach ([$before, $after] as $index => $bucket) {
@@ -149,6 +160,10 @@ class OmnichannelPostSellStatsStore
 
             $row->updated_at = now();
             $row->save();
+
+            if ($needsRefresh) {
+                $this->queueDebouncedFullRefresh();
+            }
         });
     }
 
@@ -169,16 +184,31 @@ class OmnichannelPostSellStatsStore
         DB::transaction(function () use ($before): void {
             $scopeKey = $this->scope->scopeKey();
             $row = OmnichannelPostSellStat::query()->lockForUpdate()->find(OmnichannelPostSellStat::ROW_ID);
-            if ($row === null || $row->scope_key !== $scopeKey) {
-                $this->rebuildFull();
+            $needsRefresh = false;
 
-                return;
+            if ($row === null || $row->scope_key !== $scopeKey) {
+                OmnichannelPostSellStat::query()->updateOrInsert(
+                    ['id' => OmnichannelPostSellStat::ROW_ID],
+                    [
+                        'scope_key' => $scopeKey,
+                        'posted' => 0,
+                        'eligible_to_post' => 0,
+                        'errors' => 0,
+                        'updated_at' => now(),
+                    ],
+                );
+                $row = OmnichannelPostSellStat::query()->lockForUpdate()->findOrFail(OmnichannelPostSellStat::ROW_ID);
+                $needsRefresh = true;
             }
 
             $column = $this->columnForBucket($before);
             $row->{$column} = max(0, (int) $row->{$column} - 1);
             $row->updated_at = now();
             $row->save();
+
+            if ($needsRefresh) {
+                $this->queueDebouncedFullRefresh();
+            }
         });
     }
 
@@ -188,6 +218,11 @@ class OmnichannelPostSellStatsStore
             return;
         }
 
+        $this->queueDebouncedFullRefresh();
+    }
+
+    public function queueDebouncedFullRefresh(): void
+    {
         $debounceSeconds = max(30, (int) config('marketplace.dashboard_cache.post_sell_fresh_seconds', 180));
         $lockKey = 'omnichannel.post_sell_stats_refresh_queued';
 

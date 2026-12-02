@@ -6,7 +6,7 @@ Performance model follows **Jubelio index** (`JubelioController@index`): one bou
 
 | Piece | Behavior |
 |-------|----------|
-| **Ops tab cards** | `MarketplaceChannelOrderOpsBucket::aggregateBucketCounts()` — single `SELECT` with `COUNT(CASE WHEN …)` per bucket on `ordersQueryForStats()` (date/channel/warehouse filters). Tab links only change list `ops_bucket`. |
+| **Ops tab cards** | `OmnichannelOpsBucketStatsCache::countBuckets()` — cached per-filter counts on `ordersQueryForStats()` (avoids heavy aggregate scan on every page view). Tab links only change list `ops_bucket`. |
 | **Native posted** | Ops aggregate may count `posted_transaction_id > 0` as a lightweight hint; **post-sell KPI “Posted”** uses `OmnichannelSellPostOrderFilter::applyNativePosted` (linked txn `submit_type = marketplace` only — matches `sell_post=native_posted`). |
 | **Status filter hints** | Static list from ops-bucket status maps (`knownOrderStatusHints`) — no `DISTINCT order_status` on each request. |
 | **Shop / warehouse dropdowns** | Short TTL cache on `MarketplaceWebhookShopWarehouseResolver` (default **120s**). |
