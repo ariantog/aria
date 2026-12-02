@@ -81,7 +81,7 @@ it('hydrates shopee order list row from shadow snapshot and persists warehouse f
         ->get(route('omnichannel.orders.index', ['view' => 'orders', 'order_ref' => $orderRef]))
         ->assertOk();
 
-    expect($index->getContent())->toContain('data-testid="omnichannel-order-gudang-loading-'.$order->id.'"');
+    expect($index->getContent())->toContain('Gudang - Online Sambisari');
 
     $this->actingAs($admin)
         ->postJson(route('omnichannel.orders.warehouse-labels'), ['ids' => [$order->id]])
