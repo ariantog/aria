@@ -3,9 +3,11 @@
 namespace App\Services\Marketplace;
 
 use App\Models\Jubelioorder;
+use App\Models\Jubeliosync;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\Transaction;
 use App\Services\Jubelio\JubelioOrderSyncStatus;
+use App\Services\Jubelio\JubelioResiScanService;
 use App\Services\Jubelio\JubelioSellInvoiceGuard;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Carbon;
@@ -18,6 +20,7 @@ class MarketplaceSellPostGuard
     public function __construct(
         private JubelioSellInvoiceGuard $sellInvoiceGuard,
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
+        private JubelioResiScanService $resiScanService,
     ) {}
 
     public function invoiceTaken(string $invoice, ?int $exceptJubelioOrderId = null): bool
@@ -79,9 +82,10 @@ class MarketplaceSellPostGuard
                 }
             }
         } elseif ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            $tt = 'TT-'.$orderRef;
-            if (! in_array($tt, $candidates, true)) {
-                $candidates[] = $tt;
+            $prefix = strtoupper((string) ($order->commerce_platform ?? '')) === 'TOKOPEDIA' ? 'TP' : 'TT';
+            $bare = $prefix.'-'.$orderRef;
+            if (! in_array($bare, $candidates, true)) {
+                $candidates[] = $bare;
             }
         }
 
@@ -295,6 +299,16 @@ class MarketplaceSellPostGuard
 
     public function resolveNativeInvoice(MarketplaceChannelOrder $order): string
     {
+        return $this->resolveCanonicalSellInvoice($order);
+    }
+
+    /**
+     * Canonical SELL invoice for new native writes — matches Jubelio resi scan (`config/jubelio_resi_scan`).
+     * TikTok / Tokopedia: `{TT|TP}-{order_ref}` with optional `-{jubelio_store_id}` when jubeliosync maps the order gudang.
+     * Without a mapped store id, invoice stays bare (JubelioResiScanService::appendJubelioStoreIdIfConfigured).
+     */
+    public function resolveCanonicalSellInvoice(MarketplaceChannelOrder $order): string
+    {
         $channel = strtolower((string) $order->channel);
         $orderRef = trim((string) $order->order_ref);
 
@@ -305,10 +319,32 @@ class MarketplaceSellPostGuard
         }
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            return 'TT-'.$orderRef;
+            $marketplaceKey = strtoupper((string) ($order->commerce_platform ?? '')) === 'TOKOPEDIA'
+                ? 'tokopedia'
+                : 'tiktok';
+            $jubelioStoreId = $this->resolveJubelioStoreIdForWarehouse((int) ($order->aria_warehouse_id ?? 0));
+
+            return $this->resiScanService->formatInvoice($marketplaceKey, $orderRef, $jubelioStoreId);
         }
 
         return $orderRef;
+    }
+
+    private function resolveJubelioStoreIdForWarehouse(int $warehouseId): ?int
+    {
+        if ($warehouseId <= 0 || ! Schema::hasTable('jubeliosyncs')) {
+            return null;
+        }
+
+        $storeId = Jubeliosync::query()
+            ->where('warehouse_id', $warehouseId)
+            ->value('jubelio_store_id');
+
+        if ($storeId === null || (int) $storeId <= 0) {
+            return null;
+        }
+
+        return (int) $storeId;
     }
 
     public function existingSellTransactionId(string $invoice): ?int

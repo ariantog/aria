@@ -26,16 +26,17 @@ function seedTikTokSuffixReconcileOrder(string $orderRef = '587217622065645445')
     $warehouse = Addrbook::factory()->warehouse()->create();
     $customer = Addrbook::factory()->customer()->create();
 
-    Item::factory()->create([
-        'code' => 'WRONG-SKU',
-        'tiktok_shop_product_id' => 'PROD-X',
-        'tiktok_shop_sku_id' => 'SKU-X',
+    $item = Item::factory()->create([
+        'code' => 'TT-LINK-SKU',
+        'tiktok_shop_product_id' => 'PROD-999',
+        'tiktok_shop_sku_id' => 'SKU-999',
+        'price' => 50000,
     ]);
 
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
-        'item_id' => Item::query()->where('code', 'WRONG-SKU')->value('id'),
-        'quantity' => 0,
+        'item_id' => $item->id,
+        'quantity' => 10,
         'on_order' => 0,
     ]);
 
@@ -71,7 +72,7 @@ function seedTikTokSuffixReconcileOrder(string $orderRef = '587217622065645445')
                 'order_id' => $orderRef,
                 'line_items' => [
                     [
-                        'seller_sku' => 'MISSING-LINK-SKU',
+                        'seller_sku' => 'TT-LINK-SKU',
                         'quantity' => 1,
                         'product_id' => 'PROD-999',
                         'sku_id' => 'SKU-999',
@@ -143,4 +144,47 @@ it('resolveExistingSellInvoice matches TP suffix for tokopedia commerce platform
     $resolved = app(MarketplaceSellPostGuard::class)->resolveExistingSellInvoice($order->fresh());
 
     expect($resolved)->toBe($suffixInvoice);
+});
+
+it('resolveCanonicalSellInvoice returns suffixed TT when jubeliosync maps warehouse', function () {
+    $orderRef = '588000111222333444';
+    $order = seedTikTokSuffixReconcileOrder($orderRef);
+
+    $invoice = app(MarketplaceSellPostGuard::class)->resolveCanonicalSellInvoice($order);
+
+    expect($invoice)->toBe('TT-'.$orderRef.'-32327');
+});
+
+it('resolveCanonicalSellInvoice returns TP suffix for tokopedia commerce platform', function () {
+    $orderRef = '588111222333444555';
+    $order = seedTikTokSuffixReconcileOrder($orderRef);
+    $order->forceFill(['commerce_platform' => 'TOKOPEDIA'])->save();
+
+    $invoice = app(MarketplaceSellPostGuard::class)->resolveCanonicalSellInvoice($order->fresh());
+
+    expect($invoice)->toBe('TP-'.$orderRef.'-32327');
+});
+
+it('eligibility resolveInvoice matches canonical suffixed invoice', function () {
+    $orderRef = '588222333444555666';
+    $order = seedTikTokSuffixReconcileOrder($orderRef);
+
+    $invoice = app(\App\Services\Marketplace\OmnichannelPostSellEligibility::class)->resolveInvoice($order);
+
+    expect($invoice)->toBe('TT-'.$orderRef.'-32327');
+});
+
+it('native tiktok post creates sell with suffixed invoice when store mapped', function () {
+    $orderRef = '588333444555666777';
+    $order = seedTikTokSuffixReconcileOrder($orderRef);
+    $suffixInvoice = 'TT-'.$orderRef.'-32327';
+
+    $result = app(OmnichannelShippedOrderPoster::class)->postOrder($order->fresh(), false);
+
+    expect($result['posted'])->toBeTrue()
+        ->and($result['skipped'])->toBeFalse()
+        ->and(Transaction::query()->where('invoice', $suffixInvoice)->exists())->toBeTrue();
+
+    $order->refresh();
+    expect((int) $order->posted_transaction_id)->toBeGreaterThan(0);
 });
