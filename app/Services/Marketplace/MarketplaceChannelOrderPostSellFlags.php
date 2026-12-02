@@ -13,7 +13,9 @@ class MarketplaceChannelOrderPostSellFlags
 {
     public function __construct(
         private OmnichannelPostSellStatsScope $statsScope,
-        private OmnichannelPostSellStatsClassifier $classifier,
+        private OmnichannelPostSellEligibility $eligibility,
+        private MarketplaceSellPostGuard $sellPostGuard,
+        private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
         private MarketplaceChannelOrderOpsBucket $opsBucket,
     ) {}
 
@@ -84,7 +86,7 @@ class MarketplaceChannelOrderPostSellFlags
         $error = false;
 
         if ($postSellShipped) {
-            $bucket = $this->classifier->classify($order);
+            $bucket = $this->kpiBucketForOrder($order);
             match ($bucket) {
                 OmnichannelPostSellStatsClassifier::BUCKET_POSTED => $nativePosted = true,
                 OmnichannelPostSellStatsClassifier::BUCKET_ELIGIBLE => $eligible = true,
@@ -190,6 +192,40 @@ class MarketplaceChannelOrderPostSellFlags
             });
 
         return $changed;
+    }
+
+    /**
+     * Mirror {@see OmnichannelPostSellStatsClassifier::classify()} without circular DI.
+     *
+     * @return OmnichannelPostSellStatsClassifier::BUCKET_*|null
+     */
+    private function kpiBucketForOrder(MarketplaceChannelOrder $order): ?string
+    {
+        if ($this->sellPostOrderFilter->orderMatchesNativePosted($order)) {
+            return OmnichannelPostSellStatsClassifier::BUCKET_POSTED;
+        }
+
+        if ((int) ($order->posted_transaction_id ?? 0) > 0) {
+            return null;
+        }
+
+        if ($this->columnsReady()) {
+            if ((bool) ($order->has_sell_invoice ?? false)) {
+                return null;
+            }
+        } elseif ($this->sellPostGuard->resolveExistingSellInvoice($order) !== null) {
+            return null;
+        }
+
+        if (! $this->eligibility->passesGate($order)) {
+            return OmnichannelPostSellStatsClassifier::BUCKET_ERROR;
+        }
+
+        if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
+            return OmnichannelPostSellStatsClassifier::BUCKET_ERROR;
+        }
+
+        return OmnichannelPostSellStatsClassifier::BUCKET_ELIGIBLE;
     }
 
     private function orderHasSellInvoice(MarketplaceChannelOrder $order): bool
