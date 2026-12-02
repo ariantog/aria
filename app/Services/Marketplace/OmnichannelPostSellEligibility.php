@@ -25,6 +25,10 @@ class OmnichannelPostSellEligibility
 
     public function configDryRun(): bool
     {
+        if ($this->masterEnabled()) {
+            return false;
+        }
+
         return (bool) config('marketplace.post_sell.dry_run', false);
     }
 

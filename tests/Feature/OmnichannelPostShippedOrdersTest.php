@@ -57,9 +57,10 @@ function seedNativePostFixture(array $orderOverrides = []): array
         'bin_id' => 0,
     ]);
 
+    $defaultRef = $orderOverrides['order_ref'] ?? '241128ABC';
     $order = createMarketplaceChannelOrder(array_merge([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'order_ref' => '241128ABC',
+        'order_ref' => $defaultRef,
         'shop_ref' => '9001',
         'order_status' => 'SHIPPED',
         'aria_warehouse_id' => $warehouse->id,
@@ -68,25 +69,29 @@ function seedNativePostFixture(array $orderOverrides = []): array
         'marketplace_ordered_at' => now()->subHour(),
     ], $orderOverrides));
 
-    MarketplaceOrderShadow::create([
-        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
-        'shop_id' => 9001,
-        'external_order_sn' => '241128ABC',
-        'channel_status' => 'SHIPPED',
-        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
-        'line_summary' => [
-            'lines' => [
-                [
-                    'sku' => 'NATIVE-SKU-1',
-                    'qty' => 2,
-                    'amount' => 100000,
-                    'shopee_item_id' => 88001,
-                    'shopee_model_id' => 99001,
+    MarketplaceOrderShadow::query()->updateOrCreate(
+        [
+            'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+            'external_order_sn' => $defaultRef,
+        ],
+        [
+            'shop_id' => 9001,
+            'channel_status' => 'SHIPPED',
+            'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+            'line_summary' => [
+                'lines' => [
+                    [
+                        'sku' => 'NATIVE-SKU-1',
+                        'qty' => 2,
+                        'amount' => 100000,
+                        'shopee_item_id' => 88001,
+                        'shopee_model_id' => 99001,
+                    ],
                 ],
             ],
+            'last_event_at' => now(),
         ],
-        'last_event_at' => now(),
-    ]);
+    );
 
     return compact('warehouse', 'customer', 'item', 'order');
 }
@@ -199,6 +204,25 @@ it('dry run does not create a transaction', function () {
 
     expect($stats['dry_run'])->toBe(1)
         ->and(Transaction::query()->where('invoice', 'SP-241128ABC')->exists())->toBeFalse();
+});
+
+it('ignores env dry run when post sells master is enabled unless cli forces dry run', function () {
+    seedNativePostFixture();
+    config([
+        'marketplace.post_sell.enabled' => true,
+        'marketplace.post_sell.dry_run' => true,
+    ]);
+
+    expect(app(OmnichannelPostSellEligibility::class)->configDryRun())->toBeFalse();
+
+    $live = app(OmnichannelShippedOrderPoster::class)->runBatch(null, 5, false);
+    expect($live['dry_run'])->toBe(0)
+        ->and($live['posted'])->toBe(1);
+
+    ['order' => $order] = seedNativePostFixture(['order_ref' => '241128DRY2']);
+    $shadow = app(OmnichannelShippedOrderPoster::class)->runBatch(null, 5, true, '241128DRY2');
+    expect($shadow['dry_run'])->toBe(1)
+        ->and($order->fresh()->posted_transaction_id)->toBe(0);
 });
 
 it('posts sell and marks channel order posted', function () {

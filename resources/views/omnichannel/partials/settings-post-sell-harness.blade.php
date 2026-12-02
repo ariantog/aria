@@ -22,7 +22,11 @@ $lastStats = is_array($postSellHarnessLastRun['stats'] ?? null) ? $postSellHarne
         <div class="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2 dark:border-gray-600 dark:bg-gray-900/40">
             <dt class="text-[10px] font-semibold uppercase text-gray-500">OMNICHANNEL_POST_SELL_DRY_RUN</dt>
             <dd class="mt-0.5 font-medium {{ ($postSellEnvDryRun ?? false) ? 'text-blue-800' : 'text-gray-700' }}">
-                {{ ($postSellEnvDryRun ?? false) ? 'true (cron juga shadow)' : 'false' }}
+                @if($postSellEnabled ?? false)
+                    diabaikan saat POST_SELLS=true — cron posting live; uji shadow via <code class="text-[11px]">omnichannel:post-shipped-orders --dry-run</code>
+                @else
+                    {{ ($postSellEnvDryRun ?? false) ? 'true (cron shadow)' : 'false' }}
+                @endif
             </dd>
         </div>
         <div class="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2 dark:border-gray-600 dark:bg-gray-900/40 sm:col-span-2">
@@ -94,8 +98,9 @@ $lastStats = is_array($postSellHarnessLastRun['stats'] ?? null) ? $postSellHarne
             Gate fulfillment: <strong>Shipped (platform)</strong> — tab ready-to-ship / cetak AWB tidak memicu posting SELL.
         </li>
         <li>
-            Set <code class="text-xs">OMNICHANNEL_POST_SELL_DRY_RUN=true</code>; jalankan dry-run (tombol di atas atau cron percobaan); bandingkan dengan
+            Saat <code class="text-xs">OMNICHANNEL_POST_SELLS=false</code>: boleh <code class="text-xs">OMNICHANNEL_POST_SELL_DRY_RUN=true</code> untuk cron shadow, atau tombol dry-run di atas / <code class="text-xs">omnichannel:post-shipped-orders --dry-run</code>; bandingkan dengan
             <a href="{{ route('omnichannel.orders.index') }}" class="font-medium text-blue-800 underline">Current orders</a> dan log Jubelio.
+            Setelah <code class="text-xs">POST_SELLS=true</code>, env dry-run tidak dipakai — gunakan flag <code class="text-xs">--dry-run</code> untuk uji.
         </li>
         <li>Pastikan tidak ada error &quot;item tidak tertaut&quot; untuk SKU rutin.</li>
         <li>Satu SELL per invoice <code class="text-xs">SP-…</code> (reconcile safety net aktif).</li>
