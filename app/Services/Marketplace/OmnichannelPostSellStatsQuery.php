@@ -17,10 +17,11 @@ class OmnichannelPostSellStatsQuery
         private OmnichannelPostSellStatsClassifier $classifier,
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
+        private OmnichannelPostSellStatsChannelRecount $channelRecount,
     ) {}
 
     /**
-     * @param  (callable('posted'|'eligible_to_post'|'errors'): void)|null  $onBeforeCount
+     * @param  (callable('posted'|'eligible_to_post'|'errors'|'indexing'): void)|null  $onBeforeCount
      * @return array{posted: int, eligible_to_post: int, errors: int}
      */
     public function computeCountsFromDatabase(?callable $onBeforeCount = null): array
@@ -32,6 +33,10 @@ class OmnichannelPostSellStatsQuery
                 'eligible_to_post' => 0,
                 'errors' => 0,
             ];
+        }
+
+        if ($this->channelRecount->canUseChannelRecount()) {
+            return $this->channelRecount->computeCounts($onBeforeCount);
         }
 
         $expectedInvoiceOnly = Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice');

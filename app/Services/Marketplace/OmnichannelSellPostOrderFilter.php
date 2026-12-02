@@ -120,6 +120,111 @@ class OmnichannelSellPostOrderFilter
      *
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
+    /**
+     * Stats recount: native posted via bounded transaction id list (per channel scope).
+     *
+     * @param  list<int>  $nativeMarketplaceTransactionIds
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    public function constrainNativePostedForRecount(Builder $query, array $nativeMarketplaceTransactionIds): void
+    {
+        $query->where('marketplace_channel_orders.posted_transaction_id', '>', 0);
+
+        if ($nativeMarketplaceTransactionIds === []) {
+            $query->whereRaw('0 = 1');
+
+            return;
+        }
+
+        $query->whereIn('marketplace_channel_orders.posted_transaction_id', $nativeMarketplaceTransactionIds);
+    }
+
+    /**
+     * Stats recount: eligible bucket via expected_sell_invoice anti-join lists (no correlated exists).
+     *
+     * @param  list<string>  $takenSellInvoices
+     * @param  list<string>  $pendingJubelioSellInvoices
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    public function constrainEligibleForPostingWithInvoiceLists(
+        Builder $query,
+        array $takenSellInvoices,
+        array $pendingJubelioSellInvoices,
+    ): void {
+        $this->applyNotPosted($query);
+        $query->where('marketplace_channel_orders.aria_warehouse_id', '>', 0);
+        $this->constrainShippedGate($query);
+        $query->whereNotNull('marketplace_channel_orders.expected_sell_invoice')
+            ->where('marketplace_channel_orders.expected_sell_invoice', '!=', '');
+        $this->constrainExpectedSellInvoiceNotInLists($query, $takenSellInvoices, $pendingJubelioSellInvoices);
+    }
+
+    /**
+     * Stats recount: blocked / post-errors bucket.
+     *
+     * @param  list<string>  $takenSellInvoices
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    public function constrainBlockedForRecount(Builder $query, array $takenSellInvoices): void
+    {
+        $this->applyNotPosted($query);
+        $this->constrainExpectedSellInvoiceNotIn($query, $takenSellInvoices);
+        $query->where(function (Builder $outer): void {
+            $outer->where(function (Builder $unmapped): void {
+                $unmapped->whereNull('marketplace_channel_orders.aria_warehouse_id')
+                    ->orWhere('marketplace_channel_orders.aria_warehouse_id', '<=', 0);
+            })->orWhere(function (Builder $notShipped): void {
+                $notShipped->whereNot(function (Builder $shipped): void {
+                    $this->constrainShippedGate($shipped);
+                });
+            });
+        });
+    }
+
+    /**
+     * @param  list<string>  $takenSellInvoices
+     * @param  list<string>  $pendingJubelioSellInvoices
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    public function constrainExpectedSellInvoiceNotInLists(
+        Builder $query,
+        array $takenSellInvoices,
+        array $pendingJubelioSellInvoices,
+    ): void {
+        $blocked = array_values(array_unique(array_merge($takenSellInvoices, $pendingJubelioSellInvoices)));
+        if ($blocked === []) {
+            return;
+        }
+
+        $query->where(function (Builder $outer) use ($blocked): void {
+            $outer->whereNull('marketplace_channel_orders.expected_sell_invoice')
+                ->orWhere('marketplace_channel_orders.expected_sell_invoice', '=', '')
+                ->orWhereNotIn('marketplace_channel_orders.expected_sell_invoice', $blocked);
+        });
+    }
+
+    /**
+     * @param  list<string>  $takenSellInvoices
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    public function constrainExpectedSellInvoiceNotIn(Builder $query, array $takenSellInvoices): void
+    {
+        if ($takenSellInvoices === []) {
+            return;
+        }
+
+        $query->where(function (Builder $outer) use ($takenSellInvoices): void {
+            $outer->whereNull('marketplace_channel_orders.expected_sell_invoice')
+                ->orWhere('marketplace_channel_orders.expected_sell_invoice', '=', '')
+                ->orWhereNotIn('marketplace_channel_orders.expected_sell_invoice', $takenSellInvoices);
+        });
+    }
+
     public function constrainNoPendingJubelioSellQueue(Builder $query, bool $expectedInvoiceOnly = false): void
     {
         if (! Schema::hasTable('jubelioorders')) {

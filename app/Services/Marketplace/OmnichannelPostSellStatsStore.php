@@ -90,7 +90,7 @@ class OmnichannelPostSellStatsStore
     }
 
     /**
-     * @param  (callable('posted'|'eligible_to_post'|'errors'): void)|null  $onBeforeCount
+     * @param  (callable('posted'|'eligible_to_post'|'errors'|'indexing'): void)|null  $onBeforeCount
      */
     public function rebuildFull(?callable $onBeforeCount = null): OmnichannelPostSellStat
     {
