@@ -18,6 +18,7 @@ class OmnichannelPostSellStatsClassifier
     public function __construct(
         private OmnichannelPostSellStatsScope $scope,
         private OmnichannelPostSellEligibility $eligibility,
+        private MarketplaceSellPostGuard $sellPostGuard,
     ) {}
 
     /**
@@ -39,6 +40,10 @@ class OmnichannelPostSellStatsClassifier
         }
 
         if ($reason === 'Transaction sudah ada.') {
+            if ($this->sellPostGuard->resolveExistingSellInvoice($order) !== null) {
+                return self::BUCKET_POSTED;
+            }
+
             return null;
         }
 

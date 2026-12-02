@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\Transaction;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Schema;
 
@@ -29,6 +30,7 @@ class OmnichannelSellPostOrderFilter
 
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
+        private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
     ) {}
 
     public static function normalize(?string $value): ?string
@@ -108,21 +110,13 @@ class OmnichannelSellPostOrderFilter
             return;
         }
 
-        $driver = $query->getConnection()->getDriverName();
-
-        $query->whereNotExists(function ($sub) use ($driver): void {
+        $query->whereNotExists(function ($sub): void {
             $sub->selectRaw('1')
                 ->from('jubelioorders')
                 ->where('jubelioorders.type', 'SELL')
                 ->where('jubelioorders.status', 0)
-                ->where(function ($inv) use ($driver): void {
-                    if ($driver === 'sqlite') {
-                        $inv->whereRaw("jubelioorders.invoice = ('SP-' || marketplace_channel_orders.order_ref)")
-                            ->orWhereRaw("jubelioorders.invoice = ('TT-' || marketplace_channel_orders.order_ref)");
-                    } else {
-                        $inv->whereRaw("jubelioorders.invoice = CONCAT('SP-', marketplace_channel_orders.order_ref)")
-                            ->orWhereRaw("jubelioorders.invoice = CONCAT('TT-', marketplace_channel_orders.order_ref)");
-                    }
+                ->where(function ($inv): void {
+                    $this->applyOrderRefInvoiceMatch($inv, 'jubelioorders.invoice');
                 });
         });
     }
@@ -200,21 +194,64 @@ class OmnichannelSellPostOrderFilter
     protected function whereSellInvoiceExists(Builder $query, bool $exists = true): void
     {
         $method = $exists ? 'whereExists' : 'whereNotExists';
-        $driver = $query->getConnection()->getDriverName();
 
-        $query->{$method}(function ($sub) use ($driver): void {
+        $query->{$method}(function ($sub): void {
             $sub->selectRaw('1')
                 ->from('transactions')
                 ->where('transactions.type', Transaction::TYPE_SELL)
-                ->where(function ($inv) use ($driver): void {
-                    if ($driver === 'sqlite') {
-                        $inv->whereRaw("transactions.invoice = ('SP-' || marketplace_channel_orders.order_ref)")
-                            ->orWhereRaw("transactions.invoice = ('TT-' || marketplace_channel_orders.order_ref)");
-                    } else {
-                        $inv->whereRaw("transactions.invoice = CONCAT('SP-', marketplace_channel_orders.order_ref)")
-                            ->orWhereRaw("transactions.invoice = CONCAT('TT-', marketplace_channel_orders.order_ref)");
-                    }
+                ->where(function ($inv): void {
+                    $this->applyOrderRefInvoiceMatch($inv, 'transactions.invoice');
                 });
+        });
+    }
+
+    /**
+     * Match Shopee known invoice prefixes and TikTok TT- prefix for the row's order_ref.
+     *
+     * @param  \Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder  $inv
+     */
+    protected function applyOrderRefInvoiceMatch($inv, string $invoiceColumn): void
+    {
+        $driver = $inv->getConnection()->getDriverName();
+
+        $inv->where(function ($channelScoped) use ($driver, $invoiceColumn): void {
+            $channelScoped->where(function ($shopee) use ($driver, $invoiceColumn): void {
+                $shopee->where('marketplace_channel_orders.channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                    ->where(function ($prefixes) use ($driver, $invoiceColumn): void {
+                        $first = true;
+                        foreach ($this->shopeeInvoicePrefix->allKnownPrefixes() as $prefix) {
+                            $prefix = strtoupper((string) $prefix);
+                            if ($prefix === '') {
+                                continue;
+                            }
+                            $literal = $prefix.'-';
+                            if ($driver === 'sqlite') {
+                                $prefixes->{ $first ? 'whereRaw' : 'orWhereRaw' }(
+                                    "{$invoiceColumn} = (? || marketplace_channel_orders.order_ref)",
+                                    [$literal]
+                                );
+                            } else {
+                                $prefixes->{ $first ? 'whereRaw' : 'orWhereRaw' }(
+                                    "{$invoiceColumn} = CONCAT(?, marketplace_channel_orders.order_ref)",
+                                    [$literal]
+                                );
+                            }
+                            $first = false;
+                        }
+                        if ($first) {
+                            $prefixes->whereRaw('0 = 1');
+                        }
+                    });
+            })->orWhere(function ($tiktok) use ($driver, $invoiceColumn): void {
+                $tiktok->where('marketplace_channel_orders.channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+                    ->where(function ($tt) use ($driver, $invoiceColumn): void {
+                        if ($driver === 'sqlite') {
+                            $tt->whereRaw("{$invoiceColumn} = ('TT-' || marketplace_channel_orders.order_ref)");
+                        } else {
+                            $tt->whereRaw("{$invoiceColumn} = CONCAT('TT-', marketplace_channel_orders.order_ref)");
+                        }
+                    });
+            });
         });
     }
 }

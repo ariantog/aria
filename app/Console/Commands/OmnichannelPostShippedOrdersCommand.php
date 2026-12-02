@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
+use App\Services\Marketplace\OmnichannelPostSellStatsScope;
 use App\Services\Marketplace\OmnichannelReturnOrderPoster;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use Illuminate\Console\Command;
@@ -86,6 +87,15 @@ class OmnichannelPostShippedOrdersCommand extends Command
         $deferFixed = $sellPostGuard->reconcileMisclassifiedNativeDeferSuccess(500);
         if ($deferFixed > 0) {
             $this->line("Reclassified {$deferFixed} Jubelio SELL row(s) mis-tagged Success (native defer).");
+        }
+
+        $reconciled = $sellPostGuard->reconcileNativeChannelOrdersWithExistingTransactions(
+            $sellEligibility,
+            app(OmnichannelPostSellStatsScope::class),
+            500,
+        );
+        if ($reconciled > 0) {
+            $this->line("Reconciled {$reconciled} native channel order(s) with existing SELL invoice.");
         }
 
         $modeDetail = $orderRef !== null

@@ -30,10 +30,6 @@ class MarketplaceSellPostGuard
             return true;
         }
 
-        if (! $this->sellInvoiceGuard->sellInvoiceInTransactions($invoice)) {
-            return false;
-        }
-
         return Jubelioorder::query()
             ->where('type', 'SELL')
             ->where('invoice', $invoice)
@@ -50,12 +46,67 @@ class MarketplaceSellPostGuard
             return true;
         }
 
-        $invoice = $this->resolveNativeInvoice($order);
-        if ($invoice === '') {
-            return false;
+        return $this->resolveExistingSellInvoice($order) !== null;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function sellInvoiceCandidates(MarketplaceChannelOrder $order): array
+    {
+        $orderRef = trim((string) $order->order_ref);
+        if ($orderRef === '') {
+            return [];
         }
 
-        return $this->sellInvoiceGuard->sellInvoiceInTransactions($invoice);
+        $channel = strtolower((string) $order->channel);
+        $candidates = [];
+
+        $canonical = $this->resolveNativeInvoice($order);
+        if ($canonical !== '') {
+            $candidates[] = $canonical;
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            foreach ($this->shopeeInvoicePrefix->allKnownPrefixes() as $prefix) {
+                $prefix = strtoupper((string) $prefix);
+                if ($prefix === '') {
+                    continue;
+                }
+                $invoice = $prefix.'-'.$orderRef;
+                if (! in_array($invoice, $candidates, true)) {
+                    $candidates[] = $invoice;
+                }
+            }
+        } elseif ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            $tt = 'TT-'.$orderRef;
+            if (! in_array($tt, $candidates, true)) {
+                $candidates[] = $tt;
+            }
+        }
+
+        return $candidates;
+    }
+
+    public function resolveExistingSellInvoice(MarketplaceChannelOrder $order): ?string
+    {
+        foreach ($this->sellInvoiceCandidates($order) as $invoice) {
+            if ($this->sellInvoiceGuard->sellInvoiceInTransactions($invoice)) {
+                return $invoice;
+            }
+        }
+
+        return null;
+    }
+
+    public function existingSellTransactionIdForOrder(MarketplaceChannelOrder $order): ?int
+    {
+        $invoice = $this->resolveExistingSellInvoice($order);
+        if ($invoice === null) {
+            return null;
+        }
+
+        return $this->existingSellTransactionId($invoice);
     }
 
     public function jubelioQueueBlocksNative(string $invoice, ?string $orderRef = null): bool
@@ -367,6 +418,51 @@ class MarketplaceSellPostGuard
                     null,
                     $invoice,
                 );
+                $updated++;
+            });
+
+        return $updated;
+    }
+
+    /**
+     * Lightweight cron pass: link native channel orders when a SELL invoice already exists in transactions.
+     *
+     * @return int Rows updated (posted_transaction_id backfilled)
+     */
+    public function reconcileNativeChannelOrdersWithExistingTransactions(
+        OmnichannelPostSellEligibility $eligibility,
+        OmnichannelPostSellStatsScope $scope,
+        int $limit = 500,
+    ): int {
+        if ($limit <= 0 || ! Schema::hasTable('marketplace_channel_orders')) {
+            return 0;
+        }
+
+        $updated = 0;
+
+        $query = MarketplaceChannelOrder::query()
+            ->whereIn('channel', $eligibility->allowedChannels())
+            ->where(function ($posted): void {
+                $posted->whereNull('posted_transaction_id')
+                    ->orWhere('posted_transaction_id', '<=', 0);
+            });
+
+        $scope->constrainRollingWindow($query);
+
+        $query->orderBy('id')
+            ->limit($limit)
+            ->get()
+            ->each(function (MarketplaceChannelOrder $order) use ($scope, &$updated): void {
+                if (! $scope->orderInScope($order)) {
+                    return;
+                }
+
+                $existingInvoice = $this->resolveExistingSellInvoice($order);
+                if ($existingInvoice === null) {
+                    return;
+                }
+
+                $this->reconcileNativeSkipBecauseInvoiceExists($order, $existingInvoice);
                 $updated++;
             });
 
