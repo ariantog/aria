@@ -44,17 +44,9 @@ class OmnichannelPostSellStatsQuery
         $this->sellPostOrderFilter->constrainNoPendingJubelioSellQueue($eligibleQuery);
         $eligible = $eligibleQuery->count();
 
-        $errors = 0;
-
-        foreach ((clone $scope)->where(function (Builder $q): void {
-            $q->whereNull('posted_transaction_id')
-                ->orWhere('posted_transaction_id', '<=', 0);
-        })->cursor() as $order) {
-            $bucket = $this->classifier->classify($order);
-            if ($bucket === OmnichannelPostSellStatsClassifier::BUCKET_ERROR) {
-                $errors++;
-            }
-        }
+        $errorsQuery = clone $scope;
+        $this->sellPostOrderFilter->apply($errorsQuery, OmnichannelSellPostOrderFilter::FILTER_BLOCKED);
+        $errors = $errorsQuery->count();
 
         return [
             'posted' => $posted,

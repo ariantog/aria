@@ -21,6 +21,7 @@ class OmnichannelRefreshPostSellStatsCommand extends Command
             return self::SUCCESS;
         }
 
+        $this->info('Recounting post-sell KPIs (posted / eligible / post errors)…');
         $row = $store->rebuildFull();
         $this->info(sprintf(
             'Post-sell stats refreshed at %s — posted=%d eligible=%d errors=%d',
