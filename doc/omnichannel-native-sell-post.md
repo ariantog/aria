@@ -8,9 +8,13 @@ Phase 1 fulfillment cutover: post SELL transactions from `marketplace_channel_or
 
 `php artisan omnichannel:post-shipped-orders`
 
-Options: `--channel=shopee`, `--dry-run`, `--limit=N` (per-iteration batch size), `--max-per-run=N` (default **500** via `OMNICHANNEL_POST_SELL_MAX_PER_RUN`), `--order-ref={ordersn}` (single eligible row).
+Options: `--channel=shopee`, `--dry-run`, `--limit=N` (per-iteration batch size), `--drain` (backlog / maintainer drain), `--max-per-run=N` (explicit processed-row cap), `--order-ref={ordersn}` (single eligible row).
 
-Each invocation **drains** eligible candidates in repeated batches until the queue is empty or the per-run cap is hit (cron processes more than the old single batch of 25). Batch candidates match **Eligible** scope: shipped gate, mapped gudang, rolling window, no existing SELL invoice, no pending Jubelio SELL queue row — not merely oldest unposted blocked rows. CLI totals aggregate all iterations; when `posted=0` and rows were skipped, a per-reason skip breakdown is shown.
+**Default (Cron Manager, no flags):** Jubelio-style throughput — loop eligible batches until **`cron_target_posts`** SELLs are posted (default **2**), no eligible candidates remain, or **`cron_max_per_run`** processed rows (default **50**). Scheduled runs make steady progress without draining the whole queue each tick.
+
+**`--drain` or `--max-per-run`:** Maintainer backlog mode — drains until the queue is empty or `post_sell.max_per_run` (default **500**, or the explicit `--max-per-run`) is hit.
+
+Batch candidates match **Eligible** scope: shipped gate, mapped gudang, rolling window, no existing SELL invoice, no pending Jubelio SELL queue row — not merely oldest unposted blocked rows. CLI totals aggregate all iterations; when `posted=0` and rows were skipped, a per-reason skip breakdown is shown.
 
 **RETURN posting:** same command with `--returns` (cancelled / `TO_RETURN` gate; requires linked SELL). Cron: **Omnichannel post marketplace returns** (`omnichannel:post-shipped-orders --returns`, **inactive** by default).
 
@@ -22,6 +26,9 @@ Registered in Cron Manager as **Omnichannel post shipped marketplace sells** (`e
 |----------|---------|---------|
 | `OMNICHANNEL_POST_SELLS` | `false` | Master enable for real posts |
 | `OMNICHANNEL_POST_SELL_DRY_RUN` | `false` | Log would-post without transactions |
+| `OMNICHANNEL_POST_SELL_CRON_TARGET_POSTS` | `2` | Default cron tick: stop after this many successful posts |
+| `OMNICHANNEL_POST_SELL_CRON_MAX_PER_RUN` | `50` | Default cron tick: max rows processed per scheduled run |
+| `OMNICHANNEL_POST_SELL_MAX_PER_RUN` | `500` | Maintainer `--drain` / high-volume cap |
 
 Batch size, rolling window, and channels live in `config/marketplace.php` (`post_sell.max_age_days`, `batch_size`, `channels` — default `shopee` + `tiktok`).
 

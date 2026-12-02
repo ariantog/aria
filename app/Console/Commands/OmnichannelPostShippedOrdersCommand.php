@@ -15,7 +15,8 @@ class OmnichannelPostShippedOrdersCommand extends Command
                             {--channel= : Limit to one channel (shopee|tiktok)}
                             {--dry-run : Log would-post actions without creating transactions}
                             {--limit= : Batch size per iteration (default config post_sell.batch_size)}
-                            {--max-per-run= : Cap total rows processed in this invocation (default config post_sell.max_per_run)}
+                            {--max-per-run= : Maintainer cap on rows processed (overrides cron defaults)}
+                            {--drain : Backlog mode — drain eligible queue up to config post_sell.max_per_run}
                             {--order-ref= : Post a single eligible order by marketplace order_ref (e.g. 261129JARSXSHP)}
                             {--returns : Post RETURN transactions (cancelled / TO_RETURN gate) instead of SELL}';
 
@@ -52,9 +53,22 @@ class OmnichannelPostShippedOrdersCommand extends Command
             ? max(1, (int) $this->option('limit'))
             : (int) config('marketplace.post_sell.batch_size', 25);
 
-        $maxPerRun = $this->option('max-per-run') !== null
-            ? max(1, (int) $this->option('max-per-run'))
-            : (int) config('marketplace.post_sell.max_per_run', 500);
+        $targetPosts = null;
+        $runMode = 'cron';
+
+        if ($orderRef === null && $this->option('max-per-run') !== null) {
+            $maxPerRun = max(1, (int) $this->option('max-per-run'));
+            $runMode = 'custom-cap';
+        } elseif ($orderRef === null && $this->option('drain')) {
+            $maxPerRun = (int) config('marketplace.post_sell.max_per_run', 500);
+            $runMode = 'drain';
+        } elseif ($orderRef === null) {
+            $maxPerRun = max(1, (int) config('marketplace.post_sell.cron_max_per_run', 50));
+            $targetPosts = max(1, (int) config('marketplace.post_sell.cron_target_posts', 2));
+            $runMode = 'cron';
+        } else {
+            $maxPerRun = 1;
+        }
 
         $channel = $this->option('channel');
         if (is_string($channel) && $channel !== '') {
@@ -68,16 +82,23 @@ class OmnichannelPostShippedOrdersCommand extends Command
             $this->line("Reclassified {$deferFixed} Jubelio SELL row(s) mis-tagged Success (native defer).");
         }
 
+        $modeDetail = $orderRef !== null
+            ? 'single-order'
+            : ($runMode === 'cron'
+                ? sprintf('cron(target_posts=%d)', $targetPosts)
+                : $runMode);
+
         $this->info(sprintf(
-            'SELL gate=%s, dry_run=%s, batch_size=%d, max_per_run=%d, channels=%s',
+            'SELL gate=%s, dry_run=%s, mode=%s, batch_size=%d, max_per_run=%d, channels=%s',
             $sellEligibility->gateMode(),
             $dryRun || $sellEligibility->configDryRun() ? 'yes' : 'no',
+            $modeDetail,
             $batchSize,
             $orderRef !== null ? 1 : $maxPerRun,
             implode(',', $sellEligibility->allowedChannels())
         ));
 
-        $stats = $sellPoster->runUntilDrained($channel, $batchSize, $maxPerRun, $dryRun, $orderRef);
+        $stats = $sellPoster->runUntilDrained($channel, $batchSize, $maxPerRun, $dryRun, $orderRef, $targetPosts);
 
         $this->table(
             ['Metric', 'Count'],

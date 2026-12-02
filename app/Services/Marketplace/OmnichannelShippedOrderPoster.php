@@ -90,6 +90,7 @@ class OmnichannelShippedOrderPoster
         int $maxPerRun,
         bool $forceDryRun,
         ?string $orderRef = null,
+        ?int $targetPosts = null,
     ): array {
         $totals = [
             'processed' => 0,
@@ -123,6 +124,10 @@ class OmnichannelShippedOrderPoster
             }
 
             $this->mergeRunStats($totals, $batch);
+
+            if ($targetPosts !== null && $totals['posted'] >= $targetPosts) {
+                break;
+            }
 
             $onlySkips = $batch['posted'] === 0
                 && $batch['dry_run'] === 0

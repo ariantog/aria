@@ -345,6 +345,60 @@ it('batch candidate query skips blocked unposted rows and posts eligible only', 
         ->and(Transaction::query()->where('invoice', 'SP-261129ELIGIBLE')->exists())->toBeTrue();
 });
 
+it('cron default posts up to cron_target_posts per artisan run without drain flag', function () {
+    config([
+        'marketplace.post_sell.batch_size' => 2,
+        'marketplace.post_sell.cron_target_posts' => 2,
+        'marketplace.post_sell.cron_max_per_run' => 50,
+    ]);
+
+    $fixture = seedNativePostFixture();
+    $warehouse = $fixture['warehouse'];
+    MarketplaceChannelOrder::query()->where('order_ref', '241128ABC')->delete();
+    MarketplaceOrderShadow::query()->where('external_order_sn', '241128ABC')->delete();
+
+    foreach (['CRON-A', 'CRON-B', 'CRON-C'] as $ref) {
+        createMarketplaceChannelOrder([
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            'order_ref' => $ref,
+            'shop_ref' => '9001',
+            'order_status' => 'COMPLETED',
+            'aria_warehouse_id' => $warehouse->id,
+            'last_event_at' => now()->subMinutes(5),
+            'first_received_at' => now()->subHour(),
+            'marketplace_ordered_at' => now()->subHour(),
+        ]);
+
+        MarketplaceOrderShadow::create([
+            'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+            'shop_id' => 9001,
+            'external_order_sn' => $ref,
+            'channel_status' => 'COMPLETED',
+            'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+            'line_summary' => [
+                'lines' => [
+                    [
+                        'sku' => 'NATIVE-SKU-1',
+                        'qty' => 1,
+                        'amount' => 50000,
+                        'shopee_item_id' => 88001,
+                        'shopee_model_id' => 99001,
+                    ],
+                ],
+            ],
+            'last_event_at' => now(),
+        ]);
+    }
+
+    Artisan::call('omnichannel:post-shipped-orders');
+
+    expect(Transaction::query()->whereIn('invoice', ['SP-CRON-A', 'SP-CRON-B', 'SP-CRON-C'])->count())->toBe(2);
+
+    Artisan::call('omnichannel:post-shipped-orders', ['--drain' => true]);
+
+    expect(Transaction::query()->whereIn('invoice', ['SP-CRON-A', 'SP-CRON-B', 'SP-CRON-C'])->count())->toBe(3);
+});
+
 it('drain loop posts all eligible rows in one artisan run despite blocked backlog', function () {
     config(['marketplace.post_sell.batch_size' => 2, 'marketplace.post_sell.max_per_run' => 50]);
 
