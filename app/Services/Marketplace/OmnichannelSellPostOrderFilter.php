@@ -63,9 +63,11 @@ class OmnichannelSellPostOrderFilter
     }
 
     /**
+     * SQL mirror for native omnichannel posted KPI and `sell_post=native_posted` list filter.
+     *
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
-    protected function applyNativePosted(Builder $query): void
+    public function applyNativePosted(Builder $query): void
     {
         $query->where('marketplace_channel_orders.posted_transaction_id', '>', 0)
             ->whereExists(function ($sub): void {
@@ -75,6 +77,20 @@ class OmnichannelSellPostOrderFilter
                     ->where('transactions.type', Transaction::TYPE_SELL)
                     ->where('transactions.submit_type', Transaction::SUBMIT_TYPE_MARKETPLACE);
             });
+    }
+
+    public function orderMatchesNativePosted(\App\Models\MarketplaceChannelOrder $order): bool
+    {
+        $transactionId = (int) ($order->posted_transaction_id ?? 0);
+        if ($transactionId <= 0) {
+            return false;
+        }
+
+        return Transaction::query()
+            ->whereKey($transactionId)
+            ->where('type', Transaction::TYPE_SELL)
+            ->where('submit_type', Transaction::SUBMIT_TYPE_MARKETPLACE)
+            ->exists();
     }
 
     /**

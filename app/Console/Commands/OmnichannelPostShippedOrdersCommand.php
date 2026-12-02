@@ -6,6 +6,7 @@ use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellStatsScope;
+use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use App\Services\Marketplace\OmnichannelReturnOrderPoster;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use Illuminate\Console\Command;
@@ -96,6 +97,7 @@ class OmnichannelPostShippedOrdersCommand extends Command
         );
         if ($reconciled > 0) {
             $this->line("Reconciled {$reconciled} native channel order(s) with existing SELL invoice.");
+            app(OmnichannelPostSellStatsStore::class)->rebuildFull();
         }
 
         $modeDetail = $orderRef !== null

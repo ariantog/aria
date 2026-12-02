@@ -1,7 +1,9 @@
 <?php
 
+use App\Models\Addrbook;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\OmnichannelPostSellStat;
+use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
@@ -39,12 +41,22 @@ beforeEach(function () {
 });
 
 it('rebuilds post sell snapshot and dashboard reads cached row', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-CACHE-POSTED',
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
         'order_ref' => 'CACHE-POSTED',
         'order_status' => 'SHIPPED',
-        'aria_warehouse_id' => 1,
-        'posted_transaction_id' => 99,
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => $txn->id,
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
@@ -184,12 +196,22 @@ it('orders index renders cached post sell stat chips with ops bucket cards', fun
 });
 
 it('full scan query still matches eligibility for dashboard regression', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-REG-POSTED',
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
         'order_ref' => 'REG-POSTED',
         'order_status' => 'SHIPPED',
-        'aria_warehouse_id' => 1,
-        'posted_transaction_id' => 1,
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => $txn->id,
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),

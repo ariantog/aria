@@ -23,12 +23,22 @@ beforeEach(function () {
 });
 
 it('dashboard stats count posted eligible and errors', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $nativeTxn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-STAT-POSTED',
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
         'order_ref' => 'STAT-POSTED',
         'order_status' => 'SHIPPED',
-        'aria_warehouse_id' => 1,
-        'posted_transaction_id' => 42,
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => $nativeTxn->id,
         'posted_at' => now(),
         'last_event_at' => now(),
         'first_received_at' => now(),
