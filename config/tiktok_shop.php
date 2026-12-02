@@ -67,6 +67,9 @@ return [
     /** Short poll on Unduh AWB when label was prepared via Minta AWB (no ship retry). */
     'awb_download_poll_seconds' => max(1, min(60, (int) env('TIKTOK_SHOP_AWB_DOWNLOAD_POLL_SECONDS', 20))),
 
+    /** Append A6 pick-list page (SKU + qty, TT-/TP- header) after TikTok shipping label PDF. */
+    'awb_append_pick_list' => filter_var(env('TIKTOK_SHOP_AWB_APPEND_PICK_LIST', true), FILTER_VALIDATE_BOOLEAN),
+
     /**
      * After TikTok Shop webhook ingest, queue read-only Get Order Detail to set commerce_platform
      * (e.g. TOKOPEDIA) on marketplace_channel_orders + marketplace_webhook_events.

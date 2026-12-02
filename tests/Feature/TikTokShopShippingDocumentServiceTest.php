@@ -1,9 +1,18 @@
 <?php
 
 use App\Models\Setting;
+use App\Services\Shopee\Support\ShopeeAwbPortraitPdf;
 use App\Services\TikTokShop\TikTokShopOAuthService;
 use App\Services\TikTokShop\TikTokShopShippingDocumentService;
 use Illuminate\Support\Facades\Http;
+use setasign\Fpdi\PdfParser\StreamReader;
+
+function tiktokAwbPdfPageCount(string $binary): int
+{
+    $reader = new ShopeeAwbPortraitPdf;
+
+    return $reader->setSourceFile(StreamReader::createByString($binary));
+}
 
 beforeEach(function (): void {
     config([
@@ -130,4 +139,58 @@ it('does not ship package on prepared download when doc url already exists', fun
 
     Http::assertNotSent(fn ($request) => str_contains((string) $request->url(), '/ship')
         && $request->method() === 'POST');
+});
+
+it('appends pick list page on tiktok awb download when order detail has line items', function (): void {
+    $orderId = '5790888777666';
+    $packageId = 'PKG-PICKLIST';
+
+    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderId, $packageId) {
+        $url = (string) $request->url();
+
+        if (str_contains($url, '/order/202507/orders')) {
+            return Http::response([
+                'code' => 0,
+                'data' => [
+                    'orders' => [
+                        [
+                            'id' => $orderId,
+                            'packages' => [['id' => $packageId]],
+                            'line_items' => [
+                                [
+                                    'seller_sku' => 'SKU-FROM-API',
+                                    'quantity' => 1,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ]);
+        }
+
+        if (str_contains($url, '/packages/'.$packageId.'/shipping_documents')) {
+            return Http::response([
+                'code' => 0,
+                'data' => ['doc_url' => 'https://label.tiktok.test/'.$packageId.'.pdf'],
+            ]);
+        }
+
+        if (str_contains($url, 'label.tiktok.test')) {
+            $label = new ShopeeAwbPortraitPdf('P', 'mm');
+            $label->AddPage('P', [105, 148]);
+            $label->SetFont('Helvetica', '', 12);
+            $label->Cell(30, 8, 'SHIPPING');
+
+            return Http::response($label->Output('S'), 200, ['Content-Type' => 'application/pdf']);
+        }
+
+        return Http::response(['code' => 999, 'message' => 'unexpected'], 400);
+    });
+
+    config(['tiktok_shop.awb_append_pick_list' => true]);
+
+    $service = app(TikTokShopShippingDocumentService::class);
+    $pdfs = $service->downloadPdfBatchesForShop('test-shop-cipher', [$orderId], assumeDocumentsPrepared: true);
+
+    expect(tiktokAwbPdfPageCount($pdfs[0]))->toBe(2);
 });

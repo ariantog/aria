@@ -3,6 +3,8 @@
 namespace App\Services\TikTokShop;
 
 use App\Models\TiktokShopSync;
+use App\Services\Marketplace\MarketplaceAwbPickListLineResolver;
+use App\Services\Marketplace\MarketplaceAwbPickListPdfAppender;
 use App\Services\Shopee\ShopeeAwbPdfPortraitNormalizer;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -23,6 +25,8 @@ class TikTokShopShippingDocumentService
     public function __construct(
         private TikTokShopOpenApiService $openApi,
         private ShopeeAwbPdfPortraitNormalizer $awbPdfPortraitNormalizer,
+        private MarketplaceAwbPickListLineResolver $pickListLineResolver,
+        private MarketplaceAwbPickListPdfAppender $pickListPdfAppender,
     ) {}
 
     public function resolveShopCipher(?string $shopRef): ?string
@@ -131,11 +135,16 @@ class TikTokShopShippingDocumentService
     private function downloadShippingDocumentPdfForOrder(string $shopCipher, string $orderId, bool $assumePrepared = false): string
     {
         if ($this->openApi->isMock()) {
-            return $this->awbPdfPortraitNormalizer->normalize('%PDF-1.4 mock-tiktok-awb-'.$orderId, true);
+            $body = $this->awbPdfPortraitNormalizer->normalize('%PDF-1.4 mock-tiktok-awb-'.$orderId, true);
+
+            return $this->maybeAppendPickList($body, $orderId, null);
         }
 
+        $orderDetail = $this->fetchOrderDetailResponse($shopCipher, $orderId);
+        $packageIds = $this->extractPackageIdsFromOrder($orderDetail, $orderId);
+
         $binaries = [];
-        foreach ($this->resolvePackageIdsForOrder($shopCipher, $orderId) as $packageId) {
+        foreach ($packageIds as $packageId) {
             $docUrl = $this->fetchShippingDocumentUrl($shopCipher, $packageId);
             if ($docUrl === null) {
                 if ($assumePrepared) {
@@ -158,7 +167,48 @@ class TikTokShopShippingDocumentService
             throw new \RuntimeException("TikTok AWB kosong untuk order {$orderId}.");
         }
 
-        return $this->awbPdfPortraitNormalizer->normalize($body, true);
+        $normalized = $this->awbPdfPortraitNormalizer->normalize($body, true);
+
+        return $this->maybeAppendPickList($normalized, $orderId, $orderDetail);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function fetchOrderDetailResponse(string $shopCipher, string $orderId): array
+    {
+        $detail = $this->openApi->getOrderDetail($orderId, $shopCipher);
+        if ($detail === null) {
+            throw new \RuntimeException("TikTok Get Order Detail gagal untuk order {$orderId}.");
+        }
+
+        return $detail;
+    }
+
+    private function maybeAppendPickList(string $labelPdf, string $orderId, ?array $orderDetail): string
+    {
+        if (! $this->appendPickListEnabled()) {
+            return $labelPdf;
+        }
+
+        $orderRefLabel = $this->pickListLineResolver->displayInvoiceRef($orderId);
+        $lines = $this->pickListLineResolver->pickLinesForTikTokOrder($orderId, $orderDetail);
+
+        try {
+            return $this->pickListPdfAppender->appendPickListPage($labelPdf, $orderRefLabel, $lines);
+        } catch (\Throwable $e) {
+            Log::warning('TikTok AWB pick list append failed — returning label only', [
+                'order_id' => $orderId,
+                'message' => $e->getMessage(),
+            ]);
+
+            return $labelPdf;
+        }
+    }
+
+    private function appendPickListEnabled(): bool
+    {
+        return filter_var(config('tiktok_shop.awb_append_pick_list', true), FILTER_VALIDATE_BOOLEAN);
     }
 
     /**
@@ -166,12 +216,10 @@ class TikTokShopShippingDocumentService
      */
     private function resolvePackageIdsForOrder(string $shopCipher, string $orderId): array
     {
-        $detail = $this->openApi->getOrderDetail($orderId, $shopCipher);
-        if ($detail === null) {
-            throw new \RuntimeException("TikTok Get Order Detail gagal untuk order {$orderId}.");
-        }
-
-        return $this->extractPackageIdsFromOrder($detail, $orderId);
+        return $this->extractPackageIdsFromOrder(
+            $this->fetchOrderDetailResponse($shopCipher, $orderId),
+            $orderId,
+        );
     }
 
     /**
