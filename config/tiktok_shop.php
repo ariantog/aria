@@ -55,6 +55,12 @@ return [
      * @see https://partner.tiktokshop.com/docv2/page/get-package-shipping-document-202309
      */
     'shipping_document_type' => env('TIKTOK_SHOP_SHIPPING_DOCUMENT_TYPE', 'SHIPPING_LABEL'),
+
+    /** Document types to try (in order) on Get Package Shipping Document — integrated label is usually SHIPPING_LABEL + A6 PDF. */
+    'shipping_document_type_candidates' => array_values(array_filter(array_map(
+        'trim',
+        explode(',', (string) env('TIKTOK_SHOP_SHIPPING_DOCUMENT_TYPE_CANDIDATES', 'SHIPPING_LABEL')),
+    ))),
     'shipping_document_size' => env('TIKTOK_SHOP_SHIPPING_DOCUMENT_SIZE', 'A6'),
     'shipping_document_format' => env('TIKTOK_SHOP_SHIPPING_DOCUMENT_FORMAT', 'PDF'),
 
@@ -66,6 +72,15 @@ return [
 
     /** Short poll on Unduh AWB when label was prepared via Minta AWB (no ship retry). */
     'awb_download_poll_seconds' => max(1, min(60, (int) env('TIKTOK_SHOP_AWB_DOWNLOAD_POLL_SECONDS', 20))),
+
+    /** Seller name on generated integrated AWB (fallback when API PDF is minimal). */
+    'awb_sender_name' => env('TIKTOK_SHOP_AWB_SENDER_NAME', 'CoreNation Active'),
+
+    /** Build Seller Center–style integrated PDF when downloaded label lacks item table. */
+    'awb_fallback_integrated_label' => filter_var(env('TIKTOK_SHOP_AWB_FALLBACK_INTEGRATED_LABEL', true), FILTER_VALIDATE_BOOLEAN),
+
+    /** Legacy: append separate DAFTAR BARANG page (prefer awb_fallback_integrated_label). */
+    'awb_append_pick_list' => filter_var(env('TIKTOK_SHOP_AWB_APPEND_PICK_LIST', false), FILTER_VALIDATE_BOOLEAN),
 
     /**
      * After TikTok Shop webhook ingest, queue read-only Get Order Detail to set commerce_platform

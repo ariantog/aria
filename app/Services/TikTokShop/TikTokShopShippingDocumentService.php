@@ -3,6 +3,11 @@
 namespace App\Services\TikTokShop;
 
 use App\Models\TiktokShopSync;
+use App\Services\Marketplace\MarketplaceAwbPickListLineResolver;
+use App\Services\Marketplace\MarketplaceAwbPickListPdfAppender;
+use App\Services\Marketplace\TikTokAwbLabelContextResolver;
+use App\Services\Marketplace\TikTokAwbPdfInspector;
+use App\Services\Marketplace\TikTokIntegratedAwbPdfBuilder;
 use App\Services\Shopee\ShopeeAwbPdfPortraitNormalizer;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -23,6 +28,11 @@ class TikTokShopShippingDocumentService
     public function __construct(
         private TikTokShopOpenApiService $openApi,
         private ShopeeAwbPdfPortraitNormalizer $awbPdfPortraitNormalizer,
+        private MarketplaceAwbPickListLineResolver $pickListLineResolver,
+        private MarketplaceAwbPickListPdfAppender $pickListPdfAppender,
+        private TikTokAwbPdfInspector $awbPdfInspector,
+        private TikTokIntegratedAwbPdfBuilder $integratedAwbPdfBuilder,
+        private TikTokAwbLabelContextResolver $awbLabelContextResolver,
     ) {}
 
     public function resolveShopCipher(?string $shopRef): ?string
@@ -119,34 +129,49 @@ class TikTokShopShippingDocumentService
         }
 
         foreach ($this->resolvePackageIdsForOrder($shopCipher, $orderId) as $packageId) {
-            if ($this->fetchShippingDocumentUrl($shopCipher, $packageId) !== null) {
+            if ($this->fetchShippingDocument($shopCipher, $packageId) !== null) {
                 continue;
             }
 
             $this->shipPackageWithRetry($shopCipher, $packageId);
-            $this->pollShippingDocumentUrl($shopCipher, $packageId);
+            $this->pollShippingDocument($shopCipher, $packageId);
         }
     }
 
     private function downloadShippingDocumentPdfForOrder(string $shopCipher, string $orderId, bool $assumePrepared = false): string
     {
-        if ($this->openApi->isMock()) {
-            return $this->awbPdfPortraitNormalizer->normalize('%PDF-1.4 mock-tiktok-awb-'.$orderId, true);
+        $orderDetail = $this->openApi->isMock() ? ['code' => 0, 'data' => ['orders' => [['id' => $orderId]]]] : null;
+        if (! $this->openApi->isMock()) {
+            $orderDetail = $this->fetchOrderDetailResponse($shopCipher, $orderId);
         }
 
+        if ($this->openApi->isMock()) {
+            return $this->finalizeTikTokAwbPdf(
+                '%PDF-1.4 mock-tiktok-awb-'.$orderId,
+                $shopCipher,
+                $orderId,
+                $orderDetail,
+                null,
+            );
+        }
+
+        $packageIds = $this->extractPackageIdsFromOrder($orderDetail, $orderId);
+
         $binaries = [];
-        foreach ($this->resolvePackageIdsForOrder($shopCipher, $orderId) as $packageId) {
-            $docUrl = $this->fetchShippingDocumentUrl($shopCipher, $packageId);
-            if ($docUrl === null) {
+        $shippingDocJson = null;
+        foreach ($packageIds as $packageId) {
+            $doc = $this->fetchShippingDocument($shopCipher, $packageId);
+            if ($doc === null) {
                 if ($assumePrepared) {
-                    $docUrl = $this->pollShippingDocumentUrl($shopCipher, $packageId, assumePreparedDownload: true);
+                    $doc = $this->pollShippingDocument($shopCipher, $packageId, assumePreparedDownload: true);
                 } else {
                     $this->shipPackageWithRetry($shopCipher, $packageId);
-                    $docUrl = $this->pollShippingDocumentUrl($shopCipher, $packageId);
+                    $doc = $this->pollShippingDocument($shopCipher, $packageId);
                 }
             }
 
-            $binaries[] = $this->downloadBinaryFromUrl($docUrl, $orderId, $packageId);
+            $shippingDocJson = $doc['json'] ?? $shippingDocJson;
+            $binaries[] = $this->downloadBinaryFromUrl((string) ($doc['url'] ?? ''), $orderId, $packageId);
         }
 
         $body = $binaries[0] ?? '';
@@ -158,7 +183,88 @@ class TikTokShopShippingDocumentService
             throw new \RuntimeException("TikTok AWB kosong untuk order {$orderId}.");
         }
 
-        return $this->awbPdfPortraitNormalizer->normalize($body, true);
+        $normalized = $this->awbPdfPortraitNormalizer->normalize($body, true);
+
+        return $this->finalizeTikTokAwbPdf($normalized, $shopCipher, $orderId, $orderDetail, $shippingDocJson);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function fetchOrderDetailResponse(string $shopCipher, string $orderId): array
+    {
+        $detail = $this->openApi->getOrderDetail($orderId, $shopCipher);
+        if ($detail === null) {
+            throw new \RuntimeException("TikTok Get Order Detail gagal untuk order {$orderId}.");
+        }
+
+        return $detail;
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $orderDetail
+     * @param  array<string, mixed>|null  $shippingDocJson
+     */
+    private function finalizeTikTokAwbPdf(
+        string $labelPdf,
+        string $shopCipher,
+        string $orderId,
+        ?array $orderDetail,
+        ?array $shippingDocJson,
+    ): string {
+        if ($this->awbPdfInspector->looksLikeIntegratedSellerCenterLabel($labelPdf)) {
+            return $labelPdf;
+        }
+
+        $pickLines = $this->pickListLineResolver->pickLinesForTikTokOrder($orderId, $orderDetail);
+        $tableLines = array_map(static fn (array $row) => [
+            'product_name' => (string) ($row['product_name'] ?? $row['name'] ?? ''),
+            'variant_sku' => (string) ($row['variant_sku'] ?? ''),
+            'seller_sku' => (string) ($row['seller_sku'] ?? $row['sku'] ?? ''),
+            'qty' => (float) ($row['qty'] ?? 0),
+        ], $pickLines);
+
+        if ($this->fallbackIntegratedLabelEnabled()) {
+            try {
+                $context = $this->awbLabelContextResolver->resolve(
+                    $shopCipher,
+                    $orderId,
+                    $orderDetail ?? ['code' => 0, 'data' => ['orders' => [['id' => $orderId]]]],
+                    $shippingDocJson,
+                );
+
+                return $this->integratedAwbPdfBuilder->build($context, $tableLines);
+            } catch (\Throwable $e) {
+                Log::warning('TikTok integrated AWB fallback build failed', [
+                    'order_id' => $orderId,
+                    'message' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        if ($this->appendLegacyPickListPageEnabled()) {
+            $orderRefLabel = $this->pickListLineResolver->displayInvoiceRef($orderId);
+            try {
+                return $this->pickListPdfAppender->appendPickListPage($labelPdf, $orderRefLabel, $pickLines);
+            } catch (\Throwable $e) {
+                Log::warning('TikTok AWB pick list append failed — returning label only', [
+                    'order_id' => $orderId,
+                    'message' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $labelPdf;
+    }
+
+    private function fallbackIntegratedLabelEnabled(): bool
+    {
+        return filter_var(config('tiktok_shop.awb_fallback_integrated_label', true), FILTER_VALIDATE_BOOLEAN);
+    }
+
+    private function appendLegacyPickListPageEnabled(): bool
+    {
+        return filter_var(config('tiktok_shop.awb_append_pick_list', false), FILTER_VALIDATE_BOOLEAN);
     }
 
     /**
@@ -166,12 +272,10 @@ class TikTokShopShippingDocumentService
      */
     private function resolvePackageIdsForOrder(string $shopCipher, string $orderId): array
     {
-        $detail = $this->openApi->getOrderDetail($orderId, $shopCipher);
-        if ($detail === null) {
-            throw new \RuntimeException("TikTok Get Order Detail gagal untuk order {$orderId}.");
-        }
-
-        return $this->extractPackageIdsFromOrder($detail, $orderId);
+        return $this->extractPackageIdsFromOrder(
+            $this->fetchOrderDetailResponse($shopCipher, $orderId),
+            $orderId,
+        );
     }
 
     /**
@@ -237,14 +341,17 @@ class TikTokShopShippingDocumentService
         }
     }
 
-    private function pollShippingDocumentUrl(string $shopCipher, string $packageId, bool $assumePreparedDownload = false): string
+    /**
+     * @return array{url: string, json: array<string, mixed>}|null
+     */
+    private function pollShippingDocument(string $shopCipher, string $packageId, bool $assumePreparedDownload = false): ?array
     {
         $deadline = microtime(true) + $this->documentPollMaxSeconds($assumePreparedDownload);
 
         do {
-            $url = $this->fetchShippingDocumentUrl($shopCipher, $packageId);
-            if ($url !== null) {
-                return $url;
+            $doc = $this->fetchShippingDocument($shopCipher, $packageId);
+            if ($doc !== null) {
+                return $doc;
             }
 
             if (microtime(true) >= $deadline) {
@@ -264,7 +371,10 @@ class TikTokShopShippingDocumentService
         );
     }
 
-    private function fetchShippingDocumentUrl(string $shopCipher, string $packageId): ?string
+    /**
+     * @return array{url: string, json: array<string, mixed>}|null
+     */
+    private function fetchShippingDocument(string $shopCipher, string $packageId): ?array
     {
         $json = $this->openApi->getPackageShippingDocument($shopCipher, $packageId);
         if ($json === null) {
@@ -276,7 +386,7 @@ class TikTokShopShippingDocumentService
             return null;
         }
 
-        return $url;
+        return ['url' => $url, 'json' => $json];
     }
 
     private function downloadBinaryFromUrl(string $docUrl, string $orderId, string $packageId): string
