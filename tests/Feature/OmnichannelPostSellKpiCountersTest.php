@@ -12,6 +12,7 @@ use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use App\Services\Marketplace\OmnichannelSellPostOrderFilter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schema;
 
 beforeEach(function () {
     config([
@@ -143,4 +144,46 @@ it('orders inbox native_posted filter returns same count as stats query posted',
 
     expect($scan['posted'])->toBe(1)
         ->and($listCount)->toBe(1);
+});
+
+it('sell invoice exists filter matches transaction via expected_sell_invoice column', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_02_120000_add_expected_sell_invoice_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $now = now();
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-LINKED-SQL',
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'LINKED-SQL',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', 'LINKED-SQL')->first();
+    expect($order->expected_sell_invoice)->toBe('SP-LINKED-SQL');
+
+    $filter = app(OmnichannelSellPostOrderFilter::class);
+    $query = MarketplaceChannelOrder::query()->whereKey($order->id);
+    $filter->apply($query, OmnichannelSellPostOrderFilter::FILTER_LINKED);
+
+    expect($query->count())->toBe(1);
 });
