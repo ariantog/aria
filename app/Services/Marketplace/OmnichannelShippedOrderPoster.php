@@ -183,6 +183,13 @@ class OmnichannelShippedOrderPoster
             return ['posted' => false, 'skipped' => true, 'dry_run' => false, 'error' => $reject];
         }
 
+        $existingInvoice = $this->sellPostGuard->resolveExistingSellInvoice($order);
+        if ($existingInvoice !== null) {
+            $this->sellPostGuard->reconcileNativeSkipBecauseInvoiceExists($order, $existingInvoice);
+
+            return ['posted' => false, 'skipped' => true, 'dry_run' => false, 'error' => 'Transaction sudah ada.'];
+        }
+
         $invoice = $this->eligibility->resolveInvoice($order);
 
         $warehouseId = (int) $order->aria_warehouse_id;

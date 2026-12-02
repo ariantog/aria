@@ -547,9 +547,27 @@ class OmnichannelSellPostOrderFilter
                 $tiktok->where('marketplace_channel_orders.channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
                     ->where(function ($tt) use ($driver, $invoiceColumn): void {
                         if ($driver === 'sqlite') {
-                            $tt->whereRaw("{$invoiceColumn} = ('TT-' || marketplace_channel_orders.order_ref)");
+                            $tt->whereRaw("{$invoiceColumn} = ('TT-' || marketplace_channel_orders.order_ref)")
+                                ->orWhereRaw("{$invoiceColumn} LIKE ('TT-' || marketplace_channel_orders.order_ref || '-%')")
+                                ->orWhereRaw("{$invoiceColumn} = marketplace_channel_orders.order_ref")
+                                ->orWhere(function ($tp) use ($invoiceColumn): void {
+                                    $tp->whereRaw("UPPER(COALESCE(marketplace_channel_orders.commerce_platform, '')) = 'TOKOPEDIA'")
+                                        ->where(function ($tpInv) use ($invoiceColumn): void {
+                                            $tpInv->whereRaw("{$invoiceColumn} = ('TP-' || marketplace_channel_orders.order_ref)")
+                                                ->orWhereRaw("{$invoiceColumn} LIKE ('TP-' || marketplace_channel_orders.order_ref || '-%')");
+                                        });
+                                });
                         } else {
-                            $tt->whereRaw("{$invoiceColumn} = CONCAT('TT-', marketplace_channel_orders.order_ref)");
+                            $tt->whereRaw("{$invoiceColumn} = CONCAT('TT-', marketplace_channel_orders.order_ref)")
+                                ->orWhereRaw("{$invoiceColumn} LIKE CONCAT('TT-', marketplace_channel_orders.order_ref, '-%')")
+                                ->orWhereColumn($invoiceColumn, 'marketplace_channel_orders.order_ref')
+                                ->orWhere(function ($tp) use ($invoiceColumn): void {
+                                    $tp->whereRaw("UPPER(COALESCE(marketplace_channel_orders.commerce_platform, '')) = 'TOKOPEDIA'")
+                                        ->where(function ($tpInv) use ($invoiceColumn): void {
+                                            $tpInv->whereRaw("{$invoiceColumn} = CONCAT('TP-', marketplace_channel_orders.order_ref)")
+                                                ->orWhereRaw("{$invoiceColumn} LIKE CONCAT('TP-', marketplace_channel_orders.order_ref, '-%')");
+                                        });
+                                });
                         }
                     });
             });

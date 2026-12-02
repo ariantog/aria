@@ -333,25 +333,29 @@ it('batch candidate query skips blocked unposted rows and posts eligible only', 
     ]);
 
     MarketplaceOrderShadow::query()->where('external_order_sn', '241128ABC')->delete();
-    MarketplaceOrderShadow::create([
-        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
-        'shop_id' => 9001,
-        'external_order_sn' => '261129ELIGIBLE',
-        'channel_status' => 'COMPLETED',
-        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
-        'line_summary' => [
-            'lines' => [
-                [
-                    'sku' => 'NATIVE-SKU-1',
-                    'qty' => 1,
-                    'amount' => 50000,
-                    'shopee_item_id' => 88001,
-                    'shopee_model_id' => 99001,
+    MarketplaceOrderShadow::query()->updateOrCreate(
+        [
+            'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+            'external_order_sn' => '261129ELIGIBLE',
+        ],
+        [
+            'shop_id' => 9001,
+            'channel_status' => 'COMPLETED',
+            'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+            'line_summary' => [
+                'lines' => [
+                    [
+                        'sku' => 'NATIVE-SKU-1',
+                        'qty' => 1,
+                        'amount' => 50000,
+                        'shopee_item_id' => 88001,
+                        'shopee_model_id' => 99001,
+                    ],
                 ],
             ],
+            'last_event_at' => now(),
         ],
-        'last_event_at' => now(),
-    ]);
+    );
 
     $blockedAt = now()->subDays(2);
     foreach (range(1, 30) as $i) {
