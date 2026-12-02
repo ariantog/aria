@@ -61,6 +61,12 @@ Uses ops buckets from `MarketplaceChannelOrderOpsBucket` / webhook status map:
 - Invoice: `ShopeeSyncInvoicePrefix` (`SP-{ordersn}`, flexi prefixes); TikTok Shop `TT-{order_ref}` and Tokopedia (same channel row) `TP-{order_ref}`, each with optional `-{jubelio_store_id}` when `jubeliosyncs` maps the order's `aria_warehouse_id` — same rule as Jubelio inbound / mobile resi scan (`MarketplaceSellPostGuard::resolveCanonicalSellInvoice`, `config/jubelio_resi_scan`). Legacy bare prefixes still match for duplicate detection; new native posts use the suffixed form when store id is known.
 - `submit_type` = `Transaction::SUBMIT_TYPE_MARKETPLACE` (3).
 
+## TEMPORARY: duplicate SELL audit
+
+After cutover, maintainer may find **two** SELL transactions for one order (native `TT-{ref}` plus Jubelio `TT-{ref}-{store_id}`). Read-only audit:
+
+`php artisan omnichannel:audit-duplicate-sells` — see `doc/omnichannel-temp-audit-duplicate-sells.md`. **Delete the command and doc after prod cleanup.**
+
 ## Cutover runbook
 
 1. Enable shadow: `OMNICHANNEL_POST_SELL_DRY_RUN=true`, run cron or manual command; compare logs to Jubelio cron output.
