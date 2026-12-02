@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Maps in-scope channel orders to dashboard counter buckets (posted / eligible / errors).
@@ -20,7 +21,6 @@ class OmnichannelPostSellStatsClassifier
         private OmnichannelPostSellEligibility $eligibility,
         private MarketplaceSellPostGuard $sellPostGuard,
         private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
-        private MarketplaceChannelOrderPostSellFlags $postSellFlags,
     ) {}
 
     /**
@@ -40,7 +40,7 @@ class OmnichannelPostSellStatsClassifier
             return null;
         }
 
-        if ($this->postSellFlags->columnsReady()) {
+        if ($this->postSellFlagColumnsReady()) {
             if ((bool) ($order->has_sell_invoice ?? false)) {
                 return null;
             }
@@ -71,5 +71,12 @@ class OmnichannelPostSellStatsClassifier
         }
 
         return $this->classify($order);
+    }
+
+    private function postSellFlagColumnsReady(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')
+            && Schema::hasColumn('marketplace_channel_orders', 'has_sell_invoice');
     }
 }
