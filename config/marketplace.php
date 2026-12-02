@@ -76,7 +76,7 @@ return [
         'gate' => 'shipped',
         'max_age_days' => 30,
         'batch_size' => 25,
-        /** Max rows processed per scheduled/command run (loops batch_size until drained or cap). */
+        /** Maintainer drain: max rows processed per run (--drain or explicit --max-per-run). */
         'max_per_run' => (int) env('OMNICHANNEL_POST_SELL_MAX_PER_RUN', 500),
         'channels' => ['shopee', 'tiktok'],
     ],
