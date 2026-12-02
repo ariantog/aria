@@ -50,6 +50,12 @@ class OmnichannelPostShippedOrdersCommand extends Command
             return self::FAILURE;
         }
 
+        if (! $enabled && $dryRun) {
+            $this->warn(
+                'OMNICHANNEL_POST_SELLS=false — scheduled cron will not post. Eligible KPI may still rise as orders enter the shipped window; use dry-run skip reasons below to see per-order gates.',
+            );
+        }
+
         $orderRef = $this->option('order-ref');
         if (is_string($orderRef) && $orderRef !== '') {
             $orderRef = trim($orderRef);

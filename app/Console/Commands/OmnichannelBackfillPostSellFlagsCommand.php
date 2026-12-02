@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\Transaction;
 use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
+use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellStatsInvoiceIndex;
 use App\Services\Marketplace\OmnichannelPostSellStatsScope;
@@ -25,6 +26,7 @@ class OmnichannelBackfillPostSellFlagsCommand extends Command
         OmnichannelPostSellStatsScope $scope,
         OmnichannelPostSellEligibility $eligibility,
         OmnichannelPostSellStatsInvoiceIndex $invoiceIndex,
+        MarketplaceSellPostGuard $sellPostGuard,
     ): int {
         if (! $flags->columnsReady()) {
             $this->warn('Kolom post_sell_shipped / has_sell_invoice belum ada — jalankan migrasi terlebih dahulu.');
@@ -59,6 +61,7 @@ class OmnichannelBackfillPostSellFlagsCommand extends Command
         $query->chunkById($chunk, function (Collection $orders) use (
             $flags,
             $invoiceIndex,
+            $sellPostGuard,
             $dryRun,
             &$rowsScanned,
             &$rowsUpdated,
@@ -71,12 +74,15 @@ class OmnichannelBackfillPostSellFlagsCommand extends Command
 
             $sellTaken = $this->sellInvoicesTakenForChunk($orders, $invoiceIndex);
             $nativePostedTxnIds = $this->nativeMarketplacePostedTxnIdsForChunk($orders);
+            $jubelioBlocked = $this->jubelioBlockedInvoicesForChunk($orders, $sellPostGuard);
 
             foreach ($orders as $order) {
                 $hasSell = $this->orderHasSellFromBatch($order, $sellTaken);
                 $nativePosted = isset($nativePostedTxnIds[(int) ($order->posted_transaction_id ?? 0)]);
+                $invoice = trim((string) ($order->expected_sell_invoice ?? ''));
+                $jubelioBlocks = $invoice !== '' && ($jubelioBlocked[$invoice] ?? false);
 
-                $next = $flags->computeForOrderBackfill($order, $hasSell, $nativePosted);
+                $next = $flags->computeForOrderBackfill($order, $hasSell, $nativePosted, $jubelioBlocks);
                 $patch = [
                     'post_sell_shipped' => $next['post_sell_shipped'],
                     'has_sell_invoice' => $next['has_sell_invoice'],
@@ -167,6 +173,26 @@ class OmnichannelBackfillPostSellFlagsCommand extends Command
             ->all();
 
         return array_fill_keys($nativeIds, true);
+    }
+
+    /**
+     * @return array<string, bool>
+     */
+    private function jubelioBlockedInvoicesForChunk(Collection $orders, MarketplaceSellPostGuard $sellPostGuard): array
+    {
+        $invoices = $orders
+            ->pluck('expected_sell_invoice')
+            ->map(static fn ($v) => trim((string) $v))
+            ->filter(static fn (string $v) => $v !== '')
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($invoices === []) {
+            return [];
+        }
+
+        return $sellPostGuard->jubelioQueueBlocksNativeMap($invoices);
     }
 
     /**

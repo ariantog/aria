@@ -293,8 +293,12 @@ it('artisan command requires enable or dry-run', function () {
     Artisan::call('omnichannel:post-shipped-orders');
     expect(Artisan::output())->toContain('OMNICHANNEL_POST_SELLS');
 
-    Artisan::call('omnichannel:post-shipped-orders', ['--dry-run' => true]);
-    expect(Artisan::output())->toContain('SELL gate=');
+    $dryExit = Artisan::call('omnichannel:post-shipped-orders', ['--dry-run' => true]);
+    $dryOutput = Artisan::output();
+
+    expect($dryExit)->toBe(0)
+        ->and($dryOutput)->toContain('SELL gate=')
+        ->and($dryOutput)->toContain('Eligible KPI may still rise');
 });
 
 it('batch candidate query skips blocked unposted rows and posts eligible only', function () {

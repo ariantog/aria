@@ -7,6 +7,8 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWebhookEvent;
+use App\Models\TiktokShopSync;
+use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -17,6 +19,7 @@ class OmnichannelPostSellLineResolver
     public function __construct(
         private ShopeeOrderLineSummary $shopeeLineSummary,
         private TikTokOrderLineSummary $tikTokLineSummary,
+        private TikTokShopOpenApiService $tikTokOpenApi,
     ) {}
 
     /**
@@ -72,29 +75,106 @@ class OmnichannelPostSellLineResolver
      */
     private function linesForTikTok(MarketplaceChannelOrder $order): array
     {
-        if (Schema::hasTable('marketplace_webhook_events')) {
-            $event = MarketplaceWebhookEvent::query()
-                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
-                ->where('order_ref', $order->order_ref)
-                ->orderByDesc('received_at')
-                ->orderByDesc('id')
-                ->first();
-
-            if ($event !== null && is_array($event->payload)) {
-                $skuLines = $this->tikTokLineSummary->fromWebhookPayload($event->payload);
-                if ($skuLines !== []) {
-                    return array_map(static fn (array $row) => [
-                        'sku' => $row['sku'],
-                        'qty' => $row['qty'],
-                        'amount' => null,
-                        'tiktok_shop_product_id' => $row['tiktok_shop_product_id'] ?? null,
-                        'tiktok_shop_sku_id' => $row['tiktok_shop_sku_id'] ?? null,
-                    ], $skuLines);
-                }
-            }
+        $fromWebhooks = $this->linesFromTikTokWebhookHistory((string) $order->order_ref);
+        if ($fromWebhooks !== []) {
+            return $fromWebhooks;
         }
 
-        return $this->linesFromReservations(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $order->order_ref);
+        $fromReservations = $this->linesFromReservations(
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            (string) $order->order_ref,
+        );
+        if ($fromReservations !== []) {
+            return $fromReservations;
+        }
+
+        if ((bool) config('marketplace.post_sell.fetch_tiktok_lines_on_post', true)) {
+            return $this->linesFromTikTokOrderDetail($order);
+        }
+
+        return [];
+    }
+
+    /**
+     * Newest status-only webhooks often lack line_items; scan recent history for a payload with SKU rows.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function linesFromTikTokWebhookHistory(string $orderRef): array
+    {
+        if (! Schema::hasTable('marketplace_webhook_events') || $orderRef === '') {
+            return [];
+        }
+
+        $events = MarketplaceWebhookEvent::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('order_ref', $orderRef)
+            ->orderByDesc('received_at')
+            ->orderByDesc('id')
+            ->limit(25)
+            ->get();
+
+        foreach ($events as $event) {
+            if (! is_array($event->payload)) {
+                continue;
+            }
+            $skuLines = $this->tikTokLineSummary->fromWebhookPayload($event->payload);
+            if ($skuLines === []) {
+                continue;
+            }
+
+            return array_map(static fn (array $row) => [
+                'sku' => $row['sku'],
+                'qty' => $row['qty'],
+                'amount' => null,
+                'tiktok_shop_product_id' => $row['tiktok_shop_product_id'] ?? null,
+                'tiktok_shop_sku_id' => $row['tiktok_shop_sku_id'] ?? null,
+            ], $skuLines);
+        }
+
+        return [];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function linesFromTikTokOrderDetail(MarketplaceChannelOrder $order): array
+    {
+        $orderRef = trim((string) $order->order_ref);
+        if ($orderRef === '') {
+            return [];
+        }
+
+        $shopCipher = null;
+        $shopRef = filled($order->shop_ref) ? (string) $order->shop_ref : null;
+        if ($shopRef !== null && Schema::hasTable('tiktok_shop_syncs')) {
+            $fromSync = TiktokShopSync::query()->where('shop_ref', $shopRef)->value('shop_cipher');
+            if (filled($fromSync)) {
+                $shopCipher = trim((string) $fromSync);
+            }
+        }
+        if ($shopCipher === null || $shopCipher === '') {
+            $fallback = trim((string) config('tiktok_shop.shop_cipher', ''));
+            $shopCipher = $fallback !== '' ? $fallback : null;
+        }
+
+        $detail = $this->tikTokOpenApi->getOrderDetail($orderRef, $shopCipher);
+        if ($detail === null) {
+            return [];
+        }
+
+        $skuLines = $this->tikTokLineSummary->fromOrderDetailResponse($detail);
+        if ($skuLines === []) {
+            return [];
+        }
+
+        return array_map(static fn (array $row) => [
+            'sku' => $row['sku'],
+            'qty' => $row['qty'],
+            'amount' => null,
+            'tiktok_shop_product_id' => $row['tiktok_shop_product_id'] ?? null,
+            'tiktok_shop_sku_id' => $row['tiktok_shop_sku_id'] ?? null,
+        ], $skuLines);
     }
 
     /**

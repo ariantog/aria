@@ -56,5 +56,10 @@ $chipActiveRing = 'ring-2 ring-offset-1';
     @if(! empty($postSellDashboardCounts['stats_stale']))
     <span class="text-[11px] text-gray-500" data-testid="omnichannel-post-sell-stats-stale">Snapshot refreshing…</span>
     @endif
+    @if(isset($postSellDashboardCounts['post_sells_enabled']) && ! $postSellDashboardCounts['post_sells_enabled'])
+    <span class="text-[11px] text-amber-700" data-testid="omnichannel-post-sell-master-disabled-hint" title="Set OMNICHANNEL_POST_SELLS=true (omnichannel settings) to enable cron posting.">
+        Native post cron off — eligible counts inventory only.
+    </span>
+    @endif
 </div>
 @endif

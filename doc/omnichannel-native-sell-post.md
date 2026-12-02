@@ -47,7 +47,9 @@ Uses ops buckets from `MarketplaceChannelOrderOpsBucket` / webhook status map:
 
 ## Lines & mapping
 
-- Lines from `marketplace_order_shadows` (`line_summary` or stored detail) or `marketplace_on_order_reservations`.
+- **Shopee:** `marketplace_order_shadows.line_summary` / stored compare detail, else `marketplace_on_order_reservations` (from paid/shipped webhook with `item_list` when `MARKETPLACE_ON_ORDER_ENABLED=true`). Without shadow lines native post dry-run skips with *Baris item tidak ditemukan*.
+- **TikTok / Tokopedia:** newest webhook payload is often status-only; the poster scans recent `marketplace_webhook_events` for the first payload with `line_items`, then `marketplace_on_order_reservations`, then optional **Get Order Detail** when `OMNICHANNEL_POST_SELL_FETCH_TIKTOK_LINES=true` (default). OAuth/token errors leave lines empty — same skip reason; fix credentials or backfill webhook history.
+- Eligible KPI can rise while `posted=0` when rows pass warehouse/shipped gates but lines are still missing (shadow/reservasi/API).
 - **Item resolution (fail closed):** load lines → `OmnichannelPostSellItemMatcher` → linked `items` row → SELL (same shape as Jubelio match-by-link-id, different id columns). **No** silent match on bare `code` / `legacy_code` when marketplace ids are missing or the row is unlinked.
   - **Shopee:** `items.shopee_item_id` + `items.shopee_model_id` from line `item_id` / `model_id` (Shopee `item_list` or stored `line_summary`). When seller SKU and a linked row both exist, SKU must agree with `items.code` (or `legacy_code`).
   - **TikTok Shop & Tokopedia:** `items.tiktok_shop_product_id` + `items.tiktok_shop_sku_id` from line `product_id` / `sku_id` (Tokopedia orders still post with `channel = tiktok`).
