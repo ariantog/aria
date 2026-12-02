@@ -11,6 +11,9 @@ use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellItemMatcher;
+use App\Services\Marketplace\OmnichannelPostSellStatsClassifier;
+use App\Services\Marketplace\OmnichannelPostSellStatsQuery;
+use App\Services\Marketplace\OmnichannelSellPostOrderFilter;
 use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use Illuminate\Support\Facades\Artisan;
@@ -476,4 +479,67 @@ it('excludes pending jubelio sell queue from eligible candidates', function () {
 
     expect($stats['processed'])->toBe(0)
         ->and($stats['posted'])->toBe(0);
+});
+
+it('reconciles channel order when sell invoice already exists without posted_transaction_id', function () {
+    $fixture = seedNativePostFixture([
+        'order_ref' => '261202RECON',
+        'order_status' => 'COMPLETED',
+        'posted_transaction_id' => 0,
+    ]);
+
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-261202RECON',
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+        'sender_id' => $fixture['warehouse']->id,
+        'receiver_id' => $fixture['customer']->id,
+    ]);
+
+    $order = $fixture['order']->fresh();
+
+    expect(app(OmnichannelPostSellEligibility::class)->isEligibleForPosting($order))->toBeFalse();
+
+    Artisan::call('omnichannel:post-shipped-orders', ['--drain' => true]);
+
+    $order->refresh();
+
+    expect((int) $order->posted_transaction_id)->toBe($txn->id)
+        ->and(Artisan::output())->toContain('Reconciled');
+
+    $classifier = app(OmnichannelPostSellStatsClassifier::class);
+    expect($classifier->classify($order->fresh()))->toBe(OmnichannelPostSellStatsClassifier::BUCKET_POSTED);
+
+    $counts = app(OmnichannelPostSellStatsQuery::class)->computeCountsFromDatabase();
+    expect($counts['eligible_to_post'])->toBe(0)
+        ->and($counts['posted'])->toBeGreaterThanOrEqual(1);
+});
+
+it('eligible list filter excludes orders with existing sell invoice across known shopee prefixes', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => '261202FLEXI',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-261202FLEXI',
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+    ]);
+
+    $eligibleIds = MarketplaceChannelOrder::query()
+        ->tap(fn ($q) => app(OmnichannelSellPostOrderFilter::class)->apply($q, OmnichannelSellPostOrderFilter::FILTER_ELIGIBLE))
+        ->pluck('id')
+        ->all();
+
+    expect($eligibleIds)->not->toContain($order->id);
 });

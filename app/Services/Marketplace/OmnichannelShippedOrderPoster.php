@@ -169,10 +169,9 @@ class OmnichannelShippedOrderPoster
         $reject = $this->eligibility->rejectReason($order);
         if ($reject !== null) {
             if ($reject === 'Transaction sudah ada.') {
-                $this->sellPostGuard->reconcileNativeSkipBecauseInvoiceExists(
-                    $order,
-                    $this->eligibility->resolveInvoice($order),
-                );
+                $existingInvoice = $this->sellPostGuard->resolveExistingSellInvoice($order)
+                    ?? $this->eligibility->resolveInvoice($order);
+                $this->sellPostGuard->reconcileNativeSkipBecauseInvoiceExists($order, $existingInvoice);
             }
 
             return ['posted' => false, 'skipped' => true, 'dry_run' => false, 'error' => $reject];

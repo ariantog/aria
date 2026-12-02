@@ -102,6 +102,10 @@ When either cron would create a duplicate SELL for the same marketplace invoice 
 
 Operators should still pause Jubelio order posting per channel once native post is trusted; reconciliation is a cutover safety net.
 
+### Stuck “Eligible to post” KPI (invoice already in `transactions`)
+
+Each `omnichannel:post-shipped-orders` run (including scheduled cron) starts with **`MarketplaceSellPostGuard::reconcileNativeChannelOrdersWithExistingTransactions(500)`**: in-scope rows with `posted_transaction_id` empty but a SELL invoice already in `transactions` (any known Shopee prefix via `ShopeeSyncInvoicePrefix::allKnownPrefixes()`, plus `TT-`) get `posted_transaction_id` backfilled via `reconcileNativeSkipBecauseInvoiceExists`. The Current orders **eligible** filter uses the same prefix list in SQL. After reconcile, refresh post-sell stats (`omnichannel:refresh-post-sell-stats` or wait for the scheduled stats job) so dashboard eligible counts drop.
+
 ## Mutual exclusion
 
 During Jubelio → native cutover, **both** `jubelio:order-jubelio-to-aria` and `omnichannel:post-shipped-orders` may run temporarily. `MarketplaceSellPostGuard` keeps a single SELL per marketplace invoice:
