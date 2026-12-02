@@ -537,12 +537,33 @@ class TikTokShopOpenApiService
         $version = (string) config('tiktok_shop.fulfillment_api_version', '202309');
         $path = '/fulfillment/'.$version.'/packages/'.$packageId.'/shipping_documents';
 
-        return $this->liveSignedGet($path, [
-            'shop_cipher' => $shopCipher,
-            'document_type' => (string) config('tiktok_shop.shipping_document_type', 'SHIPPING_LABEL'),
-            'document_size' => (string) config('tiktok_shop.shipping_document_size', 'A6'),
-            'document_format' => (string) config('tiktok_shop.shipping_document_format', 'PDF'),
-        ]);
+        $documentTypes = config('tiktok_shop.shipping_document_type_candidates');
+        if (! is_array($documentTypes) || $documentTypes === []) {
+            $documentTypes = [(string) config('tiktok_shop.shipping_document_type', 'SHIPPING_LABEL')];
+        }
+
+        $size = (string) config('tiktok_shop.shipping_document_size', 'A6');
+        $format = (string) config('tiktok_shop.shipping_document_format', 'PDF');
+
+        foreach ($documentTypes as $documentType) {
+            $documentType = trim((string) $documentType);
+            if ($documentType === '') {
+                continue;
+            }
+
+            $json = $this->liveSignedGet($path, [
+                'shop_cipher' => $shopCipher,
+                'document_type' => $documentType,
+                'document_size' => $size,
+                'document_format' => $format,
+            ]);
+
+            if ($json !== null && trim((string) ($json['data']['doc_url'] ?? '')) !== '') {
+                return $json;
+            }
+        }
+
+        return null;
     }
 
     /**

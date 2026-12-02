@@ -141,7 +141,7 @@ it('does not ship package on prepared download when doc url already exists', fun
         && $request->method() === 'POST');
 });
 
-it('appends pick list page on tiktok awb download when order detail has line items', function (): void {
+it('uses integrated fallback pdf when downloaded label lacks item table', function (): void {
     $orderId = '5790888777666';
     $packageId = 'PKG-PICKLIST';
 
@@ -192,5 +192,7 @@ it('appends pick list page on tiktok awb download when order detail has line ite
     $service = app(TikTokShopShippingDocumentService::class);
     $pdfs = $service->downloadPdfBatchesForShop('test-shop-cipher', [$orderId], assumeDocumentsPrepared: true);
 
-    expect(tiktokAwbPdfPageCount($pdfs[0]))->toBe(2);
+    expect(tiktokAwbPdfPageCount($pdfs[0]))->toBe(1)
+        ->and(str_contains($pdfs[0], 'Seller SKU'))->toBeTrue()
+        ->and(str_contains($pdfs[0], 'SKU-FROM-API'))->toBeTrue();
 });

@@ -26,7 +26,7 @@ class MarketplaceAwbPickListLineResolver
 
     /**
      * @param  array<string, mixed>|null  $orderDetailApi  TikTok getOrderDetail response body
-     * @return list<array{sku: string, name: string, qty: float}>
+     * @return list<array{sku: string, name: string, qty: float, product_name?: string, variant_sku?: string, seller_sku?: string}>
      */
     public function pickLinesForTikTokOrder(string $orderId, ?array $orderDetailApi = null): array
     {
@@ -52,24 +52,64 @@ class MarketplaceAwbPickListLineResolver
                 'sku' => $row['sku'],
                 'qty' => $row['qty'],
                 'amount' => null,
+                'product_name' => $row['product_name'] ?? null,
+                'variant_sku' => $row['variant_sku'] ?? null,
                 'tiktok_shop_product_id' => $row['tiktok_shop_product_id'] ?? null,
                 'tiktok_shop_sku_id' => $row['tiktok_shop_sku_id'] ?? null,
             ], $this->tikTokLineSummary->fromOrderDetailResponse($orderDetailApi));
         }
+
+        $detailBySku = $this->indexDetailLineItems($orderDetailApi);
 
         $out = [];
         foreach ($raw as $line) {
             if (! is_array($line)) {
                 continue;
             }
+            $marketSku = strtoupper(trim((string) ($line['sku'] ?? '')));
+            if ($marketSku !== '' && isset($detailBySku[$marketSku])) {
+                $line = array_merge($detailBySku[$marketSku], $line);
+            }
             $enriched = $this->enrichLineWithAriaItem($line);
-            if ($enriched['sku'] === '' || $enriched['qty'] <= 0) {
+            if ($enriched['seller_sku'] === '' || $enriched['qty'] <= 0) {
                 continue;
             }
             $out[] = $enriched;
         }
 
+        if ($out === [] && $orderDetailApi !== null) {
+            foreach ($this->tikTokLineSummary->fromOrderDetailResponse($orderDetailApi) as $row) {
+                $enriched = $this->enrichLineWithAriaItem($row);
+                if ($enriched['seller_sku'] === '' || $enriched['qty'] <= 0) {
+                    continue;
+                }
+                $out[] = $enriched;
+            }
+        }
+
         return $out;
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $orderDetailApi
+     * @return array<string, array{product_name?: string, variant_sku?: string, sku: string, qty: float}>
+     */
+    private function indexDetailLineItems(?array $orderDetailApi): array
+    {
+        if ($orderDetailApi === null) {
+            return [];
+        }
+
+        $index = [];
+        foreach ($this->tikTokLineSummary->fromOrderDetailResponse($orderDetailApi) as $row) {
+            $sku = strtoupper(trim((string) ($row['sku'] ?? '')));
+            if ($sku === '') {
+                continue;
+            }
+            $index[$sku] = $row;
+        }
+
+        return $index;
     }
 
     private function invoicePrefixForOrder(string $orderId): string
@@ -90,7 +130,7 @@ class MarketplaceAwbPickListLineResolver
 
     /**
      * @param  array<string, mixed>  $line
-     * @return array{sku: string, name: string, qty: float}
+     * @return array{sku: string, name: string, qty: float, product_name: string, variant_sku: string, seller_sku: string}
      */
     private function enrichLineWithAriaItem(array $line): array
     {
@@ -98,20 +138,28 @@ class MarketplaceAwbPickListLineResolver
         $qty = (float) ($line['qty'] ?? 0);
         $item = $this->findItemForLine($line);
 
-        $sku = $marketSku;
-        $name = '';
+        $sellerSku = $marketSku;
+        $ariaName = '';
         if ($item !== null) {
             $code = strtoupper(trim((string) $item->code));
             if ($code !== '') {
-                $sku = $code;
+                $sellerSku = $code;
             }
-            $name = trim((string) $item->name);
+            $ariaName = trim((string) $item->name);
+        }
+
+        $productName = trim((string) ($line['product_name'] ?? ''));
+        if ($productName === '' && $ariaName !== '') {
+            $productName = $ariaName;
         }
 
         return [
-            'sku' => $sku,
-            'name' => $name,
+            'sku' => $sellerSku,
+            'name' => $ariaName,
             'qty' => $qty,
+            'product_name' => $productName,
+            'variant_sku' => trim((string) ($line['variant_sku'] ?? '')),
+            'seller_sku' => $sellerSku,
         ];
     }
 

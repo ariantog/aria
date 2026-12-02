@@ -95,9 +95,14 @@ class TikTokOrderLineSummary
             $productId = trim((string) ($row['product_id'] ?? $row['tiktok_product_id'] ?? ''));
             $skuId = trim((string) ($row['sku_id'] ?? $row['tiktok_sku_id'] ?? ''));
 
+            $productName = trim((string) ($row['product_name'] ?? $row['product_name_local'] ?? $row['product_name_en'] ?? ''));
+            $variantSku = trim((string) ($row['sku_name'] ?? $row['sale_attr'] ?? $row['sku_sale_attr'] ?? ''));
+
             $lines[] = [
                 'sku' => $sku,
                 'qty' => $qty,
+                'product_name' => $productName !== '' ? $productName : null,
+                'variant_sku' => $variantSku !== '' ? $variantSku : null,
                 'tiktok_shop_product_id' => $productId !== '' ? $productId : null,
                 'tiktok_shop_sku_id' => $skuId !== '' ? $skuId : null,
             ];
