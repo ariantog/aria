@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Addrbook;
+use App\Models\MarketplaceWarehouseSync;
 use App\Models\Setting;
 use App\Models\TiktokShopSync;
 use App\Services\TikTokShop\TikTokShopOAuthService;
@@ -115,4 +116,145 @@ it('resolves shop_cipher from tiktok_shop_syncs when shop_ref passed without cip
 
     expect($result)->toBeArray()
         ->and($result['data']['orders'][0]['id'])->toBe('5790777');
+});
+
+it('resolves shop_cipher from marketplace_warehouse_syncs when tiktok_shop_syncs is empty', function (): void {
+    test()->artisan('migrate', ['--path' => 'database/migrations/2026_11_23_160000_install_marketplace_warehouse_syncs_table.php']);
+
+    config(['tiktok_shop.shop_cipher' => 'wrong-global-cipher']);
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        'shop_ref' => '7494083630891238919',
+        'shop_cipher' => 'cipher-from-marketplace-matrix',
+        'warehouse_id' => $warehouse->id,
+        'platform_warehouse_id' => 'pw-1',
+        'platform_location_id' => 'pl-1',
+    ]);
+
+    Http::fake(function (\Illuminate\Http\Client\Request $request) {
+        parse_str((string) parse_url((string) $request->url(), PHP_URL_QUERY), $query);
+
+        expect($query['shop_cipher'] ?? null)->toBe('cipher-from-marketplace-matrix');
+
+        return Http::response([
+            'code' => 0,
+            'data' => ['orders' => [['id' => '587314017798423720']]],
+        ]);
+    });
+
+    $service = app(TikTokShopOpenApiService::class);
+
+    expect($service->resolveShopCipherForOrderDetail(null, '7494083630891238919', $warehouse->id))
+        ->toBe('cipher-from-marketplace-matrix');
+
+    $result = $service->getOrderDetail('587314017798423720', null, '7494083630891238919', $warehouse->id);
+
+    expect($result)->toBeArray()
+        ->and($result['data']['orders'][0]['id'])->toBe('587314017798423720');
+});
+
+it('prefers marketplace_warehouse_syncs row matching aria_warehouse_id when multiple rows share shop_ref', function (): void {
+    test()->artisan('migrate', ['--path' => 'database/migrations/2026_11_23_160000_install_marketplace_warehouse_syncs_table.php']);
+
+    config(['tiktok_shop.shop_cipher' => '']);
+
+    $warehouseA = Addrbook::factory()->warehouse()->create();
+    $warehouseB = Addrbook::factory()->warehouse()->create();
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        'shop_ref' => '7494083630891238919',
+        'shop_cipher' => 'cipher-warehouse-a',
+        'warehouse_id' => $warehouseA->id,
+        'platform_warehouse_id' => 'pw-a',
+        'platform_location_id' => 'pl-a',
+    ]);
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        'shop_ref' => '7494083630891238919',
+        'shop_cipher' => 'cipher-warehouse-b',
+        'warehouse_id' => $warehouseB->id,
+        'platform_warehouse_id' => 'pw-b',
+        'platform_location_id' => 'pl-b',
+    ]);
+
+    Http::fake(function (\Illuminate\Http\Client\Request $request) {
+        parse_str((string) parse_url((string) $request->url(), PHP_URL_QUERY), $query);
+
+        expect($query['shop_cipher'] ?? null)->toBe('cipher-warehouse-b');
+
+        return Http::response([
+            'code' => 0,
+            'data' => ['orders' => [['id' => '587314017798423720']]],
+        ]);
+    });
+
+    $service = app(TikTokShopOpenApiService::class);
+
+    expect($service->resolveShopCipherForOrderDetail(null, '7494083630891238919', $warehouseB->id))
+        ->toBe('cipher-warehouse-b');
+
+    $result = $service->getOrderDetail('587314017798423720', null, '7494083630891238919', $warehouseB->id);
+
+    expect($result)->toBeArray();
+});
+
+it('prefers marketplace row with warehouse_id over zero warehouse when no aria_warehouse_id', function (): void {
+    test()->artisan('migrate', ['--path' => 'database/migrations/2026_11_23_160000_install_marketplace_warehouse_syncs_table.php']);
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        'shop_ref' => 'shop-multi',
+        'shop_cipher' => 'cipher-placeholder',
+        'warehouse_id' => 0,
+        'platform_warehouse_id' => 'pw-0',
+        'platform_location_id' => 'pl-0',
+    ]);
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        'shop_ref' => 'shop-multi',
+        'shop_cipher' => 'cipher-mapped',
+        'warehouse_id' => $warehouse->id,
+        'platform_warehouse_id' => 'pw-1',
+        'platform_location_id' => 'pl-1',
+    ]);
+
+    $service = app(TikTokShopOpenApiService::class);
+
+    expect($service->resolveShopCipherForOrderDetail(null, 'shop-multi', null))
+        ->toBe('cipher-mapped');
+});
+
+it('marketplace_warehouse_syncs wins over tiktok_shop_syncs for the same shop_ref', function (): void {
+    test()->artisan('migrate', ['--path' => 'database/migrations/2026_11_23_160000_install_marketplace_warehouse_syncs_table.php']);
+    test()->artisan('migrate', ['--path' => 'database/migrations/2026_11_22_160000_install_tiktok_shop_syncs_table.php']);
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        'shop_ref' => 'tts-priority',
+        'shop_cipher' => 'cipher-marketplace',
+        'warehouse_id' => $warehouse->id,
+        'platform_warehouse_id' => 'pw',
+        'platform_location_id' => 'pl',
+    ]);
+
+    TiktokShopSync::query()->create([
+        'shop_ref' => 'tts-priority',
+        'shop_cipher' => 'cipher-legacy',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    $service = app(TikTokShopOpenApiService::class);
+
+    expect($service->resolveShopCipherForOrderDetail(null, 'tts-priority', $warehouse->id))
+        ->toBe('cipher-marketplace');
 });

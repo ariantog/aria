@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceWebhookEvent;
+use App\Models\MarketplaceWarehouseSync;
 use App\Models\TiktokShopSync;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelPostSellLineResolver;
@@ -57,12 +58,34 @@ class OmnichannelDiagnosePostSellLinesCommand extends Command
             $cipherFromSync = TiktokShopSync::query()->where('shop_ref', $shopRef)->value('shop_cipher');
         }
 
+        $marketplaceSyncRowCount = 0;
+        $marketplaceSyncCipher = '—';
+        if ($shopRef !== null && Schema::hasTable('marketplace_warehouse_syncs')) {
+            $marketplaceRows = MarketplaceWarehouseSync::query()
+                ->where('channel', MarketplaceWarehouseSync::CHANNEL_TIKTOK)
+                ->where('shop_ref', $shopRef)
+                ->get();
+            $marketplaceSyncRowCount = $marketplaceRows->count();
+            $withCipher = $marketplaceRows->filter(fn ($row) => filled(trim((string) ($row->shop_cipher ?? ''))));
+            if ($withCipher->isNotEmpty()) {
+                $ariaWarehouseId = (int) ($order->aria_warehouse_id ?? 0);
+                $pick = $ariaWarehouseId > 0
+                    ? $withCipher->first(fn ($row) => (int) $row->warehouse_id === $ariaWarehouseId)
+                    : null;
+                $pick ??= $withCipher->first(fn ($row) => (int) $row->warehouse_id > 0)
+                    ?? $withCipher->first();
+                $marketplaceSyncCipher = (string) ($pick->shop_cipher ?? '—');
+            }
+        }
+
         $this->table(['Field', 'Value'], [
             ['channel', (string) $order->channel],
             ['order_ref', $orderRef],
             ['shop_ref', $shopRef ?? '—'],
             ['aria_warehouse_id', (string) ($order->aria_warehouse_id ?? '—')],
             ['commerce_platform', filled($order->commerce_platform) ? (string) $order->commerce_platform : '—'],
+            ['marketplace_warehouse_syncs rows', (string) $marketplaceSyncRowCount],
+            ['marketplace_warehouse_syncs.shop_cipher', $marketplaceSyncCipher],
             ['tiktok_shop_syncs.shop_cipher', filled($cipherFromSync) ? (string) $cipherFromSync : '—'],
             ['config shop_cipher', (string) config('tiktok_shop.shop_cipher', '') ?: '—'],
         ]);
@@ -108,12 +131,16 @@ class OmnichannelDiagnosePostSellLinesCommand extends Command
             return self::SUCCESS;
         }
 
+        $ariaWarehouseId = (int) ($order->aria_warehouse_id ?? 0);
+        $ariaWarehouseId = $ariaWarehouseId > 0 ? $ariaWarehouseId : null;
+
         $resolvedCipher = $tikTokOpenApi->resolveShopCipherForOrderDetail(
-            filled($cipherFromSync) ? (string) $cipherFromSync : null,
+            null,
             $shopRef,
+            $ariaWarehouseId,
         );
 
-        $detail = $tikTokOpenApi->getOrderDetail($orderRef, $resolvedCipher, $shopRef);
+        $detail = $tikTokOpenApi->getOrderDetail($orderRef, null, $shopRef, $ariaWarehouseId);
         if ($detail === null) {
             $this->warn('getOrderDetail mengembalikan null (OAuth / credentials / API error).');
 
@@ -139,10 +166,11 @@ class OmnichannelDiagnosePostSellLinesCommand extends Command
                     (string) ($row['seller_sku'] ?? $row['sku'] ?? ''),
                     (string) ($row['product_id'] ?? ''),
                     (string) ($row['sku_id'] ?? ''),
-                    (string) ($row['quantity'] ?? $row['qty'] ?? $row['sku_count'] ?? ''),
+                    (string) ($row['quantity'] ?? $row['qty'] ?? $row['sku_count'] ?? '—'),
+                    $tikTokLineSummary->previewResolvedQtyForRawRow($row),
                 ];
             }
-            $this->table(['seller_sku/sku', 'product_id', 'sku_id', 'qty'], $preview);
+            $this->table(['seller_sku/sku', 'product_id', 'sku_id', 'qty (raw)', 'qty resolved'], $preview);
         }
 
         if ($parsed !== []) {

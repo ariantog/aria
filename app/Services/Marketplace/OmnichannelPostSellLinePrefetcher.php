@@ -4,7 +4,6 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceWebhookEvent;
-use App\Models\TiktokShopSync;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -128,8 +127,9 @@ class OmnichannelPostSellLinePrefetcher
         }
 
         $shopRef = filled($order->shop_ref) ? (string) $order->shop_ref : null;
-        $shopCipher = $this->resolveTikTokShopCipher($order);
-        $detail = $this->tikTokOpenApi->getOrderDetail($orderRef, $shopCipher, $shopRef);
+        $ariaWarehouseId = (int) ($order->aria_warehouse_id ?? 0);
+        $ariaWarehouseId = $ariaWarehouseId > 0 ? $ariaWarehouseId : null;
+        $detail = $this->tikTokOpenApi->getOrderDetail($orderRef, null, $shopRef, $ariaWarehouseId);
         if ($detail === null) {
             Log::warning('Post-sell TikTok get_order_detail returned null', [
                 'order_ref' => $orderRef,
@@ -170,7 +170,7 @@ class OmnichannelPostSellLinePrefetcher
                 return [
                     'warmed' => false,
                     'source' => null,
-                    'error' => 'TikTok line_items ada tetapi tidak ada baris valid (SKU kosong tanpa product_id+sku_id?).',
+                    'error' => 'TikTok line_items ada tetapi tidak ada baris valid (SKU kosong / qty 0 tanpa product_id+sku_id / gagal normalisasi atau agregasi?).',
                 ];
             }
 
@@ -213,21 +213,6 @@ class OmnichannelPostSellLinePrefetcher
                 'received_at' => now(),
             ],
         );
-    }
-
-    private function resolveTikTokShopCipher(MarketplaceChannelOrder $order): ?string
-    {
-        $shopRef = filled($order->shop_ref) ? (string) $order->shop_ref : null;
-        if ($shopRef !== null && Schema::hasTable('tiktok_shop_syncs')) {
-            $fromSync = TiktokShopSync::query()->where('shop_ref', $shopRef)->value('shop_cipher');
-            if (filled($fromSync)) {
-                return trim((string) $fromSync);
-            }
-        }
-
-        $fallback = trim((string) config('tiktok_shop.shop_cipher', ''));
-
-        return $fallback !== '' ? $fallback : null;
     }
 
     private function shopRefToPositiveInt(mixed $shopRef): ?int
