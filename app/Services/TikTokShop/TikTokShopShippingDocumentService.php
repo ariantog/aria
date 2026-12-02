@@ -101,7 +101,7 @@ class TikTokShopShippingDocumentService
                 if (! $assumeDocumentsPrepared) {
                     $this->ensureShippingDocumentReadyForOrder($shopCipher, $orderId);
                 }
-                $pdfs[] = $this->downloadShippingDocumentPdfForOrder($shopCipher, $orderId);
+                $pdfs[] = $this->downloadShippingDocumentPdfForOrder($shopCipher, $orderId, $assumeDocumentsPrepared);
             }
         }
 
@@ -128,7 +128,7 @@ class TikTokShopShippingDocumentService
         }
     }
 
-    private function downloadShippingDocumentPdfForOrder(string $shopCipher, string $orderId): string
+    private function downloadShippingDocumentPdfForOrder(string $shopCipher, string $orderId, bool $assumePrepared = false): string
     {
         if ($this->openApi->isMock()) {
             return $this->awbPdfPortraitNormalizer->normalize('%PDF-1.4 mock-tiktok-awb-'.$orderId, true);
@@ -138,8 +138,12 @@ class TikTokShopShippingDocumentService
         foreach ($this->resolvePackageIdsForOrder($shopCipher, $orderId) as $packageId) {
             $docUrl = $this->fetchShippingDocumentUrl($shopCipher, $packageId);
             if ($docUrl === null) {
-                $this->shipPackageWithRetry($shopCipher, $packageId);
-                $docUrl = $this->pollShippingDocumentUrl($shopCipher, $packageId);
+                if ($assumePrepared) {
+                    $docUrl = $this->pollShippingDocumentUrl($shopCipher, $packageId, assumePreparedDownload: true);
+                } else {
+                    $this->shipPackageWithRetry($shopCipher, $packageId);
+                    $docUrl = $this->pollShippingDocumentUrl($shopCipher, $packageId);
+                }
             }
 
             $binaries[] = $this->downloadBinaryFromUrl($docUrl, $orderId, $packageId);
@@ -233,9 +237,9 @@ class TikTokShopShippingDocumentService
         }
     }
 
-    private function pollShippingDocumentUrl(string $shopCipher, string $packageId): string
+    private function pollShippingDocumentUrl(string $shopCipher, string $packageId, bool $assumePreparedDownload = false): string
     {
-        $deadline = microtime(true) + $this->documentPollMaxSeconds();
+        $deadline = microtime(true) + $this->documentPollMaxSeconds($assumePreparedDownload);
 
         do {
             $url = $this->fetchShippingDocumentUrl($shopCipher, $packageId);
@@ -250,8 +254,13 @@ class TikTokShopShippingDocumentService
             Sleep::sleep(1);
         } while (true);
 
+        $pollSeconds = $this->documentPollMaxSeconds($assumePreparedDownload);
+        $suffix = $assumePreparedDownload
+            ? ' Gunakan Minta AWB lalu unduh lagi.'
+            : '';
+
         throw new \RuntimeException(
-            "Timeout menunggu label TikTok untuk package {$packageId} ({$this->documentPollMaxSeconds()} detik).",
+            "Timeout menunggu label TikTok untuk package {$packageId} ({$pollSeconds} detik).{$suffix}",
         );
     }
 
@@ -309,8 +318,14 @@ class TikTokShopShippingDocumentService
             || str_contains($haystack, 'duplicate');
     }
 
-    private function documentPollMaxSeconds(): int
+    private function documentPollMaxSeconds(bool $preparedDownload = false): int
     {
+        if ($preparedDownload) {
+            $configured = (int) config('tiktok_shop.awb_download_poll_seconds', 20);
+
+            return max(1, min(60, $configured));
+        }
+
         $configured = (int) config('tiktok_shop.awb_document_poll_seconds', 0);
         if ($configured > 0) {
             return max(1, min(300, $configured));

@@ -74,6 +74,8 @@ return [
         'awb_tracking_wait_seconds' => max(1, min(300, (int) env('SHOPEE_AWB_TRACKING_WAIT_SECONDS', 120))),
         /** Poll get_shipping_document_result until READY before download. */
         'awb_document_poll_seconds' => max(1, min(300, (int) env('SHOPEE_AWB_DOCUMENT_POLL_SECONDS', 90))),
+        /** Short poll on Unduh AWB when Minta already marked ready (no arrange/create retry). */
+        'awb_download_poll_seconds' => max(1, min(60, (int) env('SHOPEE_AWB_DOWNLOAD_POLL_SECONDS', 20))),
     ],
 
     'shopee_order_poll' => [

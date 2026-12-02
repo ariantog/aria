@@ -64,6 +64,9 @@ return [
     /** Poll Get Package Shipping Document after Ship Package (seconds). */
     'awb_document_poll_seconds' => (int) env('TIKTOK_SHOP_AWB_DOCUMENT_POLL_SECONDS', 60),
 
+    /** Short poll on Unduh AWB when label was prepared via Minta AWB (no ship retry). */
+    'awb_download_poll_seconds' => max(1, min(60, (int) env('TIKTOK_SHOP_AWB_DOWNLOAD_POLL_SECONDS', 20))),
+
     /**
      * After TikTok Shop webhook ingest, queue read-only Get Order Detail to set commerce_platform
      * (e.g. TOKOPEDIA) on marketplace_channel_orders + marketplace_webhook_events.

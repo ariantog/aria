@@ -1053,3 +1053,72 @@ it('rethrows incompatible download error for a single order', function () {
         expect(strtolower($e->getMessage()))->toContain('can not download together');
     }
 });
+
+it('skips arrange and create on prepared download when document status is ready', function () {
+    $orderSn = 'PREPARED-SKIP-CREATE';
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
+            'error' => '',
+            'response' => ['result_list' => []],
+        ]),
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => 'unexpected',
+        ], 500),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
+            'error' => '',
+            'response' => [
+                'result_list' => [
+                    ['order_sn' => $orderSn, 'status' => 'READY'],
+                ],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/create_shipping_document*' => Http::response([
+            'error' => 'must_not_call',
+        ], 500),
+        'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => Http::response(
+            '%PDF-1.4 prepared-skip-create',
+            200,
+            ['Content-Type' => 'application/pdf'],
+        ),
+    ]);
+
+    $service = app(ShopeeShippingDocumentService::class);
+    $pdfs = $service->downloadPdfBatchesForShop(100, [$orderSn], assumeDocumentsPrepared: true);
+
+    expect($pdfs)->toHaveCount(1)
+        ->and($pdfs[0])->toContain('%PDF');
+
+    Http::assertNotSent(function ($request) {
+        $url = $request->url();
+
+        return str_contains($url, '/api/v2/order/get_order_detail')
+            || str_contains($url, '/api/v2/logistics/create_shipping_document')
+            || str_contains($url, '/api/v2/logistics/ship_order');
+    });
+});
+
+it('does not recover with create on prepared download when should_print_first', function () {
+    $orderSn = 'PREPARED-NO-RECOVER';
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
+            'error' => '',
+            'response' => ['result_list' => []],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
+            'error' => 'logistics.shipping_document_should_print_first',
+            'message' => 'The package should print first.',
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/create_shipping_document*' => Http::response([
+            'error' => 'must_not_call',
+        ], 500),
+    ]);
+
+    $service = app(ShopeeShippingDocumentService::class);
+
+    expect(fn () => $service->downloadPdfBatchesForShop(100, [$orderSn], assumeDocumentsPrepared: true))
+        ->toThrow(\RuntimeException::class, 'Minta AWB');
+
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), '/api/v2/logistics/create_shipping_document'));
+});

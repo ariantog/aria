@@ -115,7 +115,7 @@ class ShopeeShippingDocumentService
 
         $pdfs = [];
         foreach (array_chunk($orderSns, self::MAX_ORDERS_PER_BATCH) as $chunk) {
-            $orderList = $this->buildOrderListForOrderSns($shopId, $chunk);
+            $orderList = $this->buildOrderListForOrderSns($shopId, $chunk, $assumeDocumentsPrepared);
 
             if ($orderList === []) {
                 continue;
@@ -127,10 +127,7 @@ class ShopeeShippingDocumentService
                 }
                 $apiChunk = $this->enrichOrderListWithDocumentTypes($shopId, $apiChunk);
                 if ($assumeDocumentsPrepared) {
-                    $statuses = $this->fetchShippingDocumentStatuses($shopId, $apiChunk);
-                    if (! $this->allReady($statuses)) {
-                        $this->ensureShippingDocumentsReady($shopId, $apiChunk);
-                    }
+                    $this->ensureReadyForPreparedDownload($shopId, $apiChunk);
                 } else {
                     $this->ensureShippingDocumentsReady($shopId, $apiChunk);
                 }
@@ -145,6 +142,39 @@ class ShopeeShippingDocumentService
         }
 
         return $pdfs;
+    }
+
+    /**
+     * Unduh AWB path: verify READY (or brief poll only). No arrange, create, or tracking wait.
+     *
+     * @param  list<array{order_sn: string, package_number?: string, tracking_number?: string}>  $orderList
+     */
+    private function ensureReadyForPreparedDownload(int $shopId, array $orderList): void
+    {
+        $orderList = $this->ensureOrderListHasDocumentTypes($shopId, $orderList);
+        $statuses = $this->fetchShippingDocumentStatuses($shopId, $orderList);
+        if ($this->allReady($statuses)) {
+            return;
+        }
+
+        if ($this->anyFailed($statuses)) {
+            throw new \RuntimeException(
+                'AWB Shopee belum siap untuk diunduh — gunakan Minta AWB lalu Unduh lagi.'
+                .$this->formatTrackingResiHint($orderList),
+            );
+        }
+
+        foreach ($statuses as $status) {
+            $normalized = strtoupper(trim($status));
+            if ($normalized !== 'READY' && $normalized !== 'PROCESSING') {
+                throw new \RuntimeException(
+                    'AWB Shopee belum siap untuk diunduh — gunakan Minta AWB lalu Unduh lagi.'
+                    .$this->formatTrackingResiHint($orderList),
+                );
+            }
+        }
+
+        $this->pollUntilReady($shopId, $orderList, assumePreparedDownload: true);
     }
 
     /**
@@ -429,9 +459,9 @@ class ShopeeShippingDocumentService
     /**
      * @param  list<array{order_sn: string, package_number?: string, tracking_number?: string}>  $orderList
      */
-    private function pollUntilReady(int $shopId, array $orderList): void
+    private function pollUntilReady(int $shopId, array $orderList, bool $assumePreparedDownload = false): void
     {
-        $deadline = microtime(true) + $this->documentPollMaxSeconds();
+        $deadline = microtime(true) + $this->documentPollMaxSeconds($assumePreparedDownload);
         $shouldPrintFirstRetries = 0;
 
         do {
@@ -453,12 +483,19 @@ class ShopeeShippingDocumentService
             }
 
             $raw = $response->json();
-            if ($this->rawResponseIndicatesShouldPrintFirst($raw)
-                && $shouldPrintFirstRetries < self::MAX_SHOULD_PRINT_FIRST_RETRIES) {
-                $shouldPrintFirstRetries++;
-                $this->recoverMissingShippingDocumentTask($shopId, $orderList);
+            if ($this->rawResponseIndicatesShouldPrintFirst($raw)) {
+                if ($assumePreparedDownload) {
+                    throw new \RuntimeException(
+                        'AWB Shopee belum siap untuk diunduh (should_print_first) — gunakan Minta AWB lalu Unduh lagi.'
+                        .$this->formatTrackingResiHint($orderList),
+                    );
+                }
+                if ($shouldPrintFirstRetries < self::MAX_SHOULD_PRINT_FIRST_RETRIES) {
+                    $shouldPrintFirstRetries++;
+                    $this->recoverMissingShippingDocumentTask($shopId, $orderList);
 
-                continue;
+                    continue;
+                }
             }
 
             $decoded = $this->decodeLogisticsBatchResponse(
@@ -472,12 +509,19 @@ class ShopeeShippingDocumentService
                 return;
             }
 
-            if ($this->resultListHasShouldPrintFirst($decoded)
-                && $shouldPrintFirstRetries < self::MAX_SHOULD_PRINT_FIRST_RETRIES) {
-                $shouldPrintFirstRetries++;
-                $this->recoverMissingShippingDocumentTask($shopId, $orderList);
+            if ($this->resultListHasShouldPrintFirst($decoded)) {
+                if ($assumePreparedDownload) {
+                    throw new \RuntimeException(
+                        'AWB Shopee belum siap untuk diunduh (should_print_first) — gunakan Minta AWB lalu Unduh lagi.'
+                        .$this->formatTrackingResiHint($orderList),
+                    );
+                }
+                if ($shouldPrintFirstRetries < self::MAX_SHOULD_PRINT_FIRST_RETRIES) {
+                    $shouldPrintFirstRetries++;
+                    $this->recoverMissingShippingDocumentTask($shopId, $orderList);
 
-                continue;
+                    continue;
+                }
             }
 
             if ($this->anyFailed($statuses)) {
@@ -490,10 +534,15 @@ class ShopeeShippingDocumentService
             Sleep::sleep(1);
         } while (microtime(true) < $deadline);
 
+        $pollSeconds = $this->documentPollMaxSeconds($assumePreparedDownload);
+        $suffix = $assumePreparedDownload
+            ? ' Pastikan Minta AWB selesai lalu unduh lagi.'
+            : $this->formatTrackingTimeoutRetryHint($orderList);
+
         throw new \RuntimeException(
-            'Timeout menunggu AWB Shopee ('.$this->documentPollMaxSeconds().' detik).'
+            'Timeout menunggu AWB Shopee ('.$pollSeconds.' detik).'
             .$this->formatTrackingResiHint($orderList)
-            .$this->formatTrackingTimeoutRetryHint($orderList),
+            .$suffix,
         );
     }
 
@@ -992,8 +1041,14 @@ class ShopeeShippingDocumentService
         return max(1, min(300, $configured));
     }
 
-    private function documentPollMaxSeconds(): int
+    private function documentPollMaxSeconds(bool $preparedDownload = false): int
     {
+        if ($preparedDownload) {
+            $configured = (int) config('services.shopee_admin.awb_download_poll_seconds', 20);
+
+            return max(1, min(60, $configured));
+        }
+
         $configured = (int) config('services.shopee_admin.awb_document_poll_seconds', 0);
         if ($configured > 0) {
             return max(1, min(300, $configured));
@@ -1453,8 +1508,15 @@ class ShopeeShippingDocumentService
      * @param  list<string>  $orderSns
      * @return list<array{order_sn: string, package_number?: string, tracking_number?: string}>
      */
-    private function buildOrderListForOrderSns(int $shopId, array $orderSns): array
+    private function buildOrderListForOrderSns(int $shopId, array $orderSns, bool $lightweight = false): array
     {
+        if ($lightweight) {
+            return array_map(
+                static fn (string $orderSn) => ['order_sn' => $orderSn],
+                $orderSns,
+            );
+        }
+
         $orderList = [];
         foreach ($orderSns as $orderSn) {
             foreach ($this->resolveOrderPackageEntries($shopId, $orderSn) as $entry) {
