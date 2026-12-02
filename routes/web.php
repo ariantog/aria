@@ -154,6 +154,8 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/returns/{marketplaceChannelOrder}/push-shopee-listing', [App\Http\Controllers\OmnichannelReturnsController::class, 'pushShopeeListing'])
         ->name('omnichannel.returns.push-shopee-listing');
     Route::get('omnichannel/orders', [App\Http\Controllers\OmnichannelOrdersController::class, 'index'])->name('omnichannel.orders.index');
+    Route::get('omnichannel/orders/export-siap-proses', [App\Http\Controllers\OmnichannelOrdersController::class, 'exportSiapProses'])
+        ->name('omnichannel.orders.export-siap-proses');
     Route::get('omnichannel/orders/{channel}/{orderRef}', [App\Http\Controllers\OmnichannelOrdersController::class, 'show'])
         ->where(['channel' => 'shopee|tiktok', 'orderRef' => '.+'])
         ->name('omnichannel.orders.show');

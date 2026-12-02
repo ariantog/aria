@@ -331,6 +331,22 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
         </a>
         @endforeach
     </div>
+    @if($ordersTableExists ?? true)
+    @php
+        $siapProsesExportQuery = array_filter(
+            array_merge(request()->query(), ['view' => 'orders']),
+            fn ($v) => $v !== null && $v !== '',
+        );
+    @endphp
+    <div class="flex flex-wrap items-center justify-end gap-2" data-testid="omnichannel-siap-proses-export-toolbar">
+        <a href="{{ route('omnichannel.orders.export-siap-proses', $siapProsesExportQuery) }}"
+           class="inline-flex h-9 items-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800/50 dark:text-gray-200"
+           data-testid="omnichannel-siap-proses-export">
+            Export Siap proses (CSV)
+        </a>
+        <p class="text-[10px] text-gray-500 dark:text-gray-400">Semua baris filter aktif · antrean Siap proses · satu baris per SKU.</p>
+    </div>
+    @endif
     @endif
 
     @if(! $isEventsView && ($ordersTableExists ?? true) && (isset($postSellDashboardCounts) || isset($nativePostedCount)))
