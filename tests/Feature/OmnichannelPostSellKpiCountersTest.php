@@ -316,3 +316,101 @@ it('sell invoice exists filter matches transaction via expected_sell_invoice col
 
     expect($query->count())->toBe(1);
 });
+
+it('maintains post sell flags on order save and transaction sell create', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_03_120000_add_post_sell_flags_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $now = now();
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'FLAG-ELIG',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', 'FLAG-ELIG')->first();
+    expect($order->post_sell_shipped)->toBeTrue()
+        ->and($order->has_sell_invoice)->toBeFalse()
+        ->and($order->expected_sell_invoice)->not->toBeNull();
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $order->expected_sell_invoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    $order->refresh();
+    expect($order->has_sell_invoice)->toBeTrue();
+});
+
+it('channel recount uses denormalized flags after backfill', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_03_120000_add_post_sell_flags_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $now = now();
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'FLAG-FAST-OK',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'FLAG-FAST-ERR',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => 0,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    Artisan::call('omnichannel:backfill-post-sell-flags');
+
+    $recount = app(OmnichannelPostSellStatsChannelRecount::class);
+    expect($recount->useDenormalizedFlags())->toBeTrue();
+
+    $scan = app(OmnichannelPostSellStatsQuery::class)->computeCountsFromDatabase();
+    $statsQuery = app(OmnichannelPostSellStatsQuery::class);
+    $filter = app(OmnichannelSellPostOrderFilter::class);
+
+    $eligibleList = $statsQuery->statsScopeQuery();
+    $filter->constrainEligibleForPosting($eligibleList, true);
+    $filter->constrainNoPendingJubelioSellQueue($eligibleList, true);
+
+    $errorsList = $statsQuery->statsScopeQuery();
+    $filter->apply($errorsList, OmnichannelSellPostOrderFilter::FILTER_BLOCKED, true);
+
+    expect($scan['eligible_to_post'])->toBe($eligibleList->count())
+        ->and($scan['errors'])->toBe($errorsList->count())
+        ->and($scan['eligible_to_post'])->toBe(1)
+        ->and($scan['errors'])->toBe(1);
+});

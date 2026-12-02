@@ -3,6 +3,7 @@
 namespace App\Observers;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelDashboardCacheBuster;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
@@ -14,6 +15,7 @@ class MarketplaceChannelOrderObserver
         private OmnichannelPostSellStatsStore $postSellStats,
         private OmnichannelDashboardCacheBuster $cacheBuster,
         private MarketplaceSellPostGuard $sellPostGuard,
+        private MarketplaceChannelOrderPostSellFlags $postSellFlags,
     ) {}
 
     public function saving(MarketplaceChannelOrder $order): void
@@ -24,6 +26,8 @@ class MarketplaceChannelOrderObserver
 
         $invoice = $this->sellPostGuard->resolveNativeInvoice($order);
         $order->expected_sell_invoice = $invoice !== '' ? $invoice : null;
+
+        $this->postSellFlags->applyToModel($order);
     }
 
     public function saved(MarketplaceChannelOrder $order): void
