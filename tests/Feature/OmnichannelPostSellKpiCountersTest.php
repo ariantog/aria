@@ -455,6 +455,12 @@ it('recordOrderChange decrements eligible when has_sell_invoice flips on model',
             '--force' => true,
         ]);
     }
+    if (! Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_03_140000_add_ops_bucket_and_kpi_flags_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
 
     $warehouse = Addrbook::factory()->warehouse()->create();
     $now = now();
@@ -471,12 +477,17 @@ it('recordOrderChange decrements eligible when has_sell_invoice flips on model',
         'marketplace_ordered_at' => $now,
     ]);
 
-    $beforeAttrs = $order->fresh()->getAttributes();
+    $order = $order->fresh();
+    $beforeAttrs = $order->getAttributes();
+    expect((bool) ($beforeAttrs['post_sell_kpi_eligible'] ?? false))->toBeTrue();
 
     app(OmnichannelPostSellStatsStore::class)->rebuildFull();
     $before = app(OmnichannelPostSellStatsStore::class)->countsForDashboard();
 
-    MarketplaceChannelOrder::query()->whereKey($order->id)->update(['has_sell_invoice' => true]);
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update([
+        'has_sell_invoice' => true,
+        'post_sell_kpi_eligible' => false,
+    ]);
     $order = $order->fresh();
 
     app(OmnichannelPostSellStatsStore::class)->recordOrderChange($order, $beforeAttrs);
@@ -484,6 +495,59 @@ it('recordOrderChange decrements eligible when has_sell_invoice flips on model',
     $after = app(OmnichannelPostSellStatsStore::class)->countsForDashboard();
 
     expect($after['eligible_to_post'])->toBe($before['eligible_to_post'] - 1);
+});
+
+it('incremental snapshot stays aligned with kpi flag recount when sell invoice already exists', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_03_120000_add_post_sell_flags_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+    if (! Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_03_140000_add_ops_bucket_and_kpi_flags_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $now = now();
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-SNAP-LINK',
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    $store = app(OmnichannelPostSellStatsStore::class);
+    $store->rebuildFull();
+    $beforeCounts = $store->countsForDashboard();
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'SNAP-LINK',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', 'SNAP-LINK')->first();
+    expect($order->has_sell_invoice)->toBeTrue()
+        ->and($order->post_sell_kpi_eligible)->toBeFalse()
+        ->and($order->post_sell_shipped)->toBeTrue();
+
+    $afterCounts = $store->countsForDashboard();
+
+    expect($afterCounts['eligible_to_post'])->toBe($beforeCounts['eligible_to_post'])
+        ->and($store->rebuildFull()->eligible_to_post)->toBe($afterCounts['eligible_to_post']);
 });
 
 it('transaction observer calls stats store after sell invoice flag refresh', function () {
