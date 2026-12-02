@@ -16,6 +16,7 @@ beforeEach(function (): void {
         'tiktok_shop.app_secret' => 'test-app-secret',
         'tiktok_shop.api_base_url' => 'https://open-api.tiktokglobalshop.com',
         'tiktok_shop.product_api_version' => '202502',
+        'tiktok_shop.inventory_api_version' => '202309',
     ]);
 
     Setting::query()->updateOrCreate(
@@ -34,7 +35,7 @@ beforeEach(function (): void {
 
 it('calls partner inventory update with product sku and warehouse', function (): void {
     Http::fake([
-        'https://open-api.tiktokglobalshop.com/product/202502/products/prod-9/inventory/update*' => Http::response([
+        'https://open-api.tiktokglobalshop.com/product/202309/products/prod-9/inventory/update*' => Http::response([
             'code' => 0,
             'message' => 'Success',
             'data' => [],
@@ -55,7 +56,7 @@ it('calls partner inventory update with product sku and warehouse', function ():
 
     Http::assertSent(function (\Illuminate\Http\Client\Request $request): bool {
         $url = (string) $request->url();
-        if (! str_contains($url, '/product/202502/products/prod-9/inventory/update')) {
+        if (! str_contains($url, '/product/202309/products/prod-9/inventory/update')) {
             return false;
         }
 
@@ -65,7 +66,8 @@ it('calls partner inventory update with product sku and warehouse', function ():
         $body = json_decode($request->body(), true);
         expect($body['skus'][0]['id'])->toBe('sku-9')
             ->and($body['skus'][0]['inventory'][0]['warehouse_id'])->toBe('wh-platform-1')
-            ->and($body['skus'][0]['inventory'][0]['quantity'])->toBe(18);
+            ->and($body['skus'][0]['inventory'][0]['quantity'])->toBe(18)
+            ->and($body)->not->toHaveKey('sku_warehouse_stock_update_mode');
 
         return true;
     });
@@ -92,7 +94,7 @@ it('returns error when tiktok product link missing', function (): void {
 
 it('counts tiktok push as success in marketplace listing stock pusher', function (): void {
     Http::fake([
-        'https://open-api.tiktokglobalshop.com/product/202502/products/tp1/inventory/update*' => Http::response([
+        'https://open-api.tiktokglobalshop.com/product/202309/products/tp1/inventory/update*' => Http::response([
             'code' => 0,
             'message' => 'Success',
             'data' => [],
@@ -147,4 +149,34 @@ it('updateProductInventory uses mock driver without http', function (): void {
 
     expect($result['ok'])->toBeTrue()
         ->and($result['http_status'])->toBe(200);
+});
+
+it('retries inventory update with fallback API version when primary version is invalid', function (): void {
+    config(['tiktok_shop.inventory_api_version' => '202502']);
+
+    Http::fake([
+        'https://open-api.tiktokglobalshop.com/product/202502/products/prod-fallback/inventory/update*' => Http::response([
+            'code' => 40001,
+            'message' => "Invalid API version. The 'version' query parameter is invalid.",
+        ], 400),
+        'https://open-api.tiktokglobalshop.com/product/202309/products/prod-fallback/inventory/update*' => Http::response([
+            'code' => 0,
+            'message' => 'Success',
+            'data' => [],
+        ], 200),
+    ]);
+
+    $result = app(TikTokShopOpenApiService::class)->updateProductInventory(
+        'cipher',
+        'prod-fallback',
+        'sku-fb',
+        'wh-fb',
+        7,
+    );
+
+    expect($result['ok'])->toBeTrue()
+        ->and($result['http_status'])->toBe(200);
+
+    Http::assertSentCount(2);
+    Http::assertSent(fn (\Illuminate\Http\Client\Request $request) => str_contains($request->url(), '/product/202309/'));
 });

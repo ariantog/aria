@@ -306,7 +306,75 @@ class TikTokShopOpenApiService
             ];
         }
 
-        $version = (string) config('tiktok_shop.product_api_version', config('tiktok_shop.api_version', '202309'));
+        $versionsToTry = $this->inventoryApiVersionsToTry();
+        $lastFailure = null;
+
+        foreach ($versionsToTry as $attemptIndex => $version) {
+            $attempt = $this->postProductInventoryUpdate(
+                $version,
+                $shopCipher,
+                $productId,
+                $skuId,
+                $warehouseId,
+                $quantity,
+            );
+
+            if ($attempt['ok']) {
+                if ($attemptIndex > 0) {
+                    Log::info('TikTok Shop inventory update succeeded after API version fallback', [
+                        'version' => $version,
+                        'product_id' => $productId,
+                        'sku_id' => $skuId,
+                    ]);
+                }
+
+                return $attempt;
+            }
+
+            $lastFailure = $attempt;
+
+            if ($attemptIndex === 0 && $this->openApiErrorIndicatesInvalidInventoryVersion($attempt['error'] ?? null)) {
+                Log::warning('TikTok Shop inventory update invalid API version, retrying fallbacks', [
+                    'version' => $version,
+                    'product_id' => $productId,
+                    'error' => $attempt['error'] ?? null,
+                ]);
+
+                continue;
+            }
+
+            break;
+        }
+
+        return $lastFailure ?? [
+            'ok' => false,
+            'http_status' => 0,
+            'snippet' => null,
+            'error' => 'Update inventory gagal',
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected function inventoryApiVersionsToTry(): array
+    {
+        $primary = (string) config('tiktok_shop.inventory_api_version', config('tiktok_shop.api_version', '202309'));
+
+        return array_values(array_unique(array_merge([$primary], ['202309', '202502'])));
+    }
+
+    /**
+     * @return array{ok: bool, http_status: int, snippet: ?string, error: ?string}
+     */
+    protected function postProductInventoryUpdate(
+        string $version,
+        string $shopCipher,
+        string $productId,
+        string $skuId,
+        string $warehouseId,
+        int $quantity,
+    ): array {
         $path = '/product/'.$version.'/products/'.$productId.'/inventory/update';
 
         $inventoryEntry = ['quantity' => $quantity];
@@ -321,11 +389,10 @@ class TikTokShopOpenApiService
                     'inventory' => [$inventoryEntry],
                 ],
             ],
-            'sku_warehouse_stock_update_mode' => 'INCREMENTAL',
         ];
 
         $json = $this->liveSignedPost($path, ['shop_cipher' => $shopCipher], $body);
-        $httpStatus = $this->getLastHttpStatus();
+        $httpStatus = $this->getLastHttpStatus() ?? 0;
         $snippet = $json !== null
             ? mb_substr(json_encode($json, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '', 0, 500)
             : null;
@@ -363,6 +430,18 @@ class TikTokShopOpenApiService
             'snippet' => $snippet,
             'error' => null,
         ];
+    }
+
+    protected function openApiErrorIndicatesInvalidInventoryVersion(?string $message): bool
+    {
+        if ($message === null || $message === '') {
+            return false;
+        }
+
+        $normalized = strtolower($message);
+
+        return str_contains($normalized, 'invalid api version')
+            || str_contains($normalized, "'version' query parameter is invalid");
     }
 
     public function searchProductsBySellerSkus(string $shopCipher, array $sellerSkus, int $pageSize = 50): array
