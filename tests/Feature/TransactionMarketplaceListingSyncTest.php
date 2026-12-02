@@ -131,6 +131,7 @@ function fakeTikTokListingHttp(): void
         'tiktok_shop.app_secret' => 'test-app-secret',
         'tiktok_shop.api_base_url' => 'https://open-api.tiktokglobalshop.com',
         'tiktok_shop.product_api_version' => '202502',
+        'tiktok_shop.inventory_api_version' => '202309',
     ]);
 
     Setting::query()->updateOrCreate(
@@ -147,7 +148,7 @@ function fakeTikTokListingHttp(): void
     );
 
     Http::fake([
-        'https://open-api.tiktokglobalshop.com/product/202502/products/*/inventory/update*' => Http::response([
+        'https://open-api.tiktokglobalshop.com/product/202309/products/*/inventory/update*' => Http::response([
             'code' => 0,
             'message' => 'Success',
             'data' => [],

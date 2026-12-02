@@ -21,7 +21,7 @@ Audit: `marketplace_listing_stock_pushes` with `trigger = transaction_manual`. F
 
 The show page displays **last status per channel** on each warehouse side. After a failure, use **Retry Shopee** or **Retry TikTok Shop** (not one combined retry).
 
-**TikTok / Tokopedia** uses Partner `POST /product/{version}/products/{product_id}/inventory/update` via `TikTokListingStockWriter` (same OAuth as omnichannel TikTok reads). Tokopedia rows use `commerce_platform=TOKOPEDIA` on warehouse sync mapping; API path is the same Partner stack.
+**TikTok / Tokopedia** uses Partner `POST /product/{version}/products/{product_id}/inventory/update` via `TikTokListingStockWriter` (same OAuth as omnichannel TikTok reads). Path `{version}` defaults to **`202309`** (`TIKTOK_SHOP_INVENTORY_API_VERSION`), not product search `202502`. Tokopedia rows use `commerce_platform=TOKOPEDIA` on warehouse sync mapping; API path is the same Partner stack.
 
 ## Routes
 
