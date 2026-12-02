@@ -41,9 +41,13 @@ class TikTokOrderLineSummary
         return $this->normalizeRows($candidates, applyUnitLineQtyDefault: false);
     }
 
+    /**
+     * TikTok Get Order Detail only: default qty 1 when line row has no quantity (202507 unit rows).
+     * Set OMNICHANNEL_POST_SELL_TIKTOK_UNIT_LINE_QTY=false for strict debug / validate CLI comparison only.
+     */
     public function tiktokUnitLineQtyDefaultEnabled(): bool
     {
-        return (bool) config('marketplace.post_sell.tiktok_unit_line_qty_default', false);
+        return (bool) config('marketplace.post_sell.tiktok_unit_line_qty_default', true);
     }
 
     /**

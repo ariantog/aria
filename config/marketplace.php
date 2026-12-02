@@ -92,11 +92,10 @@ return [
 
         /**
          * TikTok Get Order Detail only: when true, missing line_items quantity → qty 1 per row (202507 unit-row shape).
-         * Webhook payloads never use this default (fail closed on missing qty). Enable only after
-         * `php artisan omnichannel:validate-tiktok-post-sell-lines` on a prod sample.
+         * Webhook payloads never use this default (fail closed on missing qty). Default on; set env false only for strict debug.
          */
         'tiktok_unit_line_qty_default' => filter_var(
-            env('OMNICHANNEL_POST_SELL_TIKTOK_UNIT_LINE_QTY', false),
+            env('OMNICHANNEL_POST_SELL_TIKTOK_UNIT_LINE_QTY', true),
             FILTER_VALIDATE_BOOLEAN
         ),
     ],
