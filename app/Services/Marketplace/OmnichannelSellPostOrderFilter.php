@@ -144,21 +144,19 @@ class OmnichannelSellPostOrderFilter
      * Stats recount: eligible bucket via expected_sell_invoice anti-join lists (no correlated exists).
      *
      * @param  list<string>  $takenSellInvoices
-     * @param  list<string>  $pendingJubelioSellInvoices
      *
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
     public function constrainEligibleForPostingWithInvoiceLists(
         Builder $query,
         array $takenSellInvoices,
-        array $pendingJubelioSellInvoices,
     ): void {
         $this->applyNotPosted($query);
-        $query->where('marketplace_channel_orders.aria_warehouse_id', '>', 0);
         $this->constrainShippedGate($query);
         $query->whereNotNull('marketplace_channel_orders.expected_sell_invoice')
             ->where('marketplace_channel_orders.expected_sell_invoice', '!=', '');
-        $this->constrainExpectedSellInvoiceNotInLists($query, $takenSellInvoices, $pendingJubelioSellInvoices);
+        $this->constrainExpectedSellInvoiceNotIn($query, $takenSellInvoices);
+        $this->constrainEligibleExcludesUnmappedWarehouse($query);
     }
 
     /**
@@ -256,9 +254,22 @@ class OmnichannelSellPostOrderFilter
     protected function applyEligible(Builder $query, bool $expectedInvoiceOnly = false): void
     {
         $this->applyNotPosted($query);
-        $query->where('marketplace_channel_orders.aria_warehouse_id', '>', 0);
         $this->constrainShippedGate($query);
         $this->whereSellInvoiceInTransactionsExists($query, exists: false, expectedInvoiceOnly: $expectedInvoiceOnly);
+        $this->constrainEligibleExcludesUnmappedWarehouse($query);
+    }
+
+    /**
+     * Unmapped rows are tracked under errors/blocked, not the eligible KPI or list.
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    public function constrainEligibleExcludesUnmappedWarehouse(Builder $query): void
+    {
+        $query->whereNot(function (Builder $unmapped): void {
+            $unmapped->whereNull('marketplace_channel_orders.aria_warehouse_id')
+                ->orWhere('marketplace_channel_orders.aria_warehouse_id', '<=', 0);
+        });
     }
 
     /**

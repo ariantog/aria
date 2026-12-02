@@ -118,6 +118,10 @@ class OmnichannelPostShippedOrdersCommand extends Command
 
         $stats = $sellPoster->runUntilDrained($channel, $batchSize, $maxPerRun, $dryRun, $orderRef, $targetPosts);
 
+        if ($stats['posted'] > 0) {
+            app(OmnichannelPostSellStatsStore::class)->queueDebouncedFullRefresh();
+        }
+
         $this->table(
             ['Metric', 'Count'],
             collect($stats)
