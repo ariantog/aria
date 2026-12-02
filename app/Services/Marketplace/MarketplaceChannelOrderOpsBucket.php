@@ -2,6 +2,7 @@
 
 namespace App\Services\Marketplace;
 
+use App\Models\MarketplaceChannelOrder;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Facades\DB;
@@ -115,6 +116,10 @@ class MarketplaceChannelOrderOpsBucket
      */
     public function aggregateBucketCounts(Builder $baseQuery, string $channelFilter = 'all'): array
     {
+        if ($this->opsBucketCodeColumnAvailable()) {
+            return $this->aggregateBucketCountsByColumn($baseQuery);
+        }
+
         $parts = ['COUNT(*) AS `'.self::BUCKET_ALL.'`'];
 
         foreach (self::ALLOWED as $bucket) {
@@ -271,6 +276,12 @@ class MarketplaceChannelOrderOpsBucket
             return;
         }
 
+        if ($this->opsBucketCodeColumnAvailable()) {
+            $query->where('ops_bucket_code', $opsBucket);
+
+            return;
+        }
+
         if ($opsBucket === self::BUCKET_NEED_AWB_PRINT) {
             if ($this->awbDocumentColumnsAvailable()) {
                 $query->whereNotNull('awb_document_ready_at')
@@ -348,6 +359,25 @@ class MarketplaceChannelOrderOpsBucket
     /**
      * Reverse-map a stored platform order_status to the ops queue bucket (Current orders UI).
      */
+    public function resolveOpsBucketCodeForOrder(MarketplaceChannelOrder $order): ?string
+    {
+        if ($this->awbDocumentColumnsAvailable()
+            && $order->awb_document_ready_at !== null
+            && $order->awb_printed_at === null) {
+            return self::BUCKET_NEED_AWB_PRINT;
+        }
+
+        return $this->opsBucketForOrderStatus(
+            (string) $order->channel,
+            $order->commerce_platform,
+            $order->order_status,
+            $order->awb_printed_at !== null,
+            (int) ($order->posted_transaction_id ?? 0) > 0
+                ? (int) $order->posted_transaction_id
+                : null,
+        );
+    }
+
     public function opsBucketForOrderStatus(
         string $channel,
         ?string $commercePlatform,
@@ -520,6 +550,58 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function aggregateBucketCountsByColumn(Builder $baseQuery): array
+    {
+        $parts = ['COUNT(*) AS `'.self::BUCKET_ALL.'`'];
+
+        foreach (self::ALLOWED as $bucket) {
+            if ($bucket === self::BUCKET_ALL) {
+                continue;
+            }
+
+            $esc = addslashes($bucket);
+            $parts[] = "COUNT(CASE WHEN ops_bucket_code = '{$esc}' THEN 1 END) AS `{$bucket}`";
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
+            $parts[] = 'COUNT(CASE WHEN posted_transaction_id > 0 THEN 1 END) AS native_posted';
+        }
+
+        $row = (clone $baseQuery)->selectRaw(implode(', ', $parts))->toBase()->first();
+
+        $counts = [];
+        foreach (self::ALLOWED as $bucket) {
+            $counts[$bucket] = (int) ($row?->{$bucket} ?? 0);
+        }
+        if (isset($row?->native_posted)) {
+            $counts['native_posted'] = (int) $row->native_posted;
+        }
+
+        return $counts;
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    public function emptyBucketCounts(): array
+    {
+        $counts = [];
+        foreach (self::ALLOWED as $bucket) {
+            $counts[$bucket] = 0;
+        }
+
+        return $counts;
+    }
+
+    private function opsBucketCodeColumnAvailable(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'ops_bucket_code');
     }
 
     private function shopeeAwbGateEnabled(): bool

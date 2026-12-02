@@ -109,6 +109,8 @@ return [
         'ops_bucket_ttl_seconds' => 90,
         /** Max one ops tab version bump per window (webhook bursts share one invalidation). */
         'ops_bucket_bust_debounce_seconds' => (int) env('OMNICHANNEL_OPS_BUCKET_BUST_DEBOUNCE', 15),
+        /** When true, HTTP cache miss runs aggregate inline (tests/legacy); default queues WarmOmnichannelOpsBucketStatsJob. */
+        'ops_bucket_sync_warm' => filter_var(env('OMNICHANNEL_OPS_BUCKET_SYNC_WARM', false), FILTER_VALIDATE_BOOL),
         'compare_stats_ttl_seconds' => 120,
         'shop_warehouse_resolver_ttl_seconds' => 120,
     ],

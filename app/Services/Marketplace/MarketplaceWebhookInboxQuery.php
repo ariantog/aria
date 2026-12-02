@@ -156,7 +156,11 @@ class MarketplaceWebhookInboxQuery
         }
 
         if (filled($filters['sell_post'] ?? null)) {
-            $this->sellPostOrderFilter->apply($query, $filters['sell_post']);
+            $this->sellPostOrderFilter->apply(
+                $query,
+                $filters['sell_post'],
+                $this->sellPostOrderFilter->usesExpectedSellInvoiceFastPath(),
+            );
         }
 
         if (filled($filters['shipping_agent'] ?? null)) {
@@ -167,7 +171,11 @@ class MarketplaceWebhookInboxQuery
             $this->awbStateOrderFilter->apply($query, $filters['awb_state']);
         }
 
-        if ($opsBucket === MarketplaceChannelOrderOpsBucket::BUCKET_ALL && ! $skipOpsBucket) {
+        $useAllBucketSort = $opsBucket === MarketplaceChannelOrderOpsBucket::BUCKET_ALL
+            && ! $skipOpsBucket
+            && blank($filters['sell_post'] ?? null);
+
+        if ($useAllBucketSort) {
             $this->opsBucket->applyAllBucketSort($query);
         } else {
             $query->orderByDesc('last_event_at')->orderByDesc('id');

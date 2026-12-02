@@ -24,6 +24,10 @@ class OmnichannelPostSellStatsChannelRecount
      */
     public function computeCounts(?callable $onBeforeCount = null): array
     {
+        if ($this->useKpiFlagRecount()) {
+            return $this->computeCountsFromKpiFlags($onBeforeCount);
+        }
+
         $channels = $this->eligibility->allowedChannels();
 
         $scopedWarehouseIds = $this->scopedWarehouseIds();
@@ -211,19 +215,71 @@ class OmnichannelPostSellStatsChannelRecount
             && Schema::hasColumn('marketplace_channel_orders', 'has_sell_invoice');
     }
 
+    public function useKpiFlagRecount(): bool
+    {
+        return $this->useDenormalizedFlags()
+            && Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')
+            && Schema::hasColumn('marketplace_channel_orders', 'post_sell_kpi_eligible')
+            && Schema::hasColumn('marketplace_channel_orders', 'post_sell_kpi_error');
+    }
+
+    /**
+     * @param  (callable('posted'|'eligible_to_post'|'errors'|'indexing'): void)|null  $onBeforeCount
+     * @return array{posted: int, eligible_to_post: int, errors: int}
+     */
+    private function computeCountsFromKpiFlags(?callable $onBeforeCount = null): array
+    {
+        $channels = $this->eligibility->allowedChannels();
+        $posted = 0;
+        $eligible = 0;
+        $errors = 0;
+
+        if ($onBeforeCount !== null) {
+            $onBeforeCount('posted');
+        }
+        foreach ($channels as $channel) {
+            $posted += $this->channelScopeQuery($channel)
+                ->where('native_marketplace_posted', true)
+                ->count();
+        }
+
+        if ($onBeforeCount !== null) {
+            $onBeforeCount('eligible_to_post');
+        }
+        foreach ($channels as $channel) {
+            $eligible += $this->channelScopeQuery($channel)
+                ->where('post_sell_kpi_eligible', true)
+                ->count();
+        }
+
+        if ($onBeforeCount !== null) {
+            $onBeforeCount('errors');
+        }
+        foreach ($channels as $channel) {
+            $errors += $this->channelScopeQuery($channel)
+                ->where('post_sell_kpi_error', true)
+                ->count();
+        }
+
+        return [
+            'posted' => $posted,
+            'eligible_to_post' => $eligible,
+            'errors' => $errors,
+        ];
+    }
+
     /**
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
     private function constrainEligibleWithFlags(Builder $query): void
     {
-        $query->where(function (Builder $posted): void {
-            $posted->whereNull('marketplace_channel_orders.posted_transaction_id')
-                ->orWhere('marketplace_channel_orders.posted_transaction_id', '<=', 0);
-        });
-        $query->where('marketplace_channel_orders.has_sell_invoice', false)
-            ->whereNotNull('marketplace_channel_orders.expected_sell_invoice')
-            ->where('marketplace_channel_orders.expected_sell_invoice', '!=', '');
-        $this->sellPostOrderFilter->constrainEligibleExcludesUnmappedWarehouse($query);
+        if ($this->useKpiFlagRecount()) {
+            $query->where('post_sell_kpi_eligible', true);
+
+            return;
+        }
+
+        $this->sellPostOrderFilter->constrainEligibleWithShippedInvoiceFlags($query);
     }
 
     /**
@@ -231,14 +287,12 @@ class OmnichannelPostSellStatsChannelRecount
      */
     private function constrainBlockedWithFlags(Builder $query): void
     {
-        $query->where(function (Builder $posted): void {
-            $posted->whereNull('marketplace_channel_orders.posted_transaction_id')
-                ->orWhere('marketplace_channel_orders.posted_transaction_id', '<=', 0);
-        });
-        $query->where('marketplace_channel_orders.has_sell_invoice', false)
-            ->where(function (Builder $outer): void {
-                $outer->whereNull('marketplace_channel_orders.aria_warehouse_id')
-                    ->orWhere('marketplace_channel_orders.aria_warehouse_id', '<=', 0);
-            });
+        if ($this->useKpiFlagRecount()) {
+            $query->where('post_sell_kpi_error', true);
+
+            return;
+        }
+
+        $this->sellPostOrderFilter->applyBlockedDenormalized($query);
     }
 }

@@ -51,6 +51,10 @@ class MarketplaceChannelOrder extends Model
         'expected_sell_invoice',
         'post_sell_shipped',
         'has_sell_invoice',
+        'ops_bucket_code',
+        'native_marketplace_posted',
+        'post_sell_kpi_eligible',
+        'post_sell_kpi_error',
     ];
 
     protected function casts(): array
@@ -77,6 +81,9 @@ class MarketplaceChannelOrder extends Model
             'return_dismissed_by' => 'integer',
             'post_sell_shipped' => 'boolean',
             'has_sell_invoice' => 'boolean',
+            'native_marketplace_posted' => 'boolean',
+            'post_sell_kpi_eligible' => 'boolean',
+            'post_sell_kpi_error' => 'boolean',
         ];
     }
 
