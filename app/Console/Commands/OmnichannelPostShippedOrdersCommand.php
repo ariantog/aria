@@ -11,6 +11,12 @@ use Illuminate\Console\Command;
 
 class OmnichannelPostShippedOrdersCommand extends Command
 {
+    /** Scheduled cron tick: successful native SELL posts per invocation (no CLI flags). */
+    private const CRON_TARGET_POSTS = 2;
+
+    /** Internal only — max rows processed in one cron tick to avoid runaway loops on repeated skips. */
+    private const CRON_PROCESSED_SAFETY_CAP = 50;
+
     protected $signature = 'omnichannel:post-shipped-orders
                             {--channel= : Limit to one channel (shopee|tiktok)}
                             {--dry-run : Log would-post actions without creating transactions}
@@ -63,8 +69,8 @@ class OmnichannelPostShippedOrdersCommand extends Command
             $maxPerRun = (int) config('marketplace.post_sell.max_per_run', 500);
             $runMode = 'drain';
         } elseif ($orderRef === null) {
-            $maxPerRun = max(1, (int) config('marketplace.post_sell.cron_max_per_run', 50));
-            $targetPosts = max(1, (int) config('marketplace.post_sell.cron_target_posts', 2));
+            $maxPerRun = self::CRON_PROCESSED_SAFETY_CAP;
+            $targetPosts = self::CRON_TARGET_POSTS;
             $runMode = 'cron';
         } else {
             $maxPerRun = 1;

@@ -345,11 +345,9 @@ it('batch candidate query skips blocked unposted rows and posts eligible only', 
         ->and(Transaction::query()->where('invoice', 'SP-261129ELIGIBLE')->exists())->toBeTrue();
 });
 
-it('cron default posts up to cron_target_posts per artisan run without drain flag', function () {
+it('cron default posts up to two sells per artisan run without drain flag', function () {
     config([
         'marketplace.post_sell.batch_size' => 2,
-        'marketplace.post_sell.cron_target_posts' => 2,
-        'marketplace.post_sell.cron_max_per_run' => 50,
     ]);
 
     $fixture = seedNativePostFixture();

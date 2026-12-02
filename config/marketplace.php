@@ -78,10 +78,6 @@ return [
         'batch_size' => 25,
         /** Maintainer drain: max rows processed per run (--drain or explicit --max-per-run). */
         'max_per_run' => (int) env('OMNICHANNEL_POST_SELL_MAX_PER_RUN', 500),
-        /** Cron tick: safety cap on rows processed when neither --drain nor --max-per-run is set. */
-        'cron_max_per_run' => (int) env('OMNICHANNEL_POST_SELL_CRON_MAX_PER_RUN', 50),
-        /** Cron tick: stop once this many SELLs are posted (Jubelio-style gradual throughput). */
-        'cron_target_posts' => (int) env('OMNICHANNEL_POST_SELL_CRON_TARGET_POSTS', 2),
         'channels' => ['shopee', 'tiktok'],
     ],
 
