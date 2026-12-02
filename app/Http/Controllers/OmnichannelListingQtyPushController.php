@@ -189,9 +189,14 @@ class OmnichannelListingQtyPushController extends Controller
                 ->with('listing_qty_test_result', $resultPayload);
         }
 
-        $errorText = $errors !== []
-            ? implode(' ', array_slice($errors, 0, 5))
-            : 'Push listing gagal — tidak ada lokasi terkirim (hint sellable '.$sellable->listingQtyForWarehouseItem($item->id, $warehouseId).').';
+        if ($errors !== []) {
+            $errorText = implode(' ', array_slice($errors, 0, 5));
+        } elseif ($result['skipped'] > 0) {
+            $errorText = 'Push listing gagal — '.$result['skipped'].' lokasi dilewati, tidak ada API terkirim.';
+        } else {
+            $errorText = 'Push listing gagal — tidak ada lokasi terkirim (hint sellable '
+                .$sellable->listingQtyForWarehouseItem($item->id, $warehouseId).').';
+        }
 
         return redirect()
             ->to($indexRoute)

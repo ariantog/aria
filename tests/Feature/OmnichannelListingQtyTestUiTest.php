@@ -298,3 +298,46 @@ it('generates omnichannel-listing-push permission', function () {
 
     expect(Permission::query()->where('name', 'omnichannel-listing-push')->exists())->toBeTrue();
 });
+
+it('settings pilot listing push bypasses idempotent success skip', function () {
+    $fixture = seedListingQtyPilotFixture();
+
+    $this->mock(ShopeeListingStockReader::class, function ($mock) {
+        $mock->shouldReceive('locationSellable')->andReturn(1);
+    });
+
+    MarketplaceListingStockPush::query()->create([
+        'item_id' => $fixture['item']->id,
+        'channel' => 'shopee',
+        'shop_ref' => '7020',
+        'platform_location_id' => 'IDZ',
+        'trigger' => MarketplaceListingStockPusher::TRIGGER_SETTINGS_PILOT,
+        'idempotency_key' => 'pilot-idem-existing',
+        'requested_qty' => 1,
+        'outcome' => 'success',
+        'pushed_at' => now(),
+    ]);
+
+    $this->mock(ShopeeListingStockWriter::class, function ($mock) {
+        $mock->shouldReceive('pushLocationStock')->once()->andReturn([
+            'ok' => true,
+            'http_status' => 200,
+            'snippet' => '{"ok":true}',
+            'error' => null,
+        ]);
+    });
+
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-listing-push');
+
+    actingAs($user)
+        ->post(route('omnichannel.listing-qty-push.store'), [
+            'item_id' => $fixture['item']->id,
+            'warehouse_id' => $fixture['warehouse']->id,
+            'mode' => 'add',
+            'qty' => 1,
+        ])
+        ->assertRedirect(route('omnichannel.listing-qty-push.index'))
+        ->assertSessionHas('success');
+});
