@@ -29,7 +29,7 @@ class MarketplaceSellPostGuard
             return false;
         }
 
-        if ($this->sellInvoiceGuard->sellInvoiceInTransactions($invoice)) {
+        if ($this->sellInvoiceGuard->matchingSellInvoiceInTransactions($invoice) !== null) {
             return true;
         }
 
@@ -353,9 +353,14 @@ class MarketplaceSellPostGuard
             return null;
         }
 
+        $matchedInvoice = $this->sellInvoiceGuard->matchingSellInvoiceInTransactions($invoice);
+        if ($matchedInvoice === null) {
+            return null;
+        }
+
         $id = Transaction::query()
             ->where('type', Transaction::TYPE_SELL)
-            ->where('invoice', $invoice)
+            ->where('invoice', $matchedInvoice)
             ->orderByDesc('id')
             ->value('id');
 
@@ -513,7 +518,12 @@ class MarketplaceSellPostGuard
             ->get()
             ->each(function (Jubelioorder $jubelioOrder) use (&$updated): void {
                 $invoice = trim((string) $jubelioOrder->invoice);
-                if ($invoice === '' || ! $this->sellInvoiceGuard->sellInvoiceInTransactions($invoice)) {
+                if ($invoice === '') {
+                    return;
+                }
+
+                $matchedInvoice = $this->sellInvoiceGuard->matchingSellInvoiceInTransactions($invoice);
+                if ($matchedInvoice === null) {
                     return;
                 }
 
@@ -521,7 +531,7 @@ class MarketplaceSellPostGuard
                     $jubelioOrder,
                     (int) $jubelioOrder->run_count,
                     null,
-                    $invoice,
+                    $matchedInvoice,
                 );
                 $updated++;
             });
