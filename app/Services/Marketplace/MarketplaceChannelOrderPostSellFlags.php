@@ -100,6 +100,103 @@ class MarketplaceChannelOrderPostSellFlags
         return $flags;
     }
 
+    /**
+     * Backfill / bulk path: caller supplies batched has_sell_invoice and native-posted lookups (no per-row EXISTS).
+     *
+     * @return array{
+     *     post_sell_shipped: bool,
+     *     has_sell_invoice: bool,
+     *     native_marketplace_posted?: bool,
+     *     post_sell_kpi_eligible?: bool,
+     *     post_sell_kpi_error?: bool,
+     *     ops_bucket_code?: ?string,
+     * }
+     */
+    public function computeForOrderBackfill(
+        MarketplaceChannelOrder $order,
+        bool $hasSellInvoice,
+        bool $nativeMarketplacePosted,
+    ): array {
+        $postSellShipped = $this->statsScope->orderInScope($order);
+        $flags = [
+            'post_sell_shipped' => $postSellShipped,
+            'has_sell_invoice' => $hasSellInvoice,
+        ];
+
+        if ($this->opsBucketColumnReady()) {
+            $flags['ops_bucket_code'] = $this->opsBucket->resolveOpsBucketCodeForOrder($order);
+        }
+
+        if (! $this->kpiColumnsReady()) {
+            return $flags;
+        }
+
+        return array_merge($flags, $this->computeKpiFlagsForBackfill(
+            $postSellShipped,
+            $order,
+            $hasSellInvoice,
+            $nativeMarketplacePosted,
+        ));
+    }
+
+    /**
+     * KPI booleans without {@see OmnichannelPostSellStatsClassifier::classify()} N+1 (warehouse gate only for eligible/error).
+     *
+     * @return array{native_marketplace_posted: bool, post_sell_kpi_eligible: bool, post_sell_kpi_error: bool}
+     */
+    private function computeKpiFlagsForBackfill(
+        bool $postSellShipped,
+        MarketplaceChannelOrder $order,
+        bool $hasSellInvoice,
+        bool $nativeMarketplacePosted,
+    ): array {
+        if (! $postSellShipped) {
+            return [
+                'native_marketplace_posted' => false,
+                'post_sell_kpi_eligible' => false,
+                'post_sell_kpi_error' => false,
+            ];
+        }
+
+        if ($nativeMarketplacePosted) {
+            return [
+                'native_marketplace_posted' => true,
+                'post_sell_kpi_eligible' => false,
+                'post_sell_kpi_error' => false,
+            ];
+        }
+
+        if ((int) ($order->posted_transaction_id ?? 0) > 0) {
+            return [
+                'native_marketplace_posted' => false,
+                'post_sell_kpi_eligible' => false,
+                'post_sell_kpi_error' => false,
+            ];
+        }
+
+        if ($hasSellInvoice) {
+            return [
+                'native_marketplace_posted' => false,
+                'post_sell_kpi_eligible' => false,
+                'post_sell_kpi_error' => false,
+            ];
+        }
+
+        if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
+            return [
+                'native_marketplace_posted' => false,
+                'post_sell_kpi_eligible' => false,
+                'post_sell_kpi_error' => true,
+            ];
+        }
+
+        return [
+            'native_marketplace_posted' => false,
+            'post_sell_kpi_eligible' => true,
+            'post_sell_kpi_error' => false,
+        ];
+    }
+
     public function applyToModel(MarketplaceChannelOrder $order): void
     {
         if (! $this->columnsReady()) {
