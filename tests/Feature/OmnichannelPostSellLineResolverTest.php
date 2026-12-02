@@ -15,6 +15,35 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
 use Mockery\MockInterface;
 
+function stubTikTokOpenApiOrderDetailMock(MockInterface $mock, ?array $detailResponse): void
+{
+    $mock->shouldReceive('getOrderDetail')->andReturn($detailResponse);
+    $mock->shouldReceive('extractFirstOrder')->andReturnUsing(function (?array $response) {
+        if ($response === null) {
+            return null;
+        }
+
+        $orders = $response['data']['orders'] ?? null;
+        if (! is_array($orders) || $orders === []) {
+            $orders = $response['data']['order_list'] ?? null;
+        }
+        if (! is_array($orders) || $orders === []) {
+            $single = $response['data']['order'] ?? null;
+
+            return is_array($single) ? $single : null;
+        }
+
+        $first = $orders[0] ?? null;
+
+        return is_array($first) ? $first : null;
+    });
+    $mock->shouldReceive('resolveShopCipherForOrderDetail')->andReturnUsing(
+        fn (?string $cipher, ?string $shopRef) => filled($cipher)
+            ? trim((string) $cipher)
+            : (trim((string) config('tiktok_shop.shop_cipher', '')) ?: null),
+    );
+}
+
 beforeEach(function () {
     config([
         'marketplace.post_sell.enabled' => true,
@@ -128,20 +157,18 @@ it('can load tiktok lines via get_order_detail when enabled', function () {
     $order = seedTikTokPostOrder();
 
     $this->mock(TikTokShopOpenApiService::class, function (MockInterface $mock): void {
-        $mock->shouldReceive('getOrderDetail')
-            ->once()
-            ->andReturn([
-                'data' => [
-                    'orders' => [[
-                        'line_items' => [[
-                            'seller_sku' => 'TT-NATIVE-SKU',
-                            'quantity' => 2,
-                            'product_id' => 'PROD-1',
-                            'sku_id' => 'SKU-1',
-                        ]],
+        stubTikTokOpenApiOrderDetailMock($mock, [
+            'data' => [
+                'orders' => [[
+                    'line_items' => [[
+                        'seller_sku' => 'TT-NATIVE-SKU',
+                        'quantity' => 2,
+                        'product_id' => 'PROD-1',
+                        'sku_id' => 'SKU-1',
                     ]],
-                ],
-            ]);
+                ]],
+            ],
+        ]);
     });
 
     $lines = app(OmnichannelPostSellLineResolver::class)->linesForOrder($order);
@@ -159,20 +186,18 @@ it('prefetch persists tiktok detail for line resolver and batch post', function 
     $order = seedTikTokPostOrder();
 
     $this->mock(TikTokShopOpenApiService::class, function (MockInterface $mock): void {
-        $mock->shouldReceive('getOrderDetail')
-            ->once()
-            ->andReturn([
-                'data' => [
-                    'orders' => [[
-                        'line_items' => [[
-                            'seller_sku' => 'TT-NATIVE-SKU',
-                            'quantity' => 1,
-                            'product_id' => 'PROD-1',
-                            'sku_id' => 'SKU-1',
-                        ]],
+        stubTikTokOpenApiOrderDetailMock($mock, [
+            'data' => [
+                'orders' => [[
+                    'line_items' => [[
+                        'seller_sku' => 'TT-NATIVE-SKU',
+                        'quantity' => 1,
+                        'product_id' => 'PROD-1',
+                        'sku_id' => 'SKU-1',
                     ]],
-                ],
-            ]);
+                ]],
+            ],
+        ]);
     });
 
     $result = app(OmnichannelPostSellLinePrefetcher::class)->prefetchOrder($order);
@@ -186,25 +211,72 @@ it('prefetch persists tiktok detail for line resolver and batch post', function 
         ->and($stats['skipped'])->toBe(0);
 });
 
+it('prefetches tiktok lines when seller_sku empty but product and sku id linked', function () {
+    config(['marketplace.post_sell.fetch_tiktok_lines_on_post' => true]);
+
+    $order = seedTikTokPostOrder();
+
+    $this->mock(TikTokShopOpenApiService::class, function (MockInterface $mock): void {
+        stubTikTokOpenApiOrderDetailMock($mock, [
+            'data' => [
+                'orders' => [[
+                    'commerce_platform' => 'TOKOPEDIA',
+                    'line_items' => [[
+                        'seller_sku' => '',
+                        'quantity' => 1,
+                        'product_id' => 'PROD-1',
+                        'sku_id' => 'SKU-1',
+                    ]],
+                ]],
+            ],
+        ]);
+    });
+
+    $result = app(OmnichannelPostSellLinePrefetcher::class)->prefetchOrder($order);
+
+    expect($result['warmed'])->toBeTrue();
+
+    $lines = app(OmnichannelPostSellLineResolver::class)->linesForOrder($order->fresh());
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['sku'])->toBe('TT-NATIVE-SKU');
+});
+
+it('prefetch tiktok reports empty api order not as missing line_items only', function () {
+    config(['marketplace.post_sell.fetch_tiktok_lines_on_post' => true]);
+
+    $order = seedTikTokPostOrder();
+
+    $this->mock(TikTokShopOpenApiService::class, function (MockInterface $mock): void {
+        stubTikTokOpenApiOrderDetailMock($mock, [
+            'code' => 0,
+            'data' => ['orders' => []],
+        ]);
+    });
+
+    $result = app(OmnichannelPostSellLinePrefetcher::class)->prefetchOrder($order);
+
+    expect($result['warmed'])->toBeFalse()
+        ->and($result['error'])->toContain('order tidak ada di API');
+});
+
 it('prefetch command reports warmed rows', function () {
     config(['marketplace.post_sell.fetch_tiktok_lines_on_post' => true]);
 
     seedTikTokPostOrder(['order_ref' => '70002TT']);
 
     $this->mock(TikTokShopOpenApiService::class, function (MockInterface $mock): void {
-        $mock->shouldReceive('getOrderDetail')
-            ->andReturn([
-                'data' => [
-                    'orders' => [[
-                        'line_items' => [[
-                            'seller_sku' => 'TT-NATIVE-SKU',
-                            'quantity' => 1,
-                            'product_id' => 'PROD-1',
-                            'sku_id' => 'SKU-1',
-                        ]],
+        stubTikTokOpenApiOrderDetailMock($mock, [
+            'data' => [
+                'orders' => [[
+                    'line_items' => [[
+                        'seller_sku' => 'TT-NATIVE-SKU',
+                        'quantity' => 1,
+                        'product_id' => 'PROD-1',
+                        'sku_id' => 'SKU-1',
                     ]],
-                ],
-            ]);
+                ]],
+            ],
+        ]);
     });
 
     Artisan::call('omnichannel:prefetch-post-sell-lines', [

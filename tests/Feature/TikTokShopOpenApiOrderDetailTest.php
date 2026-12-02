@@ -1,9 +1,12 @@
 <?php
 
+use App\Models\Addrbook;
 use App\Models\Setting;
+use App\Models\TiktokShopSync;
 use App\Services\TikTokShop\TikTokShopOAuthService;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 
 beforeEach(function (): void {
     config([
@@ -80,4 +83,36 @@ it('returns null when live api responds http 200 with non-zero code', function (
     $result = app(TikTokShopOpenApiService::class)->getOrderDetail('5790123456789');
 
     expect($result)->toBeNull();
+});
+
+it('resolves shop_cipher from tiktok_shop_syncs when shop_ref passed without cipher override', function (): void {
+    if (! Schema::hasTable('tiktok_shop_syncs')) {
+        test()->artisan('migrate', ['--path' => 'database/migrations/2026_11_22_160000_install_tiktok_shop_syncs_table.php']);
+    }
+
+    config(['tiktok_shop.shop_cipher' => 'wrong-global-cipher']);
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+
+    TiktokShopSync::query()->create([
+        'shop_ref' => 'tts-shop-ref-77',
+        'shop_cipher' => 'cipher-from-sync-table',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    Http::fake(function (\Illuminate\Http\Client\Request $request) {
+        parse_str((string) parse_url((string) $request->url(), PHP_URL_QUERY), $query);
+
+        expect($query['shop_cipher'] ?? null)->toBe('cipher-from-sync-table');
+
+        return Http::response([
+            'code' => 0,
+            'data' => ['orders' => [['id' => '5790777']]],
+        ]);
+    });
+
+    $result = app(TikTokShopOpenApiService::class)->getOrderDetail('5790777', null, 'tts-shop-ref-77');
+
+    expect($result)->toBeArray()
+        ->and($result['data']['orders'][0]['id'])->toBe('5790777');
 });

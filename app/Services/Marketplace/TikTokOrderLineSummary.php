@@ -2,11 +2,22 @@
 
 namespace App\Services\Marketplace;
 
+use App\Models\Item;
+use App\Services\TikTokShop\TikTokShopOpenApiService;
+use Illuminate\Support\Facades\Schema;
+
 /**
  * Extract SKU + qty lines from TikTok Shop webhook payloads and Get Order Detail JSON.
  */
 class TikTokOrderLineSummary
 {
+    /** @var array<string, string|null> */
+    private array $ariaSkuByTikTokLink = [];
+
+    public function __construct(
+        private TikTokShopOpenApiService $openApi,
+    ) {}
+
     /**
      * @param  array<string, mixed>  $payload  Full webhook or API response
      * @return list<array{sku: string, qty: float}>
@@ -36,24 +47,83 @@ class TikTokOrderLineSummary
      */
     public function fromOrderDetailResponse(?array $apiResponse): array
     {
+        $rawRows = $this->collectRawLineRowsFromDetailResponse($apiResponse);
+        if ($rawRows === []) {
+            return [];
+        }
+
+        return $this->normalizeRows($rawRows);
+    }
+
+    /**
+     * Raw line rows before SKU/qty normalization (for prefetch diagnostics).
+     *
+     * @param  array<string, mixed>|null  $apiResponse
+     * @return list<array<string, mixed>>
+     */
+    public function collectRawLineRowsFromDetailResponse(?array $apiResponse): array
+    {
         if ($apiResponse === null) {
             return [];
         }
 
-        $orders = $apiResponse['data']['orders'] ?? null;
-        if (! is_array($orders) || $orders === []) {
-            $single = $apiResponse['data']['order'] ?? null;
-            $orders = is_array($single) ? [$single] : [];
-        }
-
-        $first = $orders[0] ?? null;
+        $first = $this->openApi->extractFirstOrder($apiResponse);
         if (! is_array($first)) {
             return [];
         }
 
-        $items = $first['line_items'] ?? $first['sku_list'] ?? [];
+        return $this->collectRawLineRowsFromOrder($first);
+    }
 
-        return is_array($items) ? $this->normalizeRows($items) : [];
+    /**
+     * @param  array<string, mixed>  $order
+     * @return list<array<string, mixed>>
+     */
+    public function collectRawLineRowsFromOrder(array $order): array
+    {
+        foreach (['line_items', 'sku_list', 'order_line_list', 'item_list'] as $key) {
+            $items = $order[$key] ?? null;
+            if (is_array($items) && $items !== []) {
+                return $this->flattenLineRowList($items);
+            }
+        }
+
+        $packages = $order['packages'] ?? $order['package_list'] ?? [];
+        if (is_array($packages)) {
+            $merged = [];
+            foreach ($packages as $package) {
+                if (! is_array($package)) {
+                    continue;
+                }
+                foreach (['line_items', 'sku_list', 'item_list'] as $key) {
+                    $items = $package[$key] ?? null;
+                    if (is_array($items) && $items !== []) {
+                        $merged = array_merge($merged, $this->flattenLineRowList($items));
+                    }
+                }
+            }
+            if ($merged !== []) {
+                return $merged;
+            }
+        }
+
+        return [];
+    }
+
+    /**
+     * @param  list<mixed>  $items
+     * @return list<array<string, mixed>>
+     */
+    protected function flattenLineRowList(array $items): array
+    {
+        $out = [];
+        foreach ($items as $row) {
+            if (is_array($row)) {
+                $out[] = $row;
+            }
+        }
+
+        return $out;
     }
 
     /**
@@ -69,22 +139,12 @@ class TikTokOrderLineSummary
                 continue;
             }
 
-            $sku = $row['seller_sku']
-                ?? $row['sku']
-                ?? $row['sku_code']
-                ?? $row['product_sku']
-                ?? $row['seller_sku_code']
-                ?? '';
-
-            $sku = strtoupper(trim((string) $sku));
-            if ($sku === '') {
-                continue;
-            }
-
             $qty = $row['quantity']
                 ?? $row['sku_quantity']
                 ?? $row['product_quantity']
                 ?? $row['qty']
+                ?? $row['sku_count']
+                ?? $row['item_count']
                 ?? 0;
 
             $qty = (float) $qty;
@@ -94,6 +154,26 @@ class TikTokOrderLineSummary
 
             $productId = trim((string) ($row['product_id'] ?? $row['tiktok_product_id'] ?? ''));
             $skuId = trim((string) ($row['sku_id'] ?? $row['tiktok_sku_id'] ?? ''));
+
+            $sku = $row['seller_sku']
+                ?? $row['sku']
+                ?? $row['sku_code']
+                ?? $row['product_sku']
+                ?? $row['seller_sku_code']
+                ?? '';
+
+            $sku = strtoupper(trim((string) $sku));
+
+            if ($sku === '' && $productId !== '' && $skuId !== '') {
+                $resolved = $this->resolveAriaSkuFromTikTokLink($productId, $skuId);
+                if ($resolved !== null && $resolved !== '') {
+                    $sku = strtoupper($resolved);
+                }
+            }
+
+            if ($sku === '' && ($productId === '' || $skuId === '')) {
+                continue;
+            }
 
             $productName = trim((string) ($row['product_name'] ?? $row['product_name_local'] ?? $row['product_name_en'] ?? ''));
             $variantSku = trim((string) ($row['sku_name'] ?? $row['sale_attr'] ?? $row['sku_sale_attr'] ?? ''));
@@ -109,5 +189,32 @@ class TikTokOrderLineSummary
         }
 
         return $lines;
+    }
+
+    private function resolveAriaSkuFromTikTokLink(string $productId, string $skuId): ?string
+    {
+        $cacheKey = $productId.'|'.$skuId;
+        if (array_key_exists($cacheKey, $this->ariaSkuByTikTokLink)) {
+            return $this->ariaSkuByTikTokLink[$cacheKey];
+        }
+
+        if (! Schema::hasTable('items')
+            || ! Schema::hasColumn('items', 'tiktok_shop_product_id')
+            || ! Schema::hasColumn('items', 'tiktok_shop_sku_id')) {
+            $this->ariaSkuByTikTokLink[$cacheKey] = null;
+
+            return null;
+        }
+
+        $code = Item::query()
+            ->where('tiktok_shop_product_id', $productId)
+            ->where('tiktok_shop_sku_id', $skuId)
+            ->orderBy('id')
+            ->value('code');
+
+        $resolved = filled($code) ? trim((string) $code) : null;
+        $this->ariaSkuByTikTokLink[$cacheKey] = $resolved;
+
+        return $resolved;
     }
 }

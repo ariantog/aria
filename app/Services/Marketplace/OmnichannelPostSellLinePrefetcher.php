@@ -127,19 +127,53 @@ class OmnichannelPostSellLinePrefetcher
             return ['warmed' => false, 'source' => null, 'error' => 'order_ref kosong.'];
         }
 
+        $shopRef = filled($order->shop_ref) ? (string) $order->shop_ref : null;
         $shopCipher = $this->resolveTikTokShopCipher($order);
-        $detail = $this->tikTokOpenApi->getOrderDetail($orderRef, $shopCipher);
+        $detail = $this->tikTokOpenApi->getOrderDetail($orderRef, $shopCipher, $shopRef);
         if ($detail === null) {
             Log::warning('Post-sell TikTok get_order_detail returned null', [
                 'order_ref' => $orderRef,
-                'shop_ref' => $order->shop_ref,
+                'shop_ref' => $shopRef,
             ]);
 
             return ['warmed' => false, 'source' => null, 'error' => 'TikTok get_order_detail gagal (cek OAuth / shop_cipher).'];
         }
 
+        $firstOrder = $this->tikTokOpenApi->extractFirstOrder($detail);
+        $rawRows = $this->tikTokLineSummary->collectRawLineRowsFromDetailResponse($detail);
         $lines = $this->tikTokLineSummary->fromOrderDetailResponse($detail);
+
         if ($lines === []) {
+            $dataOrders = $detail['data']['orders'] ?? null;
+            $hasDataOrders = is_array($dataOrders) && $dataOrders !== [];
+            $commercePlatform = is_array($firstOrder) ? ($firstOrder['commerce_platform'] ?? null) : null;
+
+            Log::warning('Post-sell TikTok prefetch tidak menghasilkan baris', [
+                'order_ref' => $orderRef,
+                'shop_ref' => $shopRef,
+                'commerce_platform' => $commercePlatform,
+                'has_data_orders' => $hasDataOrders,
+                'extract_first_order' => $firstOrder !== null,
+                'raw_line_items_count' => count($rawRows),
+                'normalized_line_count' => 0,
+            ]);
+
+            if ($firstOrder === null) {
+                return [
+                    'warmed' => false,
+                    'source' => null,
+                    'error' => 'TikTok order tidak ada di API (kosong) — cek shop_cipher & shop_ref.',
+                ];
+            }
+
+            if ($rawRows !== []) {
+                return [
+                    'warmed' => false,
+                    'source' => null,
+                    'error' => 'TikTok line_items ada tetapi tidak ada baris valid (SKU kosong tanpa product_id+sku_id?).',
+                ];
+            }
+
             return ['warmed' => false, 'source' => null, 'error' => 'TikTok detail tanpa line_items.'];
         }
 

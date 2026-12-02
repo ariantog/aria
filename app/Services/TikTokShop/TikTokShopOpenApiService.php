@@ -2,8 +2,10 @@
 
 namespace App\Services\TikTokShop;
 
+use App\Models\TiktokShopSync;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Read-only TikTok Shop Order Open API (Get Order Detail).
@@ -53,7 +55,9 @@ class TikTokShopOpenApiService
             return $this->mockOrderDetail($orderId);
         }
 
-        return $this->liveOrderDetail($orderId, $shopCipher);
+        $cipher = $this->resolveShopCipherForOrderDetail($shopCipher, $shopRef);
+
+        return $this->liveOrderDetail($orderId, $cipher);
     }
 
     /**
@@ -66,6 +70,9 @@ class TikTokShopOpenApiService
         }
 
         $orders = $response['data']['orders'] ?? null;
+        if (! is_array($orders) || $orders === []) {
+            $orders = $response['data']['order_list'] ?? null;
+        }
         if (! is_array($orders) || $orders === []) {
             $single = $response['data']['order'] ?? null;
 
@@ -255,11 +262,29 @@ class TikTokShopOpenApiService
         $appKey = (string) config('tiktok_shop.app_key', '');
         $appSecret = (string) config('tiktok_shop.app_secret', '');
         $accessToken = (string) ($this->oauthService->getAccessToken() ?? '');
-        $cipher = filled($shopCipher)
-            ? trim((string) $shopCipher)
-            : (string) config('tiktok_shop.shop_cipher', '');
+        $cipher = $this->resolveShopCipherForOrderDetail($shopCipher, $shopRef) ?? '';
 
         return $appKey !== '' && $appSecret !== '' && $accessToken !== '' && $cipher !== '';
+    }
+
+    public function resolveShopCipherForOrderDetail(?string $shopCipher, ?string $shopRef): ?string
+    {
+        $cipher = filled($shopCipher) ? trim((string) $shopCipher) : '';
+        if ($cipher !== '') {
+            return $cipher;
+        }
+
+        $shopRef = filled($shopRef) ? trim((string) $shopRef) : '';
+        if ($shopRef !== '' && Schema::hasTable('tiktok_shop_syncs')) {
+            $fromSync = TiktokShopSync::query()->where('shop_ref', $shopRef)->value('shop_cipher');
+            if (filled($fromSync)) {
+                return trim((string) $fromSync);
+            }
+        }
+
+        $fallback = trim((string) config('tiktok_shop.shop_cipher', ''));
+
+        return $fallback !== '' ? $fallback : null;
     }
 
     /**
