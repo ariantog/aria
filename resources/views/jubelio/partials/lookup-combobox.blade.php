@@ -2,6 +2,7 @@
     $endpoint = $endpoint ?? '';
     $placeholder = $placeholder ?? 'Search...';
     $hiddenField = $hiddenField ?? null;
+    $pickedEvent = $pickedEvent ?? null;
     $initialName = $initialName ?? null;
     $initialId = $initialId ?? null;
     $initial = ($initialId !== null && $initialId !== '' && (int) $initialId > 0)
@@ -11,7 +12,8 @@
 <div x-data="asyncCombobox({
         endpoint: '{{ $endpoint }}',
         placeholder: @js($placeholder),
-        hiddenField: '{{ $hiddenField }}',
+        hiddenField: @js($hiddenField),
+        pickedEvent: @js($pickedEvent),
         initial: @js($initial)
      })"
      x-init="if (selected) query = selected.name || ''"

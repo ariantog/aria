@@ -962,6 +962,7 @@ function asyncCombobox(config) {
         additionalParams: config.additionalParams || {},
         placeholder: config.placeholder || 'Search...',
         hiddenField: config.hiddenField || null,
+        pickedEvent: config.pickedEvent || null,
         onSelect: config.onSelect || null,
         excludedIds: config.excludedIds || [],
         minChars: config.minChars ?? COMBOBOX_MIN_CHARS,
@@ -1060,6 +1061,9 @@ function asyncCombobox(config) {
                 }
             }
             if (this.onSelect) this.onSelect(item);
+            if (this.pickedEvent) {
+                this.$dispatch(this.pickedEvent, { id: item ? item.id : null });
+            }
             if (item) suppressFieldNavigation(400);
         },
 

@@ -255,7 +255,27 @@ it('shows listing qty push page without allowlist env', function () {
         ->get(route('omnichannel.listing-qty-push.index'))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-listing-qty-push-page"', false)
-        ->assertSee('data-testid="listing-qty-test-form"', false);
+        ->assertSee('data-testid="listing-qty-test-form"', false)
+        ->assertSee('data-testid="listing-qty-item-id"', false)
+        ->assertSee('name="item_id"', false);
+});
+
+it('rejects listing qty push when item_id is missing', function () {
+    $fixture = seedListingQtyPilotFixture();
+
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-listing-push');
+
+    actingAs($user)
+        ->post(route('omnichannel.listing-qty-push.store'), [
+            'warehouse_id' => $fixture['warehouse']->id,
+            'mode' => 'set',
+            'qty' => 5,
+        ])
+        ->assertSessionHasErrors(['item_id']);
+
+    expect(MarketplaceListingStockPush::query()->count())->toBe(0);
 });
 
 it('settings listing sync tab links to dedicated page', function () {

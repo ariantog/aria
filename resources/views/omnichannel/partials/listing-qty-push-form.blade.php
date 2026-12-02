@@ -5,11 +5,23 @@
         qty: @js(old('qty', '0')),
         channel: @js(old('channel', '')),
         warehouseId: @js(old('warehouse_id', $listingQtyTestResult['warehouse_id'] ?? '')),
+        itemId: @js((string) old('item_id', $listingQtyTestResult['item_id'] ?? '')),
+        itemError: '',
         canSubmit() {
-            return this.warehouseId !== '' && Number(this.warehouseId) > 0
+            return Number(this.itemId) > 0
+                && this.warehouseId !== '' && Number(this.warehouseId) > 0
                 && this.qty !== '' && Number(this.qty) >= 0;
         },
-     }">
+        validateItemBeforeSubmit(event) {
+            if (Number(this.itemId) > 0) {
+                this.itemError = '';
+                return;
+            }
+            event.preventDefault();
+            this.itemError = 'Pilih SKU dari hasil pencarian (klik salah satu baris), jangan hanya mengetik.';
+        },
+     }"
+     @listing-qty-item-picked="itemId = $event.detail.id ? String($event.detail.id) : ''; itemError = ''">
     <div class="border-b border-gray-100 px-3 py-2.5 dark:border-gray-700">
         <h2 class="text-sm font-medium text-gray-700 dark:text-gray-200">Push qty ke marketplace</h2>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
@@ -54,8 +66,10 @@
             @endif
 
             <form method="POST" action="{{ $pushActionUrl }}"
-                  class="flex flex-col gap-3" data-testid="listing-qty-test-form">
+                  class="flex flex-col gap-3" data-testid="listing-qty-test-form"
+                  @submit="validateItemBeforeSubmit($event)">
                 @csrf
+                <input type="hidden" name="item_id" id="item_id" :value="itemId" data-testid="listing-qty-item-id">
                 <div class="flex flex-wrap items-end gap-2">
                     <div class="flex min-w-[12rem] flex-col gap-1" data-testid="listing-qty-item">
                         <span class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">SKU (linked)</span>
@@ -63,11 +77,13 @@
                             'endpoint' => $listingQtyItemSearchUrl,
                             'placeholder' => 'Cari kode / nama SKU…',
                             'hiddenField' => 'item_id',
+                            'pickedEvent' => 'listing-qty-item-picked',
                             'initialId' => old('item_id', $listingQtyTestResult['item_id'] ?? null),
                             'initialName' => $listingQtySelectedItem
                                 ? ($listingQtySelectedItem->code.' — '.$listingQtySelectedItem->name)
                                 : null,
                         ])
+                        <p class="text-[10px] text-red-600" x-show="itemError" x-cloak x-text="itemError" data-testid="listing-qty-item-client-error"></p>
                         @error('item_id')
                         <p class="text-[10px] text-red-600">{{ $message }}</p>
                         @enderror
