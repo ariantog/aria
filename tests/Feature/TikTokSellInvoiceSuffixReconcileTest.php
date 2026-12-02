@@ -1,0 +1,146 @@
+<?php
+
+use App\Models\Addrbook;
+use App\Models\Item;
+use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceWebhookEvent;
+use App\Models\Transaction;
+use App\Models\WarehouseItem;
+use App\Services\Marketplace\MarketplaceSellPostGuard;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelShippedOrderPoster;
+
+beforeEach(function () {
+    config([
+        'marketplace.post_sell.enabled' => true,
+        'marketplace.post_sell.dry_run' => false,
+        'marketplace.post_sell.gate' => 'shipped',
+        'marketplace.post_sell.max_age_days' => 30,
+        'marketplace.post_sell.channels' => ['tiktok'],
+        'marketplace.post_sell.fetch_tiktok_lines_on_post' => false,
+    ]);
+});
+
+function seedTikTokSuffixReconcileOrder(string $orderRef = '587217622065645445'): MarketplaceChannelOrder
+{
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    Item::factory()->create([
+        'code' => 'WRONG-SKU',
+        'tiktok_shop_product_id' => 'PROD-X',
+        'tiktok_shop_sku_id' => 'SKU-X',
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => Item::query()->where('code', 'WRONG-SKU')->value('id'),
+        'quantity' => 0,
+        'on_order' => 0,
+    ]);
+
+    \App\Models\Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 32327,
+        'jubelio_store_name' => 'TikTok Prod',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'shop_ref' => 'shop-cipher-1',
+        'order_status' => 'IN_TRANSIT',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'shop_ref' => 'shop-cipher-1',
+        'idempotency_key' => 'tt-suffix-lines',
+        'received_at' => now(),
+        'payload' => [
+            'data' => [
+                'order_id' => $orderRef,
+                'line_items' => [
+                    [
+                        'seller_sku' => 'MISSING-LINK-SKU',
+                        'quantity' => 1,
+                        'product_id' => 'PROD-999',
+                        'sku_id' => 'SKU-999',
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    return $order;
+}
+
+it('resolveExistingSellInvoice matches jubelio suffixed TT invoice', function () {
+    $orderRef = '586928090015303551';
+    $order = seedTikTokSuffixReconcileOrder($orderRef);
+    $suffixInvoice = 'TT-'.$orderRef.'-32327';
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $suffixInvoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+    ]);
+
+    $resolved = app(MarketplaceSellPostGuard::class)->resolveExistingSellInvoice($order);
+
+    expect($resolved)->toBe($suffixInvoice);
+});
+
+it('native tiktok post skips and reconciles when suffixed sell invoice exists', function () {
+    $orderRef = '587217622065645445';
+    $order = seedTikTokSuffixReconcileOrder($orderRef);
+    $suffixInvoice = 'TT-'.$orderRef.'-32327';
+
+    $warehouseId = (int) $order->aria_warehouse_id;
+    $customerId = (int) \App\Models\Jubeliosync::query()->where('warehouse_id', $warehouseId)->value('customer_id');
+
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $suffixInvoice,
+        'sender_id' => $warehouseId,
+        'receiver_id' => $customerId,
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+    ]);
+
+    $result = app(OmnichannelShippedOrderPoster::class)->postOrder($order->fresh(), false);
+
+    expect($result['skipped'])->toBeTrue()
+        ->and($result['posted'])->toBeFalse()
+        ->and($result['error'])->toBe('Transaction sudah ada.')
+        ->and($result['error'])->not->toContain('Stok tidak cukup')
+        ->and($result['error'])->not->toContain('tiktok_shop_sku_id');
+
+    $order->refresh();
+    expect((int) $order->posted_transaction_id)->toBe((int) $txn->id);
+});
+
+it('resolveExistingSellInvoice matches TP suffix for tokopedia commerce platform', function () {
+    $orderRef = '587339752188839754';
+    $order = seedTikTokSuffixReconcileOrder($orderRef);
+    $order->forceFill(['commerce_platform' => 'TOKOPEDIA'])->save();
+    $suffixInvoice = 'TP-'.$orderRef.'-32327';
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $suffixInvoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+    ]);
+
+    $resolved = app(MarketplaceSellPostGuard::class)->resolveExistingSellInvoice($order->fresh());
+
+    expect($resolved)->toBe($suffixInvoice);
+});

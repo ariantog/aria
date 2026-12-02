@@ -96,7 +96,43 @@ class MarketplaceSellPostGuard
             }
         }
 
-        return null;
+        return $this->findPrefixedSellInvoiceInTransactions($order);
+    }
+
+    /**
+     * Match Jubelio/production invoices such as TT-{order_ref}-{store_suffix} and TP- for Tokopedia.
+     */
+    public function findPrefixedSellInvoiceInTransactions(MarketplaceChannelOrder $order): ?string
+    {
+        $orderRef = trim((string) $order->order_ref);
+        if ($orderRef === '') {
+            return null;
+        }
+
+        $channel = strtolower((string) $order->channel);
+        if ($channel !== MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            return null;
+        }
+
+        $prefixes = ['TT'];
+        if (strtoupper((string) ($order->commerce_platform ?? '')) === 'TOKOPEDIA') {
+            $prefixes[] = 'TP';
+        }
+
+        $invoice = Transaction::query()
+            ->where('type', Transaction::TYPE_SELL)
+            ->where(function ($query) use ($orderRef, $prefixes): void {
+                $query->where('invoice', $orderRef);
+                foreach ($prefixes as $prefix) {
+                    $base = $prefix.'-'.$orderRef;
+                    $query->orWhere('invoice', $base)
+                        ->orWhere('invoice', 'like', $base.'-%');
+                }
+            })
+            ->orderByDesc('id')
+            ->value('invoice');
+
+        return filled($invoice) ? (string) $invoice : null;
     }
 
     public function existingSellTransactionIdForOrder(MarketplaceChannelOrder $order): ?int
@@ -231,8 +267,8 @@ class MarketplaceSellPostGuard
             return null;
         }
 
-        if (str_starts_with(strtoupper($invoice), 'TT-')) {
-            $orderRef = substr($invoice, 3);
+        if (preg_match('/^(TT|TP)-(\d+)(?:-\d+)?$/i', $invoice, $matches) === 1) {
+            $orderRef = $matches[2];
 
             return MarketplaceChannelOrder::query()
                 ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
