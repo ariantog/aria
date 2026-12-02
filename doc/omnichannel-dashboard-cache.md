@@ -21,6 +21,18 @@ Performance model follows **Jubelio index** (`JubelioController@index`): one bou
 
 TTLs: `config/marketplace.php` → `dashboard_cache` (`post_sell_fresh_seconds` 180, `ops_bucket_ttl_seconds` 90, `compare_stats_ttl_seconds` 120, `shop_warehouse_resolver_ttl_seconds` 120).
 
+## Deploy: `expected_sell_invoice` (PR #1263+)
+
+Production ships the column and index in **two** migrations so a stuck combined `ALTER` does not block everything:
+
+1. Run the column migration alone (fast metadata lock vs column+index+`AFTER`):
+   `php artisan migrate --path=database/migrations/2026_12_02_120000_add_expected_sell_invoice_to_marketplace_channel_orders.php --force`
+2. If a prior deploy hung on the old combined migration, stop overlapping **omnichannel** refresh crons (`omnichannel:refresh-post-sell-stats`, shadow sync) until the column migration finishes.
+3. Backfill: `php artisan omnichannel:backfill-expected-sell-invoices` (not in migrations).
+4. Optional off-peak index (can take minutes on a large table):
+   `php artisan migrate --path=database/migrations/2026_12_03_100000_add_mco_exp_sell_inv_index.php --force`
+5. Then run `omnichannel:refresh-post-sell-stats` before relying on KPI snapshots.
+
 ## Shadow compare index (`/omnichannel`)
 
 | Piece | Behavior |
