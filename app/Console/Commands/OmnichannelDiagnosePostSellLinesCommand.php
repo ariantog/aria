@@ -166,10 +166,11 @@ class OmnichannelDiagnosePostSellLinesCommand extends Command
                     (string) ($row['seller_sku'] ?? $row['sku'] ?? ''),
                     (string) ($row['product_id'] ?? ''),
                     (string) ($row['sku_id'] ?? ''),
-                    (string) ($row['quantity'] ?? $row['qty'] ?? $row['sku_count'] ?? ''),
+                    (string) ($row['quantity'] ?? $row['qty'] ?? $row['sku_count'] ?? '—'),
+                    $tikTokLineSummary->previewResolvedQtyForRawRow($row),
                 ];
             }
-            $this->table(['seller_sku/sku', 'product_id', 'sku_id', 'qty'], $preview);
+            $this->table(['seller_sku/sku', 'product_id', 'sku_id', 'qty (raw)', 'qty resolved'], $preview);
         }
 
         if ($parsed !== []) {

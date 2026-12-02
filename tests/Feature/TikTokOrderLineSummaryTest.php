@@ -79,6 +79,54 @@ it('reads line rows from nested packages on order detail', function (): void {
         ->and($lines[0]['sku'])->toBe('PKG-SKU-1');
 });
 
+it('defaults qty to 1 when 202507 line_items row has no quantity field', function (): void {
+    $summary = app(TikTokOrderLineSummary::class);
+
+    $lines = $summary->fromOrderDetailResponse([
+        'code' => 0,
+        'data' => [
+            'orders' => [[
+                'id' => '587255622899303710',
+                'line_items' => [[
+                    'seller_sku' => 'LIFTINGBELT-09-PINK-M',
+                    'product_id' => 'PROD-LIFT',
+                    'sku_id' => 'SKU-LIFT',
+                ]],
+            ]],
+        ],
+    ]);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['sku'])->toBe('LIFTINGBELT-09-PINK-M')
+        ->and($lines[0]['qty'])->toBe(1.0);
+});
+
+it('aggregates multiple unit rows with same sku_id into summed qty', function (): void {
+    $summary = app(TikTokOrderLineSummary::class);
+
+    $lines = $summary->fromOrderDetailResponse([
+        'data' => [
+            'orders' => [[
+                'line_items' => [
+                    [
+                        'seller_sku' => 'LIFTINGBELT-09-PINK-M',
+                        'product_id' => 'PROD-LIFT',
+                        'sku_id' => 'SKU-LIFT',
+                    ],
+                    [
+                        'seller_sku' => 'LIFTINGBELT-09-PINK-M',
+                        'product_id' => 'PROD-LIFT',
+                        'sku_id' => 'SKU-LIFT',
+                    ],
+                ],
+            ]],
+        ],
+    ]);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['qty'])->toBe(2.0);
+});
+
 it('extractFirstOrder supports order_list shape', function (): void {
     $openApi = app(TikTokShopOpenApiService::class);
 

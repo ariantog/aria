@@ -170,7 +170,7 @@ class OmnichannelPostSellLinePrefetcher
                 return [
                     'warmed' => false,
                     'source' => null,
-                    'error' => 'TikTok line_items ada tetapi tidak ada baris valid (SKU kosong tanpa product_id+sku_id?).',
+                    'error' => 'TikTok line_items ada tetapi tidak ada baris valid (SKU kosong / qty 0 tanpa product_id+sku_id / gagal normalisasi atau agregasi?).',
                 ];
             }
 
