@@ -12,8 +12,15 @@ class OmnichannelDashboardCacheBuster
 
     public const JUBELIO_PENDING_CACHE_KEY = 'omnichannel.dashboard.jubelio_pending_sell';
 
+    public const OPS_BUCKET_BUST_LOCK_KEY = 'omnichannel.dashboard.ops_bucket_bust_lock';
+
     public function bumpOpsBucketVersion(): void
     {
+        $debounce = max(1, (int) config('marketplace.dashboard_cache.ops_bucket_bust_debounce_seconds', 15));
+        if (! Cache::add(self::OPS_BUCKET_BUST_LOCK_KEY, 1, $debounce)) {
+            return;
+        }
+
         if (Cache::has(self::OPS_BUCKET_VERSION_KEY)) {
             Cache::increment(self::OPS_BUCKET_VERSION_KEY);
         } else {
