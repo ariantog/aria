@@ -169,7 +169,7 @@ class OmnichannelPostSellLineResolver
             $shopCipher = $fallback !== '' ? $fallback : null;
         }
 
-        $detail = $this->tikTokOpenApi->getOrderDetail($orderRef, $shopCipher);
+        $detail = $this->tikTokOpenApi->getOrderDetail($orderRef, $shopCipher, $shopRef);
         if ($detail === null) {
             return [];
         }

@@ -44,7 +44,7 @@ class TikTokShopWebhookOnOrderApplicator
             return;
         }
 
-        $shopRef = isset($payload['shop_id']) ? (string) $payload['shop_id'] : '';
+        $shopRef = isset($payload['shop_id']) ? trim((string) $payload['shop_id']) : '';
         $warehouseId = $this->shopWarehouseResolver->resolveAriaWarehouseId($shopRef, $payload);
         if ($warehouseId <= 0) {
             return;
@@ -52,7 +52,11 @@ class TikTokShopWebhookOnOrderApplicator
 
         $lines = $this->lineSummary->fromWebhookPayload($payload);
         if ($lines === []) {
-            $detail = $this->openApi->getOrderDetail($orderRef);
+            $detail = $this->openApi->getOrderDetail(
+                $orderRef,
+                null,
+                $shopRef !== '' ? $shopRef : null,
+            );
             $lines = $this->lineSummary->fromOrderDetailResponse($detail);
         }
 
