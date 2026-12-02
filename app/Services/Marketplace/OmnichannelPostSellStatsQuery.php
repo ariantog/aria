@@ -16,6 +16,7 @@ class OmnichannelPostSellStatsQuery
         private OmnichannelPostSellStatsScope $scope,
         private OmnichannelPostSellStatsClassifier $classifier,
         private MarketplaceChannelOrderOpsBucket $opsBucket,
+        private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
     ) {}
 
     /**
@@ -34,11 +35,15 @@ class OmnichannelPostSellStatsQuery
 
         $scope = $this->statsScopeQuery();
 
-        $posted = (clone $scope)
-            ->where('posted_transaction_id', '>', 0)
-            ->count();
+        $postedQuery = clone $scope;
+        $this->sellPostOrderFilter->applyNativePosted($postedQuery);
+        $posted = $postedQuery->count();
 
-        $eligible = 0;
+        $eligibleQuery = clone $scope;
+        $this->sellPostOrderFilter->constrainEligibleForPosting($eligibleQuery);
+        $this->sellPostOrderFilter->constrainNoPendingJubelioSellQueue($eligibleQuery);
+        $eligible = $eligibleQuery->count();
+
         $errors = 0;
 
         foreach ((clone $scope)->where(function (Builder $q): void {
@@ -46,9 +51,7 @@ class OmnichannelPostSellStatsQuery
                 ->orWhere('posted_transaction_id', '<=', 0);
         })->cursor() as $order) {
             $bucket = $this->classifier->classify($order);
-            if ($bucket === OmnichannelPostSellStatsClassifier::BUCKET_ELIGIBLE) {
-                $eligible++;
-            } elseif ($bucket === OmnichannelPostSellStatsClassifier::BUCKET_ERROR) {
+            if ($bucket === OmnichannelPostSellStatsClassifier::BUCKET_ERROR) {
                 $errors++;
             }
         }

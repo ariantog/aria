@@ -1,0 +1,146 @@
+<?php
+
+use App\Models\Addrbook;
+use App\Models\MarketplaceChannelOrder;
+use App\Models\Transaction;
+use App\Models\User;
+use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelPostSellStatsClassifier;
+use App\Services\Marketplace\OmnichannelPostSellStatsQuery;
+use App\Services\Marketplace\OmnichannelPostSellStatsStore;
+use App\Services\Marketplace\OmnichannelSellPostOrderFilter;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
+
+beforeEach(function () {
+    config([
+        'marketplace.post_sell.enabled' => true,
+        'marketplace.post_sell.dry_run' => false,
+        'marketplace.post_sell.gate' => 'shipped',
+        'marketplace.post_sell.max_age_days' => 30,
+        'marketplace.post_sell.channels' => ['shopee'],
+    ]);
+});
+
+function seedPostedChannelOrderPair(
+    string $orderRef,
+    int $submitType,
+): array {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $now = now();
+
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-'.$orderRef,
+        'submit_type' => $submitType,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => $txn->id,
+        'posted_at' => $now,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    return compact('warehouse', 'customer', 'txn', 'order');
+}
+
+it('dashboard posted kpi matches native_posted list filter count', function () {
+    seedPostedChannelOrderPair('KPI-NATIVE-A', Transaction::SUBMIT_TYPE_MARKETPLACE);
+    seedPostedChannelOrderPair('KPI-NATIVE-B', Transaction::SUBMIT_TYPE_MARKETPLACE);
+    seedPostedChannelOrderPair('KPI-JUB-LINK', Transaction::SUBMIT_TYPE_JUBELIO);
+
+    $statsQuery = app(OmnichannelPostSellStatsQuery::class);
+    $scan = $statsQuery->computeCountsFromDatabase();
+
+    $filter = app(OmnichannelSellPostOrderFilter::class);
+    $listQuery = $statsQuery->statsScopeQuery();
+    $filter->applyNativePosted($listQuery);
+    $listCount = $listQuery->count();
+
+    expect($scan['posted'])->toBe(2)
+        ->and($listCount)->toBe(2)
+        ->and($scan['posted'])->toBe($listCount);
+});
+
+it('classifier posted bucket requires marketplace submit type', function () {
+    $native = seedPostedChannelOrderPair('CLS-NATIVE', Transaction::SUBMIT_TYPE_MARKETPLACE)['order'];
+    $jubelio = seedPostedChannelOrderPair('CLS-JUB', Transaction::SUBMIT_TYPE_JUBELIO)['order'];
+
+    $classifier = app(OmnichannelPostSellStatsClassifier::class);
+
+    expect($classifier->classify($native))->toBe(OmnichannelPostSellStatsClassifier::BUCKET_POSTED)
+        ->and($classifier->classify($jubelio))->toBeNull();
+});
+
+it('reconcile jubelio backfill does not increment posted kpi snapshot', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $now = now();
+
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-RECON-KPI',
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'RECON-KPI',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    app(OmnichannelPostSellStatsStore::class)->rebuildFull();
+    $before = app(OmnichannelPostSellStatsStore::class)->countsForDashboard();
+    expect($before['posted'])->toBe(0);
+
+    Artisan::call('omnichannel:post-shipped-orders', ['--dry-run' => true]);
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', 'RECON-KPI')->first();
+    expect((int) $order->posted_transaction_id)->toBe($txn->id);
+
+    app(OmnichannelPostSellStatsStore::class)->rebuildFull();
+    $after = app(OmnichannelPostSellStatsStore::class)->countsForDashboard();
+
+    expect($after['posted'])->toBe(0);
+});
+
+it('orders inbox native_posted filter returns same count as stats query posted', function () {
+    $user = User::factory()->create(['id' => 1]);
+    seedPostedChannelOrderPair('INBOX-N', Transaction::SUBMIT_TYPE_MARKETPLACE);
+    seedPostedChannelOrderPair('INBOX-J', Transaction::SUBMIT_TYPE_JUBELIO);
+
+    $scan = app(OmnichannelPostSellStatsQuery::class)->computeCountsFromDatabase();
+
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+    $request = Request::create('/omnichannel/orders', 'GET', [
+        'view' => 'orders',
+        'ops_bucket' => 'all',
+        'sell_post' => OmnichannelSellPostOrderFilter::FILTER_NATIVE_POSTED,
+        'date_from' => now()->subDays(14)->toDateString(),
+        'date_to' => now()->toDateString(),
+    ]);
+    $filters = $inbox->parseFilters($request);
+    $listCount = $inbox->ordersQuery($filters, $user)->count();
+
+    expect($scan['posted'])->toBe(1)
+        ->and($listCount)->toBe(1);
+});

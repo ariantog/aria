@@ -19,6 +19,7 @@ class OmnichannelPostSellStatsClassifier
         private OmnichannelPostSellStatsScope $scope,
         private OmnichannelPostSellEligibility $eligibility,
         private MarketplaceSellPostGuard $sellPostGuard,
+        private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
     ) {}
 
     /**
@@ -30,8 +31,16 @@ class OmnichannelPostSellStatsClassifier
             return null;
         }
 
-        if ((int) ($order->posted_transaction_id ?? 0) > 0) {
+        if ($this->sellPostOrderFilter->orderMatchesNativePosted($order)) {
             return self::BUCKET_POSTED;
+        }
+
+        if ((int) ($order->posted_transaction_id ?? 0) > 0) {
+            return null;
+        }
+
+        if ($this->sellPostGuard->resolveExistingSellInvoice($order) !== null) {
+            return null;
         }
 
         $reason = $this->eligibility->rejectReason($order);
@@ -40,10 +49,6 @@ class OmnichannelPostSellStatsClassifier
         }
 
         if ($reason === 'Transaction sudah ada.') {
-            if ($this->sellPostGuard->resolveExistingSellInvoice($order) !== null) {
-                return self::BUCKET_POSTED;
-            }
-
             return null;
         }
 

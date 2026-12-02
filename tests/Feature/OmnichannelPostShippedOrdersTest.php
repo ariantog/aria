@@ -508,11 +508,11 @@ it('reconciles channel order when sell invoice already exists without posted_tra
         ->and(Artisan::output())->toContain('Reconciled');
 
     $classifier = app(OmnichannelPostSellStatsClassifier::class);
-    expect($classifier->classify($order->fresh()))->toBe(OmnichannelPostSellStatsClassifier::BUCKET_POSTED);
+    expect($classifier->classify($order->fresh()))->toBeNull();
 
     $counts = app(OmnichannelPostSellStatsQuery::class)->computeCountsFromDatabase();
     expect($counts['eligible_to_post'])->toBe(0)
-        ->and($counts['posted'])->toBeGreaterThanOrEqual(1);
+        ->and($counts['posted'])->toBe(0);
 });
 
 it('eligible list filter excludes orders with existing sell invoice across known shopee prefixes', function () {
