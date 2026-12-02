@@ -75,6 +75,40 @@ it('dashboard posted kpi matches native_posted list filter count', function () {
         ->and($scan['posted'])->toBe($listCount);
 });
 
+it('classifier eligible is shipped plus no duplicate while unmapped warehouse is errors', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $now = now();
+
+    $mapped = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'CLS-MAP',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    $unmapped = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'CLS-UNMAP',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => 0,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    $classifier = app(OmnichannelPostSellStatsClassifier::class);
+
+    expect($classifier->classify($mapped))->toBe(OmnichannelPostSellStatsClassifier::BUCKET_ELIGIBLE)
+        ->and($classifier->classify($unmapped))->toBe(OmnichannelPostSellStatsClassifier::BUCKET_ERROR);
+});
+
 it('classifier posted bucket requires marketplace submit type', function () {
     $native = seedPostedChannelOrderPair('CLS-NATIVE', Transaction::SUBMIT_TYPE_MARKETPLACE)['order'];
     $jubelio = seedPostedChannelOrderPair('CLS-JUB', Transaction::SUBMIT_TYPE_JUBELIO)['order'];
@@ -208,7 +242,6 @@ it('channel split recount totals match list filters and sum of per-channel break
 
     $eligibleList = $statsQuery->statsScopeQuery();
     $filter->constrainEligibleForPosting($eligibleList, true);
-    $filter->constrainNoPendingJubelioSellQueue($eligibleList, true);
 
     $errorsList = $statsQuery->statsScopeQuery();
     $filter->apply($errorsList, OmnichannelSellPostOrderFilter::FILTER_BLOCKED, true);
@@ -262,7 +295,6 @@ it('full scan fast path counts match list filters when expected sell invoice is 
 
     $eligibleList = $statsQuery->statsScopeQuery();
     $filter->constrainEligibleForPosting($eligibleList);
-    $filter->constrainNoPendingJubelioSellQueue($eligibleList);
     $eligibleListCount = $eligibleList->count();
 
     $errorsList = $statsQuery->statsScopeQuery();
