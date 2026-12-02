@@ -25,7 +25,7 @@ Registered in Cron Manager as **Omnichannel post shipped marketplace sells** (`e
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `OMNICHANNEL_POST_SELLS` | `false` | Master enable for real posts |
-| `OMNICHANNEL_POST_SELL_DRY_RUN` | `false` | Log would-post without transactions |
+| `OMNICHANNEL_POST_SELL_DRY_RUN` | `false` | Shadow-era only while `OMNICHANNEL_POST_SELLS=false`. **Ignored when POST_SELLS=true** — scheduled cron posts live. Maintainer shadow: `omnichannel:post-shipped-orders --dry-run`. |
 | `OMNICHANNEL_POST_SELL_MAX_PER_RUN` | `500` | Maintainer `--drain` / high-volume cap |
 
 Batch size, rolling window, and channels live in `config/marketplace.php` (`post_sell.max_age_days`, `batch_size`, `channels` — default `shopee` + `tiktok`).
