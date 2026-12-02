@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelReturnOrderPoster;
@@ -23,6 +24,7 @@ class OmnichannelPostShippedOrdersCommand extends Command
         OmnichannelReturnOrderPoster $returnPoster,
         OmnichannelPostSellEligibility $sellEligibility,
         OmnichannelPostReturnEligibility $returnEligibility,
+        MarketplaceSellPostGuard $sellPostGuard,
     ): int {
         if ($this->option('returns')) {
             return $this->runReturns($returnPoster, $returnEligibility);
@@ -46,6 +48,11 @@ class OmnichannelPostShippedOrdersCommand extends Command
             $channel = strtolower(trim($channel));
         } else {
             $channel = null;
+        }
+
+        $deferFixed = $sellPostGuard->reconcileMisclassifiedNativeDeferSuccess(500);
+        if ($deferFixed > 0) {
+            $this->line("Reclassified {$deferFixed} Jubelio SELL row(s) mis-tagged Success (native defer).");
         }
 
         $this->info(sprintf(

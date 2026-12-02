@@ -48,6 +48,11 @@ class OrderJubelioToAria extends Command
             Log::info("Jubelio queue reconcile: {$reconciled} SELL row(s) finished (invoice already in transactions).");
         }
 
+        $deferFixed = $sellPostGuard->reconcileMisclassifiedNativeDeferSuccess(500);
+        if ($deferFixed > 0) {
+            Log::info("Jubelio queue reconcile: {$deferFixed} SELL row(s) reclassified (native defer, no transaction).");
+        }
+
         $query = JubelioOrderReadyToShip::scopeExcludingCourierHold(
             Jubelioorder::whereIn('type', ['SELL', 'RETURN'])
                 ->where('status', 0)

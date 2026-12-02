@@ -30,6 +30,10 @@ class MarketplaceSellPostGuard
             return true;
         }
 
+        if (! $this->sellInvoiceGuard->sellInvoiceInTransactions($invoice)) {
+            return false;
+        }
+
         return Jubelioorder::query()
             ->where('type', 'SELL')
             ->where('invoice', $invoice)
@@ -60,17 +64,49 @@ class MarketplaceSellPostGuard
             return false;
         }
 
+        $hasTransaction = $this->sellInvoiceGuard->sellInvoiceInTransactions($invoice);
+
         return Jubelioorder::query()
             ->where('type', 'SELL')
             ->where('invoice', $invoice)
-            ->where(function ($query) {
-                $query->where('status', 0)
-                    ->orWhere(function ($success) {
-                        $success->where('status', 2)
-                            ->where('error_type', JubelioOrderSyncStatus::SUCCESS);
-                    });
-            })
-            ->exists();
+            ->get()
+            ->contains(function (Jubelioorder $row) use ($hasTransaction): bool {
+                if ($this->isJubelioDeferredToNative($row)) {
+                    return false;
+                }
+                if ((int) $row->status === 0) {
+                    return true;
+                }
+
+                return $row->isSuccessful() && $hasTransaction;
+            });
+    }
+
+    /**
+     * Row finished by Jubelio cron hand-off to native omnichannel (not a posted sell).
+     */
+    public function isJubelioDeferredToNative(Jubelioorder $order): bool
+    {
+        if ($order->type !== 'SELL') {
+            return false;
+        }
+
+        $message = trim((string) ($order->error ?? ''));
+        if ($message === '' || ! str_contains($message, JubelioOrderSyncStatus::MESSAGE_NATIVE_SELL_DEFERRED)) {
+            return false;
+        }
+
+        if ((int) $order->error_type === JubelioOrderSyncStatus::ERROR_SKIPPED) {
+            return true;
+        }
+
+        if ($order->isSuccessful()) {
+            $invoice = trim((string) ($order->invoice ?? ''));
+
+            return $invoice === '' || ! $this->sellInvoiceGuard->sellInvoiceInTransactions($invoice);
+        }
+
+        return false;
     }
 
     public function shouldSkipNativePost(MarketplaceChannelOrder $order, string $invoice): bool
@@ -197,11 +233,11 @@ class MarketplaceSellPostGuard
         int $runCount,
         ?int $executedByUserId,
     ): array {
-        $message = 'Native omnichannel posting (Jubelio cron dilewati).';
+        $message = JubelioOrderSyncStatus::MESSAGE_NATIVE_SELL_DEFERRED;
 
         $order->update([
             'run_count' => $runCount,
-            'error_type' => JubelioOrderSyncStatus::SUCCESS,
+            'error_type' => JubelioOrderSyncStatus::ERROR_SKIPPED,
             'error' => $message,
             'stock_error_items' => null,
             'status' => 2,
@@ -213,6 +249,42 @@ class MarketplaceSellPostGuard
             'message' => $message,
             'transaction_id' => null,
         ];
+    }
+
+    /**
+     * Repair legacy rows: SUCCESS + defer message but no sell transaction (blocked native cron).
+     *
+     * @return int Rows updated
+     */
+    public function reconcileMisclassifiedNativeDeferSuccess(int $limit = 500): int
+    {
+        if ($limit <= 0) {
+            return 0;
+        }
+
+        $updated = 0;
+
+        Jubelioorder::query()
+            ->where('type', 'SELL')
+            ->where('status', 2)
+            ->where('error_type', JubelioOrderSyncStatus::SUCCESS)
+            ->where('error', 'like', '%'.JubelioOrderSyncStatus::MESSAGE_NATIVE_SELL_DEFERRED.'%')
+            ->orderBy('id')
+            ->limit($limit)
+            ->get()
+            ->each(function (Jubelioorder $jubelioOrder) use (&$updated): void {
+                $invoice = trim((string) ($jubelioOrder->invoice ?? ''));
+                if ($invoice !== '' && $this->sellInvoiceGuard->sellInvoiceInTransactions($invoice)) {
+                    return;
+                }
+
+                $jubelioOrder->update([
+                    'error_type' => JubelioOrderSyncStatus::ERROR_SKIPPED,
+                ]);
+                $updated++;
+            });
+
+        return $updated;
     }
 
     /**

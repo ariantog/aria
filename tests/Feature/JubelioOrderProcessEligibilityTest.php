@@ -77,7 +77,7 @@ it('does not skip when api payload has channel_status completed and internal_sta
     config(['services.jubelio.order_queue_max_age_days' => 30]);
 
     mockJubelioSalesOrder('mix-status', [
-        'salesorder_no' => 'SP-MIX-STATUS',
+        'salesorder_no' => 'INV-MIX-STATUS',
         'store_id' => 1,
         'location_id' => 1,
         'internal_status' => 'SHIPPED',
@@ -89,7 +89,7 @@ it('does not skip when api payload has channel_status completed and internal_sta
     $order = Jubelioorder::create([
         'jubelio_order_id' => 'mix-status',
         'source' => 2,
-        'invoice' => 'SP-MIX-STATUS',
+        'invoice' => 'INV-MIX-STATUS',
         'type' => 'SELL',
         'order_status' => 'SHIPPED',
         'run_count' => 0,
