@@ -4,6 +4,7 @@ namespace App\Observers;
 
 use App\Jobs\UpdateTransactionSummaries;
 use App\Models\Transaction;
+use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
 use App\Services\TransactionService;
 
 class TransactionObserver
@@ -13,12 +14,21 @@ class TransactionObserver
         if ((int) $transaction->status === Transaction::STATUS_COMPLETED) {
             UpdateTransactionSummaries::dispatch($transaction->id);
         }
+
+        $this->refreshPostSellInvoiceFlags($transaction);
     }
 
     public function updated(Transaction $transaction): void
     {
         if ($transaction->wasChanged('status') && (int) $transaction->status === Transaction::STATUS_COMPLETED) {
             UpdateTransactionSummaries::dispatch($transaction->id);
+        }
+
+        if ($transaction->wasChanged(['type', 'invoice'])) {
+            $this->refreshPostSellInvoiceFlags($transaction);
+            if ((int) $transaction->getOriginal('type') === Transaction::TYPE_SELL) {
+                $this->refreshPostSellInvoiceFlagsForInvoice(trim((string) $transaction->getOriginal('invoice')));
+            }
         }
 
         if (TransactionService::isPostingRunningBalances()) {
@@ -59,5 +69,25 @@ class TransactionObserver
             includeOriginal: false,
             excludeId: (int) $transaction->id,
         );
+
+        $this->refreshPostSellInvoiceFlags($transaction);
+    }
+
+    private function refreshPostSellInvoiceFlags(Transaction $transaction): void
+    {
+        if ((int) $transaction->type !== Transaction::TYPE_SELL) {
+            return;
+        }
+
+        $this->refreshPostSellInvoiceFlagsForInvoice(trim((string) $transaction->invoice));
+    }
+
+    private function refreshPostSellInvoiceFlagsForInvoice(string $invoice): void
+    {
+        if ($invoice === '') {
+            return;
+        }
+
+        app(MarketplaceChannelOrderPostSellFlags::class)->refreshHasSellInvoiceForExpectedInvoice($invoice);
     }
 }

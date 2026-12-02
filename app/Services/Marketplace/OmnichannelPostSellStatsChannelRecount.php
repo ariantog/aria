@@ -57,7 +57,11 @@ class OmnichannelPostSellStatsChannelRecount
         }
         foreach ($channels as $channel) {
             $query = $this->channelScopeQuery($channel);
-            $this->sellPostOrderFilter->constrainEligibleForPostingWithInvoiceLists($query, $anySellTaken);
+            if ($this->useDenormalizedFlags()) {
+                $this->constrainEligibleWithFlags($query);
+            } else {
+                $this->sellPostOrderFilter->constrainEligibleForPostingWithInvoiceLists($query, $anySellTaken);
+            }
             $eligible += $query->count();
         }
 
@@ -66,7 +70,11 @@ class OmnichannelPostSellStatsChannelRecount
         }
         foreach ($channels as $channel) {
             $query = $this->channelScopeQuery($channel);
-            $this->sellPostOrderFilter->constrainBlockedForRecount($query, $anySellTaken);
+            if ($this->useDenormalizedFlags()) {
+                $this->constrainBlockedWithFlags($query);
+            } else {
+                $this->sellPostOrderFilter->constrainBlockedForRecount($query, $anySellTaken);
+            }
             $errors += $query->count();
         }
 
@@ -100,10 +108,18 @@ class OmnichannelPostSellStatsChannelRecount
             }
 
             $eligibleQuery = $this->channelScopeQuery($channel);
-            $this->sellPostOrderFilter->constrainEligibleForPostingWithInvoiceLists($eligibleQuery, $anySellTaken);
+            if ($this->useDenormalizedFlags()) {
+                $this->constrainEligibleWithFlags($eligibleQuery);
+            } else {
+                $this->sellPostOrderFilter->constrainEligibleForPostingWithInvoiceLists($eligibleQuery, $anySellTaken);
+            }
 
             $errorsQuery = $this->channelScopeQuery($channel);
-            $this->sellPostOrderFilter->constrainBlockedForRecount($errorsQuery, $anySellTaken);
+            if ($this->useDenormalizedFlags()) {
+                $this->constrainBlockedWithFlags($errorsQuery);
+            } else {
+                $this->sellPostOrderFilter->constrainBlockedForRecount($errorsQuery, $anySellTaken);
+            }
 
             $byChannel[$channel] = [
                 'posted' => $postedQuery->count(),
@@ -160,19 +176,23 @@ class OmnichannelPostSellStatsChannelRecount
 
         $this->scope->constrainRollingWindow($query);
 
-        $query->where(function (Builder $outer): void {
-            $first = true;
-            foreach ([
-                MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
-                MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED,
-            ] as $bucket) {
-                $boolean = $first ? 'where' : 'orWhere';
-                $first = false;
-                $outer->{$boolean}(function (Builder $scoped) use ($bucket): void {
-                    $this->opsBucket->applyOpsBucketFilter($scoped, $bucket, 'all');
-                });
-            }
-        });
+        if ($this->useDenormalizedFlags()) {
+            $query->where('post_sell_shipped', true);
+        } else {
+            $query->where(function (Builder $outer): void {
+                $first = true;
+                foreach ([
+                    MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
+                    MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED,
+                ] as $bucket) {
+                    $boolean = $first ? 'where' : 'orWhere';
+                    $first = false;
+                    $outer->{$boolean}(function (Builder $scoped) use ($bucket): void {
+                        $this->opsBucket->applyOpsBucketFilter($scoped, $bucket, 'all');
+                    });
+                }
+            });
+        }
 
         return $query;
     }
@@ -182,5 +202,43 @@ class OmnichannelPostSellStatsChannelRecount
         return Schema::hasTable('marketplace_channel_orders')
             && Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')
             && Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice');
+    }
+
+    public function useDenormalizedFlags(): bool
+    {
+        return $this->canUseChannelRecount()
+            && Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')
+            && Schema::hasColumn('marketplace_channel_orders', 'has_sell_invoice');
+    }
+
+    /**
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    private function constrainEligibleWithFlags(Builder $query): void
+    {
+        $query->where(function (Builder $posted): void {
+            $posted->whereNull('marketplace_channel_orders.posted_transaction_id')
+                ->orWhere('marketplace_channel_orders.posted_transaction_id', '<=', 0);
+        });
+        $query->where('marketplace_channel_orders.has_sell_invoice', false)
+            ->whereNotNull('marketplace_channel_orders.expected_sell_invoice')
+            ->where('marketplace_channel_orders.expected_sell_invoice', '!=', '');
+        $this->sellPostOrderFilter->constrainEligibleExcludesUnmappedWarehouse($query);
+    }
+
+    /**
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    private function constrainBlockedWithFlags(Builder $query): void
+    {
+        $query->where(function (Builder $posted): void {
+            $posted->whereNull('marketplace_channel_orders.posted_transaction_id')
+                ->orWhere('marketplace_channel_orders.posted_transaction_id', '<=', 0);
+        });
+        $query->where('marketplace_channel_orders.has_sell_invoice', false)
+            ->where(function (Builder $outer): void {
+                $outer->whereNull('marketplace_channel_orders.aria_warehouse_id')
+                    ->orWhere('marketplace_channel_orders.aria_warehouse_id', '<=', 0);
+            });
     }
 }

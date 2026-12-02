@@ -48,6 +48,9 @@ class MarketplaceChannelOrder extends Model
         'return_dismissed_at',
         'return_dismissed_by',
         'return_dismiss_note',
+        'expected_sell_invoice',
+        'post_sell_shipped',
+        'has_sell_invoice',
     ];
 
     protected function casts(): array
@@ -72,6 +75,8 @@ class MarketplaceChannelOrder extends Model
             'return_verified_by' => 'integer',
             'return_dismissed_at' => 'datetime',
             'return_dismissed_by' => 'integer',
+            'post_sell_shipped' => 'boolean',
+            'has_sell_invoice' => 'boolean',
         ];
     }
 
