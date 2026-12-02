@@ -157,8 +157,12 @@ class MarketplaceListingStockPusher
             }
         }
 
-        if ($stats['pushed'] === 0 && $stats['skipped'] === 0 && $stats['errors'] === []) {
-            $stats['errors'][] = 'Tidak ada mapping marketplace untuk gudang ini'.($channelOnly ? ' / channel '.$channelOnly : '').'.';
+        if ($stats['pushed'] === 0 && $stats['errors'] === []) {
+            if ($stats['skipped'] > 0) {
+                $stats['errors'][] = 'Tidak ada lokasi ter-push — '.$stats['skipped'].' mapping dilewati (lihat pesan di atas).';
+            } else {
+                $stats['errors'][] = 'Tidak ada mapping marketplace untuk gudang ini'.($channelOnly ? ' / channel '.$channelOnly : '').'.';
+            }
         }
 
         return $stats;
@@ -286,6 +290,9 @@ class MarketplaceListingStockPusher
         $channel = strtolower((string) ($target['channel'] ?? ''));
         if ($channels !== null && ! in_array($channel, $channels, true)) {
             $stats['skipped']++;
+            if ($trigger === self::TRIGGER_SETTINGS_PILOT) {
+                $stats['errors'][] = 'Channel '.$channel.' dilewati (filter hanya '.implode(', ', $channels).').';
+            }
 
             return $stats;
         }
@@ -307,8 +314,11 @@ class MarketplaceListingStockPusher
             $qty,
         );
 
-        if ($this->shouldSkipIdempotent($idempotencyKey)) {
+        if ($this->shouldSkipIdempotent($idempotencyKey, $trigger)) {
             $stats['skipped']++;
+            $stats['errors'][] = 'Lokasi '.$channel
+                .($locationId !== '' ? ' / '.$locationId : '')
+                .' dilewati (push idempoten untuk qty '.$qty.').';
 
             return $stats;
         }
@@ -362,6 +372,7 @@ class MarketplaceListingStockPusher
         } else {
             $outcome = 'skipped';
             $stats['skipped']++;
+            $stats['errors'][] = 'Channel tidak dikenali untuk listing push: '.$channel.'.';
         }
 
         $auditId = $this->recordAudit(
@@ -421,8 +432,12 @@ class MarketplaceListingStockPusher
         ])), 0, 64);
     }
 
-    private function shouldSkipIdempotent(string $idempotencyKey): bool
+    private function shouldSkipIdempotent(string $idempotencyKey, string $trigger): bool
     {
+        if ($trigger === self::TRIGGER_SETTINGS_PILOT) {
+            return false;
+        }
+
         if (! Schema::hasTable('marketplace_listing_stock_pushes')) {
             return false;
         }
