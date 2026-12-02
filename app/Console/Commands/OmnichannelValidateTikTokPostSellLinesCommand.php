@@ -186,7 +186,7 @@ class OmnichannelValidateTikTokPostSellLinesCommand extends Command
 
         if ($gainFromUnitMode > 0 && ! $configUnitOn) {
             $this->warn(sprintf(
-                '%d order(s) would gain post-sell lines if OMNICHANNEL_POST_SELL_TIKTOK_UNIT_LINE_QTY=true after manual review.',
+                '%d order(s) post lines only with unit-mode ON; runtime config is false (debug/strict).',
                 $gainFromUnitMode,
             ));
         }

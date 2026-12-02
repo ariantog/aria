@@ -43,7 +43,7 @@ class TikTokOrderLineSummary
 
     public function tiktokUnitLineQtyDefaultEnabled(): bool
     {
-        return (bool) config('marketplace.post_sell.tiktok_unit_line_qty_default', false);
+        return (bool) config('marketplace.post_sell.tiktok_unit_line_qty_default', true);
     }
 
     /**

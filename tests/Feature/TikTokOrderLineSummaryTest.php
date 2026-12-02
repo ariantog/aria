@@ -96,6 +96,10 @@ it('webhook payload skips rows without quantity even when unit-line config is on
     expect($lines)->toBe([]);
 });
 
+it('has unit-line qty default true in marketplace config', function (): void {
+    expect((bool) config('marketplace.post_sell.tiktok_unit_line_qty_default'))->toBeTrue();
+});
+
 it('skips 202507 line_items without quantity when unit-line config is off', function (): void {
     config(['marketplace.post_sell.tiktok_unit_line_qty_default' => false]);
     $summary = app(TikTokOrderLineSummary::class);
