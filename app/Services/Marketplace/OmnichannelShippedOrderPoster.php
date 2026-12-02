@@ -30,12 +30,14 @@ class OmnichannelShippedOrderPoster
         private TransactionService $transactionService,
         private LocationAccessService $locationAccessService,
         private OmnichannelPostSellItemMatcher $itemMatcher,
+        private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
+        private OmnichannelPostSellStatsScope $postSellStatsScope,
     ) {}
 
     /**
-     * @return array{processed: int, posted: int, skipped: int, dry_run: int, errors: list<string>}
+     * @return array{processed: int, posted: int, skipped: int, dry_run: int, errors: list<string>, skip_reasons: array<string, int>}
      */
-    public function runBatch(?string $channelFilter, int $limit, bool $forceDryRun): array
+    public function runBatch(?string $channelFilter, int $limit, bool $forceDryRun, ?string $orderRef = null): array
     {
         $stats = [
             'processed' => 0,
@@ -43,6 +45,7 @@ class OmnichannelShippedOrderPoster
             'skipped' => 0,
             'dry_run' => 0,
             'errors' => [],
+            'skip_reasons' => [],
         ];
 
         if (! Schema::hasTable('marketplace_channel_orders')) {
@@ -52,13 +55,18 @@ class OmnichannelShippedOrderPoster
         }
 
         $dryRun = $forceDryRun || $this->eligibility->configDryRun();
-        $orders = $this->candidateQuery($channelFilter, $limit)->get();
+        $orders = $this->candidateQuery($channelFilter, $limit, $orderRef)->get();
 
         foreach ($orders as $order) {
             $stats['processed']++;
             $result = $this->postOrder($order, $dryRun);
             if ($result['skipped']) {
                 $stats['skipped']++;
+                $reason = trim((string) ($result['error'] ?? ''));
+                if ($reason === '') {
+                    $reason = '(unknown)';
+                }
+                $stats['skip_reasons'][$reason] = ($stats['skip_reasons'][$reason] ?? 0) + 1;
             } elseif ($result['dry_run']) {
                 $stats['dry_run']++;
             } elseif ($result['posted']) {
@@ -69,6 +77,81 @@ class OmnichannelShippedOrderPoster
         }
 
         return $stats;
+    }
+
+    /**
+     * Repeated batch passes until no eligible candidates remain or per-run cap is reached.
+     *
+     * @return array{processed: int, posted: int, skipped: int, dry_run: int, errors: list<string>, skip_reasons: array<string, int>, batches: int}
+     */
+    public function runUntilDrained(
+        ?string $channelFilter,
+        int $batchSize,
+        int $maxPerRun,
+        bool $forceDryRun,
+        ?string $orderRef = null,
+    ): array {
+        $totals = [
+            'processed' => 0,
+            'posted' => 0,
+            'skipped' => 0,
+            'dry_run' => 0,
+            'errors' => [],
+            'skip_reasons' => [],
+            'batches' => 0,
+        ];
+
+        if ($orderRef !== null && $orderRef !== '') {
+            $batch = $this->runBatch($channelFilter, 1, $forceDryRun, $orderRef);
+            $this->mergeRunStats($totals, $batch);
+            $totals['batches'] = 1;
+
+            return $totals;
+        }
+
+        $maxPerRun = max(1, $maxPerRun);
+        $batchSize = max(1, $batchSize);
+
+        while ($totals['processed'] < $maxPerRun) {
+            $remaining = $maxPerRun - $totals['processed'];
+            $limit = min($batchSize, $remaining);
+            $batch = $this->runBatch($channelFilter, $limit, $forceDryRun, null);
+            $totals['batches']++;
+
+            if ($batch['processed'] === 0) {
+                break;
+            }
+
+            $this->mergeRunStats($totals, $batch);
+
+            $onlySkips = $batch['posted'] === 0
+                && $batch['dry_run'] === 0
+                && $batch['errors'] === []
+                && $batch['skipped'] === $batch['processed'];
+
+            if ($onlySkips) {
+                break;
+            }
+        }
+
+        return $totals;
+    }
+
+    /**
+     * @param  array{processed: int, posted: int, skipped: int, dry_run: int, errors: list<string>, skip_reasons: array<string, int>, batches?: int}  $totals
+     * @param  array{processed: int, posted: int, skipped: int, dry_run: int, errors: list<string>, skip_reasons: array<string, int>}  $batch
+     */
+    private function mergeRunStats(array &$totals, array $batch): void
+    {
+        $totals['processed'] += $batch['processed'];
+        $totals['posted'] += $batch['posted'];
+        $totals['skipped'] += $batch['skipped'];
+        $totals['dry_run'] += $batch['dry_run'];
+        $totals['errors'] = array_merge($totals['errors'], $batch['errors']);
+
+        foreach ($batch['skip_reasons'] as $reason => $count) {
+            $totals['skip_reasons'][$reason] = ($totals['skip_reasons'][$reason] ?? 0) + $count;
+        }
     }
 
     /**
@@ -182,25 +265,25 @@ class OmnichannelShippedOrderPoster
     /**
      * @return Builder<MarketplaceChannelOrder>
      */
-    private function candidateQuery(?string $channelFilter, int $limit): Builder
+    private function candidateQuery(?string $channelFilter, int $limit, ?string $orderRef = null): Builder
     {
         $query = MarketplaceChannelOrder::query()
             ->when($channelFilter !== null && $channelFilter !== '', function (Builder $q) use ($channelFilter) {
                 $q->where('channel', strtolower($channelFilter));
             })
             ->whereIn('channel', $this->eligibility->allowedChannels())
-            ->when(
-                Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id'),
-                fn (Builder $q) => $q->where(function (Builder $inner) {
-                    $inner->whereNull('posted_transaction_id')
-                        ->orWhere('posted_transaction_id', '<=', 0);
-                })
-            )
+            ->when($orderRef !== null && $orderRef !== '', function (Builder $q) use ($orderRef) {
+                $q->where('order_ref', trim($orderRef));
+            });
+
+        $this->sellPostOrderFilter->constrainEligibleForPosting($query);
+        $this->sellPostOrderFilter->constrainNoPendingJubelioSellQueue($query);
+        $this->postSellStatsScope->constrainRollingWindow($query);
+
+        return $query
             ->orderBy('last_event_at')
             ->orderBy('id')
             ->limit($limit);
-
-        return $query;
     }
 
     /**

@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\Transaction;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * List filter for native post-sell state on marketplace_channel_orders (Current orders).
@@ -84,6 +85,46 @@ class OmnichannelSellPostOrderFilter
                 ->orWhere('marketplace_channel_orders.posted_transaction_id', '<=', 0);
         });
         $this->whereSellInvoiceExists($query);
+    }
+
+    /**
+     * Native post-sell cron / batch candidate scope — same as Current orders `sell_post=eligible`.
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    public function constrainEligibleForPosting(Builder $query): void
+    {
+        $this->applyEligible($query);
+    }
+
+    /**
+     * SQL mirror of pending Jubelio SELL queue blocking native post (status = 0).
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    public function constrainNoPendingJubelioSellQueue(Builder $query): void
+    {
+        if (! Schema::hasTable('jubelioorders')) {
+            return;
+        }
+
+        $driver = $query->getConnection()->getDriverName();
+
+        $query->whereNotExists(function ($sub) use ($driver): void {
+            $sub->selectRaw('1')
+                ->from('jubelioorders')
+                ->where('jubelioorders.type', 'SELL')
+                ->where('jubelioorders.status', 0)
+                ->where(function ($inv) use ($driver): void {
+                    if ($driver === 'sqlite') {
+                        $inv->whereRaw("jubelioorders.invoice = ('SP-' || marketplace_channel_orders.order_ref)")
+                            ->orWhereRaw("jubelioorders.invoice = ('TT-' || marketplace_channel_orders.order_ref)");
+                    } else {
+                        $inv->whereRaw("jubelioorders.invoice = CONCAT('SP-', marketplace_channel_orders.order_ref)")
+                            ->orWhereRaw("jubelioorders.invoice = CONCAT('TT-', marketplace_channel_orders.order_ref)");
+                    }
+                });
+        });
     }
 
     /**

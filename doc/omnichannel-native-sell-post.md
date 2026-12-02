@@ -8,7 +8,9 @@ Phase 1 fulfillment cutover: post SELL transactions from `marketplace_channel_or
 
 `php artisan omnichannel:post-shipped-orders`
 
-Options: `--channel=shopee`, `--dry-run`, `--limit=N`.
+Options: `--channel=shopee`, `--dry-run`, `--limit=N` (per-iteration batch size), `--max-per-run=N` (default **500** via `OMNICHANNEL_POST_SELL_MAX_PER_RUN`), `--order-ref={ordersn}` (single eligible row).
+
+Each invocation **drains** eligible candidates in repeated batches until the queue is empty or the per-run cap is hit (cron processes more than the old single batch of 25). Batch candidates match **Eligible** scope: shipped gate, mapped gudang, rolling window, no existing SELL invoice, no pending Jubelio SELL queue row — not merely oldest unposted blocked rows. CLI totals aggregate all iterations; when `posted=0` and rows were skipped, a per-reason skip breakdown is shown.
 
 **RETURN posting:** same command with `--returns` (cancelled / `TO_RETURN` gate; requires linked SELL). Cron: **Omnichannel post marketplace returns** (`omnichannel:post-shipped-orders --returns`, **inactive** by default).
 

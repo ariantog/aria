@@ -2,6 +2,7 @@
 
 use App\Models\Addrbook;
 use App\Models\Item;
+use App\Models\Jubelioorder;
 use App\Models\Jubeliosync;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
@@ -200,7 +201,7 @@ it('dry run does not create a transaction', function () {
 it('posts sell and marks channel order posted', function () {
     ['order' => $order] = seedNativePostFixture();
 
-    $stats = app(OmnichannelShippedOrderPoster::class)->runBatch(null, 5, false);
+    $stats = app(OmnichannelShippedOrderPoster::class)->runUntilDrained(null, 5, 500, false);
 
     expect($stats['posted'])->toBe(1);
 
@@ -214,7 +215,7 @@ it('posts sell and marks channel order posted', function () {
 });
 
 it('skips duplicate invoice', function () {
-    ['warehouse' => $warehouse, 'customer' => $customer] = seedNativePostFixture();
+    ['warehouse' => $warehouse, 'customer' => $customer, 'order' => $order] = seedNativePostFixture();
 
     Transaction::factory()->create([
         'type' => Transaction::TYPE_SELL,
@@ -224,10 +225,10 @@ it('skips duplicate invoice', function () {
         'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
     ]);
 
-    $stats = app(OmnichannelShippedOrderPoster::class)->runBatch(null, 5, false);
+    $result = app(OmnichannelShippedOrderPoster::class)->postOrder($order->fresh(), false);
 
-    expect($stats['skipped'])->toBeGreaterThanOrEqual(1)
-        ->and($stats['posted'])->toBe(0);
+    expect($result['skipped'])->toBeTrue()
+        ->and($result['posted'])->toBeFalse();
 });
 
 it('fails when shopee line has no linked item for model_id', function () {
@@ -291,4 +292,136 @@ it('artisan command requires enable or dry-run', function () {
 
     Artisan::call('omnichannel:post-shipped-orders', ['--dry-run' => true]);
     expect(Artisan::output())->toContain('SELL gate=');
+});
+
+it('batch candidate query skips blocked unposted rows and posts eligible only', function () {
+    $fixture = seedNativePostFixture([
+        'order_ref' => '261129ELIGIBLE',
+        'order_status' => 'COMPLETED',
+        'last_event_at' => now()->subMinute(),
+    ]);
+
+    MarketplaceOrderShadow::query()->where('external_order_sn', '241128ABC')->delete();
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 9001,
+        'external_order_sn' => '261129ELIGIBLE',
+        'channel_status' => 'COMPLETED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'NATIVE-SKU-1',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 88001,
+                    'shopee_model_id' => 99001,
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $blockedAt = now()->subDays(2);
+    foreach (range(1, 30) as $i) {
+        createMarketplaceChannelOrder([
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            'order_ref' => 'BLOCKED-'.$i,
+            'shop_ref' => '9001',
+            'order_status' => 'PROCESSED',
+            'aria_warehouse_id' => $fixture['warehouse']->id,
+            'last_event_at' => $blockedAt->copy()->subMinutes($i),
+            'first_received_at' => $blockedAt,
+            'marketplace_ordered_at' => $blockedAt,
+        ]);
+    }
+
+    $stats = app(OmnichannelShippedOrderPoster::class)->runUntilDrained(null, 25, 500, false);
+
+    expect($stats['processed'])->toBe(1)
+        ->and($stats['posted'])->toBe(1)
+        ->and($stats['skipped'])->toBe(0)
+        ->and($stats['batches'])->toBeGreaterThanOrEqual(1)
+        ->and(Transaction::query()->where('invoice', 'SP-261129ELIGIBLE')->exists())->toBeTrue();
+});
+
+it('drain loop posts all eligible rows in one artisan run despite blocked backlog', function () {
+    config(['marketplace.post_sell.batch_size' => 2, 'marketplace.post_sell.max_per_run' => 50]);
+
+    $fixture = seedNativePostFixture();
+    $warehouse = $fixture['warehouse'];
+    MarketplaceChannelOrder::query()->where('order_ref', '241128ABC')->delete();
+    MarketplaceOrderShadow::query()->where('external_order_sn', '241128ABC')->delete();
+
+    $blockedAt = now()->subDays(2);
+
+    foreach (range(1, 20) as $i) {
+        createMarketplaceChannelOrder([
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            'order_ref' => 'BLOCK-'.$i,
+            'shop_ref' => '9001',
+            'order_status' => 'PROCESSED',
+            'aria_warehouse_id' => $warehouse->id,
+            'last_event_at' => $blockedAt->copy()->subMinutes($i),
+            'first_received_at' => $blockedAt,
+            'marketplace_ordered_at' => $blockedAt,
+        ]);
+    }
+
+    foreach (['DRAIN-A', 'DRAIN-B', 'DRAIN-C'] as $ref) {
+        createMarketplaceChannelOrder([
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            'order_ref' => $ref,
+            'shop_ref' => '9001',
+            'order_status' => 'COMPLETED',
+            'aria_warehouse_id' => $warehouse->id,
+            'last_event_at' => now()->subMinutes(5),
+            'first_received_at' => now()->subHour(),
+            'marketplace_ordered_at' => now()->subHour(),
+        ]);
+
+        MarketplaceOrderShadow::create([
+            'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+            'shop_id' => 9001,
+            'external_order_sn' => $ref,
+            'channel_status' => 'COMPLETED',
+            'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+            'line_summary' => [
+                'lines' => [
+                    [
+                        'sku' => 'NATIVE-SKU-1',
+                        'qty' => 1,
+                        'amount' => 50000,
+                        'shopee_item_id' => 88001,
+                        'shopee_model_id' => 99001,
+                    ],
+                ],
+            ],
+            'last_event_at' => now(),
+        ]);
+    }
+
+    $stats = app(OmnichannelShippedOrderPoster::class)->runUntilDrained(null, 2, 50, false);
+
+    expect($stats['posted'])->toBe(3)
+        ->and($stats['batches'])->toBeGreaterThanOrEqual(2)
+        ->and(Transaction::query()->whereIn('invoice', ['SP-DRAIN-A', 'SP-DRAIN-B', 'SP-DRAIN-C'])->count())->toBe(3);
+});
+
+it('excludes pending jubelio sell queue from eligible candidates', function () {
+    seedNativePostFixture();
+
+    Jubelioorder::create([
+        'jubelio_order_id' => 'queue-block-native',
+        'source' => 4,
+        'invoice' => 'SP-241128ABC',
+        'type' => 'SELL',
+        'order_status' => 'SHIPPED',
+        'status' => 0,
+    ]);
+
+    $stats = app(OmnichannelShippedOrderPoster::class)->runUntilDrained(null, 25, 500, false, '241128ABC');
+
+    expect($stats['processed'])->toBe(0)
+        ->and($stats['posted'])->toBe(0);
 });
