@@ -5,8 +5,11 @@ namespace App\Services\Marketplace;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\Transaction;
 use App\Services\Jubelio\JubelioResiScanService;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\LazyCollection;
 
 /**
  * TEMPORARY read-only maintainer aid for duplicate omnichannel SELL transactions.
@@ -32,18 +35,85 @@ class OmnichannelDuplicateSellAuditService
     }
 
     /**
-     * @return Collection<int, object{id: int, invoice: string, date: string|null, submit_type: int|null, total: mixed, sender_id: int|null, receiver_id: int|null}>
+     * Stream marketplace-pattern SELL rows (plain stdClass, no Eloquent) for large prod scans.
+     *
+     * @return LazyCollection<int, object{id: int, invoice: string, date: string|null, submit_type: int|null, total: mixed, sender_id: int|null, receiver_id: int|null}>
      */
-    public function sellTransactions(?string $since = null): Collection
+    public function sellTransactions(?string $since = null): LazyCollection
     {
-        $query = Transaction::query()
+        return $this->sellTransactionRowQuery($since)->lazyById(500, 'id');
+    }
+
+    /**
+     * One-pass scan: stream rows, build duplicate groups, return scan count (memory-safe on prod).
+     *
+     * @return array{scanned: int, groups: array<string, list<array<string, mixed>>>}
+     */
+    public function scanDuplicateGroups(?string $since = null): array
+    {
+        $grouped = [];
+        $scanned = 0;
+
+        foreach ($this->sellTransactions($since) as $row) {
+            $scanned++;
+            $this->appendSellRowToDuplicateGroups($grouped, $row);
+        }
+
+        return [
+            'scanned' => $scanned,
+            'groups' => array_filter($grouped, fn (array $members) => count($members) >= 2),
+        ];
+    }
+
+    /**
+     * @param  iterable<int, object{id: int, invoice: string, date: string|null, submit_type: int|null, total: mixed, sender_id: int|null, receiver_id: int|null}>  $rows
+     * @return array<string, list<array<string, mixed>>>
+     */
+    public function duplicateGroups(iterable $rows): array
+    {
+        $grouped = [];
+
+        foreach ($rows as $row) {
+            $this->appendSellRowToDuplicateGroups($grouped, $row);
+        }
+
+        return array_filter($grouped, fn (array $members) => count($members) >= 2);
+    }
+
+    /**
+     * @param  array<string, list<array<string, mixed>>>  $grouped
+     * @param  object{id: int, invoice: string, date: string|null, submit_type: int|null, total: mixed, sender_id: int|null, receiver_id: int|null}  $row
+     */
+    private function appendSellRowToDuplicateGroups(array &$grouped, object $row): void
+    {
+        $invoice = trim((string) $row->invoice);
+        $key = $this->resiScan->omnichannelDuplicateSellGroupKey($invoice);
+        if ($key === null) {
+            return;
+        }
+
+        $grouped[$key][] = [
+            'id' => (int) $row->id,
+            'invoice' => $invoice,
+            'date' => $row->date !== null ? (string) $row->date : null,
+            'submit_type' => $row->submit_type !== null ? (int) $row->submit_type : null,
+            'submit_label' => Transaction::submitTypeLabel($row->submit_type !== null ? (int) $row->submit_type : 0),
+            'total' => $row->total,
+            'sender_id' => $row->sender_id !== null ? (int) $row->sender_id : null,
+            'receiver_id' => $row->receiver_id !== null ? (int) $row->receiver_id : null,
+        ];
+    }
+
+    private function sellTransactionRowQuery(?string $since = null): Builder
+    {
+        $query = DB::table('transactions')
             ->select(['id', 'invoice', 'date', 'submit_type', 'total', 'sender_id', 'receiver_id'])
             ->where('type', Transaction::TYPE_SELL)
             ->whereNotNull('invoice')
             ->where('invoice', '!=', '');
 
         $patterns = $this->marketplaceInvoicePrefixPatterns();
-        $query->where(function ($q) use ($patterns): void {
+        $query->where(function (Builder $q) use ($patterns): void {
             foreach ($patterns as $prefix) {
                 $q->orWhere('invoice', 'like', strtoupper($prefix).'-%');
             }
@@ -53,37 +123,7 @@ class OmnichannelDuplicateSellAuditService
             $query->where('date', '>=', $since);
         }
 
-        return $query->orderBy('date')->orderBy('id')->get();
-    }
-
-    /**
-     * @param  Collection<int, object{id: int, invoice: string, date: string|null, submit_type: int|null, total: mixed, sender_id: int|null, receiver_id: int|null}>  $rows
-     * @return array<string, list<array<string, mixed>>>
-     */
-    public function duplicateGroups(Collection $rows): array
-    {
-        $grouped = [];
-
-        foreach ($rows as $row) {
-            $invoice = trim((string) $row->invoice);
-            $key = $this->resiScan->omnichannelDuplicateSellGroupKey($invoice);
-            if ($key === null) {
-                continue;
-            }
-
-            $grouped[$key][] = [
-                'id' => (int) $row->id,
-                'invoice' => $invoice,
-                'date' => $row->date !== null ? (string) $row->date : null,
-                'submit_type' => $row->submit_type !== null ? (int) $row->submit_type : null,
-                'submit_label' => Transaction::submitTypeLabel($row->submit_type !== null ? (int) $row->submit_type : 0),
-                'total' => $row->total,
-                'sender_id' => $row->sender_id !== null ? (int) $row->sender_id : null,
-                'receiver_id' => $row->receiver_id !== null ? (int) $row->receiver_id : null,
-            ];
-        }
-
-        return array_filter($grouped, fn (array $members) => count($members) >= 2);
+        return $query->orderBy('id');
     }
 
     /**
@@ -98,7 +138,18 @@ class OmnichannelDuplicateSellAuditService
             return [];
         }
 
-        $query = MarketplaceChannelOrder::query()
+        $query = DB::table('marketplace_channel_orders')
+            ->select([
+                'id',
+                'channel',
+                'order_ref',
+                'shop_ref',
+                'commerce_platform',
+                'aria_warehouse_id',
+                'posted_transaction_id',
+                'expected_sell_invoice',
+                'posted_at',
+            ])
             ->where('posted_transaction_id', '>', 0);
 
         if ($since !== null && $since !== '') {
@@ -108,47 +159,48 @@ class OmnichannelDuplicateSellAuditService
         }
 
         $out = [];
-        foreach ($query->orderByDesc('posted_at')->limit(5000)->get() as $order) {
-            /** @var MarketplaceChannelOrder $order */
-            $postedId = (int) $order->posted_transaction_id;
+        $examined = 0;
+        foreach ($query->orderByDesc('posted_at')->orderByDesc('id')->cursor() as $row) {
+            $examined++;
+            if ($examined > 5000) {
+                break;
+            }
+
+            $postedId = (int) $row->posted_transaction_id;
             if ($postedId <= 0) {
                 continue;
             }
 
-            $expected = trim((string) ($order->expected_sell_invoice ?? ''));
+            $order = $this->channelOrderFromAuditRow($row);
+
+            $expected = trim((string) ($row->expected_sell_invoice ?? ''));
             if ($expected === '') {
                 $expected = $this->sellPostGuard->resolveNativeInvoice($order);
             }
 
             $groupKey = $expected !== '' ? $this->resiScan->omnichannelDuplicateSellGroupKey($expected) : null;
             if ($groupKey === null) {
-                $postedTxn = Transaction::query()->find($postedId);
-                $groupKey = $postedTxn ? $this->resiScan->omnichannelDuplicateSellGroupKey((string) $postedTxn->invoice) : null;
+                $postedInvoice = DB::table('transactions')
+                    ->where('id', $postedId)
+                    ->value('invoice');
+                $groupKey = $postedInvoice !== null
+                    ? $this->resiScan->omnichannelDuplicateSellGroupKey((string) $postedInvoice)
+                    : null;
             }
 
             if ($groupKey === null) {
                 continue;
             }
 
-            $otherIds = Transaction::query()
-                ->where('type', Transaction::TYPE_SELL)
-                ->where('id', '!=', $postedId)
-                ->get(['id', 'invoice'])
-                ->filter(function (Transaction $txn) use ($groupKey): bool {
-                    return $this->resiScan->omnichannelDuplicateSellGroupKey((string) $txn->invoice) === $groupKey;
-                })
-                ->pluck('id')
-                ->map(fn ($id) => (int) $id)
-                ->values()
-                ->all();
+            $otherIds = $this->otherSellTransactionIdsInGroup($groupKey, $postedId);
 
             if ($otherIds === []) {
                 continue;
             }
 
             $out[] = [
-                'channel' => (string) $order->channel,
-                'order_ref' => (string) $order->order_ref,
+                'channel' => (string) $row->channel,
+                'order_ref' => (string) $row->order_ref,
                 'group_key' => $groupKey,
                 'posted_transaction_id' => $postedId,
                 'other_transaction_ids' => $otherIds,
@@ -161,6 +213,63 @@ class OmnichannelDuplicateSellAuditService
         }
 
         return $out;
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function otherSellTransactionIdsInGroup(string $groupKey, int $exceptId): array
+    {
+        $groupKey = trim($groupKey);
+        if ($groupKey === '' || $exceptId <= 0) {
+            return [];
+        }
+
+        $candidates = DB::table('transactions')
+            ->select(['id', 'invoice'])
+            ->where('type', Transaction::TYPE_SELL)
+            ->where('id', '!=', $exceptId)
+            ->whereNotNull('invoice')
+            ->where('invoice', '!=', '')
+            ->where(function (Builder $q) use ($groupKey): void {
+                $q->where('invoice', $groupKey)
+                    ->orWhere('invoice', 'like', $groupKey.'-%');
+            })
+            ->lazyById(200, 'id');
+
+        $ids = [];
+        foreach ($candidates as $row) {
+            if ($this->resiScan->omnichannelDuplicateSellGroupKey((string) $row->invoice) === $groupKey) {
+                $ids[] = (int) $row->id;
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * @param  object{channel: mixed, order_ref: mixed, posted_transaction_id: mixed, expected_sell_invoice?: mixed}  $row
+     */
+    private function channelOrderFromAuditRow(object $row): MarketplaceChannelOrder
+    {
+        $order = new MarketplaceChannelOrder;
+        $order->channel = (string) $row->channel;
+        $order->order_ref = (string) $row->order_ref;
+        $order->posted_transaction_id = (int) $row->posted_transaction_id;
+        if (property_exists($row, 'expected_sell_invoice')) {
+            $order->expected_sell_invoice = $row->expected_sell_invoice;
+        }
+        if (property_exists($row, 'shop_ref')) {
+            $order->shop_ref = $row->shop_ref;
+        }
+        if (property_exists($row, 'commerce_platform')) {
+            $order->commerce_platform = $row->commerce_platform;
+        }
+        if (property_exists($row, 'aria_warehouse_id')) {
+            $order->aria_warehouse_id = $row->aria_warehouse_id;
+        }
+
+        return $order;
     }
 
     public function readOnlyMysqlDuplicateQuery(?string $since = null, int $limit = 50): string

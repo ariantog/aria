@@ -12,7 +12,7 @@ Options:
 
 | Option | Meaning |
 |--------|---------|
-| `--since=Y-m-d` | Only `transactions.date` on or after this date |
+| `--since=Y-m-d` | Only `transactions.date` / channel-order `posted_at` on or after this date (recommended cutover bound, e.g. `2025-01-01`; omitting scans all matching SELL rows — heaviest on prod) |
 | `--limit=50` | Cap duplicate **groups** shown |
 | `--json` | Machine-readable export |
 | `--print-sql` | Echo a **read-only** MySQL query for production paste (no writes) |

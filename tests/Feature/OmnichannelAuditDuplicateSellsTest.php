@@ -2,7 +2,9 @@
 
 use App\Models\Transaction;
 use App\Services\Jubelio\JubelioResiScanService;
+use App\Services\Marketplace\OmnichannelDuplicateSellAuditService;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\LazyCollection;
 
 it('normalizes tiktok suffixed and bare invoices to the same group key', function () {
     $orderRef = '587480464896329306';
@@ -42,4 +44,28 @@ it('lists duplicate sell groups via omnichannel audit command', function () {
 
     $keys = array_column($payload['duplicate_groups'], 'group_key');
     expect($keys)->toContain('TT-'.$orderRef);
+});
+
+it('exposes lazy sell row stream and scanDuplicateGroups completes', function () {
+    $orderRef = '599111222333444555';
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'TT-'.$orderRef,
+        'date' => now()->toDateString(),
+    ]);
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'TT-'.$orderRef.'-99',
+        'date' => now()->toDateString(),
+    ]);
+
+    $audit = app(OmnichannelDuplicateSellAuditService::class);
+
+    expect($audit->sellTransactions(now()->subDay()->toDateString()))->toBeInstanceOf(LazyCollection::class);
+
+    $result = $audit->scanDuplicateGroups(now()->subDay()->toDateString());
+
+    expect($result)->toHaveKeys(['scanned', 'groups'])
+        ->and($result['scanned'])->toBeGreaterThanOrEqual(2)
+        ->and($result['groups'])->toHaveKey('TT-'.$orderRef);
 });

@@ -12,12 +12,12 @@ use Illuminate\Console\Command;
 class OmnichannelAuditDuplicateSellsCommand extends Command
 {
     protected $signature = 'omnichannel:audit-duplicate-sells
-                            {--since= : Optional transactions.date lower bound (Y-m-d)}
+                            {--since= : transactions.date / posted_at lower bound (Y-m-d); omit only for full-history scan (heaviest on prod)}
                             {--limit=50 : Max duplicate groups to list}
                             {--json : JSON output}
                             {--print-sql : Echo read-only MySQL query for production paste (no writes)}';
 
-    protected $description = 'TEMPORARY: audit duplicate marketplace SELL invoices (native vs Jubelio / double post). Read-only.';
+    protected $description = 'TEMPORARY: audit duplicate marketplace SELL invoices (native vs Jubelio / double post). Read-only. Prefer --since= cutover (e.g. 2025-01-01).';
 
     public function handle(OmnichannelDuplicateSellAuditService $audit): int
     {
@@ -30,8 +30,9 @@ class OmnichannelAuditDuplicateSellsCommand extends Command
             return self::SUCCESS;
         }
 
-        $rows = $audit->sellTransactions($since);
-        $groups = $audit->duplicateGroups($rows);
+        $scan = $audit->scanDuplicateGroups($since);
+        $groups = $scan['groups'];
+        $scanned = $scan['scanned'];
 
         $groupKeys = array_keys($groups);
         usort($groupKeys, function (string $a, string $b) use ($groups): int {
@@ -57,7 +58,7 @@ class OmnichannelAuditDuplicateSellsCommand extends Command
                     $groupKeys,
                 ),
                 'channel_order_cross_check' => $crossCheck,
-                'scanned_sell_rows' => $rows->count(),
+                'scanned_sell_rows' => $scanned,
                 'duplicate_group_count' => count($groups),
             ];
             $this->line(json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
@@ -67,7 +68,7 @@ class OmnichannelAuditDuplicateSellsCommand extends Command
 
         $this->info(sprintf(
             'Scanned %d marketplace-pattern SELL rows; %d duplicate group(s) (showing up to %d).',
-            $rows->count(),
+            $scanned,
             count($groups),
             $limit,
         ));
