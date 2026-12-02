@@ -79,6 +79,58 @@ it('reads line rows from nested packages on order detail', function (): void {
         ->and($lines[0]['sku'])->toBe('PKG-SKU-1');
 });
 
+it('defaults missing qty to one per line item row and aggregates duplicate skus', function (): void {
+    $summary = app(TikTokOrderLineSummary::class);
+
+    $lines = $summary->fromOrderDetailResponse([
+        'data' => [
+            'orders' => [[
+                'line_items' => [
+                    [
+                        'seller_sku' => 'DUPE-SKU',
+                        'product_id' => 'P1',
+                        'sku_id' => 'S1',
+                    ],
+                    [
+                        'seller_sku' => 'DUPE-SKU',
+                        'product_id' => 'P1',
+                        'sku_id' => 'S1',
+                    ],
+                    [
+                        'seller_sku' => 'DUPE-SKU',
+                        'product_id' => 'P1',
+                        'sku_id' => 'S1',
+                        'quantity' => 2,
+                    ],
+                ],
+            ]],
+        ],
+    ]);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['sku'])->toBe('DUPE-SKU')
+        ->and($lines[0]['qty'])->toBe(4.0);
+});
+
+it('aggregates duplicate lines keyed by tiktok product and sku id when seller sku empty', function (): void {
+    $summary = app(TikTokOrderLineSummary::class);
+
+    $lines = $summary->fromOrderDetailResponse([
+        'data' => [
+            'orders' => [[
+                'line_items' => [
+                    ['product_id' => 'P2', 'sku_id' => 'S2'],
+                    ['product_id' => 'P2', 'sku_id' => 'S2'],
+                ],
+            ]],
+        ],
+    ]);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['qty'])->toBe(2.0)
+        ->and($lines[0]['tiktok_shop_product_id'])->toBe('P2');
+});
+
 it('extractFirstOrder supports order_list shape', function (): void {
     $openApi = app(TikTokShopOpenApiService::class);
 
