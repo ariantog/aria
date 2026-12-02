@@ -108,6 +108,13 @@ it('exports unprocessed orders as siap proses csv with canonical headers and fil
     expect($lines[0])->toBe('No Pesanan,SKU,Qty,EXPEDISI');
     expect($lines)->toHaveCount(2);
     expect($lines[1])->toBe('SP-EXPORT-UNPROC,GLOVE-01-BLACK-M,2,SPX Standard');
+    expect($lines[1])->toMatch('/^[^,]+,[^,]+,\d+,[^,]+$/');
+
+    $dataCols = explode(',', $lines[1]);
+    expect($dataCols)->toHaveCount(4);
+    expect($dataCols[2])->toMatch('/^\d+$/');
+    expect($dataCols[2])->not->toStartWith('"')->not->toStartWith('=');
+    expect((int) $dataCols[2])->toBe(2);
 });
 
 it('shows export button on current orders ops view', function () {

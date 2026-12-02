@@ -23,7 +23,7 @@ class OmnichannelSiapProsesOrdersExport
 
     /**
      * @param  array<string, mixed>  $filters  Parsed inbox filters (view, dates, channel, …).
-     * @return Generator<int, array{0: string, 1: string, 2: string, 3: string}>
+     * @return Generator<int, array{0: string, 1: string, 2: int, 3: string}>
      */
     public function rows(array $filters, ?User $viewer = null): Generator
     {
@@ -45,7 +45,7 @@ class OmnichannelSiapProsesOrdersExport
                     continue;
                 }
 
-                $qty = (float) ($line['qty'] ?? 0);
+                $qty = $this->exportQty($line['qty'] ?? 0);
                 if ($qty <= 0) {
                     continue;
                 }
@@ -53,7 +53,7 @@ class OmnichannelSiapProsesOrdersExport
                 yield [
                     $orderRef,
                     $sku,
-                    $this->formatQty($qty),
+                    $qty,
                     $expedisi,
                 ];
             }
@@ -97,13 +97,20 @@ class OmnichannelSiapProsesOrdersExport
         return strtoupper(trim((string) ($line['sku'] ?? '')));
     }
 
-    private function formatQty(float $qty): string
+    /**
+     * Whole-unit qty for warehouse CSV (Excel must read column as number, not text).
+     */
+    public function exportQty(mixed $qty): int
     {
-        if (abs($qty - round($qty)) < 0.0001) {
-            return (string) (int) round($qty);
-        }
+        return max(0, (int) round((float) $qty));
+    }
 
-        return rtrim(rtrim(number_format($qty, 2, '.', ''), '0'), '.');
+    /**
+     * @param  array{0: string, 1: string, 2: int, 3: string}  $row
+     */
+    public function formatCsvLine(array $row): string
+    {
+        return $row[0].','.$row[1].','.$row[2].','.$row[3];
     }
 
     private function stripPaginationFromQuery(Builder $query): void

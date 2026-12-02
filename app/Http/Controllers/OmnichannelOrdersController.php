@@ -210,7 +210,7 @@ class OmnichannelOrdersController extends Controller
             fwrite($out, implode(',', OmnichannelSiapProsesOrdersExport::CSV_HEADERS)."\n");
 
             foreach ($export->rows($filters, $request->user()) as $row) {
-                fwrite($out, implode(',', $row)."\n");
+                fwrite($out, $export->formatCsvLine($row)."\n");
             }
 
             fclose($out);
