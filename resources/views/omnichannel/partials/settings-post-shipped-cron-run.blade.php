@@ -1,6 +1,4 @@
 @php
-use App\Services\Marketplace\OmnichannelPostShippedCronRunService;
-
 $postShippedCronLastRun = $postShippedCronLastRun ?? null;
 $postShippedCronHealth = $postShippedCronHealth ?? [];
 $scheduledTask = $postShippedCronHealth['scheduled_task'] ?? null;
@@ -10,7 +8,6 @@ $lastStats = is_array($postShippedCronLastRun['stats'] ?? null) ? $postShippedCr
 $showWarning = ($postShippedCronHealth['cache_stale'] ?? false)
     || ($postShippedCronHealth['dispatcher_stale'] ?? false)
     || ($postShippedCronHealth['task_inactive'] ?? false);
-$logToken = OmnichannelPostShippedCronRunService::LOG_MESSAGE;
 @endphp
 
 <section class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800/50"
@@ -51,9 +48,9 @@ $logToken = OmnichannelPostShippedCronRunService::LOG_MESSAGE;
             </dd>
         </div>
         <div class="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2 dark:border-gray-600 dark:bg-gray-900/40">
-            <dt class="text-[10px] font-semibold uppercase text-gray-500">Log grep</dt>
+            <dt class="text-[10px] font-semibold uppercase text-gray-500">Dedicated log</dt>
             <dd class="mt-0.5 font-mono text-[11px] text-gray-700 dark:text-gray-300">
-                grep '{{ $logToken }}' storage/logs/laravel.log
+                tail storage/logs/omnichannel-post-sell-*.log
             </dd>
         </div>
     </dl>

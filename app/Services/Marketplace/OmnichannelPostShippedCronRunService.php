@@ -17,6 +17,8 @@ class OmnichannelPostShippedCronRunService
 
     public const LOG_MESSAGE = 'Omnichannel post-shipped-orders tick';
 
+    public const LOG_CHANNEL = 'omnichannel_post_sell';
+
     public const SCHEDULED_COMMAND = 'omnichannel:post-shipped-orders';
 
     public const MAX_ERROR_LINES = 10;
@@ -96,7 +98,7 @@ class OmnichannelPostShippedCronRunService
             'run_at_wib' => now()->timezone('Asia/Jakarta')->format('Y-m-d H:i:s T'),
         ];
 
-        Log::info(self::LOG_MESSAGE, [
+        Log::channel(self::LOG_CHANNEL)->info(self::LOG_MESSAGE, [
             'path' => $payload['path'],
             'trigger' => $payload['trigger'],
             'mode' => $payload['mode'],

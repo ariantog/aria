@@ -7,7 +7,6 @@ use App\Services\Marketplace\OmnichannelPostShippedCronRunService;
 use App\Services\PermissionGenerator;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Log;
 
 beforeEach(function () {
     app(PermissionGenerator::class)->generateForModule('Omnichannel');
@@ -22,41 +21,70 @@ beforeEach(function () {
     ]);
 });
 
+function omnichannelPostSellTestLogChannel(): array
+{
+    $path = storage_path('logs/pest-omnichannel-post-sell.log');
+    if (is_file($path)) {
+        @unlink($path);
+    }
+
+    config(['logging.channels.'.OmnichannelPostShippedCronRunService::LOG_CHANNEL => [
+        'driver' => 'single',
+        'path' => $path,
+        'level' => 'info',
+        'replace_placeholders' => true,
+    ]]);
+    app('log')->forgetChannel(OmnichannelPostShippedCronRunService::LOG_CHANNEL);
+
+    return [
+        'path' => $path,
+        'cleanup' => static function () use ($path): void {
+            if (is_file($path)) {
+                @unlink($path);
+            }
+        },
+    ];
+}
+
 it('logs tick token on sell dry-run and stores successful last run', function () {
-    Log::spy();
+    ['path' => $logPath, 'cleanup' => $cleanup] = omnichannelPostSellTestLogChannel();
 
-    $exit = Artisan::call('omnichannel:post-shipped-orders', ['--dry-run' => true]);
-    expect($exit)->toBe(0);
+    try {
+        $exit = Artisan::call('omnichannel:post-shipped-orders', ['--dry-run' => true]);
+        expect($exit)->toBe(0);
 
-    Log::shouldHaveReceived('info')
-        ->withArgs(function (string $message, array $context = []) {
-            return $message === OmnichannelPostShippedCronRunService::LOG_MESSAGE
-                && ($context['exit'] ?? null) === 'success'
-                && ($context['dry_run'] ?? null) === true;
-        })
-        ->once();
+        expect(is_file($logPath))->toBeTrue();
+        $logBody = (string) file_get_contents($logPath);
+        expect($logBody)->toContain(OmnichannelPostShippedCronRunService::LOG_MESSAGE)
+            ->and($logBody)->toContain('"exit":"success"')
+            ->and($logBody)->toContain('"dry_run":true');
 
-    $last = Cache::get(OmnichannelPostShippedCronRunService::CACHE_KEY);
-    expect($last)->toBeArray()
-        ->and($last['exit'] ?? null)->toBe('success')
-        ->and($last['trigger'] ?? null)->toBe('manual')
-        ->and($last['path'] ?? null)->toBe('sell');
+        $last = Cache::get(OmnichannelPostShippedCronRunService::CACHE_KEY);
+        expect($last)->toBeArray()
+            ->and($last['exit'] ?? null)->toBe('success')
+            ->and($last['trigger'] ?? null)->toBe('manual')
+            ->and($last['path'] ?? null)->toBe('sell');
+    } finally {
+        $cleanup();
+    }
 });
 
 it('logs early failure without caching last run snapshot', function () {
-    Log::spy();
+    ['path' => $logPath, 'cleanup' => $cleanup] = omnichannelPostSellTestLogChannel();
 
-    $exit = Artisan::call('omnichannel:post-shipped-orders');
-    expect($exit)->toBe(1);
+    try {
+        $exit = Artisan::call('omnichannel:post-shipped-orders');
+        expect($exit)->toBe(1);
 
-    Log::shouldHaveReceived('info')
-        ->withArgs(function (string $message, array $context = []) {
-            return $message === OmnichannelPostShippedCronRunService::LOG_MESSAGE
-                && ($context['exit'] ?? null) === 'failure';
-        })
-        ->once();
+        expect(is_file($logPath))->toBeTrue();
+        expect((string) file_get_contents($logPath))
+            ->toContain(OmnichannelPostShippedCronRunService::LOG_MESSAGE)
+            ->toContain('"exit":"failure"');
 
-    expect(Cache::get(OmnichannelPostShippedCronRunService::CACHE_KEY))->toBeNull();
+        expect(Cache::get(OmnichannelPostShippedCronRunService::CACHE_KEY))->toBeNull();
+    } finally {
+        $cleanup();
+    }
 });
 
 it('marks trigger scheduled when dispatch env flag is set', function () {
@@ -103,6 +131,8 @@ it('shows post shipped cron card on fulfillment settings tab', function () {
         ->assertOk()
         ->assertSee('data-testid="omnichannel-post-shipped-cron-last-run"', false)
         ->assertSee('Last native post cron run', false)
+        ->assertSee('omnichannel-post-sell', false)
+        ->assertDontSee('storage/logs/laravel.log', false)
         ->assertSee('processed', false);
 });
 
