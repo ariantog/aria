@@ -335,18 +335,6 @@ class MarketplaceChannelOrderPostSellFlags
 
     private function orderHasSellInvoice(MarketplaceChannelOrder $order): bool
     {
-        if (! Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice')) {
-            return false;
-        }
-
-        $invoice = trim((string) ($order->expected_sell_invoice ?? ''));
-        if ($invoice === '') {
-            return false;
-        }
-
-        return Transaction::query()
-            ->where('type', Transaction::TYPE_SELL)
-            ->where('invoice', $invoice)
-            ->exists();
+        return $this->sellPostGuard->resolveExistingSellInvoice($order) !== null;
     }
 }

@@ -119,20 +119,7 @@ class OmnichannelPostSellEligibility
 
     public function resolveInvoice(MarketplaceChannelOrder $order): string
     {
-        $channel = strtolower((string) $order->channel);
-        $orderRef = trim((string) $order->order_ref);
-
-        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-            $shopId = is_numeric((string) $order->shop_ref) ? (int) $order->shop_ref : null;
-
-            return $this->shopeeInvoicePrefix->invoiceForOrderSn($shopId, $orderRef);
-        }
-
-        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            return 'TT-'.$orderRef;
-        }
-
-        return $orderRef;
+        return $this->sellPostGuard->resolveCanonicalSellInvoice($order);
     }
 
     private function passesShippedGate(MarketplaceChannelOrder $order): bool
