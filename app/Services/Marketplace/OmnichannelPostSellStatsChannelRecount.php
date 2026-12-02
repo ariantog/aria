@@ -2,6 +2,7 @@
 
 namespace App\Services\Marketplace;
 
+use App\Models\Transaction;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Schema;
 
@@ -29,15 +30,26 @@ class OmnichannelPostSellStatsChannelRecount
         }
 
         $channels = $this->eligibility->allowedChannels();
+        $useFlags = $this->useDenormalizedFlags();
 
-        $scopedWarehouseIds = $this->scopedWarehouseIds();
-        $expectedInvoices = $this->scopedExpectedSellInvoices();
-        if ($onBeforeCount !== null) {
-            $onBeforeCount('indexing');
+        $anySellTaken = [];
+        $nativePostedTxnIds = [];
+
+        if ($useFlags) {
+            $nativePostedTxnIds = $this->scopedNativeMarketplacePostedTransactionIds();
+        } else {
+            if ($onBeforeCount !== null) {
+                $onBeforeCount('indexing');
+            }
+
+            $expectedInvoices = $this->scopedExpectedSellInvoices();
+            $anySellTaken = $this->invoiceIndex->anySellInvoicesTaken($expectedInvoices);
+            $scopedWarehouseIds = $this->scopedWarehouseIds();
+            $nativePostedTxnIds = $this->scopedNativeMarketplacePostedTransactionIds();
+            if ($nativePostedTxnIds === []) {
+                $nativePostedTxnIds = $this->invoiceIndex->nativeMarketplacePostedTransactionIds($scopedWarehouseIds);
+            }
         }
-
-        $anySellTaken = $this->invoiceIndex->anySellInvoicesTaken($expectedInvoices);
-        $nativePostedTxnIds = $this->invoiceIndex->nativeMarketplacePostedTransactionIds($scopedWarehouseIds);
 
         $posted = 0;
         $eligible = 0;
@@ -47,9 +59,16 @@ class OmnichannelPostSellStatsChannelRecount
             $onBeforeCount('posted');
         }
         foreach ($channels as $channel) {
+            if ($onBeforeCount !== null) {
+                $onBeforeCount("posted:{$channel}");
+            }
             $query = $this->channelScopeQuery($channel);
             if ($nativePostedTxnIds === []) {
-                $this->sellPostOrderFilter->applyNativePosted($query);
+                if ($useFlags) {
+                    $query->whereRaw('0 = 1');
+                } else {
+                    $this->sellPostOrderFilter->applyNativePosted($query);
+                }
             } else {
                 $this->sellPostOrderFilter->constrainNativePostedForRecount($query, $nativePostedTxnIds);
             }
@@ -60,8 +79,11 @@ class OmnichannelPostSellStatsChannelRecount
             $onBeforeCount('eligible_to_post');
         }
         foreach ($channels as $channel) {
+            if ($onBeforeCount !== null) {
+                $onBeforeCount("eligible_to_post:{$channel}");
+            }
             $query = $this->channelScopeQuery($channel);
-            if ($this->useDenormalizedFlags()) {
+            if ($useFlags) {
                 $this->constrainEligibleWithFlags($query);
             } else {
                 $this->sellPostOrderFilter->constrainEligibleForPostingWithInvoiceLists($query, $anySellTaken);
@@ -73,8 +95,11 @@ class OmnichannelPostSellStatsChannelRecount
             $onBeforeCount('errors');
         }
         foreach ($channels as $channel) {
+            if ($onBeforeCount !== null) {
+                $onBeforeCount("errors:{$channel}");
+            }
             $query = $this->channelScopeQuery($channel);
-            if ($this->useDenormalizedFlags()) {
+            if ($useFlags) {
                 $this->constrainBlockedWithFlags($query);
             } else {
                 $this->sellPostOrderFilter->constrainBlockedForRecount($query, $anySellTaken);
@@ -95,31 +120,44 @@ class OmnichannelPostSellStatsChannelRecount
     public function computeCountsByChannel(): array
     {
         $channels = $this->eligibility->allowedChannels();
-        $scopedWarehouseIds = $this->scopedWarehouseIds();
-        $expectedInvoices = $this->scopedExpectedSellInvoices();
+        $useFlags = $this->useDenormalizedFlags();
 
-        $anySellTaken = $this->invoiceIndex->anySellInvoicesTaken($expectedInvoices);
-        $nativePostedTxnIds = $this->invoiceIndex->nativeMarketplacePostedTransactionIds($scopedWarehouseIds);
+        if ($useFlags) {
+            $anySellTaken = [];
+            $nativePostedTxnIds = $this->scopedNativeMarketplacePostedTransactionIds();
+        } else {
+            $scopedWarehouseIds = $this->scopedWarehouseIds();
+            $expectedInvoices = $this->scopedExpectedSellInvoices();
+            $anySellTaken = $this->invoiceIndex->anySellInvoicesTaken($expectedInvoices);
+            $nativePostedTxnIds = $this->scopedNativeMarketplacePostedTransactionIds();
+            if ($nativePostedTxnIds === []) {
+                $nativePostedTxnIds = $this->invoiceIndex->nativeMarketplacePostedTransactionIds($scopedWarehouseIds);
+            }
+        }
 
         $byChannel = [];
 
         foreach ($channels as $channel) {
             $postedQuery = $this->channelScopeQuery($channel);
             if ($nativePostedTxnIds === []) {
-                $this->sellPostOrderFilter->applyNativePosted($postedQuery);
+                if ($useFlags) {
+                    $postedQuery->whereRaw('0 = 1');
+                } else {
+                    $this->sellPostOrderFilter->applyNativePosted($postedQuery);
+                }
             } else {
                 $this->sellPostOrderFilter->constrainNativePostedForRecount($postedQuery, $nativePostedTxnIds);
             }
 
             $eligibleQuery = $this->channelScopeQuery($channel);
-            if ($this->useDenormalizedFlags()) {
+            if ($useFlags) {
                 $this->constrainEligibleWithFlags($eligibleQuery);
             } else {
                 $this->sellPostOrderFilter->constrainEligibleForPostingWithInvoiceLists($eligibleQuery, $anySellTaken);
             }
 
             $errorsQuery = $this->channelScopeQuery($channel);
-            if ($this->useDenormalizedFlags()) {
+            if ($useFlags) {
                 $this->constrainBlockedWithFlags($errorsQuery);
             } else {
                 $this->sellPostOrderFilter->constrainBlockedForRecount($errorsQuery, $anySellTaken);
@@ -144,6 +182,35 @@ class OmnichannelPostSellStatsChannelRecount
             ->where('aria_warehouse_id', '>', 0)
             ->distinct()
             ->pluck('aria_warehouse_id')
+            ->map(static fn ($v) => (int) $v)
+            ->all();
+    }
+
+    /**
+     * Native marketplace SELL transaction ids linked from in-scope channel orders only (bounded scan).
+     *
+     * @return list<int>
+     */
+    private function scopedNativeMarketplacePostedTransactionIds(): array
+    {
+        $candidateIds = $this->baseStatsScopeQuery()
+            ->where('marketplace_channel_orders.posted_transaction_id', '>', 0)
+            ->distinct()
+            ->pluck('marketplace_channel_orders.posted_transaction_id')
+            ->map(static fn ($v) => (int) $v)
+            ->filter(static fn (int $id) => $id > 0)
+            ->values()
+            ->all();
+
+        if ($candidateIds === []) {
+            return [];
+        }
+
+        return Transaction::query()
+            ->whereIn('id', $candidateIds)
+            ->where('type', Transaction::TYPE_SELL)
+            ->where('submit_type', Transaction::SUBMIT_TYPE_MARKETPLACE)
+            ->pluck('id')
             ->map(static fn ($v) => (int) $v)
             ->all();
     }
