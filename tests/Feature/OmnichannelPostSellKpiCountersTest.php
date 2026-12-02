@@ -445,3 +445,39 @@ it('channel recount uses denormalized flags after backfill', function () {
         ->and($scan['eligible_to_post'])->toBe(1)
         ->and($scan['errors'])->toBe(1);
 });
+
+it('reconcile post sell stats alias command matches refresh command', function () {
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'ALIAS-ERR',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => 0,
+        'posted_transaction_id' => 0,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    Artisan::call('omnichannel:reconcile-post-sell-stats');
+
+    $stats = app(OmnichannelPostSellStatsStore::class)->countsForDashboard();
+    expect($stats['errors'])->toBe(1);
+});
+
+it('scoped native posted ids exclude jubelio submit type from posted kpi', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_03_120000_add_post_sell_flags_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+
+    seedPostedChannelOrderPair('SCOPED-NATIVE', Transaction::SUBMIT_TYPE_MARKETPLACE);
+    seedPostedChannelOrderPair('SCOPED-JUB', Transaction::SUBMIT_TYPE_JUBELIO);
+
+    Artisan::call('omnichannel:backfill-post-sell-flags');
+
+    $scan = app(OmnichannelPostSellStatsQuery::class)->computeCountsFromDatabase();
+    expect($scan['posted'])->toBe(1);
+});
