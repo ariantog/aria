@@ -747,60 +747,6 @@ class JubelioResiScanService
         return null;
     }
 
-    /**
-     * TEMPORARY — maintainer duplicate-SELL audit (`omnichannel:audit-duplicate-sells`).
-     * Normalizes marketplace invoice variants to `{PREFIX}-{order_ref}` (Jubelio store suffix stripped on TT|TP|LZ).
-     * Remove when the audit command is deleted after prod cleanup.
-     */
-    public function omnichannelDuplicateSellGroupKey(string $invoice): ?string
-    {
-        $invoice = trim($invoice);
-        if ($invoice === '') {
-            return null;
-        }
-
-        if (preg_match('/^(TT|TP|LZ)-/i', $invoice, $prefixMatch) === 1) {
-            $letters = strtoupper($prefixMatch[1]);
-            $marketplaceKey = match ($letters) {
-                'TT' => 'tiktok',
-                'TP' => 'tokopedia',
-                'LZ' => 'lazada',
-                default => null,
-            };
-            if ($marketplaceKey === null) {
-                return null;
-            }
-
-            $ref = $this->channelOrderRefFromInvoice($marketplaceKey, $invoice, null);
-            if ($ref === null || $ref === '') {
-                return null;
-            }
-
-            return $letters.'-'.$ref;
-        }
-
-        if (preg_match('/^LXAD-/i', $invoice) === 1) {
-            $ref = $this->lazadaNumericOrderIdFromInvoice($invoice);
-            if ($ref !== null) {
-                return 'LZ-'.$ref;
-            }
-        }
-
-        $orderSn = $this->shopeeOrderSnFromPrefixedInvoice($invoice);
-        if ($orderSn !== null) {
-            foreach ($this->shopeeInvoicePrefix->allKnownPrefixes() as $prefix) {
-                $quoted = preg_quote($prefix, '/');
-                if (preg_match('/^'.$quoted.'-/i', $invoice) === 1) {
-                    return strtoupper($prefix).'-'.$orderSn;
-                }
-            }
-
-            return strtoupper((string) config('shopee_flexi.domestic_prefix', 'SP')).'-'.$orderSn;
-        }
-
-        return null;
-    }
-
     private function shopeeOrderSnFromPrefixedInvoice(string $invoice): ?string
     {
         $invoice = trim($invoice);
