@@ -20,6 +20,7 @@ use App\Services\Marketplace\OmnichannelOrderDetailReader;
 use App\Services\Marketplace\OmnichannelOrderSellPostListState;
 use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
+use App\Services\Marketplace\OmnichannelSiapProsesOrdersExport;
 use App\Models\MarketplaceMissedPushGap;
 use App\Services\Marketplace\MarketplaceMissedPushGapQuery;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
@@ -187,6 +188,34 @@ class OmnichannelOrdersController extends Controller
             'warehouseLabelsUrl' => route('omnichannel.orders.warehouse-labels'),
             'pendingWarehouseIds' => $pendingWarehouseIds,
             'initialWarehouseLabels' => $initialWarehouseLabels,
+        ]);
+    }
+
+    public function exportSiapProses(
+        Request $request,
+        MarketplaceWebhookInboxQuery $inboxQuery,
+        OmnichannelSiapProsesOrdersExport $export,
+    ): StreamedResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            abort(404);
+        }
+
+        $filters = $inboxQuery->parseFilters($request);
+        $filename = $export->downloadFilename($filters);
+
+        return response()->streamDownload(function () use ($export, $filters, $request) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, implode(',', OmnichannelSiapProsesOrdersExport::CSV_HEADERS)."\n");
+
+            foreach ($export->rows($filters, $request->user()) as $row) {
+                fwrite($out, $export->formatCsvLine($row)."\n");
+            }
+
+            fclose($out);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
         ]);
     }
 
