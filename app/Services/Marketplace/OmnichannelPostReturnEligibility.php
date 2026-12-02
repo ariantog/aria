@@ -24,6 +24,10 @@ class OmnichannelPostReturnEligibility
 
     public function configDryRun(): bool
     {
+        if ($this->masterEnabled()) {
+            return false;
+        }
+
         return (bool) config('marketplace.post_return.dry_run', false);
     }
 
