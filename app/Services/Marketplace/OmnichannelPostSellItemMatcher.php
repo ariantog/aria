@@ -69,6 +69,46 @@ class OmnichannelPostSellItemMatcher
     }
 
     /**
+     * Best-effort match for on_order reservation (skip line when null — no Jubelio/native post required).
+     *
+     * @param  array<string, mixed>  $line
+     */
+    public function resolveItemForOnOrderReservation(string $channel, array $line): ?Item
+    {
+        $channel = strtolower(trim($channel));
+        if ($channel !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return null;
+        }
+
+        $itemId = isset($line['item_id']) ? (int) $line['item_id'] : 0;
+        if ($itemId > 0) {
+            return Item::query()->find($itemId);
+        }
+
+        $shopeeItemId = isset($line['shopee_item_id']) ? (int) $line['shopee_item_id'] : 0;
+        $shopeeModelId = isset($line['shopee_model_id']) ? (int) $line['shopee_model_id'] : 0;
+        if ($shopeeItemId > 0 && $shopeeModelId > 0) {
+            return Item::query()
+                ->where('shopee_item_id', $shopeeItemId)
+                ->where('shopee_model_id', $shopeeModelId)
+                ->orderBy('id')
+                ->first();
+        }
+
+        $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
+        if ($sku === '') {
+            return null;
+        }
+
+        return Item::query()
+            ->where(function ($q) use ($sku) {
+                $q->where('code', $sku)->orWhere('legacy_code', $sku);
+            })
+            ->orderBy('id')
+            ->first();
+    }
+
+    /**
      * @param  array<string, mixed>  $line
      * @return array{error: ?string, item: ?Item}
      */

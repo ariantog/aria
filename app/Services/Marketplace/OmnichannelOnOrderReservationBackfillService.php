@@ -107,10 +107,20 @@ class OmnichannelOnOrderReservationBackfillService
             }
 
             $whId = (int) $order->aria_warehouse_id;
-            $normalized = array_map(fn ($line) => [
-                'sku' => (string) ($line['sku'] ?? ''),
-                'qty' => (float) ($line['qty'] ?? 0),
-            ], $lines);
+            $normalized = array_map(function ($line) {
+                $row = [
+                    'sku' => (string) ($line['sku'] ?? ''),
+                    'qty' => (float) ($line['qty'] ?? 0),
+                ];
+                if (isset($line['shopee_item_id']) && (int) $line['shopee_item_id'] > 0) {
+                    $row['shopee_item_id'] = (int) $line['shopee_item_id'];
+                }
+                if (isset($line['shopee_model_id']) && (int) $line['shopee_model_id'] > 0) {
+                    $row['shopee_model_id'] = (int) $line['shopee_model_id'];
+                }
+
+                return $row;
+            }, $lines);
 
             $channel = strtolower((string) $order->channel);
             if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {

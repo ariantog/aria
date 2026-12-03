@@ -201,6 +201,98 @@ it('fetches get_order_detail when shopee push omits item_list', function () {
     Http::assertSent(fn ($request) => str_contains($request->url(), 'get_order_detail'));
 });
 
+it('reserves on_order for unpaid shopee push without jubelio', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::create([
+        'warehouse_id' => $warehouse->id,
+        'shop_id' => 9,
+        'shopee_location_id' => 'IDZ',
+        'shopee_warehouse_id' => 1,
+        'shopee_warehouse_name' => 'Test WH',
+    ]);
+
+    $item = Item::factory()->create([
+        'code' => 'GLOVE-01-BLACK-M',
+        'shopee_item_id' => 881100,
+        'shopee_model_id' => 442200,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 12,
+        'on_order' => 0,
+    ]);
+
+    $body = json_encode([
+        'data' => [
+            'ordersn' => '26120302JNP9NC',
+            'status' => 'UNPAID',
+            'item_list' => [
+                [
+                    'model_sku' => 'WRONG-SELLER-SKU',
+                    'item_id' => 881100,
+                    'model_id' => 442200,
+                    'model_quantity_purchased' => 1,
+                ],
+            ],
+        ],
+        'shop_id' => 9,
+        'code' => 3,
+        'timestamp' => 1660123127,
+    ], JSON_THROW_ON_ERROR);
+
+    $authorization = app(ShopeePushSignatureVerifier::class)->sign(url(route('shopee.push', [], false)), $body);
+
+    $this->call('POST', route('shopee.push'), [], [], [], [
+        'HTTP_AUTHORIZATION' => $authorization,
+        'CONTENT_TYPE' => 'application/json',
+    ], $body)->assertOk();
+
+    expect(Jubelioorder::count())->toBe(0);
+
+    $row = WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->first();
+
+    expect((float) $row->on_order)->toBe(1.0)
+        ->and(MarketplaceOnOrderReservation::count())->toBe(1);
+});
+
+it('applyLines resolves shopee linked sku by marketplace ids', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create([
+        'code' => 'LINK-ID-SKU',
+        'shopee_item_id' => 1001,
+        'shopee_model_id' => 2002,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 5,
+        'on_order' => 0,
+    ]);
+
+    app(\App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator::class)->applyLines(
+        'shopee',
+        'APPLY-LINES-1',
+        $warehouse->id,
+        [
+            [
+                'sku' => '',
+                'qty' => 2,
+                'shopee_item_id' => 1001,
+                'shopee_model_id' => 2002,
+            ],
+        ],
+    );
+
+    expect((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(2.0)
+        ->and(MarketplaceOnOrderReservation::count())->toBe(1);
+});
+
 it('skips on_order when shopee push on_order flag is off', function () {
     config(['marketplace.on_order.enabled' => false]);
 

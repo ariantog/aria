@@ -127,7 +127,7 @@ Response includes `created`, `updated`, and `skipped` arrays.
 | Layer | Behaviour |
 |-------|------------|
 | Schema | `warehouse_item.on_order` decimal, default `0` — migrate `2026_11_22_150000_add_on_order_to_warehouse_item.php` |
-| Reserve (Shopee + TikTok) | `MARKETPLACE_ON_ORDER_ENABLED` (default **false** until Jubelio SELL releases `on_order` / cutover) — Shopee push code **3** in **awaiting shipment** bucket + `item_list`; TikTok awaiting-shipment webhooks (`TikTokShopWebhookOnOrderApplicator`); queued after HTTP ack |
+| Reserve (Shopee + TikTok) | `MARKETPLACE_ON_ORDER_ENABLED` (default **true** in code) — Shopee push code **3** in **unpaid** or **awaiting_shipment** buckets (+ enrich/backfill); lines match Aria SKU via `shopee_item_id`+`shopee_model_id` then `code`/`legacy_code` (no Jubelio row). TikTok: awaiting-shipment webhooks; queued after HTTP ack |
 | Release | Physical deduct path in `InventoryService` (Jubelio SELL post) |
 | UI | Gudang **Items**, global **/items** & **/assetlancar** index, item show warehouse grid, and warehouse stock export show **Aria on order** when `warehouse_item.on_order` exists (distinct from Jubelio on order) |
 
