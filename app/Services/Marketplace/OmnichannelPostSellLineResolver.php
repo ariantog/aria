@@ -136,7 +136,7 @@ class OmnichannelPostSellLineResolver
             return array_map(static fn (array $row) => [
                 'sku' => $row['sku'],
                 'qty' => $row['qty'],
-                'amount' => null,
+                'amount' => isset($row['amount']) ? (float) $row['amount'] : null,
                 'tiktok_shop_product_id' => $row['tiktok_shop_product_id'] ?? null,
                 'tiktok_shop_sku_id' => $row['tiktok_shop_sku_id'] ?? null,
             ], $skuLines);
@@ -172,7 +172,7 @@ class OmnichannelPostSellLineResolver
         return array_map(static fn (array $row) => [
             'sku' => $row['sku'],
             'qty' => $row['qty'],
-            'amount' => null,
+            'amount' => isset($row['amount']) ? (float) $row['amount'] : null,
             'tiktok_shop_product_id' => $row['tiktok_shop_product_id'] ?? null,
             'tiktok_shop_sku_id' => $row['tiktok_shop_sku_id'] ?? null,
         ], $skuLines);

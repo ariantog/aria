@@ -20,7 +20,7 @@ class TikTokOrderLineSummary
 
     /**
      * @param  array<string, mixed>  $payload  Full webhook or API response
-     * @return list<array{sku: string, qty: float}>
+     * @return list<array{sku: string, qty: float, amount?: float|null, ...}>
      */
     public function fromWebhookPayload(array $payload): array
     {
@@ -31,6 +31,13 @@ class TikTokOrderLineSummary
             if (isset($data[$key]) && is_array($data[$key])) {
                 $candidates = $data[$key];
                 break;
+            }
+        }
+
+        if ($candidates === []) {
+            $order = $this->openApi->extractFirstOrder($payload);
+            if (is_array($order)) {
+                $candidates = $this->collectRawLineRowsFromOrder($order);
             }
         }
 
@@ -52,7 +59,7 @@ class TikTokOrderLineSummary
 
     /**
      * @param  array<string, mixed>|null  $apiResponse  TikTok getOrderDetail body
-     * @return list<array{sku: string, qty: float}>
+     * @return list<array{sku: string, qty: float, amount?: float|null, ...}>
      */
     public function fromOrderDetailResponse(?array $apiResponse, ?bool $applyUnitLineQtyDefault = null): array
     {
@@ -186,7 +193,7 @@ class TikTokOrderLineSummary
 
     /**
      * @param  list<array<string, mixed>>  $rows
-     * @return list<array{sku: string, qty: float, product_name?: ?string, variant_sku?: ?string, tiktok_shop_product_id?: ?string, tiktok_shop_sku_id?: ?string}>
+     * @return list<array{sku: string, qty: float, amount?: float|null, product_name?: ?string, variant_sku?: ?string, tiktok_shop_product_id?: ?string, tiktok_shop_sku_id?: ?string}>
      */
     protected function normalizeRows(array $rows, bool $applyUnitLineQtyDefault = false): array
     {
@@ -240,7 +247,7 @@ class TikTokOrderLineSummary
             $productName = trim((string) ($row['product_name'] ?? $row['product_name_local'] ?? $row['product_name_en'] ?? ''));
             $variantSku = trim((string) ($row['sku_name'] ?? $row['sale_attr'] ?? $row['sku_sale_attr'] ?? ''));
 
-            $lines[] = [
+            $line = [
                 'sku' => $sku,
                 'qty' => $qty,
                 'product_name' => $productName !== '' ? $productName : null,
@@ -248,14 +255,21 @@ class TikTokOrderLineSummary
                 'tiktok_shop_product_id' => $productId !== '' ? $productId : null,
                 'tiktok_shop_sku_id' => $skuId !== '' ? $skuId : null,
             ];
+
+            $amount = $this->readLineAmountFromRow($row, $qty);
+            if ($amount !== null) {
+                $line['amount'] = $amount;
+            }
+
+            $lines[] = $line;
         }
 
         return $lines;
     }
 
     /**
-     * @param  list<array{sku: string, qty: float, product_name?: ?string, variant_sku?: ?string, tiktok_shop_product_id?: ?string, tiktok_shop_sku_id?: ?string}>  $lines
-     * @return list<array{sku: string, qty: float, product_name?: ?string, variant_sku?: ?string, tiktok_shop_product_id?: ?string, tiktok_shop_sku_id?: ?string}>
+     * @param  list<array{sku: string, qty: float, amount?: float|null, product_name?: ?string, variant_sku?: ?string, tiktok_shop_product_id?: ?string, tiktok_shop_sku_id?: ?string}>  $lines
+     * @return list<array{sku: string, qty: float, amount?: float|null, product_name?: ?string, variant_sku?: ?string, tiktok_shop_product_id?: ?string, tiktok_shop_sku_id?: ?string}>
      */
     private function aggregateOrderDetailLines(array $lines): array
     {
@@ -278,6 +292,10 @@ class TikTokOrderLineSummary
 
             $buckets[$key]['qty'] = (float) $buckets[$key]['qty'] + (float) $line['qty'];
 
+            if (array_key_exists('amount', $line) && $line['amount'] !== null) {
+                $buckets[$key]['amount'] = (float) ($buckets[$key]['amount'] ?? 0) + (float) $line['amount'];
+            }
+
             foreach (['product_name', 'variant_sku', 'tiktok_shop_product_id', 'tiktok_shop_sku_id'] as $field) {
                 if (($buckets[$key][$field] ?? null) === null && ($line[$field] ?? null) !== null) {
                     $buckets[$key][$field] = $line[$field];
@@ -299,6 +317,39 @@ class TikTokOrderLineSummary
             ?? 0;
 
         return (float) $qty;
+    }
+
+    /**
+     * Buyer-facing line subtotal from TikTok line row (sale_price unit × qty).
+     * Does not fall back to original_price — use marketplace sale_price, not list price.
+     */
+    private function readLineAmountFromRow(array $row, float $qty): ?float
+    {
+        if ($qty <= 0) {
+            return null;
+        }
+
+        foreach (['sale_price', 'sku_sale_price', 'actual_sale_price'] as $key) {
+            if (! isset($row[$key]) || ! is_numeric($row[$key])) {
+                continue;
+            }
+            $unit = (float) $row[$key];
+            if ($unit > 0) {
+                return round($unit * $qty, 2);
+            }
+        }
+
+        foreach (['sub_total', 'subtotal', 'item_total', 'line_total'] as $key) {
+            if (! isset($row[$key]) || ! is_numeric($row[$key])) {
+                continue;
+            }
+            $total = (float) $row[$key];
+            if ($total > 0) {
+                return round($total, 2);
+            }
+        }
+
+        return null;
     }
 
     private function resolveAriaSkuFromTikTokLink(string $productId, string $skuId): ?string

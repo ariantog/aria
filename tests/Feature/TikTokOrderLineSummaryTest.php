@@ -203,3 +203,117 @@ it('extractFirstOrder supports order_list shape', function (): void {
     expect($order)->toBeArray()
         ->and($order['id'])->toBe('LIST-1');
 });
+
+it('derives line amount from sale_price times qty on order detail', function (): void {
+    $summary = app(TikTokOrderLineSummary::class);
+
+    $lines = $summary->fromOrderDetailResponse([
+        'data' => [
+            'orders' => [[
+                'id' => '587504560018720591',
+                'line_items' => [[
+                    'seller_sku' => 'GLOVE-01-BLACK-L',
+                    'quantity' => 1,
+                    'sale_price' => 98843,
+                    'original_price' => 129000,
+                    'product_id' => 'PROD-GLOVE',
+                    'sku_id' => 'SKU-GLOVE',
+                ]],
+            ]],
+        ],
+    ]);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['sku'])->toBe('GLOVE-01-BLACK-L')
+        ->and($lines[0]['qty'])->toBe(1.0)
+        ->and($lines[0]['amount'])->toBe(98843.0);
+});
+
+it('prefers sale_price over original_price for line amount', function (): void {
+    $summary = app(TikTokOrderLineSummary::class);
+
+    $lines = $summary->fromOrderDetailResponse([
+        'data' => [
+            'orders' => [[
+                'line_items' => [[
+                    'seller_sku' => 'SKU-A',
+                    'quantity' => 2,
+                    'sale_price' => 50000,
+                    'original_price' => 129000,
+                ]],
+            ]],
+        ],
+    ]);
+
+    expect($lines[0]['amount'])->toBe(100000.0);
+});
+
+it('does not use original_price alone when sale_price is absent', function (): void {
+    $summary = app(TikTokOrderLineSummary::class);
+
+    $lines = $summary->fromOrderDetailResponse([
+        'data' => [
+            'orders' => [[
+                'line_items' => [[
+                    'seller_sku' => 'SKU-NO-SALE',
+                    'quantity' => 1,
+                    'original_price' => 129000,
+                ]],
+            ]],
+        ],
+    ]);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0])->not->toHaveKey('amount');
+});
+
+it('aggregates summed amount when unit rows share sku', function (): void {
+    config(['marketplace.post_sell.tiktok_unit_line_qty_default' => true]);
+    $summary = app(TikTokOrderLineSummary::class);
+
+    $lines = $summary->fromOrderDetailResponse([
+        'data' => [
+            'orders' => [[
+                'line_items' => [
+                    [
+                        'seller_sku' => 'AGG-SKU',
+                        'product_id' => 'P1',
+                        'sku_id' => 'S1',
+                        'sale_price' => 10000,
+                    ],
+                    [
+                        'seller_sku' => 'AGG-SKU',
+                        'product_id' => 'P1',
+                        'sku_id' => 'S1',
+                        'sale_price' => 10000,
+                    ],
+                ],
+            ]],
+        ],
+    ]);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['qty'])->toBe(2.0)
+        ->and($lines[0]['amount'])->toBe(20000.0);
+});
+
+it('webhook payload reads line_items from embedded data order', function (): void {
+    $summary = app(TikTokOrderLineSummary::class);
+
+    $lines = $summary->fromWebhookPayload([
+        'data' => [
+            'order_id' => '587504560018720591',
+            'order' => [
+                'id' => '587504560018720591',
+                'line_items' => [[
+                    'seller_sku' => 'GLOVE-01-BLACK-L',
+                    'quantity' => 1,
+                    'sale_price' => 98843,
+                ]],
+            ],
+        ],
+    ]);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['amount'])->toBe(98843.0);
+});
