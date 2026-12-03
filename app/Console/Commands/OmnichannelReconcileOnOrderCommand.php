@@ -200,8 +200,8 @@ class OmnichannelReconcileOnOrderCommand extends Command
             (int) ($summary['warehouse_item_pairs_on_order_gt_zero'] ?? 0),
         ));
         $this->line(sprintf(
-            '  open channel orders (unpaid/awaiting_shipment, mapped gudang): %d | without any reservation row: %d',
-            (int) ($summary['open_channel_orders_reserve_bucket'] ?? 0),
+            '  open channel orders (AWB-workflow eligible, mapped gudang): %d | without any reservation row: %d',
+            (int) ($summary['open_channel_orders_awb_eligible'] ?? 0),
             (int) ($summary['open_orders_without_reservation_rows'] ?? 0),
         ));
     }

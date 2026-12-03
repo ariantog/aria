@@ -201,7 +201,7 @@ it('fetches get_order_detail when shopee push omits item_list', function () {
     Http::assertSent(fn ($request) => str_contains($request->url(), 'get_order_detail'));
 });
 
-it('reserves on_order for unpaid shopee push without jubelio', function () {
+it('reserves on_order for cod unpaid shopee push without jubelio', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     Shopeesync::create([
         'warehouse_id' => $warehouse->id,
@@ -228,6 +228,7 @@ it('reserves on_order for unpaid shopee push without jubelio', function () {
         'data' => [
             'ordersn' => '26120302JNP9NC',
             'status' => 'UNPAID',
+            'cod' => true,
             'item_list' => [
                 [
                     'model_sku' => 'WRONG-SELLER-SKU',

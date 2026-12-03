@@ -13,11 +13,8 @@ use Illuminate\Support\Facades\Schema;
  */
 class OmnichannelOnOrderReconcileDiagnostics
 {
-    /** @var list<string> */
-    private const RESERVE_BUCKETS = ['unpaid', 'awaiting_shipment'];
-
     public function __construct(
-        private MarketplaceWebhookStatusPresenter $statusPresenter,
+        private MarketplaceOnOrderReserveEligibility $reserveEligibility,
         private OmnichannelOnOrderReconcileService $reconcile,
     ) {}
 
@@ -67,7 +64,7 @@ class OmnichannelOnOrderReconcileDiagnostics
             'reservation_qty_active_sum' => $activeLedgerQty,
             'warehouse_item_on_order_sum' => $onOrderSum,
             'warehouse_item_pairs_on_order_gt_zero' => $pairsOnOrder,
-            'open_channel_orders_reserve_bucket' => $openOrders,
+            'open_channel_orders_awb_eligible' => $openOrders,
             'open_orders_without_reservation_rows' => $openWithoutReservations,
             'items_list_sums' => 'SUM(warehouse_item.on_order) forAvailableStock — same physical scope as reconcile',
         ];
@@ -114,21 +111,19 @@ class OmnichannelOnOrderReconcileDiagnostics
         $eligible = 0;
         $withoutReservations = 0;
 
-        foreach ($query->select(['channel', 'order_ref', 'order_status', 'commerce_platform', 'aria_warehouse_id'])->cursor() as $row) {
-            $bucket = $this->statusPresenter->normalizeBucket(
-                (string) $row->channel,
-                $row->commerce_platform ?? null,
-                $row->order_status ?? null,
-            );
-            if (! in_array($bucket, self::RESERVE_BUCKETS, true)) {
+        foreach ($query->cursor() as $order) {
+            if (! $order instanceof MarketplaceChannelOrder) {
+                continue;
+            }
+            if (! $this->reserveEligibility->shouldReserve($order)) {
                 continue;
             }
 
             $eligible++;
 
             $has = MarketplaceOnOrderReservation::query()
-                ->where('channel', $row->channel)
-                ->where('order_ref', $row->order_ref)
+                ->where('channel', $order->channel)
+                ->where('order_ref', $order->order_ref)
                 ->exists();
 
             if (! $has) {

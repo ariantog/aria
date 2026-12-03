@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\Item;
+use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
@@ -15,7 +16,7 @@ use Illuminate\Support\Facades\Schema;
 class TikTokShopWebhookOnOrderApplicator
 {
     public function __construct(
-        private MarketplaceWebhookStatusPresenter $statusPresenter,
+        private MarketplaceOnOrderReserveEligibility $reserveEligibility,
         private MarketplaceWebhookShopWarehouseResolver $shopWarehouseResolver,
         private TikTokOrderLineSummary $lineSummary,
         private WarehouseOnOrderService $warehouseOnOrder,
@@ -40,7 +41,12 @@ class TikTokShopWebhookOnOrderApplicator
         $orderRef = isset($data['order_id']) ? trim((string) $data['order_id']) : '';
         $orderStatus = isset($data['order_status']) ? (string) $data['order_status'] : null;
 
-        if ($orderRef === '' || ! $this->shouldTriggerForStatus($orderStatus)) {
+        if ($orderRef === '') {
+            return;
+        }
+
+        $channelOrder = $this->channelOrderForEligibility($orderRef, $orderStatus);
+        if (! $this->reserveEligibility->shouldReserve($channelOrder, $payload)) {
             return;
         }
 
@@ -94,7 +100,25 @@ class TikTokShopWebhookOnOrderApplicator
         }
 
         $orderRef = trim($orderRef);
-        if ($orderRef === '' || ! $this->shouldTriggerForStatus($orderStatus)) {
+        if ($orderRef === '') {
+            return;
+        }
+
+        $channelOrder = MarketplaceChannelOrder::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('order_ref', $orderRef)
+            ->first();
+        if ($channelOrder === null) {
+            $channelOrder = new MarketplaceChannelOrder([
+                'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+                'order_ref' => $orderRef,
+                'order_status' => $orderStatus,
+                'commerce_platform' => null,
+                'aria_warehouse_id' => $preferredWarehouseId > 0 ? $preferredWarehouseId : null,
+            ]);
+        }
+        $detailPayload = is_array($orderDetailResponse) ? $orderDetailResponse : null;
+        if (! $this->reserveEligibility->shouldReserve($channelOrder, $detailPayload)) {
             return;
         }
 
@@ -133,19 +157,22 @@ class TikTokShopWebhookOnOrderApplicator
         );
     }
 
-    public function shouldTriggerForStatus(?string $orderStatus): bool
+    private function channelOrderForEligibility(string $orderRef, ?string $fallbackStatus): MarketplaceChannelOrder
     {
-        if ($orderStatus === null || trim($orderStatus) === '') {
-            return false;
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order !== null) {
+            return $order;
         }
 
-        $bucket = $this->statusPresenter->normalizeBucket(
-            MarketplaceWebhookStatusPresenter::CHANNEL_TIKTOK,
-            null,
-            $orderStatus,
-        );
-
-        return $bucket === 'awaiting_shipment';
+        return new MarketplaceChannelOrder([
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            'order_ref' => $orderRef,
+            'order_status' => $fallbackStatus,
+        ]);
     }
 
     /**
