@@ -3,7 +3,9 @@
 namespace App\Console\Commands;
 
 use App\Services\Marketplace\OmnichannelOnOrderJubelioAuditService;
+use App\Services\Marketplace\OmnichannelOnOrderReconcileDiagnostics;
 use App\Services\Marketplace\OmnichannelOnOrderReconcileService;
+use App\Services\Marketplace\OmnichannelOnOrderReservationBackfillService;
 use Illuminate\Console\Command;
 
 /**
@@ -15,15 +17,20 @@ class OmnichannelReconcileOnOrderCommand extends Command
                             {--execute : Write warehouse_item.on_order (alias: --apply)}
                             {--apply : Same as --execute}
                             {--force : Allow decreasing or zeroing on_order toward the ledger (default: increases only)}
+                            {--backfill-reservations : Create missing reservation rows from open channel orders (stored lines only unless --fetch-order-lines)}
+                            {--fetch-order-lines : Allow live Get Order Detail when backfilling (TikTok/Shopee API)}
                             {--warehouse-id= : Limit to one physical Aria warehouse id}
                             {--item-id= : Limit to one item id}
-                            {--limit= : Max drift rows to process}
+                            {--limit= : Max drift rows or backfill orders to process}
                             {--json : Machine-readable output}';
 
-    protected $description = '[TEMPORARY] Set warehouse_item.on_order to active Σ marketplace_on_order_reservations per gudang+SKU. Dry-run by default. --execute writes on_order only (never quantity). --force required for decreases.';
+    protected $description = '[TEMPORARY] Align warehouse_item.on_order with marketplace_on_order_reservations ledger. Reconcile does not invent qty from omnichannel orders alone — use --backfill-reservations first when ledger is empty. Dry-run by default.';
 
-    public function handle(OmnichannelOnOrderReconcileService $reconcile): int
-    {
+    public function handle(
+        OmnichannelOnOrderReconcileService $reconcile,
+        OmnichannelOnOrderReconcileDiagnostics $diagnostics,
+        OmnichannelOnOrderReservationBackfillService $backfill,
+    ): int {
         if (! $reconcile->ready()) {
             $this->error('warehouse_item.on_order or marketplace_on_order_reservations table missing.');
 
@@ -35,6 +42,48 @@ class OmnichannelReconcileOnOrderCommand extends Command
         $limit = $this->parsePositiveInt($this->option('limit'));
         $execute = (bool) $this->option('execute') || (bool) $this->option('apply');
         $force = (bool) $this->option('force');
+        $backfillReservations = (bool) $this->option('backfill-reservations');
+        $fetchLines = (bool) $this->option('fetch-order-lines');
+
+        $summary = $diagnostics->summarize($warehouseId);
+
+        if ($backfillReservations) {
+            if (! $backfill->enabled()) {
+                $this->error('Backfill requires MARKETPLACE_ON_ORDER_ENABLED and marketplace tables.');
+
+                return self::FAILURE;
+            }
+
+            $backfillStats = $backfill->backfill($warehouseId, $limit, $execute, $fetchLines);
+
+            if ($this->option('json')) {
+                $this->line(json_encode([
+                    'backfill' => $backfillStats,
+                    'diagnostics' => $summary,
+                ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+
+                return self::SUCCESS;
+            }
+
+            $this->line('[TEMPORARY] Backfill reservation ledger from open channel orders (unpaid / awaiting shipment).');
+            $this->renderDiagnostics($summary);
+            $this->info(sprintf(
+                'Backfill: scanned %d, eligible %d, with lines %d (%d lines), skipped existing res. %d, no lines %d%s.',
+                $backfillStats['orders_scanned'],
+                $backfillStats['orders_eligible'],
+                $backfillStats['orders_with_lines'],
+                $backfillStats['reservation_lines'],
+                $backfillStats['skipped_has_reservations'],
+                $backfillStats['skipped_no_lines'],
+                $execute ? ' — APPLIED' : ' — dry-run (add --execute)',
+            ));
+
+            if (! $execute) {
+                $this->warn('Re-run with --execute to write reservations + on_order via live webhook path, then run reconcile without --backfill-reservations.');
+            }
+
+            return self::SUCCESS;
+        }
 
         $rows = $reconcile->buildDriftRows($warehouseId, $itemId, $limit);
 
@@ -46,6 +95,7 @@ class OmnichannelReconcileOnOrderCommand extends Command
                 'force' => $force,
                 'drift_rows' => $rows->values()->all(),
                 'rows_requiring_force' => $forceSkipped,
+                'diagnostics' => $summary,
             ];
             if ($execute && $rows->isNotEmpty()) {
                 $payload['applied'] = $reconcile->applyRows($rows, $force);
@@ -63,8 +113,21 @@ class OmnichannelReconcileOnOrderCommand extends Command
             $this->line('Without --force: increases only; '.$forceSkipped.' row(s) need --force to decrease.');
         }
 
+        $this->renderDiagnostics($summary);
+
         if ($rows->isEmpty()) {
-            $this->info('No drift rows — warehouse_item.on_order matches active reservation sums (physical gudang).');
+            if ((float) ($summary['reservation_qty_active_sum'] ?? 0) <= OmnichannelOnOrderJubelioAuditService::QTY_EPSILON
+                && (int) ($summary['open_orders_without_reservation_rows'] ?? 0) > 0) {
+                $this->warn(sprintf(
+                    'Ledger has ~0 active reservations but %d open channel order(s) have no reservation rows — reconcile cannot invent on_order from orders alone.',
+                    (int) $summary['open_orders_without_reservation_rows'],
+                ));
+                $this->line('Next: php artisan omnichannel:reconcile-on-order --backfill-reservations [--fetch-order-lines] --execute');
+                $this->line('Then: php artisan omnichannel:reconcile-on-order --execute');
+                $this->line('Ensure MARKETPLACE_ON_ORDER_ENABLED=true and queue workers for new webhooks.');
+            } else {
+                $this->info('No drift — warehouse_item.on_order matches active reservation Σ (physical gudang; same scope as item list active_on_order).');
+            }
 
             return self::SUCCESS;
         }
@@ -116,6 +179,31 @@ class OmnichannelReconcileOnOrderCommand extends Command
         $this->line('Audit again: php artisan omnichannel:audit-on-order-vs-jubelio');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * @param  array<string, mixed>  $summary
+     */
+    private function renderDiagnostics(array $summary): void
+    {
+        $this->newLine();
+        $this->line('Diagnostics (physical gudang / forAvailableStock — same as item list Aria on order):');
+        $this->line(sprintf(
+            '  reservation ledger rows: %d | raw Σ qty: %s | active Σ (reconcile target): %s',
+            (int) ($summary['reservation_ledger_rows'] ?? 0),
+            $this->fmt((float) ($summary['reservation_qty_raw_sum'] ?? 0)),
+            $this->fmt((float) ($summary['reservation_qty_active_sum'] ?? 0)),
+        ));
+        $this->line(sprintf(
+            '  warehouse_item on_order Σ: %s (%d pair(s) > 0)',
+            $this->fmt((float) ($summary['warehouse_item_on_order_sum'] ?? 0)),
+            (int) ($summary['warehouse_item_pairs_on_order_gt_zero'] ?? 0),
+        ));
+        $this->line(sprintf(
+            '  open channel orders (unpaid/awaiting_shipment, mapped gudang): %d | without any reservation row: %d',
+            (int) ($summary['open_channel_orders_reserve_bucket'] ?? 0),
+            (int) ($summary['open_orders_without_reservation_rows'] ?? 0),
+        ));
     }
 
     private function parsePositiveInt(mixed $value): ?int

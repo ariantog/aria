@@ -37,6 +37,23 @@ class OmnichannelOnOrderReconcileService
             && Schema::hasTable('marketplace_on_order_reservations');
     }
 
+    /** Active Σ reservations (physical gudang, minus stale/cancelled) for diagnostics. */
+    public function activeReservationQtyTotal(?int $warehouseId = null): float
+    {
+        if (! $this->ready()) {
+            return 0.0;
+        }
+
+        $physicalWarehouseIds = $this->physicalWarehouseIds($warehouseId);
+        if ($physicalWarehouseIds === []) {
+            return 0.0;
+        }
+
+        $sums = $this->activeReservationSumByPair($physicalWarehouseIds, null);
+
+        return array_sum($sums);
+    }
+
     /**
      * @return Collection<int, object{
      *     warehouse_id: int,
@@ -302,6 +319,13 @@ class OmnichannelOnOrderReconcileService
                     ->on('o.order_ref', '=', 'r.order_ref');
             })
             ->whereIn('r.warehouse_id', $physicalWarehouseIds)
+            ->where(function ($q) {
+                $q->where('o.posted_transaction_id', '<=', 0)
+                    ->orWhereNull('o.posted_transaction_id');
+                if (Schema::hasColumn('marketplace_channel_orders', 'posted_at')) {
+                    $q->whereNull('o.posted_at');
+                }
+            })
             ->whereIn(DB::raw('UPPER(o.order_status)'), self::CANCELLED_ORDER_STATUSES)
             ->select([
                 'r.warehouse_id',
