@@ -278,7 +278,15 @@ class OmnichannelSellPostOrderFilter
             if ($includeShippedScope && Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
                 $query->where('marketplace_channel_orders.post_sell_shipped', true);
             }
-            $query->where('marketplace_channel_orders.post_sell_kpi_eligible', true);
+            $query->where('marketplace_channel_orders.post_sell_kpi_eligible', true)
+                ->where('marketplace_channel_orders.post_sell_kpi_error', false);
+
+            if (Schema::hasColumn('marketplace_channel_orders', 'post_sell_block_reason')) {
+                $query->where(function (Builder $reason): void {
+                    $reason->whereNull('marketplace_channel_orders.post_sell_block_reason')
+                        ->orWhere('marketplace_channel_orders.post_sell_block_reason', '=', '');
+                });
+            }
 
             return true;
         }

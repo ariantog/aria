@@ -4,10 +4,14 @@ namespace App\Providers;
 
 use App\Contracts\TikTokShop\TikTokShopChatClient;
 use App\Models\Addrbook;
+use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOrderShadow;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Observers\ItemPostSellFlagsObserver;
 use App\Observers\MarketplaceChannelOrderObserver;
+use App\Observers\MarketplaceOrderShadowPostSellFlagsObserver;
 use App\Services\TikTokShop\LiveTikTokShopChatClient;
 use App\Services\TikTokShop\MockTikTokShopChatClient;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
@@ -51,6 +55,8 @@ class AppServiceProvider extends ServiceProvider
 
         Transaction::observe(TransactionObserver::class);
         MarketplaceChannelOrder::observe(MarketplaceChannelOrderObserver::class);
+        Item::observe(ItemPostSellFlagsObserver::class);
+        MarketplaceOrderShadow::observe(MarketplaceOrderShadowPostSellFlagsObserver::class);
 
         Relation::morphMap([
             (string) Addrbook::TYPE_CUSTOMER => Addrbook::class,
