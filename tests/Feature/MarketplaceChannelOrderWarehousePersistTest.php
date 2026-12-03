@@ -291,13 +291,19 @@ it('enriches shopee warehouse from shadow without calling get_order_detail', fun
                     [
                         'order_sn' => $orderRef,
                         'item_list' => [
-                            ['product_location_id' => ['IDZ']],
+                            [
+                                'product_location_id' => ['IDZ'],
+                                'model_sku' => 'SHADOW-SKU-1',
+                                'model_quantity_purchased' => 1,
+                            ],
                         ],
                     ],
                 ],
             ],
         ],
     ]);
+
+    config(['marketplace.on_order.enabled' => false]);
 
     $this->mock(\App\Services\Shopee\ShopeeAdminOpenApiService::class, function ($mock): void {
         $mock->shouldNotReceive('getOrderDetail');
