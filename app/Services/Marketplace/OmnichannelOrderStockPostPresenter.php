@@ -20,6 +20,7 @@ class OmnichannelOrderStockPostPresenter
         private OmnichannelPostSellItemMatcher $itemMatcher,
         private OmnichannelSettingStore $settings,
         private OmnichannelShippedOrderPoster $poster,
+        private OmnichannelOrderPostFixActions $fixActions,
     ) {}
 
     /**
@@ -31,6 +32,7 @@ class OmnichannelOrderStockPostPresenter
      *     listing_buffer: int,
      *     adjust_url: ?string,
      *     can_adjust_on_order: bool,
+     *     order_fix_actions: list<array{id: string, label: string, url: string, style: string, description?: string}>,
      * }
      */
     public function forOrder(MarketplaceChannelOrder $order, string $urlChannel): array
@@ -43,6 +45,7 @@ class OmnichannelOrderStockPostPresenter
             'listing_buffer' => 0,
             'adjust_url' => null,
             'can_adjust_on_order' => false,
+            'order_fix_actions' => [],
         ];
 
         if (! $this->shouldShow($order)) {
@@ -94,6 +97,7 @@ class OmnichannelOrderStockPostPresenter
             'listing_buffer' => $listingBuffer,
             'adjust_url' => $adjustUrl,
             'can_adjust_on_order' => $adjustUrl !== null,
+            'order_fix_actions' => $this->fixActions->forOrder($order, $blockReason, $lines),
         ];
     }
 
@@ -200,6 +204,15 @@ class OmnichannelOrderStockPostPresenter
             ]));
         }
 
+        $lineFixActions = $this->fixActions->forLine(
+            $channel,
+            $warehouseId,
+            $rawLine,
+            $matchError,
+            $item,
+            $physicalShort,
+        );
+
         return [
             'line_index' => $index,
             'marketplace_line_id' => $marketplaceLineId,
@@ -217,7 +230,10 @@ class OmnichannelOrderStockPostPresenter
             'listing_buffer' => $listingBuffer,
             'physical_short_for_native_post' => $physicalShort,
             'match_error' => $matchError,
+            'fix_actions' => $lineFixActions,
             'item_links_url' => $itemLinksUrl,
+            'shopee_item_id' => isset($rawLine['shopee_item_id']) ? (int) $rawLine['shopee_item_id'] : null,
+            'shopee_model_id' => isset($rawLine['shopee_model_id']) ? (int) $rawLine['shopee_model_id'] : null,
             'jubelio_stock_check_url' => $itemId > 0
                 ? route('jubelio.stock.cek', ['item_id' => $itemId])
                 : null,

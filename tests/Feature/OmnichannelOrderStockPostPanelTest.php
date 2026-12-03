@@ -3,8 +3,8 @@
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubeliosync;
-use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
+use App\Models\MarketplaceOrderShadow;
 use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
@@ -130,4 +130,75 @@ it('shows persisted post_sell_block_reason on panel when set', function () {
     $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'tiktok');
     expect($presented['show'])->toBeTrue()
         ->and($presented['post_sell_block_reason'])->toBe('Stok tidak cukup: DEMO-SKU');
+});
+
+it('maps unlinked Shopee line to primary item-links fix action with warehouse and sku query', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $orderRef = 'SHOPEE-FIX-ACTION-1';
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'COMPLETED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+        'post_sell_block_reason' => 'SKU belum terhubung Shopee: model_id 44001.',
+    ]);
+
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 9001,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'COMPLETED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'SHOPEE-FIX-SKU',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 88001,
+                    'shopee_model_id' => 44001,
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'shopee');
+
+    expect($presented['lines'])->not->toBeEmpty();
+    $line = $presented['lines'][0];
+    expect($line['match_error'])->toContain('model_id 44001');
+
+    $primary = collect($line['fix_actions'] ?? [])->firstWhere('style', 'primary');
+    expect($primary)->not->toBeNull()
+        ->and($primary['label'])->toBe('Hubungkan di Item links');
+
+    $expectedUrl = route('omnichannel.item-links.index', [
+        'warehouse_id' => $warehouse->id,
+        'channel' => 'shopee',
+        'q' => 'SHOPEE-FIX-SKU',
+    ]);
+    expect($primary['url'])->toBe($expectedUrl);
+
+    $this->actingAs(stockPanelUser())
+        ->get(route('omnichannel.orders.show', ['channel' => 'shopee', 'orderRef' => $orderRef]))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-line-fix-item-links-shopee"', false)
+        ->assertSee('Hubungkan di Item links', false);
 });
