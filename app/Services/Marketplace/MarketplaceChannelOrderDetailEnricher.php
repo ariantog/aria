@@ -238,7 +238,7 @@ class MarketplaceChannelOrderDetailEnricher
 
     protected function applyOnOrderAfterEnrich(MarketplaceChannelOrder $order): void
     {
-        if (! (bool) config('marketplace.on_order.enabled', false)) {
+        if (! (bool) config('marketplace.on_order.enabled', true)) {
             $this->resetEnrichDetailCache();
 
             return;

@@ -4,11 +4,11 @@ return [
 
     /**
      * Increment warehouse_item.on_order on paid/awaiting-shipment marketplace signals (Shopee push + TikTok webhooks).
-     * Single pilot flag — not per-channel env.
+     * Unified gate (not per-channel). Default on; set MARKETPLACE_ON_ORDER_ENABLED=false to disable.
      */
     'on_order' => [
         'enabled' => filter_var(
-            env('MARKETPLACE_ON_ORDER_ENABLED', false),
+            env('MARKETPLACE_ON_ORDER_ENABLED', true),
             FILTER_VALIDATE_BOOLEAN
         ),
     ],
