@@ -9,9 +9,14 @@ $manualPost = $manualPost ?? null;
      data-testid="omnichannel-order-stock-post-panel">
     <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-[10px] font-semibold uppercase text-gray-500">Stock &amp; post</p>
-        <a href="{{ route('omnichannel.orders.stock-post-panduan-pdf') }}"
-           class="text-[10px] font-medium text-blue-700 hover:underline"
-           data-testid="omnichannel-stock-post-panel-panduan-pdf">Panduan tombol (PDF)</a>
+        <span class="flex flex-wrap gap-2">
+            <a href="{{ route('omnichannel.orders.stock-post-panduan-pdf') }}"
+               class="text-[10px] font-medium text-blue-700 hover:underline"
+               data-testid="omnichannel-stock-post-panel-panduan-pdf">Panduan tombol (PDF)</a>
+            <a href="{{ route('omnichannel.orders.errors-panduan-pdf') }}"
+               class="text-[10px] font-medium text-amber-800 hover:underline"
+               data-testid="omnichannel-stock-post-panel-errors-panduan-pdf">Panduan error SKU &amp; stok (PDF)</a>
+        </span>
     </div>
     <p class="mt-1 text-[11px] text-gray-600">
         <span class="font-medium">Native post</span> memeriksa stok fisik (<code class="text-[10px]">warehouse_item.quantity</code>) saja — bukan sellable listing.
