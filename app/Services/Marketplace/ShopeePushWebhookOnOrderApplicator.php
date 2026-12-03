@@ -2,9 +2,8 @@
 
 namespace App\Services\Marketplace;
 
-use App\Models\Item;
 use App\Models\MarketplaceOnOrderReservation;
-use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Models\WarehouseItem;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\WarehouseOnOrderService;
 use App\Support\ShopeeTestPushDetector;
@@ -12,17 +11,21 @@ use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 /**
- * Increment warehouse_item.on_order on Shopee awaiting-shipment pushes (no Jubelio placeholder required).
+ * Increment warehouse_item.on_order on Shopee unpaid / awaiting-shipment pushes (no Jubelio placeholder).
  */
 class ShopeePushWebhookOnOrderApplicator
 {
+    /** @var list<string> */
+    private const ON_ORDER_BUCKETS = ['unpaid', 'awaiting_shipment'];
+
     public function __construct(
-        private ShopeeJubelioQueuePrecreator $statusGate,
+        private MarketplaceWebhookStatusPresenter $statusPresenter,
         private ShopeeSyncWarehouseResolver $shopeeSyncWarehouseResolver,
         private ShopeeOrderLineSummary $lineSummary,
         private WarehouseOnOrderService $warehouseOnOrder,
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
         private ShopeeAdminOpenApiService $shopeeApi,
+        private OmnichannelPostSellItemMatcher $itemMatcher,
     ) {}
 
     public function enabled(): bool
@@ -55,7 +58,7 @@ class ShopeePushWebhookOnOrderApplicator
 
         if ($orderRef === ''
             || ShopeeTestPushDetector::isTestPush($orderRef, $pushData, $fullPayload)
-            || ! $this->statusGate->shouldTriggerForStatus($orderStatus)) {
+            || ! $this->shouldTriggerForOnOrderStatus($orderStatus)) {
             return;
         }
 
@@ -102,7 +105,7 @@ class ShopeePushWebhookOnOrderApplicator
 
         if ($orderRef === ''
             || ShopeeTestPushDetector::isTestPush($orderRef, $pushData, $pushData)
-            || ! $this->statusGate->shouldTriggerForStatus($orderStatus)) {
+            || ! $this->shouldTriggerForOnOrderStatus($orderStatus)) {
             return;
         }
 
@@ -140,8 +143,23 @@ class ShopeePushWebhookOnOrderApplicator
         );
     }
 
+    public function shouldTriggerForOnOrderStatus(?string $orderStatus): bool
+    {
+        if ($orderStatus === null || trim($orderStatus) === '') {
+            return false;
+        }
+
+        $bucket = $this->statusPresenter->normalizeBucket(
+            MarketplaceWebhookStatusPresenter::CHANNEL_SHOPEE,
+            null,
+            $orderStatus,
+        );
+
+        return in_array($bucket, self::ON_ORDER_BUCKETS, true);
+    }
+
     /**
-     * @param  list<array{sku: string, qty: float}>  $lines
+     * @param  list<array<string, mixed>>  $lines
      */
     public function applyLines(string $channel, string $orderRef, int $warehouseId, array $lines): void
     {
@@ -150,18 +168,12 @@ class ShopeePushWebhookOnOrderApplicator
         }
 
         foreach ($lines as $line) {
-            $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
             $qty = (float) ($line['qty'] ?? 0);
-            if ($sku === '' || $qty <= 0) {
+            if ($qty <= 0) {
                 continue;
             }
 
-            $item = Item::query()
-                ->where('code', $sku)
-                ->orWhere('legacy_code', $sku)
-                ->orderBy('id')
-                ->first();
-
+            $item = $this->itemMatcher->resolveItemForOnOrderReservation($channel, $line);
             if ($item === null) {
                 continue;
             }
@@ -187,7 +199,9 @@ class ShopeePushWebhookOnOrderApplicator
                 'qty' => $qty,
             ]);
 
-            $this->warehouseOnOrder->reserveSkuLines($warehouseId, [['sku' => $sku, 'qty' => $qty]]);
+            if ($this->warehouseOnOrder->columnAvailable()) {
+                WarehouseItem::applyOnOrderDelta($warehouseId, $itemId, $qty);
+            }
         }
     }
 
