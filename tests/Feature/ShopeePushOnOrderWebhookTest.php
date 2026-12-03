@@ -4,9 +4,12 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubelioorder;
 use App\Models\MarketplaceOnOrderReservation;
+use App\Models\Setting;
 use App\Models\Shopeesync;
 use App\Models\WarehouseItem;
+use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\Shopee\ShopeePushSignatureVerifier;
+use Illuminate\Support\Facades\Http;
 
 beforeEach(function () {
     config([
@@ -109,6 +112,93 @@ it('does not double on_order on duplicate shopee push when reservations exist', 
 
     expect((float) $row->on_order)->toBe(2.0)
         ->and(MarketplaceOnOrderReservation::count())->toBe(1);
+});
+
+it('fetches get_order_detail when shopee push omits item_list', function () {
+    config([
+        'services.shopee_admin.partner_id' => '2053195',
+        'services.shopee_admin.partner_key' => 'test-admin-partner-key',
+        'services.shopee_admin.base_url' => 'https://partner.shopeemobile.com',
+    ]);
+
+    Setting::query()->updateOrCreate(
+        ['slug' => ShopeeAdminOpenApiService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'shopee_admin',
+            'name' => 'Shopee Admin OAuth',
+            'value' => [
+                'shop_id' => 9,
+                'access_token' => 'access-main',
+                'refresh_token' => 'refresh-main',
+                'expires_at' => now()->addHours(2)->toIso8601String(),
+            ],
+        ]
+    );
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::create([
+        'warehouse_id' => $warehouse->id,
+        'shop_id' => 9,
+        'shopee_location_id' => 'IDZ',
+        'shopee_warehouse_id' => 1,
+        'shopee_warehouse_name' => 'Test WH',
+    ]);
+
+    $item = Item::factory()->create(['code' => 'SKU-SHP-API-ON']);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 25,
+        'on_order' => 0,
+    ]);
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'message' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => 'SHP-API-ON-1',
+                        'order_status' => 'PROCESSED',
+                        'item_list' => [
+                            ['model_sku' => 'SKU-SHP-API-ON', 'model_quantity_purchased' => 2],
+                        ],
+                    ],
+                ],
+            ],
+        ]),
+    ]);
+
+    $body = json_encode([
+        'data' => [
+            'ordersn' => 'SHP-API-ON-1',
+            'status' => 'PROCESSED',
+        ],
+        'shop_id' => 9,
+        'code' => 3,
+        'timestamp' => 1660123127,
+    ], JSON_THROW_ON_ERROR);
+
+    $callbackUrl = url(route('shopee.push', [], false));
+    $authorization = app(ShopeePushSignatureVerifier::class)->sign($callbackUrl, $body);
+
+    $this->call('POST', route('shopee.push'), [], [], [], [
+        'HTTP_AUTHORIZATION' => $authorization,
+        'CONTENT_TYPE' => 'application/json',
+    ], $body)->assertOk();
+
+    $row = WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->first();
+
+    expect((float) $row->quantity)->toBe(25.0)
+        ->and((float) $row->on_order)->toBe(2.0)
+        ->and(MarketplaceOnOrderReservation::count())->toBe(1);
+
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'get_order_detail'));
 });
 
 it('skips on_order when shopee push on_order flag is off', function () {

@@ -2,9 +2,12 @@
 
 use App\Jobs\EnrichMarketplaceChannelOrderJob;
 use App\Models\Addrbook;
+use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\Setting;
+use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
@@ -16,6 +19,7 @@ use Illuminate\Support\Facades\Schema;
 beforeEach(function () {
     config([
         'marketplace.webhook.unified_storage' => true,
+        'marketplace.on_order.enabled' => true,
         'tiktok_shop.driver' => 'mock',
         'tiktok_shop.enrich_commerce_platform' => true,
         'services.shopee_admin.partner_id' => '2053195',
@@ -85,6 +89,68 @@ it('enriches tiktok warehouse and commerce_platform from mock get order detail',
         ->and($order->commerce_platform)->toBe('TIKTOK_SHOP')
         ->and($order->detail_enriched_at)->not->toBeNull()
         ->and($order->detail_enrich_error)->toBeNull();
+});
+
+it('reserves on_order after shopee detail enrich when push had no item_list', function () {
+    $shopRef = '76610113';
+    $orderRef = 'SHOPEE-ENRICH-ON-ORDER';
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Gudang Online Test']);
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDZ',
+        'platform_warehouse_name' => 'Pusat',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    $item = Item::factory()->create(['code' => 'SKU-ENRICH-ON-ORDER']);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 30,
+        'on_order' => 0,
+    ]);
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'message' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'order_status' => 'PROCESSED',
+                        'item_list' => [
+                            ['model_sku' => 'SKU-ENRICH-ON-ORDER', 'model_quantity_purchased' => 3],
+                        ],
+                    ],
+                ],
+            ],
+        ]),
+    ]);
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    (new EnrichMarketplaceChannelOrderJob(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef))
+        ->handle(app(MarketplaceChannelOrderDetailEnricher::class));
+
+    $row = WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->first();
+
+    expect((float) $row->on_order)->toBe(3.0)
+        ->and(MarketplaceOnOrderReservation::count())->toBe(1);
 });
 
 it('enriches shopee warehouse keys from mocked get_order_detail', function () {

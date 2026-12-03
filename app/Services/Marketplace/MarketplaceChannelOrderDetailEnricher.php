@@ -14,11 +14,19 @@ use Throwable;
  */
 class MarketplaceChannelOrderDetailEnricher
 {
+    /** @var array<string, mixed>|null */
+    private ?array $lastShopeeOrderDetailRow = null;
+
+    /** @var array<string, mixed>|null */
+    private ?array $lastTikTokOrderDetailResponse = null;
+
     public function __construct(
         protected ShopeeAdminOpenApiService $shopeeApi,
         protected TikTokShopOpenApiService $tikTokOpenApi,
         protected MarketplaceChannelOrderWarehousePersist $warehousePersist,
         protected MarketplaceTikTokCommercePlatformEnricher $commercePlatformEnricher,
+        protected ShopeePushWebhookOnOrderApplicator $shopeeOnOrderApplicator,
+        protected TikTokShopWebhookOnOrderApplicator $tikTokOnOrderApplicator,
     ) {}
 
     public function shouldAttemptEnrichment(string $channel): bool
@@ -105,6 +113,8 @@ class MarketplaceChannelOrderDetailEnricher
                 $order->fresh(),
             );
         }
+
+        $this->applyOnOrderAfterEnrich($order->fresh() ?? $order);
     }
 
     protected function shouldSkip(MarketplaceChannelOrder $order, string $channel): bool
@@ -154,6 +164,8 @@ class MarketplaceChannelOrderDetailEnricher
             return null;
         }
 
+        $this->lastShopeeOrderDetailRow = $orderRow;
+
         $payload = [
             'item_list' => $orderRow['item_list'] ?? [],
         ];
@@ -197,6 +209,8 @@ class MarketplaceChannelOrderDetailEnricher
             return null;
         }
 
+        $this->lastTikTokOrderDetailResponse = $apiResponse;
+
         $orderRow = $this->tikTokOpenApi->extractFirstOrder($apiResponse);
         if ($orderRow === null) {
             return $apiResponse;
@@ -220,5 +234,59 @@ class MarketplaceChannelOrderDetailEnricher
         $id = (int) $shopRef;
 
         return $id > 0 ? $id : null;
+    }
+
+    protected function applyOnOrderAfterEnrich(MarketplaceChannelOrder $order): void
+    {
+        if (! (bool) config('marketplace.on_order.enabled', false)) {
+            $this->resetEnrichDetailCache();
+
+            return;
+        }
+
+        $channel = strtolower((string) $order->channel);
+        $orderRef = trim((string) $order->order_ref);
+        if ($orderRef === '') {
+            $this->resetEnrichDetailCache();
+
+            return;
+        }
+
+        $warehouseId = (int) ($order->aria_warehouse_id ?? 0);
+        $shopRef = filled($order->shop_ref) ? (string) $order->shop_ref : null;
+
+        try {
+            if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+                $this->shopeeOnOrderApplicator->applyFromEnrichedChannelOrder(
+                    $this->shopRefToPositiveInt($shopRef),
+                    $orderRef,
+                    $order->order_status,
+                    $this->lastShopeeOrderDetailRow,
+                    $warehouseId,
+                );
+            } elseif ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+                $this->tikTokOnOrderApplicator->applyFromEnrichedChannelOrder(
+                    $orderRef,
+                    $order->order_status,
+                    $shopRef,
+                    $warehouseId,
+                    $this->lastTikTokOrderDetailResponse,
+                );
+            }
+        } catch (Throwable $e) {
+            Log::warning('Marketplace on_order after detail enrich failed', [
+                'channel' => $channel,
+                'order_ref' => $orderRef,
+                'message' => $e->getMessage(),
+            ]);
+        }
+
+        $this->resetEnrichDetailCache();
+    }
+
+    private function resetEnrichDetailCache(): void
+    {
+        $this->lastShopeeOrderDetailRow = null;
+        $this->lastTikTokOrderDetailResponse = null;
     }
 }
