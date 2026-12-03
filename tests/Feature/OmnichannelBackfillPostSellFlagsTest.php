@@ -29,7 +29,9 @@ it('backfill dry run prints chunk progress without writing', function () {
 
     $order = MarketplaceChannelOrder::query()->where('order_ref', 'BF-DRY-1')->firstOrFail();
     $order->forceFill([
+        'post_sell_kpi_eligible' => true,
         'post_sell_kpi_error' => false,
+        'post_sell_shipped' => true,
         'ops_bucket_code' => 'unprocessed',
     ])->saveQuietly();
     $before = $order->fresh()->only([
@@ -57,7 +59,7 @@ it('backfill dry run prints chunk progress without writing', function () {
         ->and($after)->toBe($before);
 });
 
-it('backfill default limits to post sell rolling window', function () {
+it('backfill window limits to post sell rolling window', function () {
     $recent = now();
     $stale = now()->subDays(45);
 
@@ -89,7 +91,7 @@ it('backfill default limits to post sell rolling window', function () {
         'post_sell_kpi_error' => false,
     ]);
 
-    Artisan::call('omnichannel:backfill-post-sell-flags');
+    Artisan::call('omnichannel:backfill-post-sell-flags', ['--window' => true]);
 
     $inWindow->refresh();
     $outOfWindow->refresh();
@@ -98,6 +100,55 @@ it('backfill default limits to post sell rolling window', function () {
         ->and((bool) $inWindow->post_sell_kpi_error)->toBeTrue()
         ->and((bool) $outOfWindow->post_sell_shipped)->toBeFalse()
         ->and((bool) $outOfWindow->post_sell_kpi_error)->toBeFalse();
+});
+
+it('backfill default only scans post_sell_kpi_eligible rows', function () {
+    $recent = now();
+
+    $eligibleStale = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'BF-ELIG',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => 0,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $recent,
+        'first_received_at' => $recent,
+        'marketplace_ordered_at' => $recent,
+    ]);
+    $eligibleStale->forceFill([
+        'post_sell_kpi_eligible' => true,
+        'post_sell_kpi_error' => false,
+        'post_sell_shipped' => true,
+        'has_sell_invoice' => false,
+    ])->saveQuietly();
+
+    $notEligible = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'BF-NOT-ELIG',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => 0,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $recent,
+        'first_received_at' => $recent,
+        'marketplace_ordered_at' => $recent,
+    ]);
+    $notEligible->forceFill([
+        'post_sell_kpi_eligible' => false,
+        'post_sell_kpi_error' => false,
+        'post_sell_shipped' => false,
+    ])->saveQuietly();
+
+    Artisan::call('omnichannel:backfill-post-sell-flags');
+
+    $eligibleStale->refresh();
+    $notEligible->refresh();
+
+    expect((bool) $eligibleStale->post_sell_kpi_eligible)->toBeFalse()
+        ->and((bool) $eligibleStale->post_sell_kpi_error)->toBeTrue()
+        ->and((bool) $notEligible->post_sell_shipped)->toBeFalse()
+        ->and((bool) $notEligible->post_sell_kpi_error)->toBeFalse();
 });
 
 it('backfill all scans historical rows outside rolling window', function () {
