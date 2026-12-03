@@ -312,6 +312,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
         );
         unset($opsCardQueryBase['ops_bucket'], $opsCardQueryBase['sell_post']);
     @endphp
+    <div class="flex flex-col gap-2">
     <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 md:gap-4" data-testid="omnichannel-ops-bucket-cards">
         @foreach($opsCardPresets as $card)
         @php
@@ -330,6 +331,10 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
             </div>
         </a>
         @endforeach
+    </div>
+    @if(! empty($opsBucketStatsStale))
+    <p class="text-[11px] text-gray-500" data-testid="omnichannel-ops-bucket-stats-stale">Status counts refreshing…</p>
+    @endif
     </div>
     @if($ordersTableExists ?? true)
     @php

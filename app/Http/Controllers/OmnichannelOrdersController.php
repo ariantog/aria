@@ -70,11 +70,13 @@ class OmnichannelOrdersController extends Controller
         $rows = null;
         $statusOptions = $opsBucket->knownOrderStatusHints($filters['channel']);
         $opsBucketStats = [];
+        $opsBucketStatsStale = false;
         $postSellDashboardCounts = null;
 
         if ($filters['view'] === 'orders' && $ordersTableExists) {
             $statsBaseQuery = $inboxQuery->ordersQueryForStats($filters, $viewer);
             $opsBucketStats = $opsBucketStatsCache->countBuckets($statsBaseQuery, $filters, $viewer);
+            $opsBucketStatsStale = $opsBucketStatsCache->lastCountsWereStale();
             $postSellDashboardCounts = $postSellDashboardStats->counts();
             $rows = $inboxQuery->ordersQuery($filters, $viewer)
                 ->paginate($filters['per_page'])
@@ -188,6 +190,7 @@ class OmnichannelOrdersController extends Controller
             'detailUrlTemplate' => url('/omnichannel/orders/__CHANNEL__/__ORDER__'),
             'statusPresenter' => $statusPresenter,
             'opsBucketStats' => $opsBucketStats,
+            'opsBucketStatsStale' => $opsBucketStatsStale,
             'opsBucketService' => $opsBucket,
             'shippingAgentOptions' => $shippingAgentOptions,
             'nativePostedCount' => $postSellDashboardCounts['posted'] ?? null,
