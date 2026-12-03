@@ -15,6 +15,8 @@ beforeEach(function () {
     if (! Schema::hasTable('marketplace_on_order_reservations')) {
         $this->markTestSkipped('marketplace_on_order_reservations missing');
     }
+
+    config(['marketplace.on_order.enabled' => true]);
 });
 
 it('dry-run performs zero database writes', function () {
@@ -352,6 +354,112 @@ it('skips virtual warehouse reservations', function () {
 
     $driftPhysical = app(OmnichannelOnOrderReconcileService::class)->buildDriftRows($physical->id);
     expect($driftPhysical->pluck('warehouse_id'))->not->toContain($virtual->id);
+});
+
+it('does not double-subtract posted cancelled orders from active target', function () {
+    if (! Schema::hasTable('marketplace_channel_orders')) {
+        $this->markTestSkipped('marketplace_channel_orders missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create(['code' => 'RECON-DBL']);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 0,
+    ]);
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'POST-CANCEL',
+        'order_status' => 'CANCELLED',
+        'posted_transaction_id' => 50,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'POST-CANCEL',
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 3,
+    ]);
+
+    $active = app(\App\Services\Marketplace\OmnichannelOnOrderReconcileService::class)
+        ->activeReservationQtyTotal($warehouse->id);
+
+    expect($active)->toBe(0.0);
+});
+
+it('prints ledger-empty hint when open orders lack reservations', function () {
+    if (! Schema::hasTable('marketplace_channel_orders')) {
+        $this->markTestSkipped('marketplace_channel_orders missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'OPEN-NO-RES',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $this->artisan('omnichannel:reconcile-on-order')
+        ->expectsOutputToContain('reservation ledger rows')
+        ->expectsOutputToContain('cannot invent on_order')
+        ->assertSuccessful();
+});
+
+it('backfills reservations from shopee shadow line summary', function () {
+    if (! Schema::hasTable('marketplace_channel_orders') || ! Schema::hasTable('marketplace_order_shadows')) {
+        $this->markTestSkipped('channel order / shadow tables missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create(['code' => 'BFILL-SKU']);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 12,
+        'on_order' => 0,
+    ]);
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'BFILL-ORD',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    \App\Models\MarketplaceOrderShadow::query()->create([
+        'channel' => \App\Models\MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => 'BFILL-ORD',
+        'channel_status' => 'PROCESSED',
+        'compare_status' => \App\Models\MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [
+                ['sku' => 'BFILL-SKU', 'qty' => 2, 'amount' => 0],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $this->artisan('omnichannel:reconcile-on-order', [
+        '--backfill-reservations' => true,
+        '--execute' => true,
+    ])->assertSuccessful();
+
+    expect(MarketplaceOnOrderReservation::count())->toBe(1)
+        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(2.0);
 });
 
 it('excludes cancelled channel order reservations from active target', function () {
