@@ -45,12 +45,9 @@ class TikTokShopWebhookOnOrderApplicator
         }
 
         $shopRef = isset($payload['shop_id']) ? trim((string) $payload['shop_id']) : '';
-        $warehouseId = $this->shopWarehouseResolver->resolveAriaWarehouseId($shopRef, $payload);
-        if ($warehouseId <= 0) {
-            return;
-        }
 
         $lines = $this->lineSummary->fromWebhookPayload($payload);
+        $detail = null;
         if ($lines === []) {
             $detail = $this->openApi->getOrderDetail(
                 $orderRef,
@@ -61,6 +58,70 @@ class TikTokShopWebhookOnOrderApplicator
         }
 
         if ($lines === []) {
+            return;
+        }
+
+        $warehouseId = $this->shopWarehouseResolver->resolveAriaWarehouseId($shopRef, $payload);
+        if ($warehouseId <= 0 && $detail !== null) {
+            $warehouseId = $this->shopWarehouseResolver->resolveAriaWarehouseId($shopRef, $detail);
+        }
+        if ($warehouseId <= 0) {
+            return;
+        }
+
+        $this->applyLines(
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            $orderRef,
+            $warehouseId,
+            $lines,
+        );
+    }
+
+    /**
+     * Reserve after channel-order detail enrich (aria gudang hydrated).
+     *
+     * @param  array<string, mixed>|null  $orderDetailResponse  TikTok Get Order Detail body
+     */
+    public function applyFromEnrichedChannelOrder(
+        string $orderRef,
+        ?string $orderStatus,
+        ?string $shopRef,
+        int $preferredWarehouseId,
+        ?array $orderDetailResponse = null,
+    ): void {
+        if (! $this->enabled() || ! $this->warehouseOnOrder->columnAvailable()) {
+            return;
+        }
+
+        $orderRef = trim($orderRef);
+        if ($orderRef === '' || ! $this->shouldTriggerForStatus($orderStatus)) {
+            return;
+        }
+
+        $lines = [];
+        if ($orderDetailResponse !== null) {
+            $lines = $this->lineSummary->fromOrderDetailResponse($orderDetailResponse);
+        }
+
+        if ($lines === []) {
+            $detail = $this->openApi->getOrderDetail(
+                $orderRef,
+                null,
+                filled($shopRef) ? $shopRef : null,
+                $preferredWarehouseId > 0 ? $preferredWarehouseId : null,
+            );
+            $lines = $this->lineSummary->fromOrderDetailResponse($detail);
+        }
+
+        if ($lines === []) {
+            return;
+        }
+
+        $warehouseId = $preferredWarehouseId > 0
+            ? $preferredWarehouseId
+            : $this->shopWarehouseResolver->resolveAriaWarehouseId($shopRef, $orderDetailResponse);
+
+        if ($warehouseId <= 0) {
             return;
         }
 

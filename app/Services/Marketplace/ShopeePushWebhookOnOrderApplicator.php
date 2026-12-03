@@ -5,9 +5,11 @@ namespace App\Services\Marketplace;
 use App\Models\Item;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\WarehouseOnOrderService;
 use App\Support\ShopeeTestPushDetector;
 use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 /**
  * Increment warehouse_item.on_order on Shopee awaiting-shipment pushes (no Jubelio placeholder required).
@@ -20,6 +22,7 @@ class ShopeePushWebhookOnOrderApplicator
         private ShopeeOrderLineSummary $lineSummary,
         private WarehouseOnOrderService $warehouseOnOrder,
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
+        private ShopeeAdminOpenApiService $shopeeApi,
     ) {}
 
     public function enabled(): bool
@@ -56,13 +59,76 @@ class ShopeePushWebhookOnOrderApplicator
             return;
         }
 
-        $warehouseId = $this->shopeeSyncWarehouseResolver->ariaWarehouseIdForIngest($shopId, $pushData);
-        if ($warehouseId <= 0) {
+        $this->applyFromShopeeContext($shopId, $orderRef, $orderStatus, $pushData);
+    }
+
+    /**
+     * After detail enrich when push omitted item_list but aria gudang is known.
+     *
+     * @param  array<string, mixed>|null  $orderDetailRow  get_order_detail order_list[0]
+     */
+    public function applyFromEnrichedChannelOrder(
+        ?int $shopId,
+        string $orderRef,
+        ?string $orderStatus,
+        ?array $orderDetailRow = null,
+        int $preferredWarehouseId = 0,
+    ): void {
+        $this->applyFromShopeeContext(
+            $shopId,
+            $orderRef,
+            $orderStatus,
+            [],
+            $orderDetailRow,
+            $preferredWarehouseId,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $pushData
+     * @param  array<string, mixed>|null  $orderDetailRow
+     */
+    public function applyFromShopeeContext(
+        ?int $shopId,
+        string $orderRef,
+        ?string $orderStatus,
+        array $pushData = [],
+        ?array $orderDetailRow = null,
+        int $preferredWarehouseId = 0,
+    ): void {
+        if (! $this->enabled() || ! $this->warehouseOnOrder->columnAvailable()) {
             return;
         }
 
-        $lines = $this->lineSummary->fromOrderRow($pushData)['lines'] ?? [];
+        if ($orderRef === ''
+            || ShopeeTestPushDetector::isTestPush($orderRef, $pushData, $pushData)
+            || ! $this->statusGate->shouldTriggerForStatus($orderStatus)) {
+            return;
+        }
+
+        if ($this->shopeeInvoicePrefix->isFlexiExportShop($shopId)) {
+            return;
+        }
+
+        $detailRow = $orderDetailRow;
+        $lines = $this->lineSummary->fromOrderRow($detailRow ?? $pushData)['lines'] ?? [];
+
         if ($lines === []) {
+            $detailRow = $this->fetchOrderDetailRow($orderRef, $shopId) ?? $detailRow;
+            if ($detailRow !== null) {
+                $lines = $this->lineSummary->fromOrderRow($detailRow)['lines'] ?? [];
+            }
+        }
+
+        if ($lines === []) {
+            return;
+        }
+
+        $warehouseId = $preferredWarehouseId > 0
+            ? $preferredWarehouseId
+            : $this->shopeeSyncWarehouseResolver->ariaWarehouseIdForIngest($shopId, $pushData, $detailRow);
+
+        if ($warehouseId <= 0) {
             return;
         }
 
@@ -122,6 +188,30 @@ class ShopeePushWebhookOnOrderApplicator
             ]);
 
             $this->warehouseOnOrder->reserveSkuLines($warehouseId, [['sku' => $sku, 'qty' => $qty]]);
+        }
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function fetchOrderDetailRow(string $orderSn, ?int $shopId): ?array
+    {
+        $orderSn = trim($orderSn);
+        if ($orderSn === '') {
+            return null;
+        }
+
+        try {
+            $detail = $this->shopeeApi->getOrderDetail(
+                $orderSn,
+                $shopId,
+                ShopeeFlexiOrderDetailFields::OPTIONAL,
+            );
+            $row = is_array($detail) ? ($detail['response']['order_list'][0] ?? null) : null;
+
+            return is_array($row) ? $row : null;
+        } catch (Throwable) {
+            return null;
         }
     }
 
