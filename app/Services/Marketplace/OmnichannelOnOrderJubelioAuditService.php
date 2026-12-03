@@ -177,47 +177,6 @@ class OmnichannelOnOrderJubelioAuditService
     }
 
     /**
-     * Rows where warehouse_item.on_order ≠ SUM(marketplace_on_order_reservations.qty) (ledger is source of truth for repair).
-     *
-     * @return Collection<int, object{
-     *     item_id: int,
-     *     warehouse_id: int,
-     *     item_code: string,
-     *     warehouse_name: string,
-     *     aria_on_order: float,
-     *     reservations_sum: float,
-     *     delta: float,
-     * }>
-     */
-    public function buildOnOrderLedgerMismatchRows(
-        ?int $warehouseId = null,
-        ?int $itemId = null,
-        ?int $limit = null,
-    ): Collection {
-        return $this->buildRows($warehouseId, $limit, false, null)
-            ->filter(function ($row) use ($itemId) {
-                if (! in_array('reservations_vs_on_order', $row->highlight_reasons ?? [], true)) {
-                    return false;
-                }
-                if ($itemId !== null && $itemId > 0 && (int) $row->item_id !== $itemId) {
-                    return false;
-                }
-
-                return true;
-            })
-            ->map(fn ($row) => (object) [
-                'item_id' => (int) $row->item_id,
-                'warehouse_id' => (int) $row->warehouse_id,
-                'item_code' => (string) $row->item_code,
-                'warehouse_name' => (string) $row->warehouse_name,
-                'aria_on_order' => (float) $row->aria_on_order,
-                'reservations_sum' => (float) $row->reservations_sum,
-                'delta' => (float) $row->reservations_vs_on_order_diff,
-            ])
-            ->values();
-    }
-
-    /**
      * Compare on_order / reservation state for SKUs touched by the last N native marketplace SELL posts.
      *
      * @return array{
