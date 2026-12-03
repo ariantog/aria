@@ -189,6 +189,7 @@ class MarketplaceUnlinkedItemsService
             ->select([
                 'items.*',
                 'wi.quantity as warehouse_qty',
+                'wi.on_order as warehouse_on_order',
             ])
             ->join('warehouse_item as wi', function ($join) use ($warehouseId, $filters) {
                 $join->on('wi.item_id', '=', 'items.id')
@@ -380,6 +381,7 @@ class MarketplaceUnlinkedItemsService
             'code' => $item->code,
             'name' => $item->name,
             'warehouse_qty' => (float) ($item->warehouse_qty ?? 0),
+            'warehouse_on_order' => (float) ($item->warehouse_on_order ?? 0),
             'shopee_unlinked' => $shopeeUnlinked,
             'tiktok_unlinked' => $tiktokUnlinked,
             'missing_fields' => array_values(array_unique($missing)),
