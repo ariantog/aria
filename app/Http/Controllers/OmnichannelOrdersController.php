@@ -385,12 +385,14 @@ class OmnichannelOrdersController extends Controller
             return response()->json($payload);
         }
 
+        $manualPost = $this->manualSellPostViewState($channel, $orderRef, $channel);
         $stockPost = $this->stockPostPanelForDetail($channel, $orderRef, $channel);
 
         return view('omnichannel.partials.order-detail-panel', [
             'detail' => $payload,
             'statusPresenter' => $statusPresenter,
             'stockPost' => $stockPost,
+            'manualPost' => $manualPost,
         ]);
     }
 
@@ -612,6 +614,7 @@ class OmnichannelOrdersController extends Controller
     /**
      * @return array{
      *     can_post: bool,
+     *     can_offer: bool,
      *     post_url: ?string,
      *     block_reason: ?string,
      *     post_sell_block_reason: ?string,
@@ -621,6 +624,7 @@ class OmnichannelOrdersController extends Controller
     {
         $empty = [
             'can_post' => false,
+            'can_offer' => false,
             'post_url' => null,
             'block_reason' => null,
             'post_sell_block_reason' => null,
@@ -642,9 +646,10 @@ class OmnichannelOrdersController extends Controller
         $eligibility = app(OmnichannelPostSellEligibility::class);
         $poster = app(OmnichannelShippedOrderPoster::class);
 
-        $canPost = $eligibility->canOfferManualPost($order);
+        $canOffer = $eligibility->canOfferManualPost($order);
         $diagnose = $poster->diagnosePrimarySkipReason($order);
         $blockReason = $diagnose !== '(would post)' ? $diagnose : null;
+        $canPost = $canOffer && $diagnose === '(would post)';
 
         $columnReason = null;
         if (Schema::hasColumn('marketplace_channel_orders', 'post_sell_block_reason')) {
@@ -656,6 +661,7 @@ class OmnichannelOrdersController extends Controller
 
         return [
             'can_post' => $canPost,
+            'can_offer' => $canOffer,
             'post_url' => $canPost
                 ? route('omnichannel.orders.post-sell', ['channel' => strtolower($urlChannel), 'orderRef' => $orderRef])
                 : null,

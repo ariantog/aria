@@ -1,6 +1,8 @@
 @php
 /** @var array<string, mixed>|null $stockPost */
 $stockPost = $stockPost ?? null;
+/** @var array<string, mixed>|null $manualPost */
+$manualPost = $manualPost ?? null;
 @endphp
 @if(is_array($stockPost) && !empty($stockPost['show']))
 <div class="rounded-lg border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-800/30"
@@ -210,6 +212,34 @@ $stockPost = $stockPost ?? null;
         <p class="mt-1 text-[10px] text-gray-500">
             † Sellable listing = fisik − on_order − buffer {{ (int) ($stockPost['listing_buffer'] ?? 0) }} (Shopee low-stock threshold).
         </p>
+    </div>
+    @endif
+
+    @if(is_array($manualPost) && !empty($manualPost['can_offer']))
+    <div class="mt-3 border-t border-gray-100 pt-3 dark:border-gray-700" data-testid="omnichannel-order-manual-post-actions">
+        @if(!empty($manualPost['can_post']) && !empty($manualPost['post_url']))
+        <form method="POST"
+              action="{{ $manualPost['post_url'] }}"
+              onsubmit="return confirm('Proses order ini menjadi transaksi SELL Aria? (Manual native post)')">
+            @csrf
+            <button type="submit"
+                    class="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-4 text-[11px] font-medium text-white hover:bg-blue-800"
+                    data-testid="omnichannel-manual-post-sell">
+                Buat Transaksi Manual
+            </button>
+        </form>
+        @else
+        <button type="button"
+                disabled
+                title="{{ $manualPost['block_reason'] ?? 'Native post diblokir' }}"
+                class="inline-flex h-9 cursor-not-allowed items-center gap-1.5 rounded-lg bg-blue-700 px-4 text-[11px] font-medium text-white opacity-50"
+                data-testid="omnichannel-manual-post-sell">
+            Buat Transaksi Manual
+        </button>
+        @if(!empty($manualPost['block_reason']))
+        <p class="mt-1 text-[10px] text-amber-800">{{ $manualPost['block_reason'] }}</p>
+        @endif
+        @endif
     </div>
     @endif
 </div>

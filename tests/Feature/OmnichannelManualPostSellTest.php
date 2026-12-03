@@ -5,6 +5,7 @@ use App\Models\Item;
 use App\Models\Jubeliosync;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
+use App\Models\MarketplaceOrderShadow;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\WarehouseItem;
@@ -110,6 +111,80 @@ it('posts sell via manual post route', function () {
 
     expect((int) $order->posted_transaction_id)->toBeGreaterThan(0)
         ->and(Transaction::query()->whereKey($order->posted_transaction_id)->exists())->toBeTrue();
+});
+
+it('shows enabled manual post button in order drawer partial when gates pass', function () {
+    seedManualPostFixture(['order_ref' => 'DRAWER-POST-OK']);
+
+    $admin = omnichannelOrdersUser();
+
+    $html = $this->actingAs($admin)
+        ->get(route('omnichannel.orders.show', ['channel' => 'tiktok', 'orderRef' => 'DRAWER-POST-OK']))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-manual-post-sell"', false)
+        ->assertSee('Buat Transaksi Manual', false)
+        ->getContent();
+
+    expect($html)->not->toMatch('/data-testid="omnichannel-manual-post-sell"[^>]*disabled/i');
+});
+
+it('shows disabled manual post in drawer when sku is unlinked', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $orderRef = 'DRAWER-UNLINKED-1';
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'COMPLETED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+        'post_sell_block_reason' => 'SKU belum terhubung Shopee: model_id 44001.',
+    ]);
+
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 9001,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'COMPLETED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'UNLINKED-DRAWER-SKU',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 88001,
+                    'shopee_model_id' => 44001,
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $admin = omnichannelOrdersUser();
+
+    $html = $this->actingAs($admin)
+        ->get(route('omnichannel.orders.show', ['channel' => 'shopee', 'orderRef' => $orderRef]))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-manual-post-sell"', false)
+        ->assertSee('Buat Transaksi Manual', false)
+        ->getContent();
+
+    expect($html)->toMatch('/data-testid="omnichannel-order-manual-post-actions"[\s\S]*disabled[\s\S]*data-testid="omnichannel-manual-post-sell"/s');
 });
 
 it('refuses manual post when already posted', function () {

@@ -77,7 +77,10 @@ $apiDetail = $detail['api_detail'] ?? null;
     </div>
     @endif
     @php $sellPost = $detail['sell_post'] ?? null; @endphp
-    @include('omnichannel.partials.order-stock-post-panel', ['stockPost' => $stockPost ?? null])
+    @include('omnichannel.partials.order-stock-post-panel', [
+        'stockPost' => $stockPost ?? null,
+        'manualPost' => $manualPost ?? null,
+    ])
 
     @if(is_array($sellPost))
     <div class="rounded-lg border border-gray-200 bg-white p-3" data-testid="omnichannel-order-sell-post-detail">
