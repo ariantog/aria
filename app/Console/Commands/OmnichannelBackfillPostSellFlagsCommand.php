@@ -12,15 +12,15 @@ use App\Services\Marketplace\OmnichannelPostSellStatsScope;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use Illuminate\Console\Command;
 use Illuminate\Support\Collection;
-
 class OmnichannelBackfillPostSellFlagsCommand extends Command
 {
     protected $signature = 'omnichannel:backfill-post-sell-flags
                             {--chunk=500 : Rows per batch}
-                            {--all : Scan entire marketplace_channel_orders (maintainer; default is post-sell rolling window only)}
+                            {--window : Recompute all orders in the post-sell rolling window (heavy)}
+                            {--all : Scan entire marketplace_channel_orders (maintainer; implies --window scope without window filter)}
                             {--dry-run : Count rows that would be updated without writing}';
 
-    protected $description = 'Backfill post-sell / ops denormalized flags on marketplace_channel_orders';
+    protected $description = 'Recompute post-sell KPI flags; default scans only post_sell_kpi_eligible rows';
 
     public function handle(
         MarketplaceChannelOrderPostSellFlags $flags,
@@ -39,11 +39,22 @@ class OmnichannelBackfillPostSellFlagsCommand extends Command
         $chunk = max(1, (int) $this->option('chunk'));
         $dryRun = (bool) $this->option('dry-run');
         $scanAll = (bool) $this->option('all');
+        $scanWindow = $scanAll || (bool) $this->option('window');
 
         $query = MarketplaceChannelOrder::query()->orderBy('id');
-        if (! $scanAll) {
+        if ($scanAll) {
+            // entire table
+        } elseif ($scanWindow) {
             $query->whereIn('channel', $eligibility->allowedChannels());
             $scope->constrainRollingWindow($query);
+        } else {
+            if (! $flags->kpiColumnsReady()) {
+                $this->warn('Kolom post_sell_kpi_eligible belum ada — gunakan --window atau jalankan migrasi.');
+
+                return self::FAILURE;
+            }
+            $query->whereIn('channel', $eligibility->allowedChannels())
+                ->where('post_sell_kpi_eligible', true);
         }
 
         $startedAt = microtime(true);
@@ -57,7 +68,9 @@ class OmnichannelBackfillPostSellFlagsCommand extends Command
 
         $scopeLabel = $scanAll
             ? 'seluruh marketplace_channel_orders'
-            : 'post-sell rolling window ('.implode(', ', $eligibility->allowedChannels()).')';
+            : ($scanWindow
+                ? 'post-sell rolling window ('.implode(', ', $eligibility->allowedChannels()).')'
+                : 'post_sell_kpi_eligible=true ('.implode(', ', $eligibility->allowedChannels()).')');
         $this->line("Memindai: {$scopeLabel}, chunk={$chunk}.");
 
         $query->chunkById($chunk, function (Collection $orders) use (
