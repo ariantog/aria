@@ -704,7 +704,8 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                 $sellState = $postSellRow['state'] ?? (empty($postSellRow['posted']) ? null : 'posted');
                                 $sellTxnId = (int) ($postSellRow['posted_transaction_id'] ?? 0);
                                 $sellInvoice = trim((string) ($postSellRow['invoice'] ?? ''));
-                                $sellReject = $postSellRow['reject_reason'] ?? null;
+                                $sellReject = $postSellRow['reject_reason']
+                                    ?? (filled($row->post_sell_block_reason ?? null) ? (string) $row->post_sell_block_reason : null);
                                 $sellRejectShort = $sellReject !== null && $sellReject !== ''
                                     ? \Illuminate\Support\Str::limit($sellReject, 48)
                                     : null;

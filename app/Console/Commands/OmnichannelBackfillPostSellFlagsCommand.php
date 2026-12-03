@@ -95,6 +95,9 @@ class OmnichannelBackfillPostSellFlagsCommand extends Command
                     $patch['post_sell_kpi_eligible'] = $next['post_sell_kpi_eligible'] ?? false;
                     $patch['post_sell_kpi_error'] = $next['post_sell_kpi_error'] ?? false;
                 }
+                if ($flags->blockReasonColumnReady()) {
+                    $patch['post_sell_block_reason'] = $next['post_sell_block_reason'] ?? null;
+                }
 
                 if (! $this->patchDiffersFromModel($order, $patch)) {
                     continue;

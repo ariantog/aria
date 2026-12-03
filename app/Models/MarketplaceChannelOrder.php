@@ -55,6 +55,7 @@ class MarketplaceChannelOrder extends Model
         'native_marketplace_posted',
         'post_sell_kpi_eligible',
         'post_sell_kpi_error',
+        'post_sell_block_reason',
     ];
 
     protected function casts(): array
