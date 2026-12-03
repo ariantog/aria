@@ -139,6 +139,8 @@ Response includes `created`, `updated`, and `skipped` arrays.
 
 **Manual native SELL (detail page):** On TikTok/Tokopedia unified order detail (`/omnichannel/tiktok/{orderRef}` etc.), **Buat Transaksi Manual** posts one shipped order through `OmnichannelShippedOrderPoster::postOrder(..., dryRun: false)` — same path as `omnichannel:post-shipped-orders --order-ref=`, not a dry-run. Permission: `omnichannel-orders` (`Omnichannel::userCanOrders`). Shown when the order is in the shipped ops bucket, has mapped gudang, and no native/Jubelio sell block; blocked reason shown from diagnose / optional `post_sell_block_reason` column when present.
 
+**Stock & post panel (order detail):** When native post is relevant (shipped bucket + mapped gudang, native post enabled), unified channel order detail includes **Stock & post** — per resolved post line: physical `warehouse_item.quantity`, Aria `on_order`, `SUM(marketplace_on_order_reservations)` for this order ref, listing sellable hint (fisik − on_order − Shopee low-stock buffer), and qty needed. Documents that **native post stock gate uses physical qty only**. Maintainers may **adjust `on_order` only** (`POST …/adjust-on-order`, `WarehouseItem::applyOnOrderDelta`); physical shortages link to **Cek stok** / transaksi sell — no direct qty edit on this form. Mismatch/link errors deep-link to **Item links** with warehouse + SKU hints.
+
 ### Warehouse mapping audit (v1)
 
 | Channel → Aria gudang | Authoritative table | Notes |
