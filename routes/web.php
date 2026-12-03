@@ -153,6 +153,7 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
         ->name('omnichannel.returns.dismiss');
     Route::post('omnichannel/returns/{marketplaceChannelOrder}/push-shopee-listing', [App\Http\Controllers\OmnichannelReturnsController::class, 'pushShopeeListing'])
         ->name('omnichannel.returns.push-shopee-listing');
+    Route::get('omnichannel/orders/panduan-stock-post.pdf', [App\Http\Controllers\OmnichannelOrdersController::class, 'stockPostPanelPanduanPdf'])->name('omnichannel.orders.stock-post-panduan-pdf');
     Route::get('omnichannel/orders', [App\Http\Controllers\OmnichannelOrdersController::class, 'index'])->name('omnichannel.orders.index');
     Route::get('omnichannel/orders/export-siap-proses', [App\Http\Controllers\OmnichannelOrdersController::class, 'exportSiapProses'])
         ->name('omnichannel.orders.export-siap-proses');

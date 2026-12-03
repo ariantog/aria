@@ -286,6 +286,9 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
             </p>
             @else
             <p class="mt-1 text-sm text-gray-600">Current orders — klik kartu status; detail baris dimuat lazily.</p>
+            <a href="{{ route('omnichannel.orders.stock-post-panduan-pdf') }}"
+               class="mt-2 inline-flex items-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-900 hover:bg-blue-100"
+               data-testid="omnichannel-orders-download-stock-post-panduan-pdf">Unduh panduan Stock &amp; post (PDF)</a>
             @endif
         </div>
         @if($isEventsView)
