@@ -20,6 +20,10 @@ class ItemPostSellFlagsObserver
 
     public function saved(Item $item): void
     {
+        if ($item->wasRecentlyCreated) {
+            return;
+        }
+
         $changed = [];
         foreach (self::LINK_KEYS as $key) {
             if ($item->wasChanged($key)) {
