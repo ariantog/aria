@@ -22,6 +22,7 @@ use App\Services\Marketplace\OmnichannelOrderSellPostListState;
 use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
+use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use App\Services\Marketplace\OmnichannelSiapProsesOrdersExport;
 use App\Models\MarketplaceMissedPushGap;
 use App\Services\Marketplace\MarketplaceMissedPushGapQuery;
@@ -428,12 +429,135 @@ class OmnichannelOrdersController extends Controller
 
         $detail = $detailReader->build($storageChannel, $orderRef);
 
+        $manualPost = $this->manualSellPostViewState($storageChannel, $orderRef, $channel);
+
         return view('omnichannel.channel-order-show', [
             'channelLabel' => $channel === 'tokopedia' ? 'Tokopedia' : ucfirst($storageChannel),
             'storageChannel' => $storageChannel,
+            'urlChannel' => strtolower($channel),
             'detail' => $detail,
             'statusPresenter' => $statusPresenter,
+            'manualPost' => $manualPost,
         ]);
+    }
+
+    public function postSell(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        OmnichannelShippedOrderPoster $poster,
+        OmnichannelPostSellEligibility $eligibility,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        $urlChannel = strtolower($channel);
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Tabel marketplace_channel_orders belum ada.');
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order tidak ditemukan.');
+        }
+
+        if (! $eligibility->canOfferManualPost($order)) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order ini tidak dapat diposting manual.');
+        }
+
+        $result = $poster->postOrder($order, false);
+
+        if ($result['posted']) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('success', 'Transaksi SELL dibuat untuk '.$order->order_ref.'.');
+        }
+
+        if ($result['skipped']) {
+            $message = $result['error'] ?? 'Order dilewati.';
+            if ($message === 'Transaction sudah ada.') {
+                return $this->redirectToOrderShow($urlChannel, $orderRef)
+                    ->with('success', 'Invoice sudah ada — order ditandai terhubung.');
+            }
+
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('warning', $message);
+        }
+
+        return $this->redirectToOrderShow($urlChannel, $orderRef)
+            ->with('error', $result['error'] ?? 'Posting gagal.');
+    }
+
+    /**
+     * @return array{
+     *     can_post: bool,
+     *     post_url: ?string,
+     *     block_reason: ?string,
+     *     post_sell_block_reason: ?string,
+     * }
+     */
+    private function manualSellPostViewState(string $storageChannel, string $orderRef, string $urlChannel): array
+    {
+        $empty = [
+            'can_post' => false,
+            'post_url' => null,
+            'block_reason' => null,
+            'post_sell_block_reason' => null,
+        ];
+
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return $empty;
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $empty;
+        }
+
+        $eligibility = app(OmnichannelPostSellEligibility::class);
+        $poster = app(OmnichannelShippedOrderPoster::class);
+
+        $canPost = $eligibility->canOfferManualPost($order);
+        $diagnose = $poster->diagnosePrimarySkipReason($order);
+        $blockReason = $diagnose !== '(would post)' ? $diagnose : null;
+
+        $columnReason = null;
+        if (Schema::hasColumn('marketplace_channel_orders', 'post_sell_block_reason')) {
+            $raw = trim((string) ($order->post_sell_block_reason ?? ''));
+            $columnReason = $raw !== '' ? $raw : null;
+        }
+
+        $displayBlock = $columnReason ?? $blockReason;
+
+        return [
+            'can_post' => $canPost,
+            'post_url' => $canPost
+                ? route('omnichannel.orders.post-sell', ['channel' => strtolower($urlChannel), 'orderRef' => $orderRef])
+                : null,
+            'block_reason' => $displayBlock,
+            'post_sell_block_reason' => $columnReason,
+        ];
+    }
+
+    private function redirectToOrderShow(string $urlChannel, string $orderRef): RedirectResponse
+    {
+        return match ($urlChannel) {
+            'tokopedia' => redirect()->route('omnichannel.tokopedia.show', ['orderRef' => $orderRef]),
+            'tiktok' => redirect()->route('omnichannel.tiktok.show', ['orderRef' => $orderRef]),
+            'shopee' => redirect()->route('omnichannel.shopee.show', ['ordersn' => $orderRef]),
+            default => redirect()->route('omnichannel.orders.show', ['channel' => $urlChannel, 'orderRef' => $orderRef]),
+        };
     }
 
     private function resolveStorageChannel(string $channel): string

@@ -117,6 +117,33 @@ class OmnichannelPostSellEligibility
         return $this->rejectReason($order) === null;
     }
 
+    /**
+     * Detail-page manual post (not dry-run): shipped window + mapped warehouse, excluding already-linked native/Jubelio block.
+     */
+    public function canOfferManualPost(MarketplaceChannelOrder $order): bool
+    {
+        if ($this->sellPostGuard->nativeAlreadyPosted($order)) {
+            return false;
+        }
+        if (! $this->passesChannelAllowlist($order)) {
+            return false;
+        }
+        if (! $this->passesRollingWindow($order)) {
+            return false;
+        }
+        if ($this->isCancelled($order)) {
+            return false;
+        }
+        if (! $this->passesShippedGate($order)) {
+            return false;
+        }
+        if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
+            return false;
+        }
+
+        return true;
+    }
+
     public function resolveInvoice(MarketplaceChannelOrder $order): string
     {
         return $this->sellPostGuard->resolveCanonicalSellInvoice($order);

@@ -1,0 +1,142 @@
+<?php
+
+use App\Models\Addrbook;
+use App\Models\Item;
+use App\Models\Jubeliosync;
+use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderReservation;
+use App\Models\Transaction;
+use App\Models\User;
+use App\Models\WarehouseItem;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelPostSellEligibility;
+use Spatie\Permission\Models\Permission;
+
+beforeEach(function () {
+    config([
+        'marketplace.post_sell.enabled' => true,
+        'marketplace.post_sell.dry_run' => false,
+        'marketplace.post_sell.gate' => 'shipped',
+        'marketplace.post_sell.max_age_days' => 30,
+        'marketplace.post_sell.channels' => ['shopee', 'tiktok'],
+        'tiktok_shop.driver' => 'mock',
+        'tiktok_shop.enrich_commerce_platform' => false,
+    ]);
+});
+
+function seedManualPostFixture(array $orderOverrides = []): array
+{
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'MANUAL-SKU-1',
+        'price' => 50000,
+        'tiktok_shop_product_id' => 'PROD-MANUAL-1',
+        'tiktok_shop_sku_id' => 'SKU-MANUAL-1',
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 0,
+    ]);
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Shopee Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $defaultRef = $orderOverrides['order_ref'] ?? 'MANUAL-POST-1';
+    $order = createMarketplaceChannelOrder(array_merge([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $defaultRef,
+        'shop_ref' => '9001',
+        'order_status' => 'IN_TRANSIT',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+    ], $orderOverrides));
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $defaultRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 2,
+    ]);
+
+    return compact('warehouse', 'customer', 'item', 'order');
+}
+
+function omnichannelOrdersUser(): User
+{
+    Permission::findOrCreate('omnichannel-orders', 'web');
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    return $user;
+}
+
+it('shows manual post button on channel order detail when eligible', function () {
+    seedManualPostFixture(['order_ref' => 'BTN-SHOW-1']);
+
+    $admin = omnichannelOrdersUser();
+
+    $this->actingAs($admin)
+        ->get(route('omnichannel.tiktok.show', 'BTN-SHOW-1'))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-manual-post-sell"', false)
+        ->assertSee('Buat Transaksi Manual', false);
+});
+
+it('posts sell via manual post route', function () {
+    ['order' => $order] = seedManualPostFixture();
+
+    $admin = omnichannelOrdersUser();
+
+    $this->actingAs($admin)
+        ->post(route('omnichannel.orders.post-sell', ['channel' => 'tiktok', 'orderRef' => $order->order_ref]))
+        ->assertRedirect(route('omnichannel.tiktok.show', $order->order_ref))
+        ->assertSessionHas('success');
+
+    $order->refresh();
+
+    expect((int) $order->posted_transaction_id)->toBeGreaterThan(0)
+        ->and(Transaction::query()->whereKey($order->posted_transaction_id)->exists())->toBeTrue();
+});
+
+it('refuses manual post when already posted', function () {
+    ['order' => $order, 'warehouse' => $warehouse, 'customer' => $customer] = seedManualPostFixture();
+
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'TT-'.$order->order_ref,
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    $order->update([
+        'posted_transaction_id' => $txn->id,
+        'posted_at' => now(),
+    ]);
+
+    expect(app(OmnichannelPostSellEligibility::class)->canOfferManualPost($order->fresh()))->toBeFalse();
+
+    $admin = omnichannelOrdersUser();
+
+    $this->actingAs($admin)
+        ->post(route('omnichannel.orders.post-sell', ['channel' => 'tiktok', 'orderRef' => $order->order_ref]))
+        ->assertRedirect()
+        ->assertSessionHas('error');
+
+    expect(MarketplaceChannelOrder::query()->whereKey($order->id)->value('posted_transaction_id'))
+        ->toBe($txn->id);
+});

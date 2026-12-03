@@ -314,6 +314,25 @@ it('renders the tiktok shop customer chat page', function () {
         ->assertSee('Customer Chat', false);
 });
 
+it('renders omnichannel channel order detail page', function () {
+    config(['tiktok_shop.driver' => 'mock', 'tiktok_shop.enrich_commerce_platform' => false]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => 'BLADE-SMOKE-ORDER',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => 1,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $this->actingAs($this->user)
+        ->get(route('omnichannel.tiktok.show', 'BLADE-SMOKE-ORDER'))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-channel-order-show-page"', false);
+});
+
 it('redirects the marketplace webhooks route to omnichannel orders preserving view', function () {
     $this->actingAs($this->user)
         ->get(route('marketplace.webhooks.index', ['view' => 'events', 'channel' => 'shopee']))
