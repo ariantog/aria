@@ -5,6 +5,7 @@ use App\Models\Item;
 use App\Models\Jubeliosync;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
+use App\Models\Transaction;
 use App\Models\WarehouseItem;
 use App\Services\JubelioService;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
@@ -183,4 +184,68 @@ it('prints sql and emits json without calling jubelio api', function () {
     ]);
     expect($exit)->toBe(0);
     expect(Artisan::output())->toContain('"highlight"');
+});
+
+it('recent native post audit flags stale reservation after marketplace sell', function () {
+    Artisan::call('migrate', [
+        '--path' => 'database/migrations/2026_12_03_140000_add_ops_bucket_and_kpi_flags_to_marketplace_channel_orders.php',
+        '--force' => true,
+    ]);
+
+    if (! Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')) {
+        $this->markTestSkipped('native_marketplace_posted missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    $item = Item::factory()->create(['jubelio_item_id' => 9100, 'code' => 'RECENT-NATIVE-01']);
+
+    WarehouseItem::create([
+        'item_id' => $item->id,
+        'warehouse_id' => $warehouse->id,
+        'warehouse_type' => Addrbook::class,
+        'quantity' => 20,
+        'on_order' => 3,
+    ]);
+
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+        'invoice' => 'SP-RECENT-NATIVE-01',
+    ]);
+
+    $orderRef = 'RECENT-NATIVE-01';
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => 'shop-rn',
+        'order_status' => 'SHIPPED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'posted_transaction_id' => $txn->id,
+        'posted_at' => now(),
+        'native_marketplace_posted' => true,
+        'aria_warehouse_id' => $warehouse->id,
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 2,
+    ]);
+
+    $rows = app(OmnichannelOnOrderJubelioAuditService::class)->buildRecentNativePostRows(50, null);
+
+    expect($rows)->toHaveCount(1)
+        ->and($rows->first()->stale_from_recent_posts_qty)->toBe(2.0)
+        ->and($rows->first()->highlight_reasons)->toContain('stale_after_native_post');
+
+    $this->artisan('omnichannel:audit-on-order-vs-jubelio', ['--recent-posts' => 50])
+        ->expectsOutputToContain('stale_after_native_post')
+        ->assertSuccessful();
 });

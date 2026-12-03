@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\Jubeliosync;
+use App\Models\Transaction;
 use App\Services\JubelioStockCheckService;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -173,6 +174,275 @@ class OmnichannelOnOrderJubelioAuditService
         }
 
         return $rows->filter(fn ($row) => $row->highlight)->values();
+    }
+
+    /**
+     * Compare on_order / reservation state for SKUs touched by the last N native marketplace SELL posts.
+     *
+     * @return array{
+     *     recent_native_posts: int,
+     *     order_refs: list<string>,
+     *     sql: string,
+     *     bindings: list<mixed>,
+     * }
+     */
+    public function recentNativePostsQuerySql(int $recentPosts): array
+    {
+        $query = $this->recentNativePostedOrdersQuery($recentPosts);
+
+        return [
+            'recent_native_posts' => $recentPosts,
+            'order_refs' => [],
+            'sql' => $query->toSql(),
+            'bindings' => $query->getBindings(),
+        ];
+    }
+
+    /**
+     * @return Collection<int, object{
+     *     item_id: int,
+     *     warehouse_id: int,
+     *     item_code: string,
+     *     jubelio_item_id: int,
+     *     warehouse_name: string,
+     *     current_on_order: float,
+     *     reservation_sum: float,
+     *     stale_from_recent_posts_qty: float,
+     *     delta: float,
+     *     highlight: bool,
+     *     highlight_reasons: list<string>,
+     * }>
+     */
+    public function buildRecentNativePostRows(
+        int $recentPosts = 500,
+        ?int $warehouseId = null,
+    ): Collection {
+        if (! Schema::hasTable('marketplace_channel_orders')
+            || ! Schema::hasTable('marketplace_on_order_reservations')) {
+            return collect();
+        }
+
+        $recentPosts = max(1, $recentPosts);
+        $recentOrders = $this->recentNativePostedOrdersQuery($recentPosts)->get();
+        if ($recentOrders->isEmpty()) {
+            return collect();
+        }
+
+        $orderKeys = $recentOrders->map(fn ($row) => [
+            'channel' => (string) $row->channel,
+            'order_ref' => (string) $row->order_ref,
+        ])->all();
+
+        $staleByPair = $this->staleReservationSumForOrderKeys($orderKeys, $warehouseId);
+        $txnPairKeys = $this->pairKeysFromRecentSellTransactions($recentOrders, $warehouseId);
+        $allPairKeys = array_values(array_unique(array_merge(
+            array_keys($staleByPair),
+            $txnPairKeys,
+        )));
+        if ($allPairKeys === []) {
+            return collect();
+        }
+
+        $reservationSums = $this->reservationSumByPair();
+        $pairMeta = $this->fetchPairMetaForKeys($allPairKeys, $warehouseId);
+
+        $rows = collect();
+        foreach ($allPairKeys as $key) {
+            $staleQty = (float) ($staleByPair[$key] ?? 0);
+            [$itemId, $whId] = array_map('intval', explode(':', $key, 2));
+            $meta = $pairMeta[$key] ?? null;
+            if ($meta === null) {
+                continue;
+            }
+
+            $currentOnOrder = (float) ($meta->current_on_order ?? 0);
+            $reservationSum = (float) ($reservationSums[$key] ?? 0);
+            $delta = $currentOnOrder - $reservationSum;
+
+            $reasons = [];
+            if (abs($delta) > self::QTY_EPSILON) {
+                $reasons[] = 'ledger_vs_column';
+            }
+            if ($staleQty > self::QTY_EPSILON) {
+                $reasons[] = 'stale_after_native_post';
+            }
+
+            $rows->push((object) [
+                'item_id' => $itemId,
+                'warehouse_id' => $whId,
+                'item_code' => (string) ($meta->item_code ?? ''),
+                'jubelio_item_id' => (int) ($meta->jubelio_item_id ?? 0),
+                'warehouse_name' => (string) ($meta->warehouse_name ?? ''),
+                'current_on_order' => $currentOnOrder,
+                'reservation_sum' => $reservationSum,
+                'stale_from_recent_posts_qty' => $staleQty,
+                'delta' => $delta,
+                'highlight' => $reasons !== [],
+                'highlight_reasons' => $reasons,
+            ]);
+        }
+
+        return $rows->filter(fn ($row) => $row->highlight)->values();
+    }
+
+    private function recentNativePostedOrdersQuery(int $limit): Builder
+    {
+        $query = DB::table('marketplace_channel_orders as o')
+            ->join('transactions as t', function ($join) {
+                $join->on('t.id', '=', 'o.posted_transaction_id')
+                    ->where('t.type', '=', Transaction::TYPE_SELL)
+                    ->where('t.submit_type', '=', Transaction::SUBMIT_TYPE_MARKETPLACE);
+            })
+            ->where('o.posted_transaction_id', '>', 0)
+            ->select([
+                'o.channel',
+                'o.order_ref',
+                'o.posted_transaction_id',
+                'o.posted_at',
+                't.date as transaction_date',
+            ]);
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')) {
+            $query->where('o.native_marketplace_posted', true);
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'posted_at')) {
+            $query->orderByDesc('o.posted_at');
+        }
+        $query->orderByDesc('o.posted_transaction_id');
+
+        return $query->limit($limit);
+    }
+
+    /**
+     * @param  list<array{channel: string, order_ref: string}>  $orderKeys
+     * @return array<string, float>
+     */
+    private function staleReservationSumForOrderKeys(array $orderKeys, ?int $warehouseId): array
+    {
+        if ($orderKeys === []) {
+            return [];
+        }
+
+        $query = DB::table('marketplace_on_order_reservations as r')
+            ->select([
+                'r.warehouse_id',
+                'r.item_id',
+                DB::raw('SUM(r.qty) as stale_qty'),
+            ])
+            ->where(function ($outer) use ($orderKeys) {
+                foreach ($orderKeys as $key) {
+                    $outer->orWhere(function ($q) use ($key) {
+                        $q->where('r.channel', $key['channel'])
+                            ->where('r.order_ref', $key['order_ref']);
+                    });
+                }
+            })
+            ->groupBy('r.warehouse_id', 'r.item_id');
+
+        if ($warehouseId !== null && $warehouseId > 0) {
+            $query->where('r.warehouse_id', $warehouseId);
+        }
+
+        $out = [];
+        foreach ($query->get() as $row) {
+            $pairKey = (int) $row->item_id.':'.(int) $row->warehouse_id;
+            $out[$pairKey] = (float) ($row->stale_qty ?? 0);
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  Collection<int, object>  $recentOrders
+     * @return list<string>
+     */
+    private function pairKeysFromRecentSellTransactions(Collection $recentOrders, ?int $warehouseId): array
+    {
+        $txnIds = $recentOrders
+            ->pluck('posted_transaction_id')
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($txnIds === [] || ! Schema::hasTable('transaction_details')) {
+            return [];
+        }
+
+        $query = DB::table('transaction_details as td')
+            ->join('transactions as t', 't.id', '=', 'td.transaction_id')
+            ->whereIn('td.transaction_id', $txnIds)
+            ->where('t.type', Transaction::TYPE_SELL)
+            ->where('t.submit_type', Transaction::SUBMIT_TYPE_MARKETPLACE)
+            ->select(['td.item_id', 't.sender_id as warehouse_id'])
+            ->distinct();
+
+        if ($warehouseId !== null && $warehouseId > 0) {
+            $query->where('t.sender_id', $warehouseId);
+        }
+
+        $keys = [];
+        foreach ($query->get() as $row) {
+            $keys[] = (int) $row->item_id.':'.(int) $row->warehouse_id;
+        }
+
+        return $keys;
+    }
+
+    /**
+     * @param  list<string>  $pairKeys item_id:warehouse_id
+     * @return array<string, object{item_code: string, jubelio_item_id: int, warehouse_name: string, current_on_order: float}>
+     */
+    private function fetchPairMetaForKeys(array $pairKeys, ?int $warehouseId): array
+    {
+        if ($pairKeys === []) {
+            return [];
+        }
+
+        $itemIds = [];
+        $warehouseIds = [];
+        foreach ($pairKeys as $key) {
+            [$itemId, $whId] = array_map('intval', explode(':', $key, 2));
+            $itemIds[$itemId] = true;
+            $warehouseIds[$whId] = true;
+        }
+
+        $query = DB::table('warehouse_item as wi')
+            ->join('items', 'items.id', '=', 'wi.item_id')
+            ->join('customers as wh', 'wh.id', '=', 'wi.warehouse_id')
+            ->whereIn('wi.item_id', array_keys($itemIds))
+            ->whereIn('wi.warehouse_id', array_keys($warehouseIds));
+
+        if (Schema::hasColumn('warehouse_item', 'on_order')) {
+            $query->addSelect('wi.on_order as current_on_order');
+        } else {
+            $query->selectRaw('0 as current_on_order');
+        }
+
+        $query->addSelect([
+            'wi.item_id',
+            'wi.warehouse_id',
+            'items.code as item_code',
+            'items.jubelio_item_id',
+            'wh.name as warehouse_name',
+        ]);
+
+        if ($warehouseId !== null && $warehouseId > 0) {
+            $query->where('wi.warehouse_id', $warehouseId);
+        }
+
+        $out = [];
+        foreach ($query->get() as $row) {
+            $key = (int) $row->item_id.':'.(int) $row->warehouse_id;
+            if (! in_array($key, $pairKeys, true)) {
+                continue;
+            }
+            $out[$key] = $row;
+        }
+
+        return $out;
     }
 
     private function warehousePairsQuery(?int $warehouseId = null): Builder
