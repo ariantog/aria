@@ -31,6 +31,7 @@ use App\Models\MarketplaceMissedPushGap;
 use App\Services\Marketplace\MarketplaceMissedPushGapQuery;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\ShopeeMissedPushReconcileService;
+use App\Services\Omnichannel\OmnichannelStockPostPanelGuidePdfService;
 use App\Services\Shopee\ShopeeShippingDocumentService;
 use App\Services\TikTokShop\TikTokShopShippingDocumentService;
 use Illuminate\Http\JsonResponse;
@@ -38,11 +39,19 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use ZipArchive;
 
 class OmnichannelOrdersController extends Controller
 {
+    public function stockPostPanelPanduanPdf(Request $request, OmnichannelStockPostPanelGuidePdfService $pdf): Response
+    {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        return $pdf->download();
+    }
+
     public function index(
         Request $request,
         MarketplaceWebhookInboxQuery $inboxQuery,

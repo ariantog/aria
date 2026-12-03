@@ -7,7 +7,12 @@ $manualPost = $manualPost ?? null;
 @if(is_array($stockPost) && !empty($stockPost['show']))
 <div class="rounded-lg border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-800/30"
      data-testid="omnichannel-order-stock-post-panel">
-    <p class="text-[10px] font-semibold uppercase text-gray-500">Stock &amp; post</p>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <p class="text-[10px] font-semibold uppercase text-gray-500">Stock &amp; post</p>
+        <a href="{{ route('omnichannel.orders.stock-post-panduan-pdf') }}"
+           class="text-[10px] font-medium text-blue-700 hover:underline"
+           data-testid="omnichannel-stock-post-panel-panduan-pdf">Panduan tombol (PDF)</a>
+    </div>
     <p class="mt-1 text-[11px] text-gray-600">
         <span class="font-medium">Native post</span> memeriksa stok fisik (<code class="text-[10px]">warehouse_item.quantity</code>) saja — bukan sellable listing.
         Sellable marketplace ≈ fisik − on_order − buffer listing (buffer dari Omnichannel → Settings).
