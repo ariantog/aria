@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Item;
 use App\Models\Jubelioorder;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\Omnichannel;
 use App\Models\Transaction;
+use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbDocumentState;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPrintGuard;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPromoter;
@@ -18,6 +20,7 @@ use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use App\Services\Marketplace\OmnichannelOpsBucketStatsCache;
 use App\Services\Marketplace\OmnichannelOrderDetailReader;
+use App\Services\Marketplace\OmnichannelOrderStockPostPresenter;
 use App\Services\Marketplace\OmnichannelOrderSellPostListState;
 use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
@@ -382,9 +385,12 @@ class OmnichannelOrdersController extends Controller
             return response()->json($payload);
         }
 
+        $stockPost = $this->stockPostPanelForDetail($channel, $orderRef, $channel);
+
         return view('omnichannel.partials.order-detail-panel', [
             'detail' => $payload,
             'statusPresenter' => $statusPresenter,
+            'stockPost' => $stockPost,
         ]);
     }
 
@@ -430,6 +436,7 @@ class OmnichannelOrdersController extends Controller
         $detail = $detailReader->build($storageChannel, $orderRef);
 
         $manualPost = $this->manualSellPostViewState($storageChannel, $orderRef, $channel);
+        $stockPost = $this->stockPostPanelForDetail($storageChannel, $orderRef, $channel);
 
         return view('omnichannel.channel-order-show', [
             'channelLabel' => $channel === 'tokopedia' ? 'Tokopedia' : ucfirst($storageChannel),
@@ -438,7 +445,114 @@ class OmnichannelOrdersController extends Controller
             'detail' => $detail,
             'statusPresenter' => $statusPresenter,
             'manualPost' => $manualPost,
+            'stockPost' => $stockPost,
         ]);
+    }
+
+    public function adjustOnOrder(
+        Request $request,
+        string $channel,
+        string $orderRef,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        $urlChannel = strtolower($channel);
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        $validated = $request->validate([
+            'warehouse_id' => ['required', 'integer', 'min:1'],
+            'item_id' => ['required', 'integer', 'min:1'],
+            'adjust_mode' => ['required', 'in:target,delta'],
+            'target_on_order' => ['nullable', 'numeric', 'min:0'],
+            'delta_on_order' => ['nullable', 'numeric'],
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $warehouseId = (int) $validated['warehouse_id'];
+        $itemId = (int) $validated['item_id'];
+
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Tabel marketplace_channel_orders belum ada.');
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order tidak ditemukan.');
+        }
+
+        if ((int) ($order->aria_warehouse_id ?? 0) !== $warehouseId) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Gudang tidak cocok dengan order ini.');
+        }
+
+        $delta = 0.0;
+        if ($validated['adjust_mode'] === 'delta') {
+            if (! isset($validated['delta_on_order'])) {
+                return $this->redirectToOrderShow($urlChannel, $orderRef)
+                    ->with('error', 'Isi delta on_order.');
+            }
+            $delta = (float) $validated['delta_on_order'];
+        } else {
+            if (! isset($validated['target_on_order'])) {
+                return $this->redirectToOrderShow($urlChannel, $orderRef)
+                    ->with('error', 'Isi nilai target on_order.');
+            }
+            $current = (float) (WarehouseItem::query()
+                ->where('warehouse_id', $warehouseId)
+                ->where('item_id', $itemId)
+                ->value('on_order') ?? 0);
+            $delta = (float) $validated['target_on_order'] - $current;
+        }
+
+        if (abs($delta) < 0.0001) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('warning', 'Tidak ada perubahan on_order.');
+        }
+
+        $row = WarehouseItem::applyOnOrderDelta($warehouseId, $itemId, $delta);
+        $itemCode = Item::query()->whereKey($itemId)->value('code') ?? '#'.$itemId;
+        $note = trim((string) ($validated['note'] ?? ''));
+
+        $message = sprintf(
+            'on_order %s di gudang #%d diset ke %s (Δ %s).',
+            $itemCode,
+            $warehouseId,
+            number_format((float) $row->on_order, 2, '.', ''),
+            ($delta >= 0 ? '+' : '').number_format($delta, 2, '.', ''),
+        );
+        if ($note !== '') {
+            $message .= ' Catatan: '.$note;
+        }
+
+        return $this->redirectToOrderShow($urlChannel, $orderRef)->with('success', $message);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function stockPostPanelForDetail(string $storageChannel, string $orderRef, string $urlChannel): ?array
+    {
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return null;
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return null;
+        }
+
+        return app(OmnichannelOrderStockPostPresenter::class)
+            ->forOrder($order, $urlChannel);
     }
 
     public function postSell(

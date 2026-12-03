@@ -53,6 +53,7 @@ $breadcrumbs = [
         @include('omnichannel.partials.order-detail-panel', [
             'detail' => $detail,
             'statusPresenter' => $statusPresenter,
+            'stockPost' => $stockPost ?? null,
         ])
     </div>
 </div>
