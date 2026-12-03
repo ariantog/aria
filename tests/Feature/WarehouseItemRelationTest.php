@@ -63,10 +63,6 @@ it('warehouse item belongsTo resolves addrbook by warehouse_id', function () {
 });
 
 it('items index sums aria on order across physical warehouses when column exists', function () {
-    if (! Schema::hasColumn('warehouse_item', 'on_order')) {
-        $this->markTestSkipped('warehouse_item.on_order not migrated');
-    }
-
     $whA = Addrbook::factory()->warehouse()->create();
     $whB = Addrbook::factory()->warehouse()->create();
     $item = Item::factory()->create(['name' => 'On Order Sum SKU', 'code' => 'OO-SUM-SKU']);

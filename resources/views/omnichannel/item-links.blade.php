@@ -111,6 +111,7 @@ $buildQuery = fn (array $overrides = []) => array_filter(
                         <th class="px-4 py-3 font-bold">SKU</th>
                         <th class="px-4 py-3 font-bold">Nama</th>
                         <th class="px-4 py-3 font-bold text-right">Qty gudang</th>
+                        <th class="px-4 py-3 font-bold text-right text-orange-700" title="Aria marketplace reserved qty (not physical stock)">On order</th>
                         <th class="px-4 py-3 font-bold">Belum terisi</th>
                         <th class="px-4 py-3 font-bold text-right">Aksi</th>
                     </tr>
@@ -121,6 +122,8 @@ $buildQuery = fn (array $overrides = []) => array_filter(
                         <td class="px-4 py-3 font-mono text-gray-900">{{ $row['code'] }}</td>
                         <td class="px-4 py-3 text-gray-700">{{ $row['name'] }}</td>
                         <td class="px-4 py-3 text-right tabular-nums text-gray-900">{{ number_format($row['warehouse_qty'], 0, ',', '.') }}</td>
+                        @php $rowOnOrder = (float) ($row['warehouse_on_order'] ?? 0); @endphp
+                        <td class="px-4 py-3 text-right font-mono text-xs tabular-nums {{ $rowOnOrder > 0 ? 'font-semibold text-orange-600' : 'text-gray-400' }}" data-testid="omnichannel-item-links-on-order-{{ $row['id'] }}">{{ format_table_amount($rowOnOrder, 0) }}</td>
                         <td class="px-4 py-3">
                             <div class="flex flex-wrap gap-1">
                                 @foreach($row['missing_fields'] as $field)
@@ -142,7 +145,7 @@ $buildQuery = fn (array $overrides = []) => array_filter(
                     </tr>
                     @empty
                     <tr>
-                        <td colspan="5" class="px-4 py-12 text-center text-gray-500">Tidak ada SKU yang cocok dengan filter.</td>
+                        <td colspan="6" class="px-4 py-12 text-center text-gray-500">Tidak ada SKU yang cocok dengan filter.</td>
                     </tr>
                     @endforelse
                 </tbody>

@@ -61,6 +61,65 @@ it('lists shopee-unlinked items with stock in a mapped warehouse', function () {
         ->and($codes)->not->toContain('LINKED-SHOPEE-01');
 });
 
+it('includes warehouse on_order for the selected warehouse on item links rows', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::factory()->create(['warehouse_id' => $warehouse->id, 'shop_id' => 42]);
+
+    $item = Item::factory()->create([
+        'code' => 'ON-ORDER-UNLINKED',
+        'shopee_item_id' => null,
+        'shopee_model_id' => null,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'warehouse_type' => Addrbook::TYPE_WAREHOUSE,
+        'quantity' => 10,
+        'on_order' => 3,
+    ]);
+
+    $service = app(MarketplaceUnlinkedItemsService::class);
+    $page = $service->paginate([
+        'warehouse_id' => $warehouse->id,
+        'channel' => 'shopee',
+        'stock_only' => true,
+    ], 50);
+
+    $row = collect($page->items())->firstWhere('code', 'ON-ORDER-UNLINKED');
+
+    expect($row)->not->toBeNull()
+        ->and($row['warehouse_on_order'])->toBe(3.0);
+});
+
+it('renders on order column on omnichannel item links page', function () {
+    $user = User::factory()->create(['id' => 806]);
+    $user->givePermissionTo('omnichannel-view');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::factory()->create(['warehouse_id' => $warehouse->id, 'shop_id' => 78]);
+
+    $item = Item::factory()->create([
+        'code' => 'UI-ON-ORDER-LINK',
+        'shopee_item_id' => null,
+        'shopee_model_id' => null,
+    ]);
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'warehouse_type' => Addrbook::TYPE_WAREHOUSE,
+        'quantity' => 5,
+        'on_order' => 2,
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.item-links.index', ['warehouse_id' => $warehouse->id]))
+        ->assertOk()
+        ->assertSee('UI-ON-ORDER-LINK', false)
+        ->assertSee('data-testid="omnichannel-item-links-on-order-'.$item->id.'"', false)
+        ->assertSee('>2<', false);
+});
+
 it('excludes zero-qty rows when stock_only is enabled', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     Shopeesync::factory()->create(['warehouse_id' => $warehouse->id, 'shop_id' => 99]);
