@@ -22,6 +22,8 @@ class MarketplaceListingStockPusher
 
     public const TRIGGER_SETTINGS_PILOT = 'settings_pilot_test';
 
+    public const TRIGGER_FLEXI_ON_ORDER_RESERVE = 'flexi_on_order_reserve';
+
     public function __construct(
         private MarketplaceListingPushAllowlist $allowlist,
         private MarketplaceListingSellableCalculator $sellable,
@@ -166,6 +168,22 @@ class MarketplaceListingStockPusher
         }
 
         return $stats;
+    }
+
+    /**
+     * FLEXI on_order reserve — one pre-filtered target (ShopeeFlexiOnOrderListingSync excludes domestic ID).
+     *
+     * @param  array{channel: string, shop_ref: string, shop_cipher: string, platform_location_id: string, platform_warehouse_id: string, warehouse_id: int, commerce_platform: string}  $target
+     * @return array{pushed: int, skipped: int, errors: list<string>}
+     */
+    public function pushFlexiOnOrderReserveTarget(Item $item, array $target, ?string $orderRef): array
+    {
+        return $this->pushOne(
+            $item,
+            $target,
+            self::TRIGGER_FLEXI_ON_ORDER_RESERVE,
+            $orderRef,
+        );
     }
 
     /**
@@ -407,6 +425,7 @@ class MarketplaceListingStockPusher
             self::TRIGGER_TRANSACTION_MANUAL,
             self::TRIGGER_RETURN_MANUAL_SHOPEE,
             self::TRIGGER_SETTINGS_PILOT,
+            self::TRIGGER_FLEXI_ON_ORDER_RESERVE,
         ], true);
     }
 
