@@ -141,6 +141,41 @@ it('resolves tiktok lines from older webhook when newest event is status only', 
         ->and($lines[0]['sku'])->toBe('TT-NATIVE-SKU');
 });
 
+it('resolves tiktok line amount from webhook sale_price', function () {
+    if (! Schema::hasTable('marketplace_webhook_events')) {
+        Artisan::call('migrate', ['--force' => true]);
+    }
+
+    $order = seedTikTokPostOrder(['order_ref' => '587504560018720591']);
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => '587504560018720591',
+        'shop_ref' => 'shop-cipher-1',
+        'idempotency_key' => 'tt-lines-sale-price',
+        'received_at' => now(),
+        'payload' => [
+            'data' => [
+                'order_id' => '587504560018720591',
+                'order_status' => 'IN_TRANSIT',
+                'line_items' => [[
+                    'seller_sku' => 'TT-NATIVE-SKU',
+                    'quantity' => 1,
+                    'sale_price' => 98843,
+                    'original_price' => 129000,
+                    'product_id' => 'PROD-1',
+                    'sku_id' => 'SKU-1',
+                ]],
+            ],
+        ],
+    ]);
+
+    $lines = app(OmnichannelPostSellLineResolver::class)->linesForOrder($order->fresh());
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['amount'])->toBe(98843.0);
+});
+
 it('poster skips with line reason when tiktok has no shadow webhook or reservasi', function () {
     $order = seedTikTokPostOrder();
 
@@ -166,6 +201,7 @@ it('can load tiktok lines via get_order_detail when enabled', function () {
                     'line_items' => [[
                         'seller_sku' => 'TT-NATIVE-SKU',
                         'quantity' => 2,
+                        'sale_price' => 49421.5,
                         'product_id' => 'PROD-1',
                         'sku_id' => 'SKU-1',
                     ]],
@@ -177,7 +213,8 @@ it('can load tiktok lines via get_order_detail when enabled', function () {
     $lines = app(OmnichannelPostSellLineResolver::class)->linesForOrder($order);
 
     expect($lines)->toHaveCount(1)
-        ->and($lines[0]['qty'])->toBe(2.0);
+        ->and($lines[0]['qty'])->toBe(2.0)
+        ->and($lines[0]['amount'])->toBe(98843.0);
 });
 
 it('prefetch persists tiktok detail for line resolver and batch post', function () {

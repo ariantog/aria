@@ -138,6 +138,33 @@ it('matches tokopedia ingress lines via tiktok link columns', function () {
         ->and($result['items'][0]['itemId'])->toBe($item->id);
 });
 
+it('native tiktok matcher uses marketplace line amount not catalog price', function () {
+    $item = Item::factory()->create([
+        'code' => 'GLOVE-01-BLACK-L',
+        'price' => 109000,
+        'tiktok_shop_product_id' => 'PROD-GLOVE',
+        'tiktok_shop_sku_id' => 'SKU-GLOVE',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+    ]);
+
+    $result = app(OmnichannelPostSellItemMatcher::class)->match('tiktok', [
+        [
+            'sku' => 'GLOVE-01-BLACK-L',
+            'tiktok_shop_product_id' => 'PROD-GLOVE',
+            'tiktok_shop_sku_id' => 'SKU-GLOVE',
+            'qty' => 1,
+            'amount' => 98843,
+        ],
+    ]);
+
+    expect($result['error'])->toBeNull()
+        ->and($result['items'])->toHaveCount(1)
+        ->and($result['items'][0]['itemId'])->toBe($item->id)
+        ->and($result['items'][0]['price'])->toBe(98843.0)
+        ->and($result['items'][0]['subtotal'])->toBe(98843.0);
+});
+
 it('eligibility accepts shipped gate without awb_printed_at', function () {
     $order = createMarketplaceChannelOrder([
         'channel' => 'shopee',
