@@ -6,7 +6,9 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelOnOrderReconcileDiagnostics;
 use App\Services\Marketplace\OmnichannelOnOrderReconcileService;
+use App\Services\Marketplace\OmnichannelOnOrderReservationBackfillService;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -392,6 +394,64 @@ it('does not double-subtract posted cancelled orders from active target', functi
         ->activeReservationQtyTotal($warehouse->id);
 
     expect($active)->toBe(0.0);
+});
+
+it('diagnostics counts reserve-bucket open orders and those without reservation rows', function () {
+    if (! Schema::hasTable('marketplace_channel_orders')) {
+        $this->markTestSkipped('marketplace_channel_orders missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+
+    foreach (['OPEN-A', 'OPEN-B'] as $ref) {
+        MarketplaceChannelOrder::query()->create([
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            'order_ref' => $ref,
+            'order_status' => 'PROCESSED',
+            'aria_warehouse_id' => $warehouse->id,
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+        ]);
+    }
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'OPEN-HAS-RES',
+        'order_status' => 'READY_TO_SHIP',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'SHIPPED-NO',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $item = Item::factory()->create();
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'OPEN-HAS-RES',
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 1,
+    ]);
+
+    $summary = app(OmnichannelOnOrderReconcileDiagnostics::class)->summarize($warehouse->id);
+
+    expect((int) $summary['open_channel_orders_reserve_bucket'])->toBe(3)
+        ->and((int) $summary['open_orders_without_reservation_rows'])->toBe(2);
+
+    $backfill = app(OmnichannelOnOrderReservationBackfillService::class)->backfill($warehouse->id, null, false, false);
+
+    expect($backfill['orders_eligible'])->toBe(3)
+        ->and($backfill['skipped_has_reservations'])->toBe(1)
+        ->and($backfill['orders_with_lines'])->toBe(0)
+        ->and($backfill['skipped_no_lines'])->toBe(2);
 });
 
 it('prints ledger-empty hint when open orders lack reservations', function () {
