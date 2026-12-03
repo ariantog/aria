@@ -12,10 +12,24 @@ $stockPost = $stockPost ?? null;
     </p>
 
     @if(!empty($stockPost['post_sell_block_reason']))
-    <p class="mt-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900"
-       data-testid="omnichannel-order-post-sell-block-reason">
-        <span class="font-medium">post_sell_block_reason:</span> {{ $stockPost['post_sell_block_reason'] }}
-    </p>
+    <div class="mt-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900"
+         data-testid="omnichannel-order-post-sell-block-reason">
+        <p>
+            <span class="font-medium">Native post diblokir:</span> {{ $stockPost['post_sell_block_reason'] }}
+        </p>
+        @if(!empty($stockPost['order_fix_actions']))
+        <div class="mt-2 flex flex-wrap gap-2" data-testid="omnichannel-order-post-fix-actions">
+            @foreach($stockPost['order_fix_actions'] as $action)
+            <a href="{{ $action['url'] }}"
+               title="{{ $action['description'] ?? '' }}"
+               data-testid="omnichannel-post-fix-{{ $action['id'] }}"
+               class="@if(($action['style'] ?? 'primary') === 'secondary') inline-flex h-8 items-center rounded-lg border border-gray-300 bg-white px-3 text-[11px] font-medium text-gray-700 hover:bg-gray-50 @else inline-flex h-8 items-center rounded-lg bg-blue-700 px-3 text-[11px] font-medium text-white hover:bg-blue-800 @endif">
+                {{ $action['label'] }}
+            </a>
+            @endforeach
+        </div>
+        @endif
+    </div>
     @endif
 
   @if(!empty($stockPost['warehouse']['name']))
@@ -27,6 +41,18 @@ $stockPost = $stockPost ?? null;
 
     @if(empty($stockPost['lines']))
     <p class="mt-2 text-[11px] text-gray-500">Tidak ada baris reservasi/shadow untuk order ini — perkaya line sebelum post.</p>
+    @if(!empty($stockPost['order_fix_actions']))
+    <div class="mt-2 flex flex-wrap gap-2" data-testid="omnichannel-order-post-fix-actions-empty-lines">
+        @foreach($stockPost['order_fix_actions'] as $action)
+        <a href="{{ $action['url'] }}"
+           title="{{ $action['description'] ?? '' }}"
+           data-testid="omnichannel-post-fix-{{ $action['id'] }}"
+           class="@if(($action['style'] ?? 'primary') === 'secondary') inline-flex h-8 items-center rounded-lg border border-gray-300 bg-white px-3 text-[11px] font-medium text-gray-700 hover:bg-gray-50 @else inline-flex h-8 items-center rounded-lg bg-blue-700 px-3 text-[11px] font-medium text-white hover:bg-blue-800 @endif">
+            {{ $action['label'] }}
+        </a>
+        @endforeach
+    </div>
+    @endif
     @else
     <div class="mt-3 overflow-x-auto">
         <table class="w-full min-w-[36rem] text-left text-[11px]" data-testid="omnichannel-order-stock-post-table">
@@ -55,9 +81,21 @@ $stockPost = $stockPost ?? null;
                         @endif
                         @if(!empty($line['match_error']))
                         <p class="mt-0.5 text-[10px] text-red-700">{{ $line['match_error'] }}</p>
-                        @if(!empty($line['item_links_url']))
-                        <a href="{{ $line['item_links_url'] }}" class="text-[10px] font-medium text-blue-700 hover:underline">Item links</a>
                         @endif
+                        @if(!empty($line['fix_actions']))
+                        <div class="mt-1 flex flex-wrap gap-1.5" data-testid="omnichannel-line-post-fix-actions">
+                            @foreach($line['fix_actions'] as $action)
+                            <a href="{{ $action['url'] }}"
+                               title="{{ $action['description'] ?? '' }}"
+                               data-testid="omnichannel-line-fix-{{ $action['id'] }}"
+                               class="@if(($action['style'] ?? 'primary') === 'secondary') inline-flex h-7 items-center rounded-md border border-gray-300 bg-white px-2 text-[10px] font-medium text-gray-700 hover:bg-gray-50 @else inline-flex h-7 items-center rounded-md bg-blue-700 px-2 text-[10px] font-medium text-white hover:bg-blue-800 @endif">
+                                {{ $action['label'] }}
+                            </a>
+                            @endforeach
+                        </div>
+                        @elseif(!empty($line['item_links_url']))
+                        <a href="{{ $line['item_links_url'] }}"
+                           class="mt-1 inline-flex h-7 items-center rounded-md bg-blue-700 px-2 text-[10px] font-medium text-white hover:bg-blue-800">Hubungkan di Item links</a>
                         @endif
                         @if(!empty($line['physical_short_for_native_post']))
                         <p class="mt-0.5 text-[10px] text-amber-800">Fisik &lt; qty order — native post akan ditolak.</p>
