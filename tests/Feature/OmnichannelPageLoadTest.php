@@ -3,8 +3,13 @@
 use App\Jobs\WarmOmnichannelOpsBucketStatsJob;
 use App\Models\OmnichannelPostSellStat;
 use App\Models\User;
+use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
+use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
+use App\Services\Marketplace\OmnichannelOpsBucketStatsCache;
 use App\Services\Marketplace\OmnichannelPostSellStatsQuery;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Mockery\MockInterface;
@@ -44,8 +49,21 @@ it('orders index avoids sync post sell rebuild and ops aggregate on http get', f
     $user = User::factory()->create();
     app(\App\Services\PermissionGenerator::class)->generateForModule('Omnichannel');
 
+    $request = Request::create('/omnichannel/orders', 'GET', ['view' => 'orders']);
+    $request->setUserResolver(fn () => $user);
+    $filters = app(MarketplaceWebhookInboxQuery::class)->parseFilters($request);
+    $cache = app(OmnichannelOpsBucketStatsCache::class);
+    $stale = app(MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts();
+    unset($stale['native_posted']);
+    Cache::put(OmnichannelOpsBucketStatsCache::STALE_KEY_PREFIX.$cache->fingerprint($filters), $stale);
+
     $this->mock(OmnichannelPostSellStatsQuery::class, function (MockInterface $mock): void {
         $mock->shouldNotReceive('computeCountsFromDatabase');
+    });
+
+    $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock): void {
+        $mock->shouldNotReceive('aggregateBucketCounts');
+        $mock->shouldIgnoreMissing();
     });
 
     $this->actingAs($user)

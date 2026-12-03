@@ -294,18 +294,103 @@ it('persists expected_sell_invoice on channel order save when column exists', fu
     expect($order->expected_sell_invoice)->toBe('SP-INV-COL-PERSIST');
 });
 
-it('queues async ops bucket warm on http cache miss instead of sync aggregate', function () {
+it('syncs ops bucket aggregate on async miss when no stale snapshot', function () {
     Queue::fake();
     config(['marketplace.dashboard_cache.ops_bucket_sync_warm' => false]);
+    Cache::flush();
+
+    $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock): void {
+        $mock->shouldReceive('aggregateBucketCounts')
+            ->once()
+            ->andReturn([
+                MarketplaceChannelOrderOpsBucket::BUCKET_ALL => 2,
+                MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED => 1,
+                MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP => 0,
+                MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT => 1,
+                MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED => 0,
+                MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED => 0,
+                MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT => 0,
+                MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL => 0,
+            ]);
+        $mock->shouldNotReceive('countBuckets');
+    });
+
+    $filters = [
+        'channel' => 'all',
+        'date_from' => null,
+        'date_to' => null,
+        'warehouse_id' => null,
+        'shop_ref' => null,
+        'order_ref' => null,
+    ];
+    $cache = app(OmnichannelOpsBucketStatsCache::class);
+    $counts = $cache->countBuckets(MarketplaceChannelOrder::query(), $filters);
+
+    expect($counts[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(2)
+        ->and($cache->lastCountsWereStale())->toBeFalse();
+
+    Queue::assertNotPushed(WarmOmnichannelOpsBucketStatsJob::class);
+});
+
+it('queues ops bucket warm and marks stale when snapshot exists on cache miss', function () {
+    Queue::fake();
+    config(['marketplace.dashboard_cache.ops_bucket_sync_warm' => false]);
+    Cache::flush();
+
+    $filters = [
+        'channel' => 'all',
+        'date_from' => null,
+        'date_to' => null,
+        'warehouse_id' => null,
+        'shop_ref' => null,
+        'order_ref' => null,
+    ];
+    $cache = app(OmnichannelOpsBucketStatsCache::class);
+    $stale = [
+        MarketplaceChannelOrderOpsBucket::BUCKET_ALL => 12,
+        MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED => 3,
+        MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP => 2,
+        MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT => 4,
+        MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED => 1,
+        MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED => 1,
+        MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT => 0,
+        MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL => 1,
+    ];
+    Cache::put(OmnichannelOpsBucketStatsCache::STALE_KEY_PREFIX.$cache->fingerprint($filters), $stale);
+
+    $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock): void {
+        $mock->shouldNotReceive('aggregateBucketCounts');
+    });
+
+    $counts = $cache->countBuckets(MarketplaceChannelOrder::query(), $filters);
+
+    expect($counts[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(12)
+        ->and($cache->lastCountsWereStale())->toBeTrue();
+
+    Queue::assertPushed(WarmOmnichannelOpsBucketStatsJob::class);
+});
+
+it('orders index shows ops stale hint when serving snapshot on cache miss', function () {
+    Queue::fake();
+    config(['marketplace.dashboard_cache.ops_bucket_sync_warm' => false]);
+    Cache::flush();
 
     $user = User::factory()->create();
     app(\App\Services\PermissionGenerator::class)->generateForModule('Omnichannel');
 
+    $request = \Illuminate\Http\Request::create('/omnichannel/orders', 'GET', ['view' => 'orders']);
+    $request->setUserResolver(fn () => $user);
+    $filters = app(\App\Services\Marketplace\MarketplaceWebhookInboxQuery::class)->parseFilters($request);
+    $cache = app(OmnichannelOpsBucketStatsCache::class);
+    Cache::put(
+        OmnichannelOpsBucketStatsCache::STALE_KEY_PREFIX.$cache->fingerprint($filters),
+        app(MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts(),
+    );
+
     $this->actingAs($user)
         ->get(route('omnichannel.orders.index', ['view' => 'orders']))
-        ->assertOk();
-
-    Queue::assertPushed(WarmOmnichannelOpsBucketStatsJob::class);
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-ops-bucket-stats-stale"', false);
 });
 
 it('queues debounced stats refresh instead of sync rebuild on missing snapshot row', function () {

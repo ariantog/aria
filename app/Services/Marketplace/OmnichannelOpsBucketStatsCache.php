@@ -13,6 +13,8 @@ class OmnichannelOpsBucketStatsCache
 
     public const WARM_LOCK_PREFIX = 'omnichannel.ops_buckets.warm_lock.';
 
+    private bool $lastCountsWereStale = false;
+
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private OmnichannelDashboardCacheBuster $buster,
@@ -25,6 +27,8 @@ class OmnichannelOpsBucketStatsCache
      */
     public function countBuckets(Builder $baseQuery, array $filters, ?User $viewer = null): array
     {
+        $this->lastCountsWereStale = false;
+
         $ttl = max(30, (int) config('marketplace.dashboard_cache.ops_bucket_ttl_seconds', 90));
         $fingerprint = $this->fingerprint($filters);
         $version = $this->buster->opsBucketVersion();
@@ -39,21 +43,54 @@ class OmnichannelOpsBucketStatsCache
 
         if ($this->shouldWarmSynchronously()) {
             return Cache::remember($cacheKey, $ttl, function () use ($baseQuery, $channelFilter) {
-                $counts = $this->opsBucket->aggregateBucketCounts(clone $baseQuery, $channelFilter);
-                unset($counts['native_posted']);
-
-                return $counts;
+                return $this->aggregateCounts($baseQuery, $channelFilter);
             });
         }
 
-        $this->queueWarmJob($filters, $viewer, $version, $cacheKey, $staleKey);
-
         $stale = Cache::get($staleKey);
         if (is_array($stale)) {
+            $this->lastCountsWereStale = true;
+            $this->queueWarmJob($filters, $viewer, $version, $cacheKey, $staleKey);
+
             return $stale;
         }
 
-        return $this->opsBucket->emptyBucketCounts();
+        return $this->warmAndStore($baseQuery, $channelFilter, $cacheKey, $staleKey, $ttl);
+    }
+
+    public function lastCountsWereStale(): bool
+    {
+        return $this->lastCountsWereStale;
+    }
+
+    /**
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $baseQuery
+     * @return array<string, int>
+     */
+    private function aggregateCounts(Builder $baseQuery, string $channelFilter): array
+    {
+        $counts = $this->opsBucket->aggregateBucketCounts(clone $baseQuery, $channelFilter);
+        unset($counts['native_posted']);
+
+        return $counts;
+    }
+
+    /**
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $baseQuery
+     * @return array<string, int>
+     */
+    private function warmAndStore(
+        Builder $baseQuery,
+        string $channelFilter,
+        string $cacheKey,
+        string $staleKey,
+        int $ttl,
+    ): array {
+        $counts = $this->aggregateCounts($baseQuery, $channelFilter);
+        Cache::put($cacheKey, $counts, $ttl);
+        Cache::put($staleKey, $counts, max($ttl * 4, 300));
+
+        return $counts;
     }
 
     /**
