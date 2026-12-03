@@ -43,7 +43,7 @@ $manualPost = $manualPost ?? null;
 
     @if(empty($stockPost['lines']))
     <p class="mt-2 text-[11px] text-gray-500">Tidak ada baris reservasi/shadow untuk order ini — perkaya line sebelum post.</p>
-    @if(!empty($stockPost['order_fix_actions']))
+    @if(!empty($stockPost['order_fix_actions']) && empty($stockPost['post_sell_block_reason']))
     <div class="mt-2 flex flex-wrap gap-2" data-testid="omnichannel-order-post-fix-actions-empty-lines">
         @foreach($stockPost['order_fix_actions'] as $action)
         <a href="{{ $action['url'] }}"
