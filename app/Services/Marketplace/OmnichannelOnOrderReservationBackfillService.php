@@ -12,11 +12,8 @@ use Illuminate\Support\Facades\Schema;
  */
 class OmnichannelOnOrderReservationBackfillService
 {
-    /** @var list<string> */
-    private const RESERVE_BUCKETS = ['unpaid', 'awaiting_shipment'];
-
     public function __construct(
-        private MarketplaceWebhookStatusPresenter $statusPresenter,
+        private MarketplaceOnOrderReserveEligibility $reserveEligibility,
         private OmnichannelPostSellLineResolver $lineResolver,
         private ShopeePushWebhookOnOrderApplicator $shopeeOnOrder,
         private TikTokShopWebhookOnOrderApplicator $tiktokOnOrder,
@@ -80,7 +77,7 @@ class OmnichannelOnOrderReservationBackfillService
 
             $stats['orders_scanned']++;
 
-            if (! $this->isReserveBucket($order)) {
+            if (! $this->reserveEligibility->shouldReserve($order)) {
                 continue;
             }
 
@@ -141,17 +138,6 @@ class OmnichannelOnOrderReservationBackfillService
         }
 
         return $stats;
-    }
-
-    private function isReserveBucket(MarketplaceChannelOrder $order): bool
-    {
-        $bucket = $this->statusPresenter->normalizeBucket(
-            (string) $order->channel,
-            $order->commerce_platform,
-            $order->order_status,
-        );
-
-        return in_array($bucket, self::RESERVE_BUCKETS, true);
     }
 
     private function orderHasReservations(MarketplaceChannelOrder $order): bool

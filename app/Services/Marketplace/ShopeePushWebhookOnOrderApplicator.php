@@ -2,6 +2,7 @@
 
 namespace App\Services\Marketplace;
 
+use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\WarehouseItem;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
@@ -11,15 +12,12 @@ use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 /**
- * Increment warehouse_item.on_order on Shopee unpaid / awaiting-shipment pushes (no Jubelio placeholder).
+ * Increment warehouse_item.on_order when Shopee ops must pack / print AWB (no Jubelio placeholder).
  */
 class ShopeePushWebhookOnOrderApplicator
 {
-    /** @var list<string> */
-    private const ON_ORDER_BUCKETS = ['unpaid', 'awaiting_shipment'];
-
     public function __construct(
-        private MarketplaceWebhookStatusPresenter $statusPresenter,
+        private MarketplaceOnOrderReserveEligibility $reserveEligibility,
         private ShopeeSyncWarehouseResolver $shopeeSyncWarehouseResolver,
         private ShopeeOrderLineSummary $lineSummary,
         private WarehouseOnOrderService $warehouseOnOrder,
@@ -57,8 +55,12 @@ class ShopeePushWebhookOnOrderApplicator
         $orderStatus = isset($pushData['status']) ? (string) $pushData['status'] : null;
 
         if ($orderRef === ''
-            || ShopeeTestPushDetector::isTestPush($orderRef, $pushData, $fullPayload)
-            || ! $this->shouldTriggerForOnOrderStatus($orderStatus)) {
+            || ShopeeTestPushDetector::isTestPush($orderRef, $pushData, $fullPayload)) {
+            return;
+        }
+
+        $channelOrder = $this->channelOrderForEligibility($orderRef, $orderStatus);
+        if (! $this->reserveEligibility->shouldReserve($channelOrder, $fullPayload)) {
             return;
         }
 
@@ -104,12 +106,19 @@ class ShopeePushWebhookOnOrderApplicator
         }
 
         if ($orderRef === ''
-            || ShopeeTestPushDetector::isTestPush($orderRef, $pushData, $pushData)
-            || ! $this->shouldTriggerForOnOrderStatus($orderStatus)) {
+            || ShopeeTestPushDetector::isTestPush($orderRef, $pushData, $pushData)) {
             return;
         }
 
         if ($this->shopeeInvoicePrefix->isFlexiExportShop($shopId)) {
+            return;
+        }
+
+        $channelOrder = $this->channelOrderForEligibility($orderRef, $orderStatus);
+        $eligibilityPayload = $pushData !== []
+            ? ['data' => $pushData]
+            : (is_array($orderDetailRow) ? $orderDetailRow : null);
+        if (! $this->reserveEligibility->shouldReserve($channelOrder, $eligibilityPayload)) {
             return;
         }
 
@@ -141,21 +150,6 @@ class ShopeePushWebhookOnOrderApplicator
             $warehouseId,
             $lines,
         );
-    }
-
-    public function shouldTriggerForOnOrderStatus(?string $orderStatus): bool
-    {
-        if ($orderStatus === null || trim($orderStatus) === '') {
-            return false;
-        }
-
-        $bucket = $this->statusPresenter->normalizeBucket(
-            MarketplaceWebhookStatusPresenter::CHANNEL_SHOPEE,
-            null,
-            $orderStatus,
-        );
-
-        return in_array($bucket, self::ON_ORDER_BUCKETS, true);
     }
 
     /**
@@ -227,6 +221,27 @@ class ShopeePushWebhookOnOrderApplicator
         } catch (Throwable) {
             return null;
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $pushData
+     */
+    private function channelOrderForEligibility(string $orderRef, ?string $fallbackStatus): MarketplaceChannelOrder
+    {
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order !== null) {
+            return $order;
+        }
+
+        return new MarketplaceChannelOrder([
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            'order_ref' => $orderRef,
+            'order_status' => $fallbackStatus,
+        ]);
     }
 
     /**
