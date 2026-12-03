@@ -33,6 +33,7 @@ class OmnichannelShippedOrderPoster
         private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
         private OmnichannelPostSellStatsScope $postSellStatsScope,
         private OmnichannelPostSellLinePrefetcher $linePrefetcher,
+        private OmnichannelPostSellBlockEvaluator $blockEvaluator,
     ) {}
 
     /**
@@ -289,51 +290,9 @@ class OmnichannelShippedOrderPoster
      */
     public function diagnosePrimarySkipReason(MarketplaceChannelOrder $order): string
     {
-        if (! $this->eligibility->masterEnabled()) {
-            return 'Native post-sell disabled (marketplace.post_sell.enabled=false).';
-        }
+        $reason = $this->blockEvaluator->primaryBlockReason($order);
 
-        $reject = $this->eligibility->rejectReason($order);
-        if ($reject !== null) {
-            return $reject;
-        }
-
-        $existingInvoice = $this->sellPostGuard->resolveExistingSellInvoice($order);
-        if ($existingInvoice !== null) {
-            return 'Transaction sudah ada.';
-        }
-
-        $invoice = $this->eligibility->resolveInvoice($order);
-        if ($this->sellPostGuard->shouldSkipNativePost($order, $invoice)) {
-            return 'Transaction sudah ada.';
-        }
-
-        if ($this->sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref)) {
-            return 'Jubelio queue SELL pending untuk invoice ini.';
-        }
-
-        $warehouseId = (int) $order->aria_warehouse_id;
-        $customerId = $this->customerResolver->customerIdForWarehouse($warehouseId);
-        if ($customerId <= 0) {
-            return 'Customer channel tidak ditemukan untuk gudang.';
-        }
-
-        $rawLines = $this->lineResolver->linesForOrder($order);
-        if ($rawLines === []) {
-            return 'Baris item tidak ditemukan (shadow/reservasi). Perkaya line (Shopee shadow/compare, TikTok webhook item_list, on_order reservasi, atau get_order_detail).';
-        }
-
-        $matched = $this->itemMatcher->match((string) $order->channel, $rawLines);
-        if ($matched['error'] !== null) {
-            return $matched['error'];
-        }
-
-        $stockError = $this->validateWarehouseStock($warehouseId, $matched['items']);
-        if ($stockError !== null) {
-            return $stockError;
-        }
-
-        return '(would post)';
+        return $reason ?? '(would post)';
     }
 
     /**

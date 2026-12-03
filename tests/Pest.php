@@ -249,3 +249,77 @@ function seedParentCatalogFromGroup(\App\Models\ItemGroup $group, ?\App\Models\I
 
     return $parent;
 }
+
+/**
+ * Shipped channel order that passes native post-sell KPI gates (lines, links, stock, jubeliosync customer).
+ *
+ * @param  array<string, mixed>  $orderAttributes
+ */
+function createPostSellKpiEligibleOrder(array $orderAttributes = []): \App\Models\MarketplaceChannelOrder
+{
+    $orderRef = (string) ($orderAttributes['order_ref'] ?? 'PSK-'.uniqid());
+    $warehouse = $orderAttributes['aria_warehouse_id'] ?? null;
+    if ($warehouse instanceof \App\Models\Addrbook) {
+        $warehouseModel = $warehouse;
+    } elseif (is_int($warehouse) && $warehouse > 0) {
+        $warehouseModel = \App\Models\Addrbook::query()->find($warehouse);
+    } else {
+        $warehouseModel = \App\Models\Addrbook::factory()->warehouse()->create();
+    }
+
+    $customer = \App\Models\Addrbook::factory()->customer()->create();
+    $item = \App\Models\Item::factory()->create([
+        'code' => 'PSK-'.$orderRef,
+        'shopee_item_id' => random_int(88000, 88999),
+        'shopee_model_id' => random_int(99000, 99999),
+    ]);
+
+    \App\Models\WarehouseItem::query()->create([
+        'warehouse_id' => $warehouseModel->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 0,
+    ]);
+
+    \App\Models\Jubeliosync::query()->create([
+        'warehouse_id' => $warehouseModel->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Shopee Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $now = now();
+    \App\Models\MarketplaceOrderShadow::query()->create([
+        'channel' => \App\Models\MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => $orderRef,
+        'shop_id' => 9001,
+        'channel_status' => 'SHIPPED',
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => (string) $item->code,
+                    'qty' => 1,
+                    'amount' => 10000,
+                    'shopee_item_id' => (int) $item->shopee_item_id,
+                    'shopee_model_id' => (int) $item->shopee_model_id,
+                ],
+            ],
+        ],
+        'last_event_at' => $now,
+    ]);
+
+    return createMarketplaceChannelOrder(array_merge([
+        'channel' => \App\Services\Marketplace\MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouseModel->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ], $orderAttributes))->fresh();
+}

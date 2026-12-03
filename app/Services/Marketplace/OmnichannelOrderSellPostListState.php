@@ -23,6 +23,7 @@ class OmnichannelOrderSellPostListState
     public function __construct(
         private OmnichannelPostSellEligibility $eligibility,
         private MarketplaceSellPostGuard $sellPostGuard,
+        private OmnichannelPostSellBlockEvaluator $blockEvaluator,
     ) {}
 
     /**
@@ -63,6 +64,7 @@ class OmnichannelOrderSellPostListState
                 && $this->sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref);
         }
 
+        $blockReason = null;
         if ($postedId > 0) {
             $state = self::STATE_POSTED;
         } elseif ($txn !== null) {
@@ -70,8 +72,8 @@ class OmnichannelOrderSellPostListState
         } elseif ($jubelioBlocks) {
             $state = self::STATE_JUBELIO_QUEUE;
         } else {
-            $rejectReason = $this->eligibility->rejectReason($order);
-            if ($rejectReason === null) {
+            $blockReason = $this->blockEvaluator->primaryBlockReason($order);
+            if ($blockReason === null) {
                 $state = self::STATE_ELIGIBLE;
             } else {
                 $state = self::STATE_BLOCKED;
@@ -79,7 +81,7 @@ class OmnichannelOrderSellPostListState
         }
 
         $rejectReason = $state === self::STATE_BLOCKED
-            ? $this->eligibility->rejectReason($order)
+            ? ($blockReason ?? $this->eligibility->rejectReason($order))
             : null;
 
         return [

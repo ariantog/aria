@@ -21,6 +21,7 @@ class OmnichannelPostSellStatsClassifier
         private OmnichannelPostSellEligibility $eligibility,
         private MarketplaceSellPostGuard $sellPostGuard,
         private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
+        private OmnichannelPostSellBlockEvaluator $blockEvaluator,
     ) {}
 
     /**
@@ -58,6 +59,10 @@ class OmnichannelPostSellStatsClassifier
         }
 
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
+            return self::BUCKET_ERROR;
+        }
+
+        if ($this->blockEvaluator->primaryBlockReason($order) !== null) {
             return self::BUCKET_ERROR;
         }
 

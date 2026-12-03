@@ -1,0 +1,111 @@
+<?php
+
+namespace App\Services\Marketplace;
+
+use App\Models\Addrbook;
+use App\Models\MarketplaceChannelOrder;
+use App\Models\WarehouseItem;
+
+/**
+ * Same native post gates as {@see OmnichannelShippedOrderPoster::postOrder()} without side effects.
+ * Returns null when cron could post the order now.
+ */
+class OmnichannelPostSellBlockEvaluator
+{
+    public function __construct(
+        private OmnichannelPostSellEligibility $eligibility,
+        private OmnichannelPostSellLineResolver $lineResolver,
+        private OmnichannelMarketplaceCustomerResolver $customerResolver,
+        private MarketplaceSellPostGuard $sellPostGuard,
+        private OmnichannelPostSellItemMatcher $itemMatcher,
+    ) {}
+
+    /**
+     * @return string|null Human-readable block reason; null = postable now
+     */
+    public function primaryBlockReason(MarketplaceChannelOrder $order): ?string
+    {
+        if (! $this->eligibility->masterEnabled()) {
+            return 'Native post-sell disabled (marketplace.post_sell.enabled=false).';
+        }
+
+        $reject = $this->eligibility->rejectReason($order);
+        if ($reject !== null) {
+            return $reject;
+        }
+
+        $existingInvoice = $this->sellPostGuard->resolveExistingSellInvoice($order);
+        if ($existingInvoice !== null) {
+            return 'Transaction sudah ada.';
+        }
+
+        $invoice = $this->eligibility->resolveInvoice($order);
+        if ($this->sellPostGuard->shouldSkipNativePost($order, $invoice)) {
+            return 'Transaction sudah ada.';
+        }
+
+        if ($this->sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref)) {
+            return 'Jubelio queue SELL pending untuk invoice ini.';
+        }
+
+        $warehouseId = (int) $order->aria_warehouse_id;
+        if ($warehouseId <= 0) {
+            return 'Gudang belum dipetakan.';
+        }
+
+        $customerId = $this->customerResolver->customerIdForWarehouse($warehouseId);
+        if ($customerId <= 0) {
+            return 'Customer channel tidak ditemukan untuk gudang.';
+        }
+
+        $rawLines = $this->lineResolver->linesForOrder($order);
+        if ($rawLines === []) {
+            return 'Baris item tidak ditemukan (shadow/reservasi). Perkaya line (Shopee shadow/compare, TikTok webhook item_list, on_order reservasi, atau get_order_detail).';
+        }
+
+        $matched = $this->itemMatcher->match((string) $order->channel, $rawLines);
+        if ($matched['error'] !== null) {
+            return $matched['error'];
+        }
+
+        $stockError = $this->validateWarehouseStock($warehouseId, $matched['items']);
+        if ($stockError !== null) {
+            return $stockError;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $items
+     */
+    private function validateWarehouseStock(int $warehouseId, array $items): ?string
+    {
+        $warehouse = Addrbook::find($warehouseId);
+        if (! $warehouse || ! Addrbook::typeIsWarehouse((int) $warehouse->type)) {
+            return null;
+        }
+        if (Addrbook::typeAllowsNegativeStock((int) $warehouse->type)) {
+            return null;
+        }
+
+        $insufficient = [];
+        foreach ($items as $item) {
+            $wi = WarehouseItem::query()
+                ->where('warehouse_id', $warehouseId)
+                ->where('item_id', $item['itemId'])
+                ->first();
+            $available = $wi ? (float) $wi->quantity : 0.0;
+            $needed = (float) $item['quantity'];
+            if ($needed > $available) {
+                $insufficient[] = "{$item['code']} (avail: {$available}, need: {$needed})";
+            }
+        }
+
+        if ($insufficient === []) {
+            return null;
+        }
+
+        return 'Stok tidak cukup: '.implode(', ', $insufficient);
+    }
+}

@@ -58,16 +58,6 @@ function seedNativePostFixture(array $orderOverrides = []): array
     ]);
 
     $defaultRef = $orderOverrides['order_ref'] ?? '241128ABC';
-    $order = createMarketplaceChannelOrder(array_merge([
-        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'order_ref' => $defaultRef,
-        'shop_ref' => '9001',
-        'order_status' => 'SHIPPED',
-        'aria_warehouse_id' => $warehouse->id,
-        'last_event_at' => now(),
-        'first_received_at' => now()->subHour(),
-        'marketplace_ordered_at' => now()->subHour(),
-    ], $orderOverrides));
 
     MarketplaceOrderShadow::query()->updateOrCreate(
         [
@@ -84,14 +74,25 @@ function seedNativePostFixture(array $orderOverrides = []): array
                         'sku' => 'NATIVE-SKU-1',
                         'qty' => 2,
                         'amount' => 100000,
-                        'shopee_item_id' => 88001,
-                        'shopee_model_id' => 99001,
+                        'shopee_item_id' => (int) $item->shopee_item_id,
+                        'shopee_model_id' => (int) $item->shopee_model_id,
                     ],
                 ],
             ],
             'last_event_at' => now(),
         ],
     );
+
+    $order = createMarketplaceChannelOrder(array_merge([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $defaultRef,
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+    ], $orderOverrides));
 
     return compact('warehouse', 'customer', 'item', 'order');
 }
@@ -219,7 +220,7 @@ it('ignores env dry run when post sells master is enabled unless cli forces dry 
     expect($live['dry_run'])->toBe(0)
         ->and($live['posted'])->toBe(1);
 
-    ['order' => $order] = seedNativePostFixture(['order_ref' => '241128DRY2']);
+    $order = createPostSellKpiEligibleOrder(['order_ref' => '241128DRY2']);
     $shadow = app(OmnichannelShippedOrderPoster::class)->runBatch(null, 5, true, '241128DRY2');
     expect($shadow['dry_run'])->toBe(1)
         ->and($order->fresh()->posted_transaction_id)->toBe(0);
@@ -391,17 +392,6 @@ it('cron default posts up to two sells per artisan run without drain flag', func
     MarketplaceOrderShadow::query()->where('external_order_sn', '241128ABC')->delete();
 
     foreach (['CRON-A', 'CRON-B', 'CRON-C'] as $ref) {
-        createMarketplaceChannelOrder([
-            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-            'order_ref' => $ref,
-            'shop_ref' => '9001',
-            'order_status' => 'COMPLETED',
-            'aria_warehouse_id' => $warehouse->id,
-            'last_event_at' => now()->subMinutes(5),
-            'first_received_at' => now()->subHour(),
-            'marketplace_ordered_at' => now()->subHour(),
-        ]);
-
         MarketplaceOrderShadow::create([
             'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
             'shop_id' => 9001,
@@ -420,6 +410,17 @@ it('cron default posts up to two sells per artisan run without drain flag', func
                 ],
             ],
             'last_event_at' => now(),
+        ]);
+
+        createMarketplaceChannelOrder([
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            'order_ref' => $ref,
+            'shop_ref' => '9001',
+            'order_status' => 'COMPLETED',
+            'aria_warehouse_id' => $warehouse->id,
+            'last_event_at' => now()->subMinutes(5),
+            'first_received_at' => now()->subHour(),
+            'marketplace_ordered_at' => now()->subHour(),
         ]);
     }
 
@@ -456,17 +457,6 @@ it('drain loop posts all eligible rows in one artisan run despite blocked backlo
     }
 
     foreach (['DRAIN-A', 'DRAIN-B', 'DRAIN-C'] as $ref) {
-        createMarketplaceChannelOrder([
-            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-            'order_ref' => $ref,
-            'shop_ref' => '9001',
-            'order_status' => 'COMPLETED',
-            'aria_warehouse_id' => $warehouse->id,
-            'last_event_at' => now()->subMinutes(5),
-            'first_received_at' => now()->subHour(),
-            'marketplace_ordered_at' => now()->subHour(),
-        ]);
-
         MarketplaceOrderShadow::create([
             'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
             'shop_id' => 9001,
@@ -485,6 +475,17 @@ it('drain loop posts all eligible rows in one artisan run despite blocked backlo
                 ],
             ],
             'last_event_at' => now(),
+        ]);
+
+        createMarketplaceChannelOrder([
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            'order_ref' => $ref,
+            'shop_ref' => '9001',
+            'order_status' => 'COMPLETED',
+            'aria_warehouse_id' => $warehouse->id,
+            'last_event_at' => now()->subMinutes(5),
+            'first_received_at' => now()->subHour(),
+            'marketplace_ordered_at' => now()->subHour(),
         ]);
     }
 

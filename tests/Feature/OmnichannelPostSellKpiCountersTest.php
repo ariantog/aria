@@ -76,20 +76,9 @@ it('dashboard posted kpi matches native_posted list filter count', function () {
 });
 
 it('classifier eligible is shipped plus no duplicate while unmapped warehouse is errors', function () {
-    $warehouse = Addrbook::factory()->warehouse()->create();
     $now = now();
 
-    $mapped = createMarketplaceChannelOrder([
-        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'order_ref' => 'CLS-MAP',
-        'shop_ref' => '9001',
-        'order_status' => 'SHIPPED',
-        'aria_warehouse_id' => $warehouse->id,
-        'posted_transaction_id' => 0,
-        'last_event_at' => $now,
-        'first_received_at' => $now,
-        'marketplace_ordered_at' => $now,
-    ]);
+    $mapped = createPostSellKpiEligibleOrder(['order_ref' => 'CLS-MAP']);
 
     $unmapped = createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
@@ -163,20 +152,9 @@ it('orders inbox eligible pill uses fast flag filter and matches kpi count', fun
     $user = User::factory()->create(['id' => 1]);
     app(\App\Services\PermissionGenerator::class)->generateForModule('Omnichannel');
 
-    $warehouse = Addrbook::factory()->warehouse()->create();
     $now = now();
 
-    createMarketplaceChannelOrder([
-        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'order_ref' => 'PILL-ELIG-A',
-        'shop_ref' => '9001',
-        'order_status' => 'SHIPPED',
-        'aria_warehouse_id' => $warehouse->id,
-        'posted_transaction_id' => 0,
-        'last_event_at' => $now,
-        'first_received_at' => $now,
-        'marketplace_ordered_at' => $now,
-    ]);
+    createPostSellKpiEligibleOrder(['order_ref' => 'PILL-ELIG-A']);
 
     createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
@@ -259,20 +237,9 @@ it('channel split recount totals match list filters and sum of per-channel break
         'marketplace.post_sell.channels' => ['shopee', 'tiktok'],
     ]);
 
-    $warehouse = Addrbook::factory()->warehouse()->create();
     $now = now();
 
-    createMarketplaceChannelOrder([
-        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'order_ref' => 'CH-SPLIT-SH',
-        'shop_ref' => '9001',
-        'order_status' => 'SHIPPED',
-        'aria_warehouse_id' => $warehouse->id,
-        'posted_transaction_id' => 0,
-        'last_event_at' => $now,
-        'first_received_at' => $now,
-        'marketplace_ordered_at' => $now,
-    ]);
+    createPostSellKpiEligibleOrder(['order_ref' => 'CH-SPLIT-SH']);
 
     createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -327,20 +294,9 @@ it('full scan fast path counts match list filters when expected sell invoice is 
         ]);
     }
 
-    $warehouse = Addrbook::factory()->warehouse()->create();
     $now = now();
 
-    createMarketplaceChannelOrder([
-        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'order_ref' => 'FAST-ELIG',
-        'shop_ref' => '9001',
-        'order_status' => 'SHIPPED',
-        'aria_warehouse_id' => $warehouse->id,
-        'posted_transaction_id' => 0,
-        'last_event_at' => $now,
-        'first_received_at' => $now,
-        'marketplace_ordered_at' => $now,
-    ]);
+    createPostSellKpiEligibleOrder(['order_ref' => 'FAST-ELIG']);
 
     createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
@@ -462,22 +418,7 @@ it('recordOrderChange decrements eligible when has_sell_invoice flips on model',
         ]);
     }
 
-    $warehouse = Addrbook::factory()->warehouse()->create();
-    $now = now();
-
-    $order = createMarketplaceChannelOrder([
-        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'order_ref' => 'SNAP-MANUAL',
-        'shop_ref' => '9001',
-        'order_status' => 'SHIPPED',
-        'aria_warehouse_id' => $warehouse->id,
-        'posted_transaction_id' => 0,
-        'last_event_at' => $now,
-        'first_received_at' => $now,
-        'marketplace_ordered_at' => $now,
-    ]);
-
-    $order = $order->fresh();
+    $order = createPostSellKpiEligibleOrder(['order_ref' => 'SNAP-MANUAL']);
     $beforeAttrs = $order->getAttributes();
     expect((bool) ($beforeAttrs['post_sell_kpi_eligible'] ?? false))->toBeTrue();
 
@@ -599,23 +540,9 @@ it('sell transaction bulk flag refresh decrements eligible kpi snapshot', functi
         ]);
     }
 
-    $warehouse = Addrbook::factory()->warehouse()->create();
+    $order = createPostSellKpiEligibleOrder(['order_ref' => 'SNAP-DECR']);
+    $warehouse = Addrbook::query()->findOrFail($order->aria_warehouse_id);
     $customer = Addrbook::factory()->customer()->create();
-    $now = now();
-
-    createMarketplaceChannelOrder([
-        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'order_ref' => 'SNAP-DECR',
-        'shop_ref' => '9001',
-        'order_status' => 'SHIPPED',
-        'aria_warehouse_id' => $warehouse->id,
-        'posted_transaction_id' => 0,
-        'last_event_at' => $now,
-        'first_received_at' => $now,
-        'marketplace_ordered_at' => $now,
-    ]);
-
-    $order = MarketplaceChannelOrder::query()->where('order_ref', 'SNAP-DECR')->first();
     expect($order->post_sell_shipped)->toBeTrue()
         ->and($order->has_sell_invoice)->toBeFalse();
 
@@ -639,20 +566,7 @@ it('sell transaction bulk flag refresh decrements eligible kpi snapshot', functi
 });
 
 it('reconcile post sell stats artisan alias rebuilds snapshot', function () {
-    $warehouse = Addrbook::factory()->warehouse()->create();
-    $now = now();
-
-    createMarketplaceChannelOrder([
-        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'order_ref' => 'RECON-CMD',
-        'shop_ref' => '9001',
-        'order_status' => 'SHIPPED',
-        'aria_warehouse_id' => $warehouse->id,
-        'posted_transaction_id' => 0,
-        'last_event_at' => $now,
-        'first_received_at' => $now,
-        'marketplace_ordered_at' => $now,
-    ]);
+    createPostSellKpiEligibleOrder(['order_ref' => 'RECON-CMD']);
 
     Artisan::call('omnichannel:reconcile-post-sell-stats');
 
@@ -710,20 +624,8 @@ it('channel recount uses denormalized flags after backfill', function () {
         ]);
     }
 
-    $warehouse = Addrbook::factory()->warehouse()->create();
+    createPostSellKpiEligibleOrder(['order_ref' => 'FLAG-FAST-OK']);
     $now = now();
-
-    createMarketplaceChannelOrder([
-        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'order_ref' => 'FLAG-FAST-OK',
-        'shop_ref' => '9001',
-        'order_status' => 'SHIPPED',
-        'aria_warehouse_id' => $warehouse->id,
-        'posted_transaction_id' => 0,
-        'last_event_at' => $now,
-        'first_received_at' => $now,
-        'marketplace_ordered_at' => $now,
-    ]);
 
     createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,

@@ -16,6 +16,7 @@ class MarketplaceChannelOrderPostSellFlags
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
         private MarketplaceSellPostGuard $sellPostGuard,
+        private OmnichannelPostSellBlockEvaluator $blockEvaluator,
     ) {}
 
     public function columnsReady(): bool
@@ -31,6 +32,12 @@ class MarketplaceChannelOrderPostSellFlags
             && Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')
             && Schema::hasColumn('marketplace_channel_orders', 'post_sell_kpi_eligible')
             && Schema::hasColumn('marketplace_channel_orders', 'post_sell_kpi_error');
+    }
+
+    public function blockReasonColumnReady(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'post_sell_block_reason');
     }
 
     public function opsBucketColumnReady(): bool
@@ -176,59 +183,97 @@ class MarketplaceChannelOrderPostSellFlags
         bool $jubelioBlocksNative,
     ): array {
         if (! $postSellShipped) {
-            return [
-                'native_marketplace_posted' => false,
-                'post_sell_kpi_eligible' => false,
-                'post_sell_kpi_error' => false,
-            ];
+            return $this->kpiNeutral();
         }
 
         if ($nativeMarketplacePosted) {
-            return [
-                'native_marketplace_posted' => true,
-                'post_sell_kpi_eligible' => false,
-                'post_sell_kpi_error' => false,
-            ];
+            $flags = $this->kpiNeutral();
+            $flags['native_marketplace_posted'] = true;
+
+            return $flags;
         }
 
         if ((int) ($order->posted_transaction_id ?? 0) > 0) {
-            return [
-                'native_marketplace_posted' => false,
-                'post_sell_kpi_eligible' => false,
-                'post_sell_kpi_error' => false,
-            ];
+            return $this->kpiNeutral();
         }
 
         if ($hasSellInvoice) {
-            return [
-                'native_marketplace_posted' => false,
-                'post_sell_kpi_eligible' => false,
-                'post_sell_kpi_error' => false,
-            ];
+            return $this->kpiNeutral();
         }
 
         $expectedInvoice = trim((string) ($order->expected_sell_invoice ?? ''));
         if ($expectedInvoice === '' || $jubelioBlocksNative) {
-            return [
-                'native_marketplace_posted' => false,
-                'post_sell_kpi_eligible' => false,
-                'post_sell_kpi_error' => false,
-            ];
+            return $this->kpiNeutral();
         }
 
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
-            return [
-                'native_marketplace_posted' => false,
-                'post_sell_kpi_eligible' => false,
-                'post_sell_kpi_error' => true,
-            ];
+            return $this->kpiBlocked('Gudang belum dipetakan.');
         }
 
-        return [
+        $blockReason = $this->blockEvaluator->primaryBlockReason($order);
+        if ($blockReason !== null) {
+            return $this->kpiBlocked($blockReason);
+        }
+
+        return $this->kpiEligible();
+    }
+
+    /**
+     * @return array{
+     *     native_marketplace_posted: bool,
+     *     post_sell_kpi_eligible: bool,
+     *     post_sell_kpi_error: bool,
+     *     post_sell_block_reason?: ?string,
+     * }
+     */
+    /**
+     * @return array{
+     *     native_marketplace_posted: bool,
+     *     post_sell_kpi_eligible: bool,
+     *     post_sell_kpi_error: bool,
+     *     post_sell_block_reason?: ?string,
+     * }
+     */
+    private function kpiNeutral(): array
+    {
+        $flags = [
+            'native_marketplace_posted' => false,
+            'post_sell_kpi_eligible' => false,
+            'post_sell_kpi_error' => false,
+        ];
+        if ($this->blockReasonColumnReady()) {
+            $flags['post_sell_block_reason'] = null;
+        }
+
+        return $flags;
+    }
+
+    private function kpiEligible(): array
+    {
+        $flags = [
             'native_marketplace_posted' => false,
             'post_sell_kpi_eligible' => true,
             'post_sell_kpi_error' => false,
         ];
+        if ($this->blockReasonColumnReady()) {
+            $flags['post_sell_block_reason'] = null;
+        }
+
+        return $flags;
+    }
+
+    private function kpiBlocked(string $reason): array
+    {
+        $flags = [
+            'native_marketplace_posted' => false,
+            'post_sell_kpi_eligible' => false,
+            'post_sell_kpi_error' => true,
+        ];
+        if ($this->blockReasonColumnReady()) {
+            $flags['post_sell_block_reason'] = mb_substr(trim($reason), 0, 255);
+        }
+
+        return $flags;
     }
 
     private function jubelioBlocksNativeForOrder(MarketplaceChannelOrder $order): bool
@@ -259,6 +304,10 @@ class MarketplaceChannelOrderPostSellFlags
             $order->native_marketplace_posted = $flags['native_marketplace_posted'] ?? false;
             $order->post_sell_kpi_eligible = $flags['post_sell_kpi_eligible'] ?? false;
             $order->post_sell_kpi_error = $flags['post_sell_kpi_error'] ?? false;
+        }
+
+        if ($this->blockReasonColumnReady()) {
+            $order->post_sell_block_reason = $flags['post_sell_block_reason'] ?? null;
         }
     }
 
@@ -309,6 +358,9 @@ class MarketplaceChannelOrderPostSellFlags
                             $patch['native_marketplace_posted'] = $next['native_marketplace_posted'] ?? false;
                             $patch['post_sell_kpi_eligible'] = $next['post_sell_kpi_eligible'] ?? false;
                             $patch['post_sell_kpi_error'] = $next['post_sell_kpi_error'] ?? false;
+                        }
+                        if ($this->blockReasonColumnReady()) {
+                            $patch['post_sell_block_reason'] = $next['post_sell_block_reason'] ?? null;
                         }
                         if ($this->opsBucketColumnReady()) {
                             $patch['ops_bucket_code'] = $next['ops_bucket_code'] ?? null;

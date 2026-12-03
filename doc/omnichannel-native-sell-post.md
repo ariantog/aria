@@ -49,7 +49,7 @@ Uses ops buckets from `MarketplaceChannelOrderOpsBucket` / webhook status map:
 
 - **Shopee:** `marketplace_order_shadows.line_summary` / stored compare detail, else `marketplace_on_order_reservations` (from paid/shipped webhook with `item_list` when `MARKETPLACE_ON_ORDER_ENABLED=true`). Without shadow lines native post dry-run skips with *Baris item tidak ditemukan*.
 - **TikTok / Tokopedia:** newest webhook payload is often status-only; the poster scans recent `marketplace_webhook_events` (including rows written by prefetch), then `marketplace_on_order_reservations`, then optional **Get Order Detail** when `OMNICHANNEL_POST_SELL_FETCH_TIKTOK_LINES=true` (default). Before each batch, `OMNICHANNEL_POST_SELL_PREFETCH_LINES=true` (default) warms Shopee shadow detail and TikTok API detail once per order; maintainer CLI: `omnichannel:prefetch-post-sell-lines`.
-- Eligible KPI can rise while `posted=0` when rows pass warehouse/shipped gates but lines are still missing (shadow/reservasi/API).
+- Rows that pass warehouse/shipped gates but fail poster gates (lines, SKU link, stock) count under **Post errors**, not Eligible — run `omnichannel:backfill-post-sell-flags` after enriching shadow/reservasi lines.
 - **Item resolution (fail closed):** load lines → `OmnichannelPostSellItemMatcher` → linked `items` row → SELL (same shape as Jubelio match-by-link-id, different id columns). **No** silent match on bare `code` / `legacy_code` when marketplace ids are missing or the row is unlinked.
   - **Shopee:** `items.shopee_item_id` + `items.shopee_model_id` from line `item_id` / `model_id` (Shopee `item_list` or stored `line_summary`). When seller SKU and a linked row both exist, SKU must agree with `items.code` (or `legacy_code`).
   - **TikTok Shop & Tokopedia:** `items.tiktok_shop_product_id` + `items.tiktok_shop_sku_id` from line `product_id` / `sku_id` (Tokopedia orders still post with `channel = tiktok`).
@@ -75,8 +75,8 @@ Uses ops buckets from `MarketplaceChannelOrderOpsBucket` / webhook status map:
 | Card | Meaning |
 |------|---------|
 | Native SELL posted | Rows with `posted_transaction_id > 0` in the rolling window and post-sell gate |
-| Eligible to post | In-window, gate bucket, not posted — `OmnichannelPostSellEligibility::rejectReason()` is null |
-| Post errors | Same scope, not posted, reject reason other than “Transaction sudah ada.” (e.g. unmapped warehouse) |
+| Eligible to post | In-window, shipped gate, not posted — `OmnichannelPostSellBlockEvaluator::primaryBlockReason()` is **null** (cron can post now: lines, linked SKUs, stock, channel customer). |
+| Post errors | Same scope, not posted, `post_sell_kpi_error` / blocked list — block reason set (missing lines, unlinked SKU, insufficient stock, duplicate invoice with stale flags, etc.). Ops must fix before native cron posts. |
 | Jubelio sell pending | Secondary when `JUBELIO_ACTIVE` — legacy queue `status = 0` |
 
 Counts are served from `omnichannel_post_sell_stats` (incremental on webhook upserts + optional `omnichannel:refresh-post-sell-stats`). See **`doc/omnichannel-dashboard-cache.md`**.
