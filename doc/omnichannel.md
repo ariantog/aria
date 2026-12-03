@@ -139,8 +139,6 @@ Response includes `created`, `updated`, and `skipped` arrays.
 
 **Manual native SELL (detail page):** On TikTok/Tokopedia unified order detail (`/omnichannel/tiktok/{orderRef}` etc.), **Buat Transaksi Manual** posts one shipped order through `OmnichannelShippedOrderPoster::postOrder(..., dryRun: false)` — same path as `omnichannel:post-shipped-orders --order-ref=`, not a dry-run. Permission: `omnichannel-orders` (`Omnichannel::userCanOrders`). Shown when the order is in the shipped ops bucket, has mapped gudang, and no native/Jubelio sell block; blocked reason shown from diagnose / optional `post_sell_block_reason` column when present.
 
-**Maintainer — repair orphan `on_order`:** After `omnichannel:audit-on-order-vs-jubelio` flags `reservations_vs_on_order`, run `php artisan omnichannel:sync-on-order-from-reservations` (default **dry-run**) to list `(warehouse_id, item_id)` rows where `warehouse_item.on_order` ≠ `SUM(marketplace_on_order_reservations.qty)`. `--fix` applies only `WarehouseItem::applyOnOrderDelta` (never physical `quantity`, never deletes reservations). Options: `--warehouse-id=`, `--item-id=`, `--limit=`, `--json`.
-
 ### Warehouse mapping audit (v1)
 
 | Channel → Aria gudang | Authoritative table | Notes |
