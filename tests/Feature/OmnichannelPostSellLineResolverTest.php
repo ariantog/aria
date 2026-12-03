@@ -144,11 +144,14 @@ it('resolves tiktok lines from older webhook when newest event is status only', 
 it('poster skips with line reason when tiktok has no shadow webhook or reservasi', function () {
     $order = seedTikTokPostOrder();
 
-    $stats = app(OmnichannelShippedOrderPoster::class)->runBatch('tiktok', 5, false, $order->order_ref);
+    $reason = app(OmnichannelShippedOrderPoster::class)->diagnosePrimarySkipReason($order->fresh());
 
-    expect($stats['posted'])->toBe(0)
-        ->and($stats['skipped'])->toBe(1)
-        ->and($stats['skip_reasons'])->toHaveKey('Baris item tidak ditemukan (shadow/reservasi). Perkaya line (Shopee shadow/compare, TikTok webhook item_list, on_order reservasi, atau get_order_detail).');
+    expect($reason)->toContain('Baris item tidak ditemukan');
+
+    $batch = app(OmnichannelShippedOrderPoster::class)->runBatch('tiktok', 5, false, $order->order_ref);
+
+    expect($batch['posted'])->toBe(0)
+        ->and($batch['skipped'])->toBe(0);
 });
 
 it('can load tiktok lines via get_order_detail when enabled', function () {
@@ -206,6 +209,9 @@ it('prefetch persists tiktok detail for line resolver and batch post', function 
     $lines = app(OmnichannelPostSellLineResolver::class)->linesForOrder($order->fresh());
     expect($lines)->toHaveCount(1);
 
+    app(\App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher::class)
+        ->refreshOrder($order->fresh());
+
     $stats = app(OmnichannelShippedOrderPoster::class)->runBatch('tiktok', 5, false, $order->order_ref);
     expect($stats['posted'])->toBe(1)
         ->and($stats['skipped'])->toBe(0);
@@ -262,7 +268,13 @@ it('prefetch tiktok reports empty api order not as missing line_items only', fun
 it('prefetch command reports warmed rows', function () {
     config(['marketplace.post_sell.fetch_tiktok_lines_on_post' => true]);
 
-    seedTikTokPostOrder(['order_ref' => '70002TT']);
+    $order = seedTikTokPostOrder(['order_ref' => '70002TT', 'order_status' => 'SHIPPED']);
+    $order->forceFill([
+        'post_sell_kpi_eligible' => true,
+        'post_sell_kpi_error' => false,
+        'post_sell_block_reason' => null,
+        'post_sell_shipped' => true,
+    ])->saveQuietly();
 
     $this->mock(TikTokShopOpenApiService::class, function (MockInterface $mock): void {
         stubTikTokOpenApiOrderDetailMock($mock, [

@@ -56,6 +56,8 @@ it('runs bounded shopee dry-run via settings and stores last run', function () {
         $this->markTestSkipped('marketplace_channel_orders not migrated');
     }
 
+    config(['marketplace.post_sell.enabled' => true]);
+
     $warehouse = Addrbook::factory()->warehouse()->create();
     $customer = Addrbook::factory()->customer()->create();
     $item = Item::factory()->create([
@@ -79,17 +81,7 @@ it('runs bounded shopee dry-run via settings and stores last run', function () {
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
-    createMarketplaceChannelOrder([
-        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'order_ref' => 'HARNESS241201',
-        'shop_ref' => '9001',
-        'order_status' => 'SHIPPED',
-        'aria_warehouse_id' => $warehouse->id,
-        'last_event_at' => now(),
-        'first_received_at' => now()->subHour(),
-        'marketplace_ordered_at' => now()->subHour(),
-    ]);
-    MarketplaceOrderShadow::create([
+    \App\Models\MarketplaceOrderShadow::query()->create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
         'shop_id' => 9001,
         'external_order_sn' => 'HARNESS241201',
@@ -107,6 +99,17 @@ it('runs bounded shopee dry-run via settings and stores last run', function () {
             ],
         ],
         'last_event_at' => now(),
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'HARNESS241201',
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
     ]);
 
     $user = User::factory()->create(['id' => 1204]);

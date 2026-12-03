@@ -53,6 +53,7 @@ it('backfill dry run prints chunk progress without writing', function () {
         ->and($output)->toContain('Dry-run')
         ->and($output)->toContain('chunk id')
         ->and($output)->toContain('scanned=')
+        ->and($output)->not->toContain('KPI snapshot di-refresh')
         ->and($after)->toBe($before);
 });
 

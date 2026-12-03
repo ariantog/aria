@@ -9,6 +9,7 @@ use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellStatsInvoiceIndex;
 use App\Services\Marketplace\OmnichannelPostSellStatsScope;
+use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use Illuminate\Console\Command;
 use Illuminate\Support\Collection;
 
@@ -27,6 +28,7 @@ class OmnichannelBackfillPostSellFlagsCommand extends Command
         OmnichannelPostSellEligibility $eligibility,
         OmnichannelPostSellStatsInvoiceIndex $invoiceIndex,
         MarketplaceSellPostGuard $sellPostGuard,
+        OmnichannelPostSellStatsStore $postSellStats,
     ): int {
         if (! $flags->columnsReady()) {
             $this->warn('Kolom post_sell_shipped / has_sell_invoice belum ada — jalankan migrasi terlebih dahulu.');
@@ -124,6 +126,11 @@ class OmnichannelBackfillPostSellFlagsCommand extends Command
         $elapsed = round(microtime(true) - $startedAt, 1);
         $verb = $dryRun ? 'akan diperbarui (dry-run)' : 'diperbarui';
         $this->info("Backfill selesai — {$rowsUpdated} baris {$verb}, {$rowsScanned} dipindai, {$elapsed}s.");
+
+        if (! $dryRun && $rowsUpdated > 0) {
+            $postSellStats->rebuildFull();
+            $this->info('KPI snapshot di-refresh (omnichannel_post_sell_stats).');
+        }
 
         return self::SUCCESS;
     }

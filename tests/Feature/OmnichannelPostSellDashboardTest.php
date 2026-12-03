@@ -45,25 +45,7 @@ it('dashboard stats count posted eligible and errors', function () {
         'marketplace_ordered_at' => now(),
     ]);
 
-    createMarketplaceChannelOrder([
-        'channel' => 'shopee',
-        'order_ref' => 'STAT-ELIGIBLE',
-        'order_status' => 'SHIPPED',
-        'aria_warehouse_id' => 5,
-        'last_event_at' => now(),
-        'first_received_at' => now(),
-        'marketplace_ordered_at' => now(),
-    ]);
-
-    MarketplaceOrderShadow::create([
-        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
-        'shop_id' => 1,
-        'external_order_sn' => 'STAT-ELIGIBLE',
-        'channel_status' => 'SHIPPED',
-        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
-        'line_summary' => ['lines' => [['sku' => 'X', 'qty' => 1]]],
-        'last_event_at' => now(),
-    ]);
+    createPostSellKpiEligibleOrder(['order_ref' => 'STAT-ELIGIBLE']);
 
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
