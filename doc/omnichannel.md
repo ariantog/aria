@@ -133,6 +133,8 @@ Response includes `created`, `updated`, and `skipped` arrays.
 
 **Shopee push HTTP path:** `POST /shopee/push` verifies signature, returns **200** immediately, then `PersistShopeePushInboxJob` (queue worker required) runs shadow stub, optional inbox/unified storage, warehouse snapshot on channel orders, status ingest, and on_order. Disable on_order: `MARKETPLACE_ON_ORDER_ENABLED=false`.
 
+**Maintainer — on_order vs Jubelio (read-only, cron off):** `php artisan omnichannel:audit-on-order-vs-jubelio` scans linked SKUs on mapped gudang (`jubeliosyncs`, same scope as `app:jubelio-stock-check`). Flags Aria `warehouse_item.on_order` ≠ `SUM(marketplace_on_order_reservations)`, stale reservation rows for already-posted channel orders, and — with `--jubelio-api` when `JUBELIO_ACTIVE=true` — Aria on_order vs Jubelio hub `on_order` per location. Options: `--warehouse-id=`, `--limit=`, `--json`, `--print-sql`. UI grid on item gudang still shows Aria vs Jubelio on_order side by side (`ItemJubelioStockService`).
+
 ### Warehouse mapping audit (v1)
 
 | Channel → Aria gudang | Authoritative table | Notes |
