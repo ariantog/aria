@@ -137,6 +137,10 @@ Response includes `created`, `updated`, and `skipped` arrays.
 
 **Maintainer — stuck eligible KPI rows:** `php artisan omnichannel:diagnose-eligible-post-sell` loads every `post_sell_kpi_eligible=true` order and runs the same gates as `omnichannel:post-shipped-orders` / `OmnichannelShippedOrderPoster::postOrder` without posting (including stock). Output is a per-order **reason** plus a summary count by reason (e.g. disabled master switch, missing lines, Jubelio queue block, stok tidak cukup). Options: `--channel=`, `--limit=`, `--json`.
 
+**Manual native SELL (detail page):** On TikTok/Tokopedia unified order detail (`/omnichannel/tiktok/{orderRef}` etc.), **Buat Transaksi Manual** posts one shipped order through `OmnichannelShippedOrderPoster::postOrder(..., dryRun: false)` — same path as `omnichannel:post-shipped-orders --order-ref=`, not a dry-run. Permission: `omnichannel-orders` (`Omnichannel::userCanOrders`). Shown when the order is in the shipped ops bucket, has mapped gudang, and no native/Jubelio sell block; blocked reason shown from diagnose / optional `post_sell_block_reason` column when present.
+
+**Maintainer — repair orphan `on_order`:** After `omnichannel:audit-on-order-vs-jubelio` flags `reservations_vs_on_order`, run `php artisan omnichannel:sync-on-order-from-reservations` (default **dry-run**) to list `(warehouse_id, item_id)` rows where `warehouse_item.on_order` ≠ `SUM(marketplace_on_order_reservations.qty)`. `--fix` applies only `WarehouseItem::applyOnOrderDelta` (never physical `quantity`, never deletes reservations). Options: `--warehouse-id=`, `--item-id=`, `--limit=`, `--json`.
+
 ### Warehouse mapping audit (v1)
 
 | Channel → Aria gudang | Authoritative table | Notes |

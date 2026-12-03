@@ -159,6 +159,9 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::get('omnichannel/orders/{channel}/{orderRef}', [App\Http\Controllers\OmnichannelOrdersController::class, 'show'])
         ->where(['channel' => 'shopee|tiktok', 'orderRef' => '.+'])
         ->name('omnichannel.orders.show');
+    Route::post('omnichannel/orders/{channel}/{orderRef}/post-sell', [App\Http\Controllers\OmnichannelOrdersController::class, 'postSell'])
+        ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
+        ->name('omnichannel.orders.post-sell');
     Route::post('omnichannel/orders/shipping-documents/request', [App\Http\Controllers\OmnichannelOrdersController::class, 'requestShippingDocuments'])
         ->name('omnichannel.orders.shipping-documents.request');
     Route::post('omnichannel/orders/shipping-documents', [App\Http\Controllers\OmnichannelOrdersController::class, 'downloadShippingDocuments'])
