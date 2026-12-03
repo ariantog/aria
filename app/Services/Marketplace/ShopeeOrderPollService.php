@@ -19,6 +19,7 @@ class ShopeeOrderPollService
   public function __construct(
       private ShopeeAdminOpenApiService $shopeeApi,
       private ShopeeOrderStatusIngest $ingest,
+      private ShopeeFlexiEscrowSellPoster $flexiEscrowSellPoster,
   ) {}
 
   /**
@@ -128,6 +129,10 @@ class ShopeeOrderPollService
                           $summary['ingested']++;
                       } else {
                           $summary['skipped']++;
+                      }
+
+                      if (strtoupper($status) === 'COMPLETED') {
+                          $this->flexiEscrowSellPoster->postIfEligible($shopId, $orderSn);
                       }
                   }
 
@@ -256,6 +261,10 @@ class ShopeeOrderPollService
       $result['jubelio_placeholder'] = (bool) $ingestResult['jubelio_placeholder'];
       $result['webhook_event'] = (bool) $ingestResult['webhook_event'];
       $result['ingested'] = $result['shadow'] || $result['jubelio_placeholder'] || $result['webhook_event'];
+
+      if (strtoupper((string) $status) === 'COMPLETED') {
+          $this->flexiEscrowSellPoster->postIfEligible($shopId, $orderSn);
+      }
 
       return $result;
   }

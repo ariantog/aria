@@ -14,6 +14,25 @@ return [
     ],
 
     /**
+     * Shopee FLEXI export (MY/SG/…) — on_order reserve, staging MOVE, listing sync, escrow SELL.
+     */
+    'flexi' => [
+        'auto_staging_move' => filter_var(
+            env('SHOPEE_FLEXI_AUTO_STAGING_MOVE', true),
+            FILTER_VALIDATE_BOOLEAN
+        ),
+        'on_order_listing_sync' => filter_var(
+            env('SHOPEE_FLEXI_ON_ORDER_LISTING_SYNC', true),
+            FILTER_VALIDATE_BOOLEAN
+        ),
+        /** Default false — enable after MOVE staging + shadow validation on production. */
+        'auto_post_escrow_sell' => filter_var(
+            env('SHOPEE_FLEXI_AUTO_POST_ESCROW_SELL', false),
+            FILTER_VALIDATE_BOOLEAN
+        ),
+    ],
+
+    /**
      * Detect platform orders missing from marketplace_channel_orders (missed push / relay gap).
      * Does not replay status churn for orders already in Aria.
      */

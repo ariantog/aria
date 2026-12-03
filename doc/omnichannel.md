@@ -162,10 +162,11 @@ Jubelio may not enqueue **export / FLEXI Malaysia** orders. Aria can ingest them
 1. **Authorize** via **Main account** (not Direct Shop login — Shopee rejects Direct-only OAuth). Omnichannel → Settings → Connections → Shopee Admin; pilih Main + Direct (MY). Callback menyimpan `shop_id_list` di settings dan menampilkan semua Shop ID di tab Connections (tidak perlu menyalin URL redirect).
 2. **FLEXI shops** (`/shopee-flexi`): konfigurasi **`shop_id` + invoice prefix** (SPMY / SPSG / …) dan flag poll shadow. Satu **gudang staging** shared untuk semua shop FLEXI: **hanya** di **Omnichannel → Settings → Warehouse** (`OmnichannelSettingStore::KEY_FLEXI_STAGING_WAREHOUSE_ID` pada tabel generik `omnichannel_settings` — tidak ada migrasi khusus FLEXI; key ditulis lewat UI save). UI FLEXI menampilkan nama gudang + peringatan bila belum diset / bukan tipe warehouse.
 3. **FLEXI orders** (`/shopee-flexi/orders`): alur operasi bertahap:
-   1. Cari order + **muat detail** Shopee API (`get_order_detail`) — dari **shop affiliate** (MY).
-   2. **Pindah ke gudang FLEXI** — POST membangun draft **MOVE** (pickup gudang dari warehouse map → staging) via `PrepareMoveTransactionDraft` → form `transactions/move/create`. Staging harus **`arrangement_enabled=true`** kecuali ID gudang sama dengan staging FLEXI di omnichannel settings (exception di `PrepareMoveTransactionDraft` via `ShopeeFlexiStagingWarehouse`).
-   3. Tunggu order **`COMPLETED`** + **`get_escrow_detail`** usable (`amountsUsableForSellPrefill`: `exchange_rate`, **`escrow_amount_pri` (IDR tanpa kurs)**, atau nominal IDR domestic — **bukan** catalog fallback saja).
-   4. **Buat Transaksi Manual** → form SELL terprefill **IDR**; bila staging dikonfigurasi, **sender = gudang staging** (bukan pickup), receiver = customer channel Jubelio map. **Tidak ada antrean Jubelio** untuk shop di `shopee_flexi_shops`.
+   1. **On_order (webhook code 3 / enrich)** — shop FLEXI ikut gate AWB-print eligible yang sama dengan domestic (`ShopeePushWebhookOnOrderApplicator` + `MarketplaceOnOrderReserveEligibility`). Setelah reserve: **`ShopeeFlexiOnOrderFollowUp`** — auto **MOVE** pickup → staging (`ShopeeFlexiStagingMovePoster`, `SHOPEE_FLEXI_AUTO_STAGING_MOVE`, default on) dan **listing sync** ke channel lain (**bukan** Shopee Indonesia domestic — pool stok sama; `ShopeeFlexiOnOrderListingSync`).
+   2. Cari order + **muat detail** Shopee API (`get_order_detail`) — UI maintainer / poll.
+   3. **Pindah ke gudang FLEXI (manual fallback)** — POST masih membangun draft **MOVE** via `PrepareMoveTransactionDraft` bila auto-move gagal atau env off.
+   4. Tunggu order **`COMPLETED`** + **`get_escrow_detail`** usable.
+   5. **SELL** — **Buat Transaksi Manual** di `/shopee-flexi/orders` (default), atau cron/push bila `SHOPEE_FLEXI_AUTO_POST_ESCROW_SELL=true` (`ShopeeFlexiEscrowSellPoster`: poll `COMPLETED`, push webhook code 3, CLI `shopee:flexi-post-escrow-sells --order-ref= --shop-id=`). Sender = **gudang staging** setelah MOVE. **Tidak ada antrean Jubelio** untuk shop di `shopee_flexi_shops`.
    - Order Malaysia membayar **MYR**; Aria transaksi pakai **IDR**. **Escrow** sering dari **shop primary Indonesia** (`ShopeeAdminOAuthStore::primaryShopId`) dengan ref wallet **`MY-{ordersn}`** (bukan prefix invoice `SPMY-`).
    - `get_escrow_detail` dicoba berurutan: affiliate shop + ordersn → affiliate + `MY-{sn}` → primary shop + variasi SN yang sama; berhenti pada `order_income` usable.
    - Penyelesaian IDR: `exchange_rate` > 0 (SIP/CB, MYR×rate), atau **`escrow_amount_pri` / IDR escrow** tanpa kurs (FLEXI export / dana di wallet seller ID) — alokasi proporsional ke baris (atau breakdown `items` jika API mengembalikan).
@@ -174,7 +175,7 @@ Jubelio may not enqueue **export / FLEXI Malaysia** orders. Aria can ingest them
 5. **Poll opsional** (`SHOPEE_ORDER_POLL_ENABLED`, cron `shopee:poll-orders`): untuk shop FLEXI hanya **shadow + unified webhook events** — **tidak** membuat baris `jubelioorders`. Push webhook precreate Jubelio juga dilewati untuk `shop_id` FLEXI. CLI `shopee:pull-order` sama (shadow/events saja). Default poll status **tidak** menyertakan `RETRY_SHIP` (valid di push/pre-create, invalid di `get_order_list`).
 6. Optional: register **Push** for the export `shop_id` in Shopee Console (same `/shopee/push` path as Indonesia).
 
-**SELL posting** untuk export = form manual di FLEXI orders; Jubelio cron tidak pernah menerima payload MY/export.
+**SELL posting** untuk export: manual di FLEXI orders (default), atau optional auto escrow (`marketplace.flexi.auto_post_escrow_sell`). Jubelio cron tidak pernah menerima payload MY/export.
 
 ## Shopee push path
 

@@ -196,6 +196,8 @@ it('queues return listing correction from persist shopee push job', function () 
         app(\App\Services\Marketplace\MarketplaceWebhookStatusPresenter::class),
         app(\App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator::class),
         app(OmnichannelReturnShopeeListingCorrector::class),
+        app(\App\Services\Marketplace\ShopeeFlexiEscrowSellPoster::class),
+        app(\App\Services\Marketplace\ShopeeSyncInvoicePrefix::class),
     );
 
     expect(MarketplaceListingStockPush::query()

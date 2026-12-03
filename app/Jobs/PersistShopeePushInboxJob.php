@@ -7,7 +7,9 @@ use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\ShopeeOrderStatusIngest;
 use App\Services\Marketplace\OmnichannelReturnShopeeListingCorrector;
+use App\Services\Marketplace\ShopeeFlexiEscrowSellPoster;
 use App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator;
+use App\Services\Marketplace\ShopeeSyncInvoicePrefix;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
@@ -33,6 +35,8 @@ class PersistShopeePushInboxJob implements ShouldQueue
         MarketplaceWebhookStatusPresenter $statusPresenter,
         ShopeePushWebhookOnOrderApplicator $onOrderApplicator,
         OmnichannelReturnShopeeListingCorrector $returnListingCorrector,
+        ShopeeFlexiEscrowSellPoster $flexiEscrowSellPoster,
+        ShopeeSyncInvoicePrefix $invoicePrefix,
     ): void {
         $data = is_array($this->payload['data'] ?? null) ? $this->payload['data'] : [];
         $shopId = isset($this->payload['shop_id']) ? (int) $this->payload['shop_id'] : null;
@@ -77,6 +81,20 @@ class PersistShopeePushInboxJob implements ShouldQueue
                     'ordersn' => $ordersn,
                     'message' => $e->getMessage(),
                 ]);
+            }
+
+            if ($shopId > 0
+                && $ordersn !== ''
+                && $invoicePrefix->isFlexiExportShop($shopId)
+                && strtoupper((string) $orderStatus) === 'COMPLETED') {
+                try {
+                    $flexiEscrowSellPoster->postIfEligible($shopId, $ordersn);
+                } catch (Throwable $e) {
+                    Log::warning('FLEXI escrow auto sell from push failed (queued)', [
+                        'ordersn' => $ordersn,
+                        'message' => $e->getMessage(),
+                    ]);
+                }
             }
         }
 

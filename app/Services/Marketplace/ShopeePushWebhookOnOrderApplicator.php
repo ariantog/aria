@@ -24,6 +24,7 @@ class ShopeePushWebhookOnOrderApplicator
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
         private ShopeeAdminOpenApiService $shopeeApi,
         private OmnichannelPostSellItemMatcher $itemMatcher,
+        private ShopeeFlexiOnOrderFollowUp $flexiOnOrderFollowUp,
     ) {}
 
     public function enabled(): bool
@@ -46,9 +47,6 @@ class ShopeePushWebhookOnOrderApplicator
         }
 
         $shopId = isset($fullPayload['shop_id']) ? (int) $fullPayload['shop_id'] : null;
-        if ($this->shopeeInvoicePrefix->isFlexiExportShop($shopId)) {
-            return;
-        }
 
         $pushData = is_array($fullPayload['data'] ?? null) ? $fullPayload['data'] : [];
         $orderRef = $this->resolveOrderSn($pushData);
@@ -110,10 +108,6 @@ class ShopeePushWebhookOnOrderApplicator
             return;
         }
 
-        if ($this->shopeeInvoicePrefix->isFlexiExportShop($shopId)) {
-            return;
-        }
-
         $channelOrder = $this->channelOrderForEligibility($orderRef, $orderStatus);
         $eligibilityPayload = $pushData !== []
             ? ['data' => $pushData]
@@ -150,6 +144,10 @@ class ShopeePushWebhookOnOrderApplicator
             $warehouseId,
             $lines,
         );
+
+        if ($this->shopeeInvoicePrefix->isFlexiExportShop($shopId)) {
+            $this->flexiOnOrderFollowUp->afterReserve($shopId, $orderRef, $warehouseId, $lines);
+        }
     }
 
     /**
