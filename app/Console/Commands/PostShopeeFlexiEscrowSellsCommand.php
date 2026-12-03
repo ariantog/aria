@@ -2,10 +2,9 @@
 
 namespace App\Console\Commands;
 
-use App\Models\ShopeeFlexiShop;
+use App\Services\Marketplace\ShopeeFlexiEscrowSellBatchService;
 use App\Services\Marketplace\ShopeeFlexiEscrowSellPoster;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Schema;
 
 class PostShopeeFlexiEscrowSellsCommand extends Command
 {
@@ -15,7 +14,10 @@ class PostShopeeFlexiEscrowSellsCommand extends Command
 
     protected $description = 'Post SELL dari gudang staging FLEXI setelah COMPLETED + escrow (butuh SHOPEE_FLEXI_AUTO_POST_ESCROW_SELL=true).';
 
-    public function handle(ShopeeFlexiEscrowSellPoster $poster): int
+    public function handle(
+        ShopeeFlexiEscrowSellPoster $poster,
+        ShopeeFlexiEscrowSellBatchService $batch,
+    ): int
     {
         if (! $poster->enabled()) {
             $this->comment('SHOPEE_FLEXI_AUTO_POST_ESCROW_SELL=false — tidak ada yang dijalankan.');
@@ -42,18 +44,20 @@ class PostShopeeFlexiEscrowSellsCommand extends Command
                 : self::FAILURE;
         }
 
-        if (! Schema::hasTable('shopee_flexi_shops')) {
-            $this->comment('shopee_flexi_shops kosong.');
+        $summary = $batch->run($onlyShopId > 0 ? $onlyShopId : null);
 
-            return self::SUCCESS;
+        $this->info(sprintf(
+            'Batch FLEXI escrow SELL: candidates=%d processed=%d posted=%d skipped=%d errors=%d',
+            $summary['candidates'],
+            $summary['processed'],
+            $summary['posted'],
+            $summary['skipped'],
+            $summary['errors'],
+        ));
+
+        foreach ($summary['error_samples'] as $line) {
+            $this->warn($line);
         }
-
-        $query = ShopeeFlexiShop::query()->where('shop_id', '>', 0);
-        if ($onlyShopId > 0) {
-            $query->where('shop_id', $onlyShopId);
-        }
-
-        $this->warn('Batch tanpa order list belum diimplementasi — gunakan --order-ref= + --shop-id= atau shopee:poll-orders (COMPLETED).');
 
         return self::SUCCESS;
     }

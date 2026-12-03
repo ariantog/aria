@@ -265,6 +265,16 @@ class ScheduledTaskSeeder extends Seeder
         );
 
         \App\Models\ScheduledTask::updateOrCreate(
+            ['command' => 'shopee:flexi-post-escrow-sells'],
+            [
+                'name' => 'Shopee FLEXI post escrow sells',
+                'frequency' => 'hourly',
+                'active' => false,
+                'description' => 'Batch scan marketplace_channel_orders for FLEXI shops at COMPLETED and post staging SELL when escrow settled. Requires SHOPEE_FLEXI_AUTO_POST_ESCROW_SELL=true; command no-ops when false.',
+            ]
+        );
+
+        \App\Models\ScheduledTask::updateOrCreate(
             ['command' => 'app:purge-restock-cell-histories'],
             [
                 'name' => 'Purge Old Restock Change History',
