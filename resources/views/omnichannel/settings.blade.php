@@ -286,17 +286,6 @@ $tabs = [
                 Tab ready-to-ship dan cetak AWB tetap alur operasional; <code class="text-xs">awb_printed_at</code> tidak mengontrol posting akuntansi.
             </p>
         </section>
-        <section class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800/50"
-                 data-testid="omnichannel-jubelio-queue-cutover">
-            <h2 class="text-sm font-semibold text-gray-900">Jubelio queue — feed dari omnichannel</h2>
-            <p class="mt-2 text-sm text-gray-600" data-testid="omnichannel-stop-jubelio-queue-value">
-                Omnichannel <strong>tidak</strong> mengisi antrean Jubelio (push Shopee / cetak AWB) — perilaku tetap aktif, bukan env.
-            </p>
-            <p class="mt-2 text-xs text-gray-500">
-                Cron Jubelio tidak memposting ulang invoice native <code class="text-xs">SP-*</code> / <code class="text-xs">TT-*</code>; native cron yang memiliki posting SELL.
-                <code class="text-xs">SHOPEE_PRECREATE_JUBELIO_QUEUE</code> tidak dipakai untuk alur omnichannel ini.
-            </p>
-        </section>
         @include('omnichannel.partials.settings-post-shipped-cron-run')
         @include('omnichannel.partials.settings-post-sell-harness')
     </div>

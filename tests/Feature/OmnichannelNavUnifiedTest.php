@@ -503,7 +503,9 @@ it('shows shipped-only post sell gate note on fulfillment settings tab', functio
         ->assertSee('data-testid="omnichannel-post-sell-gate-shipped-only"', false)
         ->assertSee('platform reports shipped', false)
         ->assertDontSee('AWB printed (Aria)', false)
-        ->assertDontSee('Simpan gate', false);
+        ->assertDontSee('Simpan gate', false)
+        ->assertDontSee('data-testid="omnichannel-jubelio-queue-cutover"', false)
+        ->assertDontSee('Jubelio queue — feed dari omnichannel', false);
 });
 
 it('forbids low stock save without settings-edit permission', function () {
