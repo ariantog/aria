@@ -75,13 +75,6 @@ class MarketplaceWarehouseSyncResolver
             }
         }
 
-        if ($shopRef !== '') {
-            $distinct = (clone $query)->where('shop_ref', $shopRef)->distinct()->pluck('warehouse_id');
-            if ($distinct->count() === 1) {
-                return (int) $distinct->first();
-            }
-        }
-
         return 0;
     }
 

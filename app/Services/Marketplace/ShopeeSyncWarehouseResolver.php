@@ -37,7 +37,30 @@ class ShopeeSyncWarehouseResolver
             return $hit;
         }
 
-        return $this->fallbackWarehouseForShop($shopId);
+        return 0;
+    }
+
+    /**
+     * Map only when product_location_id is present in the payload — never sole-shop fallback.
+     *
+     * @param  array<string, mixed>  $pushData
+     * @param  array<string, mixed>|null  $orderRow
+     */
+    public function ariaWarehouseIdFromPickupPayload(
+        ?int $shopId,
+        array $pushData = [],
+        ?array $orderRow = null,
+    ): int {
+        if (! Schema::hasTable('shopee_syncs')) {
+            return 0;
+        }
+
+        $pickup = app(ShopeeOrderPickupLocation::class)->extract($pushData, $orderRow);
+        if ($pickup === null) {
+            return 0;
+        }
+
+        return (int) $this->warehouseSyncResolver->ariaWarehouseForShopeePickup($shopId, $pickup);
     }
 
     /**

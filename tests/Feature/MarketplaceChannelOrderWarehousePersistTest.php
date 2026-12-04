@@ -5,6 +5,7 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\MarketplaceWebhookEvent;
+use App\Models\Shopeesync;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
@@ -254,9 +255,9 @@ it('hydrates shopee aria warehouse when only platform_warehouse_id is stored', f
     expect((int) $order->aria_warehouse_id)->toBe($warehouse->id);
 });
 
-it('realigns aria_warehouse_id when pickup platform key arrives after sole-shop fallback', function () {
-    $wrongWarehouse = Addrbook::factory()->warehouse()->create(['name' => 'Online - Default Fallback']);
-    $pickupWarehouse = Addrbook::factory()->warehouse()->create(['name' => 'Store - BSD Pickup']);
+it('overwrites wrong wtc mapping when shopee item_list carries citos pickup', function () {
+    $wtc = Addrbook::factory()->warehouse()->create(['name' => 'Online - WTC']);
+    $citos = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS']);
     $shopRef = '76610113';
     $orderRef = '261203UH3RU99V';
 
@@ -264,18 +265,18 @@ it('realigns aria_warehouse_id when pickup platform key arrives after sole-shop 
         'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
         'shop_ref' => $shopRef,
         'platform_warehouse_id' => '0',
-        'platform_location_id' => 'IDXXBSD1',
-        'platform_warehouse_name' => 'BSD Pickup',
-        'warehouse_id' => $pickupWarehouse->id,
+        'platform_location_id' => 'ID00UUL4Z',
+        'platform_warehouse_name' => 'Online - WTC',
+        'warehouse_id' => $wtc->id,
     ]);
 
     MarketplaceWarehouseSync::query()->create([
         'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
         'shop_ref' => $shopRef,
         'platform_warehouse_id' => '0',
-        'platform_location_id' => 'IDZ',
-        'platform_warehouse_name' => 'Online Hub',
-        'warehouse_id' => $wrongWarehouse->id,
+        'platform_location_id' => 'ID00XPBYZ',
+        'platform_warehouse_name' => 'Store - CITOS',
+        'warehouse_id' => $citos->id,
     ]);
 
     $order = MarketplaceChannelOrder::query()->create([
@@ -285,19 +286,47 @@ it('realigns aria_warehouse_id when pickup platform key arrives after sole-shop 
         'order_status' => 'PROCESSED',
         'last_event_at' => now(),
         'first_received_at' => now(),
-        'aria_warehouse_id' => $wrongWarehouse->id,
+        'platform_location_id' => 'ID00UUL4Z',
+        'aria_warehouse_id' => $wtc->id,
     ]);
 
-    $persist = app(MarketplaceChannelOrderWarehousePersist::class);
-    $persist->applyResolvedFields($order, [
+    app(MarketplaceChannelOrderWarehousePersist::class)->applyResolvedFields($order, [
         'item_list' => [
-            ['product_location_id' => ['IDXXBSD1']],
+            ['product_location_id' => ['ID00XPBYZ']],
         ],
     ], save: true);
 
     $order->refresh();
-    expect($order->platform_location_id)->toBe('IDXXBSD1')
-        ->and((int) $order->aria_warehouse_id)->toBe($pickupWarehouse->id);
+    expect($order->platform_location_id)->toBe('ID00XPBYZ')
+        ->and((int) $order->aria_warehouse_id)->toBe($citos->id);
+});
+
+it('does not persist aria from sole shop when shopee payload has no pickup', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Online - WTC']);
+
+    Shopeesync::create([
+        'warehouse_id' => $warehouse->id,
+        'shop_id' => (int) '76610113',
+        'shopee_location_id' => 'ID00UUL4Z',
+        'shopee_warehouse_id' => 1,
+        'shopee_warehouse_name' => 'WTC',
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => '261203NOLOC1',
+        'shop_ref' => '76610113',
+        'order_status' => 'UNPAID',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    app(MarketplaceChannelOrderWarehousePersist::class)->applyResolvedFields($order, [
+        'data' => ['ordersn' => '261203NOLOC1', 'status' => 'UNPAID'],
+    ], save: true);
+
+    $order->refresh();
+    expect((int) $order->aria_warehouse_id)->toBe(0);
 });
 
 it('enriches shopee warehouse from shadow without calling get_order_detail', function () {

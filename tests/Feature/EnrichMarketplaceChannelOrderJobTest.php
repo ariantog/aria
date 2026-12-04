@@ -124,7 +124,11 @@ it('reserves on_order after shopee detail enrich when push had no item_list', fu
                         'order_sn' => $orderRef,
                         'order_status' => 'PROCESSED',
                         'item_list' => [
-                            ['model_sku' => 'SKU-ENRICH-ON-ORDER', 'model_quantity_purchased' => 3],
+                            [
+                                'model_sku' => 'SKU-ENRICH-ON-ORDER',
+                                'model_quantity_purchased' => 3,
+                                'product_location_id' => ['IDZ'],
+                            ],
                         ],
                     ],
                 ],

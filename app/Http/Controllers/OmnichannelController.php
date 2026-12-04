@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Jubelioorder;
-use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\Omnichannel;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
@@ -16,7 +15,6 @@ use App\Services\Shopee\ShopeeAdminOpenApiService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
 class OmnichannelController extends Controller
@@ -184,20 +182,7 @@ class OmnichannelController extends Controller
 
         $warehouse = [];
         $shopResolver ??= app(MarketplaceWebhookShopWarehouseResolver::class);
-        $map = $shopResolver->shopRefToWarehouseMap();
-        $names = $shopResolver->warehouseOptions();
-
-        $channelOrder = null;
-        if (Schema::hasTable('marketplace_channel_orders')) {
-            $channelOrder = MarketplaceChannelOrder::query()
-                ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
-                ->where('order_ref', $ordersn)
-                ->first();
-        }
-
-        if ($channelOrder !== null) {
-            $warehouse = $shopResolver->warehouseDisplayForRow($channelOrder, $map, $names);
-        } elseif (is_array($shadow->channel_payload)) {
+        if (is_array($shadow->channel_payload)) {
             $orderRow = $shadow->channel_payload['response']['order_list'][0] ?? null;
             $pushPayload = is_array($orderRow)
                 ? ['item_list' => $orderRow['item_list'] ?? [], 'package_list' => $orderRow['package_list'] ?? []]
@@ -209,7 +194,11 @@ class OmnichannelController extends Controller
                     : null,
                 'payload' => $pushPayload,
             ];
-            $warehouse = $shopResolver->warehouseDisplayForRow($row, $map, $names);
+            $warehouse = $shopResolver->warehouseDisplayForRow(
+                $row,
+                $shopResolver->shopRefToWarehouseMap(),
+                $shopResolver->warehouseOptions(),
+            );
         }
 
         return [
