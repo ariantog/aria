@@ -306,3 +306,87 @@ it('maps unlinked Shopee line to primary item-links fix action with warehouse an
         ->assertSee('data-testid="omnichannel-line-fix-item-links-shopee"', false)
         ->assertSee('Hubungkan di Item links', false);
 });
+
+it('does not set item_links_url or standalone link when Shopee line is already linked', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'BRACUP-03-BLACK-S',
+        'price' => 50000,
+        'shopee_item_id' => 880631,
+        'shopee_model_id' => 990631,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 0,
+    ]);
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $orderRef = '261203V631CAMX';
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'READY_TO_SHIP',
+        'aria_warehouse_id' => $warehouse->id,
+        'awb_printed_at' => now(),
+        'shipping_agent' => 'JNE',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+    ]);
+
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 9001,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'READY_TO_SHIP',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'BRACUP-03-BLACK-S',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 880631,
+                    'shopee_model_id' => 990631,
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'shopee');
+
+    expect($presented['lines'])->not->toBeEmpty();
+    $line = $presented['lines'][0];
+    expect($line['match_error'])->toBeNull()
+        ->and($line['item_code'])->toBe('BRACUP-03-BLACK-S')
+        ->and($line['item_links_url'])->toBeNull()
+        ->and($line['fix_actions'])->toBe([]);
+
+    $html = $this->actingAs(stockPanelUser())
+        ->get(route('omnichannel.orders.show', ['channel' => 'shopee', 'orderRef' => $orderRef]))
+        ->assertOk()
+        ->assertSee('BRACUP-03-BLACK-S', false)
+        ->assertSee('data-testid="omnichannel-order-stock-post-panel"', false)
+        ->assertDontSee('data-testid="omnichannel-line-fix-item-links-shopee"', false)
+        ->assertDontSee('Hubungkan di Item links', false)
+        ->getContent();
+
+    expect($html)->not->toMatch(
+        '/<a href="[^"]*item-links[^"]*"[^>]*class="mt-1 inline-flex[^"]*"[^>]*>\s*Hubungkan di Item links\s*<\/a>/',
+    );
+});

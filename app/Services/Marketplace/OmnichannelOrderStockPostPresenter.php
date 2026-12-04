@@ -167,12 +167,6 @@ class OmnichannelOrderStockPostPresenter
             $reservationQty = $this->reservationSum($channel, $orderRef, $warehouseId, $itemId);
             $sellableListing = max(0.0, $physical - $onOrder - $listingBuffer);
             $physicalShort = $qtyNeeded > $physical;
-
-            $itemLinksUrl = route('omnichannel.item-links.index', array_filter([
-                'warehouse_id' => $warehouseId > 0 ? $warehouseId : null,
-                'channel' => $channel,
-                'q' => $itemCode !== '' ? $itemCode : ($rawLine['sku'] ?? null),
-            ]));
         } elseif ($matchError !== null) {
             $sku = strtoupper(trim((string) ($rawLine['sku'] ?? '')));
             $itemLinksUrl = route('omnichannel.item-links.index', array_filter([
