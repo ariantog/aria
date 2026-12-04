@@ -35,7 +35,7 @@ it('maps pickup location to aria warehouse without shop_id on sync row', functio
     expect($resolver->ariaWarehouseIdForIngest(1925605693, $pushData))->toBe($bsd->id);
 });
 
-it('falls back to sole shop_id mapping when push omits pickup location', function () {
+it('does not fall back to sole shop_id when push omits pickup location', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
 
     Shopeesync::create([
@@ -46,7 +46,7 @@ it('falls back to sole shop_id mapping when push omits pickup location', functio
         'shopee_warehouse_name' => 'Test WH',
     ]);
 
-    expect(app(ShopeeSyncWarehouseResolver::class)->ariaWarehouseIdForIngest(9, []))->toBe($warehouse->id);
+    expect(app(ShopeeSyncWarehouseResolver::class)->ariaWarehouseIdForIngest(9, []))->toBe(0);
 });
 
 it('returns zero when pickup location is present but not mapped', function () {

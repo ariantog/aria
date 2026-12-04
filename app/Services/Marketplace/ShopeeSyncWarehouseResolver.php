@@ -2,11 +2,11 @@
 
 namespace App\Services\Marketplace;
 
-use App\Models\Shopeesync;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Map Shopee pickup location → Aria warehouse via marketplace_warehouse_syncs (legacy shopee_syncs fallback).
+ * Map Shopee pickup location → Aria warehouse via marketplace_warehouse_syncs / shopee_syncs matrix.
+ * No sole-shop fallback when product_location_id is missing — ops must refresh order detail.
  */
 class ShopeeSyncWarehouseResolver
 {
@@ -27,17 +27,7 @@ class ShopeeSyncWarehouseResolver
             return 0;
         }
 
-        $pickup = app(ShopeeOrderPickupLocation::class)->extract($pushData, $orderRow);
-        if ($pickup === null) {
-            return $this->fallbackWarehouseForShop($shopId);
-        }
-
-        $hit = $this->warehouseSyncResolver->ariaWarehouseForShopeePickup($shopId, $pickup);
-        if ($hit > 0) {
-            return $hit;
-        }
-
-        return 0;
+        return $this->ariaWarehouseIdFromPickupPayload($shopId, $pushData, $orderRow);
     }
 
     /**
@@ -61,30 +51,5 @@ class ShopeeSyncWarehouseResolver
         }
 
         return (int) $this->warehouseSyncResolver->ariaWarehouseForShopeePickup($shopId, $pickup);
-    }
-
-    /**
-     * Legacy Indonesia pushes often omit product_location_id; one shop → one gudang row still resolves.
-     */
-    private function fallbackWarehouseForShop(?int $shopId): int
-    {
-        if ($shopId === null || $shopId <= 0) {
-            return 0;
-        }
-
-        $warehouseIds = Shopeesync::query()
-            ->where('shop_id', $shopId)
-            ->where('warehouse_id', '>', 0)
-            ->distinct()
-            ->pluck('warehouse_id')
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->values();
-
-        if ($warehouseIds->count() === 1) {
-            return (int) $warehouseIds->first();
-        }
-
-        return 0;
     }
 }

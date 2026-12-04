@@ -132,7 +132,7 @@ class ShopeePushWebhookOnOrderApplicator
 
         $warehouseId = $preferredWarehouseId > 0
             ? $preferredWarehouseId
-            : $this->shopeeSyncWarehouseResolver->ariaWarehouseIdForIngest($shopId, $pushData, $detailRow);
+            : $this->shopeeSyncWarehouseResolver->ariaWarehouseIdFromPickupPayload($shopId, $pushData, $detailRow);
 
         if ($warehouseId <= 0) {
             return;

@@ -90,7 +90,7 @@ it('does not reserve non-cod unpaid shopee push', function () {
             'ordersn' => 'NONCOD-UNPAID',
             'status' => 'UNPAID',
             'item_list' => [
-                ['model_sku' => 'SKU-NO-UNPAID', 'model_quantity_purchased' => 1],
+                ['model_sku' => 'SKU-NO-UNPAID', 'model_quantity_purchased' => 1, 'product_location_id' => ['IDZ']],
             ],
         ],
         'shop_id' => 9,
@@ -177,7 +177,7 @@ it('reserves ready to ship shopee push when awb not printed', function () {
             'ordersn' => 'RTS-PUSH-1',
             'status' => 'READY_TO_SHIP',
             'item_list' => [
-                ['model_sku' => 'SKU-RTS', 'model_quantity_purchased' => 1],
+                ['model_sku' => 'SKU-RTS', 'model_quantity_purchased' => 1, 'product_location_id' => ['IDZ']],
             ],
         ],
         'shop_id' => 9,

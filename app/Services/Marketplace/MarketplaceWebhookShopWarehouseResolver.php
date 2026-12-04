@@ -247,12 +247,14 @@ class MarketplaceWebhookShopWarehouseResolver
     ): int {
         $channel = strtolower(trim((string) $channel));
 
-        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && is_array($payload) && $payload !== []) {
-            $shopId = $this->shopRefToPositiveInt($shopRef);
-            $hit = $this->shopeeSyncWarehouseResolver->ariaWarehouseIdForIngest($shopId, $payload);
-            if ($hit > 0) {
-                return $hit;
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            if (is_array($payload) && $payload !== []) {
+                $shopId = $this->shopRefToPositiveInt($shopRef);
+
+                return $this->shopeeSyncWarehouseResolver->ariaWarehouseIdFromPickupPayload($shopId, $payload);
             }
+
+            return 0;
         }
 
         $platformWarehouseId = $this->extractPlatformWarehouseIdFromPayload($payload);
@@ -336,6 +338,10 @@ class MarketplaceWebhookShopWarehouseResolver
             }
         }
 
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return null;
+        }
+
         return $this->warehouseNameForShopRef($row->shop_ref ?? null, $shopRefToWarehouse, $warehouseNames);
     }
 
@@ -389,6 +395,10 @@ class MarketplaceWebhookShopWarehouseResolver
             if ($warehouseId > 0) {
                 return $warehouseId;
             }
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return 0;
         }
 
         $shopRef = $this->normalizeShopRef($row->shop_ref ?? null);
