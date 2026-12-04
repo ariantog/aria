@@ -3,7 +3,6 @@
 namespace App\Services\Marketplace;
 
 use App\Models\Transaction;
-use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Schema;
 
@@ -130,7 +129,6 @@ class OmnichannelSellPostOrderFilter
      * Stats recount: native posted via bounded transaction id list (per channel scope).
      *
      * @param  list<int>  $nativeMarketplaceTransactionIds
-     *
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
     public function constrainNativePostedForRecount(Builder $query, array $nativeMarketplaceTransactionIds): void
@@ -150,7 +148,6 @@ class OmnichannelSellPostOrderFilter
      * Stats recount: eligible bucket via expected_sell_invoice anti-join lists (no correlated exists).
      *
      * @param  list<string>  $takenSellInvoices
-     *
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
     public function constrainEligibleForPostingWithInvoiceLists(
@@ -169,7 +166,6 @@ class OmnichannelSellPostOrderFilter
      * Stats recount: blocked / post-errors bucket.
      *
      * @param  list<string>  $takenSellInvoices
-     *
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
     public function constrainBlockedForRecount(Builder $query, array $takenSellInvoices): void
@@ -191,7 +187,6 @@ class OmnichannelSellPostOrderFilter
     /**
      * @param  list<string>  $takenSellInvoices
      * @param  list<string>  $pendingJubelioSellInvoices
-     *
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
     public function constrainExpectedSellInvoiceNotInLists(
@@ -213,7 +208,6 @@ class OmnichannelSellPostOrderFilter
 
     /**
      * @param  list<string>  $takenSellInvoices
-     *
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
     public function constrainExpectedSellInvoiceNotIn(Builder $query, array $takenSellInvoices): void
@@ -238,20 +232,51 @@ class OmnichannelSellPostOrderFilter
         $useFast = $expectedInvoiceOnly && $this->hasExpectedSellInvoiceColumn();
 
         $query->whereNotExists(function ($sub) use ($useFast): void {
-            $sub->selectRaw('1')
-                ->from('jubelioorders')
-                ->where('jubelioorders.type', 'SELL')
-                ->where('jubelioorders.status', 0)
-                ->where(function ($inv) use ($useFast): void {
-                    if ($useFast) {
-                        $inv->whereNotNull('marketplace_channel_orders.expected_sell_invoice')
-                            ->where('marketplace_channel_orders.expected_sell_invoice', '!=', '')
-                            ->whereColumn('jubelioorders.invoice', 'marketplace_channel_orders.expected_sell_invoice');
-                    } else {
-                        $this->applySellInvoiceMatch($inv, 'jubelioorders.invoice');
-                    }
-                });
+            $this->appendPendingJubelioSellQueueExists($sub, $useFast);
         });
+    }
+
+    /**
+     * List filter mirror for SELL column {@see OmnichannelOrderSellPostListState::STATE_JUBELIO_QUEUE}.
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    public function applyJubelioQueue(Builder $query, bool $expectedInvoiceOnly = false): void
+    {
+        if (! Schema::hasTable('jubelioorders')) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+
+        $this->applyNotPosted($query);
+        $this->whereSellInvoiceInTransactionsExists($query, exists: false, expectedInvoiceOnly: $expectedInvoiceOnly);
+
+        $useFast = $expectedInvoiceOnly && $this->hasExpectedSellInvoiceColumn();
+
+        $query->whereExists(function ($sub) use ($useFast): void {
+            $this->appendPendingJubelioSellQueueExists($sub, $useFast);
+        });
+    }
+
+    /**
+     * @param  \Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder<\App\Models\Jubelioorder>  $sub
+     */
+    protected function appendPendingJubelioSellQueueExists(mixed $sub, bool $useFast): void
+    {
+        $sub->selectRaw('1')
+            ->from('jubelioorders')
+            ->where('jubelioorders.type', 'SELL')
+            ->where('jubelioorders.status', 0)
+            ->where(function ($inv) use ($useFast): void {
+                if ($useFast) {
+                    $inv->whereNotNull('marketplace_channel_orders.expected_sell_invoice')
+                        ->where('marketplace_channel_orders.expected_sell_invoice', '!=', '')
+                        ->whereColumn('jubelioorders.invoice', 'marketplace_channel_orders.expected_sell_invoice');
+                } else {
+                    $this->applySellInvoiceMatch($inv, 'jubelioorders.invoice');
+                }
+            });
     }
 
     /**

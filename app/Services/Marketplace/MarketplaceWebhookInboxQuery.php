@@ -19,6 +19,7 @@ class MarketplaceWebhookInboxQuery
         protected OmnichannelSellPostOrderFilter $sellPostOrderFilter,
         protected MarketplaceShippingAgentResolver $shippingAgentResolver,
         protected OmnichannelAwbStateOrderFilter $awbStateOrderFilter,
+        protected OmnichannelOrdersListStatusFilter $listStatusFilter,
     ) {}
 
     /**
@@ -98,6 +99,8 @@ class MarketplaceWebhookInboxQuery
             );
         }
 
+        $listStatus = $this->listStatusFilter->resolveFromRequest($request, $view, $opsBucket, $sellPost);
+
         return [
             'channel' => $channel,
             'view' => $view,
@@ -112,6 +115,8 @@ class MarketplaceWebhookInboxQuery
             'sell_post' => $sellPost,
             'shipping_agent' => $shippingAgent,
             'awb_state' => $awbState,
+            'list_status' => $listStatus,
+            'list_status_tokens' => $listStatus['tokens'] ?? [],
         ];
     }
 
@@ -136,7 +141,6 @@ class MarketplaceWebhookInboxQuery
      */
     public function ordersQuery(array $filters, ?User $viewer = null): Builder
     {
-        $opsBucket = $filters['ops_bucket'] ?? null;
         $query = MarketplaceChannelOrder::query()
             ->with([
                 'lastWebhookEvent:id,channel,payload,commerce_platform',
@@ -151,16 +155,8 @@ class MarketplaceWebhookInboxQuery
         $this->applyOrderRef($query, $filters);
 
         $skipOpsBucket = filled($filters['order_ref'] ?? null);
-        if (is_string($opsBucket) && $opsBucket !== '' && ! $skipOpsBucket) {
-            $this->opsBucket->applyOpsBucketFilter($query, $opsBucket, $filters['channel']);
-        }
-
-        if (filled($filters['sell_post'] ?? null)) {
-            $this->sellPostOrderFilter->apply(
-                $query,
-                $filters['sell_post'],
-                $this->sellPostOrderFilter->usesExpectedSellInvoiceFastPath(),
-            );
+        if (! $skipOpsBucket) {
+            $this->listStatusFilter->applyToOrdersQuery($query, $filters, $filters['channel'], false);
         }
 
         if (filled($filters['shipping_agent'] ?? null)) {
@@ -171,9 +167,7 @@ class MarketplaceWebhookInboxQuery
             $this->awbStateOrderFilter->apply($query, $filters['awb_state']);
         }
 
-        $useAllBucketSort = $opsBucket === MarketplaceChannelOrderOpsBucket::BUCKET_ALL
-            && ! $skipOpsBucket
-            && blank($filters['sell_post'] ?? null);
+        $useAllBucketSort = $this->listStatusFilter->usesAllBucketSort($filters, $skipOpsBucket);
 
         if ($useAllBucketSort) {
             $this->opsBucket->applyAllBucketSort($query);
