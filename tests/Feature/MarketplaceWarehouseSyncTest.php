@@ -111,7 +111,19 @@ it('bootstraps tiktok shop and opens unified matrix', function (): void {
     $this->actingAs($user)
         ->get(route('marketplace.warehouse-sync.matrix', ['channel' => 'tiktok', 'shopRef' => '7490000000000000123']))
         ->assertOk()
-        ->assertSee('data-testid="tiktok-shop-sync-matrix"', false);
+        ->assertSee('data-testid="tiktok-shop-sync-matrix"', false)
+        ->assertSee('data-testid="matrix-commerce-platform-select"', false)
+        ->assertSee('min-w-[10rem]', false);
+});
+
+it('matrix commerce select uses lg form control classes in both blade templates', function (): void {
+    $unified = file_get_contents(resource_path('views/marketplace/warehouse-sync/matrix.blade.php'));
+    $legacy = file_get_contents(resource_path('views/tiktok-shop/sync/matrix.blade.php'));
+
+    foreach ([$unified, $legacy] as $blade) {
+        expect($blade)->toContain('[commerce_platform]" class="{{ $formControlClassLg }} text-sm min-w-[10rem]" data-testid="matrix-commerce-platform-select"')
+            ->and($blade)->not->toContain('[commerce_platform]" class="{{ $formControlClass }} text-xs"');
+    }
 });
 
 it('flashes concrete partner error when tiktok warehouse sync returns empty', function (): void {
