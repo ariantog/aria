@@ -2,7 +2,7 @@
     require resource_path('views/partials/form-control-class-vars.php');
     $defaultOpen = $defaultOpen ?? true;
     $resetQuery = $resetQuery ?? ['view' => $filters['view'] ?? 'events'];
-    $perPage = (int) ($filters['per_page'] ?? request()->query('per_page', 25));
+    $perPage = (int) ($filters['per_page'] ?? request()->query('per_page', 50));
 @endphp
 
 <div class="rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800/50" data-testid="omnichannel-orders-filters" x-data="{ showFilters: {{ $defaultOpen ? 'true' : 'false' }} }">

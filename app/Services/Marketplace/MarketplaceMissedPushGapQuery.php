@@ -45,7 +45,7 @@ class MarketplaceMissedPushGapQuery
         $orderRef = trim((string) $request->query('order_ref', ''));
         $orderRef = $orderRef !== '' ? $orderRef : null;
 
-        $perPage = min(max((int) $request->query('per_page', 25), 10), 100);
+        $perPage = min(max((int) $request->query('per_page', 50), 10), 100);
 
         return [
             'channel' => $channel,
