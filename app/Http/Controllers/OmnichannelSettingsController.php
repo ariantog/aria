@@ -3,8 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Addrbook;
-use App\Models\Jubelio;
-use App\Models\Jubeliosync;
 use App\Models\MarketplaceListingStockPush;
 use App\Models\Omnichannel;
 use App\Models\ShopeePushInbox;
@@ -87,23 +85,9 @@ class OmnichannelSettingsController extends Controller
             }
         }
 
-        $jubelioSyncRows = collect();
-        $tokopediaSyncRows = collect();
         $shopeeSyncRows = collect();
         $tiktokSyncRows = collect();
         if ($tab === 'warehouse') {
-            if (Gate::check(Jubelio::getPermissions()['sync'])) {
-                $jubelioSyncRows = Jubeliosync::query()
-                    ->with(['warehouse', 'customer'])
-                    ->orderByDesc('created_at')
-                    ->limit(25)
-                    ->get();
-                $tokopediaSyncRows = Jubeliosync::query()
-                    ->with(['warehouse', 'customer'])
-                    ->where('jubelio_store_name', 'LIKE', '%tokopedia%')
-                    ->orderByDesc('created_at')
-                    ->get();
-            }
             if (Gate::check(ShopeeStock::getPermissions()['sync'])) {
                 $shopeeSyncRows = Shopeesync::query()
                     ->with(['warehouse'])
@@ -153,12 +137,9 @@ class OmnichannelSettingsController extends Controller
         return view('omnichannel.settings', [
             'tab' => $tab,
             'canEditLowStock' => Omnichannel::userCanSettingsEdit($request->user()),
-            'canJubelioSync' => Gate::check(Jubelio::getPermissions()['sync']),
             'canShopeeSync' => Gate::check(ShopeeStock::getPermissions()['sync']),
             'canTiktokSync' => Gate::check(TikTokShop::getPermissions()['sync'])
                 || Omnichannel::userCanSettingsEdit($request->user()),
-            'jubelioSyncRows' => $jubelioSyncRows,
-            'tokopediaSyncRows' => $tokopediaSyncRows,
             'shopeeSyncRows' => $shopeeSyncRows,
             'tiktokSyncRows' => $tiktokSyncRows,
             'lowStockThreshold' => $lowStockThreshold,
