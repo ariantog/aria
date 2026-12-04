@@ -119,43 +119,6 @@ $tabs = [
     <div class="space-y-6" data-testid="omnichannel-settings-warehouse">
         <section class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800/50">
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <h2 class="text-sm font-semibold text-gray-900">Jubelio warehouse map</h2>
-                @if($canJubelioSync)
-                <a href="{{ route('jubelio.sync.index') }}" class="text-xs font-medium text-blue-700 hover:underline">Kelola penuh →</a>
-                @else
-                <span class="text-xs text-gray-500">Perlu permission <code>jubelio-sync</code></span>
-                @endif
-            </div>
-            @if(!$canJubelioSync)
-            <p class="mt-3 text-sm text-gray-500">Anda tidak memiliki akses edit mapping Jubelio.</p>
-            @elseif($jubelioSyncRows->isEmpty())
-            <p class="mt-3 text-sm text-gray-500">Belum ada baris jubeliosyncs.</p>
-            @else
-            <div class="mt-3 overflow-x-auto">
-                <table class="w-full text-left text-xs">
-                    <thead class="border-b border-gray-100 text-[10px] uppercase text-gray-500">
-                        <tr>
-                            <th class="py-2 pr-2">Lokasi Jubelio</th>
-                            <th class="py-2 pr-2">Gudang Aria</th>
-                            <th class="py-2">Customer</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-gray-50">
-                        @foreach($jubelioSyncRows as $sync)
-                        <tr>
-                            <td class="py-2 pr-2">{{ $sync->jubelio_location_name }} ({{ $sync->jubelio_location_id }})</td>
-                            <td class="py-2 pr-2">{{ $sync->warehouse->name ?? $sync->warehouse_id }}</td>
-                            <td class="py-2">{{ $sync->customer->name ?? '—' }}</td>
-                        </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </div>
-            @endif
-        </section>
-
-        <section class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800/50">
-            <div class="flex flex-wrap items-center justify-between gap-2">
                 <h2 class="text-sm font-semibold text-gray-900">Shopee warehouse map</h2>
                 @if($canShopeeSync)
                 <span class="flex gap-3 text-xs font-medium">
@@ -274,53 +237,11 @@ $tabs = [
                 </table>
             </div>
             @endif
-        </section>
-
-        <section id="tokopedia-via-jubelio" class="rounded-xl border border-amber-200 bg-amber-50/40 p-4 shadow-sm dark:border-amber-800/50 dark:bg-amber-950/20" data-testid="omnichannel-settings-tokopedia">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-                <h2 class="text-sm font-semibold text-gray-900">Tokopedia / channel lain (via Jubelio)</h2>
-                @if($canJubelioSync)
-                <a href="{{ route('jubelio.sync.index', ['store' => 'tokopedia']) }}"
-                   class="text-xs font-medium text-blue-700 hover:underline">Jubelio warehouse map → Tokopedia</a>
-                @endif
-            </div>
-            <p class="mt-2 text-sm text-gray-600">
-                Order hub Jubelio (bukan storefront Partner di atas). Pastikan baris <code class="text-xs">jubeliosyncs</code> dengan nama store mengandung &quot;Tokopedia&quot;
-                terpetakan ke gudang + customer yang benar (resi scan: <code class="text-xs">config/jubelio_resi_scan.php</code>).
-            </p>
-            @if($tokopediaSyncRows->isNotEmpty())
-            <div class="mt-3 overflow-x-auto rounded-lg border border-amber-100 bg-white dark:border-amber-900/50 dark:bg-gray-800/50">
-                <table class="w-full text-left text-xs">
-                    <thead class="border-b border-gray-100 text-[10px] uppercase text-gray-500">
-                        <tr>
-                            <th class="py-2 pl-3 pr-2">Jubelio store</th>
-                            <th class="py-2 pr-2">store_id</th>
-                            <th class="py-2 pr-2">Lokasi</th>
-                            <th class="py-2 pr-2">Gudang Aria</th>
-                            <th class="py-2 pr-3">Customer</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-gray-50">
-                        @foreach($tokopediaSyncRows as $sync)
-                        <tr class="bg-amber-50/30">
-                            <td class="py-2 pl-3 pr-2 font-medium">{{ $sync->jubelio_store_name }}</td>
-                            <td class="py-2 pr-2 font-mono text-[11px]">{{ $sync->jubelio_store_id }}</td>
-                            <td class="py-2 pr-2">{{ $sync->jubelio_location_name }}</td>
-                            <td class="py-2 pr-2">{{ $sync->warehouse->name ?? $sync->warehouse_id }}</td>
-                            <td class="py-2 pr-3">{{ $sync->customer->name ?? '—' }}</td>
-                        </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </div>
-            @else
-            <p class="mt-3 text-sm text-gray-500">Belum ada baris jubeliosyncs yang namanya mengandung &quot;Tokopedia&quot;.</p>
-            @endif
 
             @if($settingsTableExists)
-            <form method="post" action="{{ route('omnichannel.settings.tokopedia.update') }}" class="mt-4 space-y-3 rounded-lg border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-800/80">
+            <form method="post" action="{{ route('omnichannel.settings.tokopedia.update') }}" class="mt-4 space-y-3 rounded-lg border border-gray-200 bg-gray-50/50 p-3 dark:border-gray-700 dark:bg-gray-800/80" data-testid="omnichannel-settings-tokopedia-maintainer">
                 @csrf
-                <p class="text-[10px] font-semibold uppercase text-gray-500">Checklist maintainer (opsional)</p>
+                <p class="text-[10px] font-semibold uppercase text-gray-500">Checklist maintainer Tokopedia (opsional)</p>
                 <div>
                     <label for="tokopedia_store_id" class="mb-1 block text-xs font-medium text-gray-600">Tokopedia store id (referensi)</label>
                     <input type="text" name="tokopedia_store_id" id="tokopedia_store_id" maxlength="64"

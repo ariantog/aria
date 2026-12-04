@@ -460,6 +460,21 @@ it('saves shopee low stock threshold with settings-edit permission', function ()
     expect($store->getInt(OmnichannelSettingStore::KEY_SHOPEE_LOW_STOCK_THRESHOLD))->toBe(12);
 });
 
+it('omnichannel warehouse settings tab has no jubelio map sections', function () {
+    $user = User::factory()->create(['id' => 57]);
+    $user->givePermissionTo(Omnichannel::getPermissions()['settings']);
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.settings.index', ['tab' => 'warehouse']))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-settings-warehouse"', false)
+        ->assertSee('Shopee warehouse map', false)
+        ->assertSee('TikTok Shop / Tokopedia (Partner)', false)
+        ->assertDontSee('Jubelio warehouse map', false)
+        ->assertDontSee('data-testid="omnichannel-settings-tokopedia"', false)
+        ->assertDontSee('via Jubelio', false);
+});
+
 it('saves flexi staging warehouse with settings-edit permission', function () {
     $user = User::factory()->create(['id' => 54]);
     $user->givePermissionTo([
