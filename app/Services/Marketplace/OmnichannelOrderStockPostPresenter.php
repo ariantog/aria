@@ -30,8 +30,6 @@ class OmnichannelOrderStockPostPresenter
      *     warehouse: array{id: int, name: ?string},
      *     lines: list<array<string, mixed>>,
      *     listing_buffer: int,
-     *     adjust_url: ?string,
-     *     can_adjust_on_order: bool,
      *     order_fix_actions: list<array{id: string, label: string, url: string, style: string, description?: string}>,
      * }
      */
@@ -43,8 +41,6 @@ class OmnichannelOrderStockPostPresenter
             'warehouse' => ['id' => 0, 'name' => null],
             'lines' => [],
             'listing_buffer' => 0,
-            'adjust_url' => null,
-            'can_adjust_on_order' => false,
             'order_fix_actions' => [],
         ];
 
@@ -79,13 +75,6 @@ class OmnichannelOrderStockPostPresenter
             );
         }
 
-        $adjustUrl = $warehouseId > 0 && $orderRef !== ''
-            ? route('omnichannel.orders.adjust-on-order', [
-                'channel' => strtolower($urlChannel),
-                'orderRef' => $orderRef,
-            ])
-            : null;
-
         return [
             'show' => true,
             'post_sell_block_reason' => $blockReason,
@@ -95,8 +84,6 @@ class OmnichannelOrderStockPostPresenter
             ],
             'lines' => $lines,
             'listing_buffer' => $listingBuffer,
-            'adjust_url' => $adjustUrl,
-            'can_adjust_on_order' => $adjustUrl !== null,
             'order_fix_actions' => $this->fixActions->forOrder($order, $blockReason, $lines),
         ];
     }

@@ -468,12 +468,17 @@ class OmnichannelOrdersController extends Controller
         ]);
     }
 
+    /**
+     * Emergency maintainer path to tweak warehouse_item.on_order for one SKU — not exposed in ops UI.
+     * Prefer `php artisan omnichannel:reconcile-on-order` for ledger-aligned corrections.
+     * Restricted to the superadmin account (user id 1); omnichannel-orders permission is not sufficient.
+     */
     public function adjustOnOrder(
         Request $request,
         string $channel,
         string $orderRef,
     ): RedirectResponse {
-        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+        abort_unless($request->user()?->is_superadmin, 403);
 
         $urlChannel = strtolower($channel);
         $storageChannel = $this->resolveStorageChannel($urlChannel);

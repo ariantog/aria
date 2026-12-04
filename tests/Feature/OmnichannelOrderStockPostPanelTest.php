@@ -92,13 +92,18 @@ it('renders stock and post panel with reservation row', function () {
         ->assertSee('data-testid="omnichannel-order-stock-post-panel"', false)
         ->assertSee('STOCK-PANEL-SKU', false)
         ->assertSee('data-testid="omnichannel-order-stock-post-table"', false)
-        ->assertSee('Sesuaikan on_order', false);
+        ->assertDontSee('Sesuaikan on_order', false)
+        ->assertDontSee('data-testid="omnichannel-adjust-on-order-form"', false);
 });
 
-it('adjusts on_order via maintainer form using target value', function () {
-    ['warehouse' => $warehouse, 'item' => $item, 'order' => $order] = seedStockPanelFixture(['order_ref' => 'STOCK-PANEL-ADJ']);
+it('forbids adjust-on-order POST for non-superadmin omnichannel users', function () {
+    User::factory()->create();
+    $opsUser = stockPanelUser();
+    expect($opsUser->is_superadmin)->toBeFalse();
 
-    $this->actingAs(stockPanelUser())
+    ['warehouse' => $warehouse, 'item' => $item, 'order' => $order] = seedStockPanelFixture(['order_ref' => 'STOCK-PANEL-ADJ-FORBID']);
+
+    $this->actingAs($opsUser)
         ->post(route('omnichannel.orders.adjust-on-order', [
             'channel' => 'tiktok',
             'orderRef' => $order->order_ref,
@@ -107,7 +112,33 @@ it('adjusts on_order via maintainer form using target value', function () {
             'item_id' => $item->id,
             'adjust_mode' => 'target',
             'target_on_order' => 1,
-            'note' => 'test orphan fix',
+        ])
+        ->assertForbidden();
+
+    $row = WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->first();
+
+    expect((float) $row->on_order)->toBe(3.0);
+});
+
+it('allows superadmin to adjust on_order via POST without UI form', function () {
+    $superadmin = User::factory()->create();
+    expect($superadmin->is_superadmin)->toBeTrue();
+
+    ['warehouse' => $warehouse, 'item' => $item, 'order' => $order] = seedStockPanelFixture(['order_ref' => 'STOCK-PANEL-ADJ-SA']);
+
+    $this->actingAs($superadmin)
+        ->post(route('omnichannel.orders.adjust-on-order', [
+            'channel' => 'tiktok',
+            'orderRef' => $order->order_ref,
+        ]), [
+            'warehouse_id' => $warehouse->id,
+            'item_id' => $item->id,
+            'adjust_mode' => 'target',
+            'target_on_order' => 1,
+            'note' => 'emergency maintainer',
         ])
         ->assertRedirect(route('omnichannel.tiktok.show', $order->order_ref));
 
