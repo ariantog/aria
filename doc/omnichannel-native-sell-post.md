@@ -14,7 +14,7 @@ Options: `--channel=shopee`, `--dry-run`, `--limit=N` (per-iteration batch size)
 
 **`--drain` or `--max-per-run`:** Maintainer backlog mode — drains until the queue is empty or `post_sell.max_per_run` (default **500**, or the explicit `--max-per-run`) is hit.
 
-Batch candidates match **Eligible** scope: shipped gate, mapped gudang, rolling window, no existing SELL invoice, no pending Jubelio SELL queue row — not merely oldest unposted blocked rows. CLI totals aggregate all iterations; when `posted=0` and rows were skipped, a per-reason skip breakdown is shown.
+Batch candidates match **Eligible** scope: shipped gate, mapped gudang, rolling window, no existing SELL invoice, no pending **non-native** Jubelio SELL queue row (native-prefix pending rows ignored after cutover) — not merely oldest unposted blocked rows. CLI totals aggregate all iterations; when `posted=0` and rows were skipped, a per-reason skip breakdown is shown.
 
 **RETURN posting:** same command with `--returns` (cancelled / `TO_RETURN` gate; requires linked SELL). Cron: **Omnichannel post marketplace returns** (`omnichannel:post-shipped-orders --returns`, **inactive** by default).
 
@@ -109,7 +109,7 @@ Operators should still pause Jubelio order posting per channel once native post 
 
 Each `omnichannel:post-shipped-orders` run (including scheduled cron) starts with **`MarketplaceSellPostGuard::reconcileNativeChannelOrdersWithExistingTransactions(500)`**: in-scope rows with `posted_transaction_id` empty but a SELL invoice already in `transactions` (any known Shopee prefix via `ShopeeSyncInvoicePrefix::allKnownPrefixes()`, plus `TT-`) get `posted_transaction_id` backfilled via `reconcileNativeSkipBecauseInvoiceExists`. The Current orders **eligible** filter uses the same prefix list in SQL. After reconcile, refresh post-sell stats (`omnichannel:refresh-post-sell-stats` or wait for the scheduled stats job) so dashboard eligible counts drop.
 
-Legacy **pending** `jubelioorders` SELL rows for native invoices (`SP-*`, `TT-*`, known Shopee prefixes) still block native posting via **`jubelioQueueBlocksNative`** until the queue row is finished: **`jubelio:order-jubelio-to-aria`** defers native `SP-*` / `TT-*` through the cutover gate (`finishJubelioSellDeferredToOmnichannel`), or reconcile paths mark the row finished when the invoice already exists in `transactions`. **Maintainer (web):** on **Jubelio order detail** (`/jubelio/{id}`), users with `jubelio-view` + `omnichannel-tools` (or superadmin) see **Hand off ke native omnichannel** for pending native SELL rows with no Aria transaction — same `finishJubelioSellDeferredToOmnichannel` as cron, plus an advanced form to edit `status` / `error_type` / `error`. Omnichannel order detail **Stock & post** links **Edit baris antrian Jubelio** when the block reason mentions Jubelio queue. There is no batch defer CLI.
+After omnichannel cutover (`stopFeedingJubelioQueue()`), **pending** (`status=0`) `jubelioorders` SELL rows for **native** invoices (`SP-*`, `TT-*`, `TP-*`, known Shopee prefixes) **do not** block native posting via **`jubelioQueueBlocksNative`** — external Jubelio webhooks/poll may still insert those rows. Duplicate safety remains: successful queue rows with a matching SELL in `transactions` still block. **`jubelio:order-jubelio-to-aria`** still defers native invoices through the cutover gate (`finishJubelioSellDeferredToOmnichannel`) so the Jubelio pending tab clears. **Maintainer (web):** on **Jubelio order detail** (`/jubelio/{id}`), users with `jubelio-view` + `omnichannel-tools` (or superadmin) may **Hand off ke native omnichannel** for pending native SELL rows (queue hygiene; native cron no longer requires it). Advanced form can edit `status` / `error_type` / `error`. There is no batch defer CLI.
 
 ## Mutual exclusion
 
@@ -119,7 +119,7 @@ During Jubelio → native cutover, **both** `jubelio:order-jubelio-to-aria` and 
 |-------|-------------------------|---------------------------|
 | Invoice | SELL already in `transactions` | Same |
 | Channel order | `posted_transaction_id` on `marketplace_channel_orders` | Matching row has `posted_transaction_id > 0` |
-| Jubelio queue | `jubelioorders` SELL **pending** (`status=0`) or **success with a real sell txn** for same `invoice` (not native-defer Skipped) | Another successful queue row with txn (via `invoiceTaken`) |
+| Jubelio queue | **Non-native** pending (`status=0`), or **success with a real sell txn** for same `invoice` (not native-defer Skipped). Native-prefix pending rows do **not** block after cutover. | Another successful queue row with txn (via `invoiceTaken`) |
 | Race | `lockForUpdate` on channel order row + re-check inside DB transaction before insert | Re-check in `ProcessJubelioOrder::createTransaction` before insert |
 
 **Maintainer:** still disable Jubelio order posting per channel once native post is trusted (`OMNICHANNEL_POST_SELLS=true`). Mutual exclusion is a safety net, not a substitute for turning off duplicate pipelines.

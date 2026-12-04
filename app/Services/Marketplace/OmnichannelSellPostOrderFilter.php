@@ -30,6 +30,7 @@ class OmnichannelSellPostOrderFilter
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
+        private OmnichannelJubelioCutoverGate $jubelioCutoverGate,
     ) {}
 
     public static function normalize(?string $value): ?string
@@ -232,7 +233,7 @@ class OmnichannelSellPostOrderFilter
         $useFast = $expectedInvoiceOnly && $this->hasExpectedSellInvoiceColumn();
 
         $query->whereNotExists(function ($sub) use ($useFast): void {
-            $this->appendPendingJubelioSellQueueExists($sub, $useFast);
+            $this->appendPendingJubelioSellQueueExists($sub, $useFast, excludeNativeAfterCutover: true);
         });
     }
 
@@ -262,8 +263,11 @@ class OmnichannelSellPostOrderFilter
     /**
      * @param  \Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder<\App\Models\Jubelioorder>  $sub
      */
-    protected function appendPendingJubelioSellQueueExists(mixed $sub, bool $useFast): void
-    {
+    protected function appendPendingJubelioSellQueueExists(
+        mixed $sub,
+        bool $useFast,
+        bool $excludeNativeAfterCutover = false,
+    ): void {
         $sub->selectRaw('1')
             ->from('jubelioorders')
             ->where('jubelioorders.type', 'SELL')
@@ -277,6 +281,33 @@ class OmnichannelSellPostOrderFilter
                     $this->applySellInvoiceMatch($inv, 'jubelioorders.invoice');
                 }
             });
+
+        if ($excludeNativeAfterCutover && $this->jubelioCutoverGate->stopFeedingJubelioQueue()) {
+            $sub->where(function ($blocker): void {
+                $this->whereInvoiceIsNotNativeMarketplace($blocker, 'jubelioorders.invoice');
+            });
+        }
+    }
+
+    /**
+     * Pending Jubelio rows for native marketplace invoices do not block native post after cutover.
+     *
+     * @param  \Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    protected function whereInvoiceIsNotNativeMarketplace(mixed $query, string $invoiceColumn): void
+    {
+        $query->where(function ($outer) use ($invoiceColumn): void {
+            $upper = "UPPER({$invoiceColumn})";
+            $outer->whereRaw("{$upper} NOT LIKE 'TT-%'")
+                ->whereRaw("{$upper} NOT LIKE 'TP-%'");
+            foreach ($this->shopeeInvoicePrefix->allKnownPrefixes() as $prefix) {
+                $prefix = strtoupper((string) $prefix);
+                if ($prefix === '') {
+                    continue;
+                }
+                $outer->whereRaw("{$upper} NOT LIKE ?", [$prefix.'-%']);
+            }
+        });
     }
 
     /**

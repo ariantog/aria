@@ -22,6 +22,7 @@ it('detects native marketplace invoices', function () {
 
     expect($gate->isNativeMarketplaceInvoice('SP-ORD-1'))->toBeTrue()
         ->and($gate->isNativeMarketplaceInvoice('TT-ORD-2'))->toBeTrue()
+        ->and($gate->isNativeMarketplaceInvoice('TP-ORD-3'))->toBeTrue()
         ->and($gate->isNativeMarketplaceInvoice('INV-LEGACY'))->toBeFalse();
 });
 

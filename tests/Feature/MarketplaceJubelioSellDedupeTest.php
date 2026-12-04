@@ -27,7 +27,12 @@ function seedOmnichannelPostRow(string $orderRef = 'DEDUPE-001'): MarketplaceCha
 {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $customer = Addrbook::factory()->customer()->create();
-    $item = Item::factory()->create(['code' => 'DEDUPE-SKU', 'price' => 25000]);
+    $item = Item::factory()->create([
+        'code' => 'DEDUPE-SKU',
+        'price' => 25000,
+        'shopee_item_id' => 77001,
+        'shopee_model_id' => 77002,
+    ]);
 
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
@@ -65,7 +70,13 @@ function seedOmnichannelPostRow(string $orderRef = 'DEDUPE-001'): MarketplaceCha
         'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
         'line_summary' => [
             'lines' => [
-                ['sku' => 'DEDUPE-SKU', 'qty' => 1, 'amount' => 25000],
+                [
+                    'sku' => 'DEDUPE-SKU',
+                    'qty' => 1,
+                    'amount' => 25000,
+                    'shopee_item_id' => 77001,
+                    'shopee_model_id' => 77002,
+                ],
             ],
         ],
         'last_event_at' => now(),
@@ -74,7 +85,7 @@ function seedOmnichannelPostRow(string $orderRef = 'DEDUPE-001'): MarketplaceCha
     return $order;
 }
 
-it('native poster skips when jubelio sell queue is pending for the same invoice', function () {
+it('native poster posts when jubelio sell queue is pending for native invoice after cutover', function () {
     $order = seedOmnichannelPostRow('PENDING-JUB');
 
     Jubelioorder::create([
@@ -88,9 +99,8 @@ it('native poster skips when jubelio sell queue is pending for the same invoice'
 
     $result = app(OmnichannelShippedOrderPoster::class)->postOrder($order, false);
 
-    expect($result['skipped'])->toBeTrue()
-        ->and($result['posted'])->toBeFalse()
-        ->and(Transaction::where('invoice', 'SP-PENDING-JUB')->count())->toBe(0);
+    expect($result['posted'])->toBeTrue()
+        ->and(Transaction::where('invoice', 'SP-PENDING-JUB')->count())->toBe(1);
 });
 
 it('jubelio process marks duplicate when native already posted marketplace channel order', function () {

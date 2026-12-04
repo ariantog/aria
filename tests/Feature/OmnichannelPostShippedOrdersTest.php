@@ -523,7 +523,7 @@ it('drain loop posts all eligible rows in one artisan run despite blocked backlo
         ->and(Transaction::query()->whereIn('invoice', ['SP-DRAIN-A', 'SP-DRAIN-B', 'SP-DRAIN-C'])->count())->toBe(3);
 });
 
-it('excludes pending jubelio sell queue from eligible candidates', function () {
+it('posts despite pending native jubelio sell queue row after cutover', function () {
     seedNativePostFixture();
 
     Jubelioorder::create([
@@ -537,8 +537,8 @@ it('excludes pending jubelio sell queue from eligible candidates', function () {
 
     $stats = app(OmnichannelShippedOrderPoster::class)->runUntilDrained(null, 25, 500, false, '241128ABC');
 
-    expect($stats['processed'])->toBe(0)
-        ->and($stats['posted'])->toBe(0);
+    expect($stats['posted'])->toBe(1)
+        ->and(Transaction::where('invoice', 'SP-241128ABC')->count())->toBe(1);
 });
 
 it('reconciles channel order when sell invoice already exists without posted_transaction_id', function () {

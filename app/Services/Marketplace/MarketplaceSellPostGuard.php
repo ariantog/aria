@@ -187,17 +187,20 @@ class MarketplaceSellPostGuard
             ->get()
             ->groupBy(static fn (Jubelioorder $row) => (string) $row->invoice);
 
+        $stopFeedingQueue = $this->jubelioCutoverGate->stopFeedingJubelioQueue();
+
         $blocked = [];
         foreach ($invoices as $invoice) {
             $hasTransaction = isset($txnInvoices[$invoice]);
+            $nativeInvoice = $stopFeedingQueue && $this->jubelioCutoverGate->isNativeMarketplaceInvoice($invoice);
             $blocked[$invoice] = $rowsByInvoice
                 ->get($invoice, collect())
-                ->contains(function (Jubelioorder $row) use ($hasTransaction): bool {
+                ->contains(function (Jubelioorder $row) use ($hasTransaction, $nativeInvoice): bool {
                     if ($this->isJubelioDeferredToNative($row)) {
                         return false;
                     }
                     if ((int) $row->status === 0) {
-                        return true;
+                        return ! $nativeInvoice;
                     }
 
                     return $row->isSuccessful() && $hasTransaction;
