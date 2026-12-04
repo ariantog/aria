@@ -127,9 +127,10 @@ class OmnichannelPostShippedOrdersCommand extends Command
             app(OmnichannelPostSellStatsStore::class)->queueDebouncedFullRefresh();
         }
 
-        $nativeDeferQueued = $sellPostGuard->reconcilePendingJubelioNativeMarketplaceDefers(100);
+        $jubelioDeferLimit = max(1, (int) config('marketplace.post_sell.jubelio_defer_scan_limit', 200));
+        $nativeDeferQueued = $sellPostGuard->reconcilePendingJubelioNativeMarketplaceDefers($jubelioDeferLimit);
         if ($nativeDeferQueued > 0) {
-            $this->line("Deferred {$nativeDeferQueued} pending Jubelio SELL row(s) to native omnichannel posting.");
+            $this->line("Deferred {$nativeDeferQueued} Jubelio-blocked native invoice(s) to omnichannel posting (cap {$jubelioDeferLimit}).");
         }
 
         $modeDetail = $orderRef !== null

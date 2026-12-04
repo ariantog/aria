@@ -141,6 +141,43 @@ it('native poster posts after jubelio defers sp sell without transaction', funct
         ->and(Transaction::where('invoice', 'SP-'.$orderRef)->count())->toBe(1);
 });
 
+it('jubelio defer slice only processes jubelio-blocked native invoices up to limit', function () {
+    config(['marketplace.post_sell.channels' => ['shopee']]);
+
+    foreach (range(1, 3) as $i) {
+        Jubelioorder::create([
+            'jubelio_order_id' => 'orphan-'.$i,
+            'source' => Jubelioorder::SOURCE_SHOPEE_PUSH,
+            'invoice' => 'INV-NON-NATIVE-'.$i,
+            'type' => 'SELL',
+            'order_status' => 'SHIPPED',
+            'status' => 0,
+        ]);
+    }
+
+    $blockedInvoice = 'SP-SLICE-BLOCKED';
+    Jubelioorder::create([
+        'jubelio_order_id' => 'slice-blocked',
+        'source' => Jubelioorder::SOURCE_SHOPEE_PUSH,
+        'invoice' => $blockedInvoice,
+        'type' => 'SELL',
+        'order_status' => 'SHIPPED',
+        'status' => 0,
+    ]);
+
+    expect(app(\App\Services\Marketplace\MarketplaceSellPostGuard::class)
+        ->reconcilePendingJubelioNativeMarketplaceDefers(1))
+        ->toBe(1);
+
+    foreach (range(1, 3) as $i) {
+        expect(Jubelioorder::query()->where('invoice', 'INV-NON-NATIVE-'.$i)->value('status'))->toBe(0);
+    }
+
+    $blocked = Jubelioorder::query()->where('invoice', $blockedInvoice)->first();
+    expect($blocked->status)->toBe(2)
+        ->and($blocked->error_type)->toBe(JubelioOrderSyncStatus::ERROR_SKIPPED);
+});
+
 it('native post cron defers pending jubelio sp row then posts once', function () {
     config([
         'marketplace.post_sell.enabled' => true,
