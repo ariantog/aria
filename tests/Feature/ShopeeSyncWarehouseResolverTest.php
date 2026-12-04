@@ -49,6 +49,26 @@ it('falls back to sole shop_id mapping when push omits pickup location', functio
     expect(app(ShopeeSyncWarehouseResolver::class)->ariaWarehouseIdForIngest(9, []))->toBe($warehouse->id);
 });
 
+it('returns zero when pickup location is present but not mapped', function () {
+    Addrbook::factory()->create(['type' => Addrbook::TYPE_WAREHOUSE, 'name' => 'Store - CITOS']);
+
+    Shopeesync::create([
+        'warehouse_id' => 1,
+        'shop_id' => 9,
+        'shopee_location_id' => 'ID00XPBYZ',
+        'shopee_warehouse_id' => 1,
+        'shopee_warehouse_name' => 'CITOS',
+    ]);
+
+    $pushData = [
+        'item_list' => [
+            ['product_location_id' => ['ID-UNKNOWN']],
+        ],
+    ];
+
+    expect(app(ShopeeSyncWarehouseResolver::class)->ariaWarehouseIdForIngest(9, $pushData))->toBe(0);
+});
+
 it('returns zero when push has no pickup location', function () {
     Addrbook::factory()->create(['type' => Addrbook::TYPE_WAREHOUSE]);
 

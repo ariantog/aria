@@ -18,6 +18,7 @@ class MarketplaceChannelOrderWarehousePersist
         private MarketplaceWebhookShopWarehouseResolver $shopWarehouseResolver,
         private MarketplaceWarehouseSyncResolver $warehouseSyncResolver,
         private MarketplaceShippingAgentResolver $shippingAgentResolver,
+        private ShopeeSyncWarehouseResolver $shopeeSyncWarehouseResolver,
     ) {}
 
     public function hasPersistedWarehouseSnapshot(MarketplaceChannelOrder $order): bool
@@ -201,6 +202,10 @@ class MarketplaceChannelOrderWarehousePersist
             return true;
         }
 
+        if (strtolower((string) $order->channel) === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return false;
+        }
+
         if (! $this->hasAriaWarehouseColumn() || (int) ($order->aria_warehouse_id ?? 0) > 0) {
             return false;
         }
@@ -278,19 +283,15 @@ class MarketplaceChannelOrderWarehousePersist
         $shopRef = $order->shop_ref;
         $commercePlatform = filled($order->commerce_platform) ? (string) $order->commerce_platform : null;
 
-        $warehouseId = $this->shopWarehouseResolver->resolveAriaWarehouseId(
-            $shopRef,
-            $payload,
-            $commercePlatform,
-            $channel,
-        );
-
         $platformLocationId = null;
         $platformWarehouseId = null;
+        $warehouseId = 0;
+        $shopeePickupAuthoritative = false;
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
             $pickup = app(ShopeeOrderPickupLocation::class)->extract($payload);
             if ($pickup !== null) {
+                $shopeePickupAuthoritative = true;
                 $loc = strtoupper(trim((string) ($pickup['shopee_location_id'] ?? '')));
                 if ($loc !== '') {
                     $platformLocationId = $loc;
@@ -299,26 +300,51 @@ class MarketplaceChannelOrderWarehousePersist
                 if ($wh > 0 && ! filled($platformLocationId)) {
                     $platformWarehouseId = (string) $wh;
                 }
+                $warehouseId = $this->shopeeSyncWarehouseResolver->ariaWarehouseIdFromPickupPayload(
+                    $this->shopRefToPositiveInt($shopRef),
+                    $payload,
+                );
             }
         } else {
+            $warehouseId = $this->shopWarehouseResolver->resolveAriaWarehouseId(
+                $shopRef,
+                $payload,
+                $commercePlatform,
+                $channel,
+            );
             $platformWarehouseId = $this->shopWarehouseResolver->extractPlatformWarehouseIdFromPayload($payload);
         }
 
         $dirty = false;
 
-        if ($warehouseId > 0 && $this->hasAriaWarehouseColumn() && (int) ($order->aria_warehouse_id ?? 0) <= 0) {
-            $order->aria_warehouse_id = $warehouseId;
-            $dirty = true;
+        if ($warehouseId > 0 && $this->hasAriaWarehouseColumn()) {
+            $currentAria = (int) ($order->aria_warehouse_id ?? 0);
+            if ($shopeePickupAuthoritative || $currentAria <= 0) {
+                if ($currentAria !== $warehouseId) {
+                    $order->aria_warehouse_id = $warehouseId;
+                    $dirty = true;
+                }
+            }
         }
 
-        if (filled($platformLocationId) && $this->hasPlatformLocationColumn() && ! filled($order->platform_location_id ?? null)) {
-            $order->platform_location_id = $platformLocationId;
-            $dirty = true;
+        if (filled($platformLocationId) && $this->hasPlatformLocationColumn()) {
+            $currentLoc = strtoupper(trim((string) ($order->platform_location_id ?? '')));
+            if ($shopeePickupAuthoritative || $currentLoc === '') {
+                if ($currentLoc !== $platformLocationId) {
+                    $order->platform_location_id = $platformLocationId;
+                    $dirty = true;
+                }
+            }
         }
 
-        if (filled($platformWarehouseId) && $this->hasPlatformWarehouseColumn() && ! filled($order->platform_warehouse_id ?? null)) {
-            $order->platform_warehouse_id = $platformWarehouseId;
-            $dirty = true;
+        if (filled($platformWarehouseId) && $this->hasPlatformWarehouseColumn()) {
+            $currentWh = trim((string) ($order->platform_warehouse_id ?? ''));
+            if ($shopeePickupAuthoritative || $currentWh === '') {
+                if ($currentWh !== $platformWarehouseId) {
+                    $order->platform_warehouse_id = $platformWarehouseId;
+                    $dirty = true;
+                }
+            }
         }
 
         if ($this->hasShippingAgentColumn() && ! filled($order->shipping_agent ?? null)) {
