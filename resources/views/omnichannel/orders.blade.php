@@ -53,14 +53,16 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
     }
 }
 $hasActiveFilters = collect(request()->query())
-    ->only(['channel', 'view', 'date_from', 'date_to', 'order_ref', 'order_status', 'shop_ref', 'warehouse_id', 'per_page', 'ops_bucket', 'sell_post', 'shipping_agent', 'awb_state'])
+    ->only(['channel', 'view', 'date_from', 'date_to', 'order_ref', 'order_status', 'shop_ref', 'warehouse_id', 'per_page', 'ops_bucket', 'sell_post', 'shipping_agent', 'awb_state', 'status'])
     ->filter(fn ($value) => $value !== null && $value !== '')
     ->isNotEmpty();
+$listStatusTokens = $filters['list_status_tokens'] ?? [];
+$listStatusMode = $filters['list_status']['mode'] ?? 'default';
 $postSellKpiQueryBase = array_filter(
     array_merge(request()->query(), ['view' => 'orders']),
     fn ($v) => $v !== null && $v !== '',
 );
-unset($postSellKpiQueryBase['sell_post'], $postSellKpiQueryBase['ops_bucket']);
+unset($postSellKpiQueryBase['sell_post'], $postSellKpiQueryBase['ops_bucket'], $postSellKpiQueryBase['status']);
 $activeOpsBucket = $filters['ops_bucket'] ?? null;
 $opsBucketStats = $opsBucketStats ?? [];
 $opsBucketService = $opsBucketService ?? null;
@@ -318,16 +320,20 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
             array_merge(request()->query(), ['view' => 'orders']),
             fn ($v) => $v !== null && $v !== '',
         );
-        unset($opsCardQueryBase['ops_bucket'], $opsCardQueryBase['sell_post']);
+        unset($opsCardQueryBase['ops_bucket'], $opsCardQueryBase['sell_post'], $opsCardQueryBase['status']);
     @endphp
     <div class="flex flex-col gap-2">
     <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 md:gap-4" data-testid="omnichannel-ops-bucket-cards">
         @foreach($opsCardPresets as $card)
         @php
             $bucket = $card['bucket'];
-            $isActive = $activeOpsBucket === $bucket
+            $isActive = in_array($bucket, $listStatusTokens, true)
+                || ($listStatusMode !== 'union'
+                    && $activeOpsBucket === $bucket)
                 || ($bucket === \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED
-                    && ! request()->query->has('ops_bucket'));
+                    && $listStatusMode === 'default'
+                    && ! request()->query->has('ops_bucket')
+                    && ! request()->query->has('status'));
             $cardHref = route('omnichannel.orders.index', array_merge($opsCardQueryBase, ['ops_bucket' => $bucket]));
         @endphp
         <a href="{{ $cardHref }}"
@@ -417,6 +423,8 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
         'shippingAgentOptions' => $shippingAgentOptions ?? [],
         'showShippingAgentFilter' => ! $isEventsView && ($showShippingAgentColumn ?? false),
         'showAwbStateFilter' => $showAwbStateFilter ?? false,
+        'listStatusTokens' => $listStatusTokens,
+        'listStatusOptions' => \App\Services\Marketplace\OmnichannelOrdersListStatusFilter::filterSelectOptions(),
     ])
 
     @if(session('error'))

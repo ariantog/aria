@@ -3,6 +3,10 @@
     $defaultOpen = $defaultOpen ?? true;
     $resetQuery = $resetQuery ?? ['view' => $filters['view'] ?? 'events'];
     $perPage = (int) ($filters['per_page'] ?? request()->query('per_page', 50));
+    $listStatusTokens = $listStatusTokens ?? [];
+    $listStatusOptions = $listStatusOptions ?? [];
+    $showListStatusFilter = ($filters['view'] ?? 'events') === 'orders' && $listStatusOptions !== [];
+    $usesStatusQueryParam = request()->query->has('status');
 @endphp
 
 <div class="rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800/50" data-testid="omnichannel-orders-filters" x-data="{ showFilters: {{ $defaultOpen ? 'true' : 'false' }} }">
@@ -19,11 +23,28 @@
         </button>
     </div>
     <div x-show="showFilters" x-cloak class="p-3">
-        <form method="get" action="{{ route('omnichannel.orders.index') }}" class="flex flex-wrap items-end gap-2">
-            @if(($filters['view'] ?? 'events') === 'orders' && filled($filters['ops_bucket'] ?? null))
+        <form method="get" action="{{ route('omnichannel.orders.index') }}" class="flex flex-wrap items-end gap-2"
+              @if($showListStatusFilter) x-data="{
+                  selectedStatuses: @js($listStatusTokens),
+                  toggleStatus(value) {
+                      const i = this.selectedStatuses.indexOf(value);
+                      if (i === -1) {
+                          this.selectedStatuses.push(value);
+                      } else {
+                          this.selectedStatuses.splice(i, 1);
+                      }
+                  },
+                  isStatusSelected(value) {
+                      return this.selectedStatuses.indexOf(value) !== -1;
+                  },
+                  clearAllStatuses() {
+                      this.selectedStatuses = [];
+                  }
+              }" @endif>
+            @if(($filters['view'] ?? 'events') === 'orders' && ! $usesStatusQueryParam && filled($filters['ops_bucket'] ?? null))
             <input type="hidden" name="ops_bucket" value="{{ $filters['ops_bucket'] }}">
             @endif
-            @if(($filters['view'] ?? 'events') === 'orders' && filled($filters['sell_post'] ?? null))
+            @if(($filters['view'] ?? 'events') === 'orders' && ! $usesStatusQueryParam && filled($filters['sell_post'] ?? null))
             <input type="hidden" name="sell_post" value="{{ $filters['sell_post'] }}">
             @endif
             @if(($showShippingAgentFilter ?? false) === false && filled($filters['shipping_agent'] ?? null))
@@ -65,7 +86,7 @@
                        class="min-w-[10rem] {{ $formControlClassSm }} font-mono">
             </div>
             <div class="flex flex-col gap-1">
-                <label for="order_status" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Status</label>
+                <label for="order_status" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Platform status</label>
                 <input type="text" name="order_status" id="order_status" list="order-status-options" value="{{ $filters['order_status'] ?? '' }}" placeholder="Partial match…"
                        class="{{ $formControlClassSm }}">
                 <datalist id="order-status-options">
@@ -74,6 +95,40 @@
                     @endforeach
                 </datalist>
             </div>
+            @if($showListStatusFilter)
+            <div class="flex min-w-[12rem] flex-col gap-1" data-testid="omnichannel-orders-list-status-filter">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Ops / post-sell</span>
+                    <button type="button"
+                            class="text-[10px] font-medium text-blue-700 hover:text-blue-900 dark:text-blue-300"
+                            data-testid="omnichannel-orders-list-status-clear"
+                            @click="clearAllStatuses()">
+                        Semua (reset)
+                    </button>
+                </div>
+                <div class="max-h-40 overflow-y-auto rounded-lg border border-gray-200 bg-white p-2 dark:border-gray-600 dark:bg-gray-900/40">
+                    @php $lastGroup = null; @endphp
+                    @foreach($listStatusOptions as $option)
+                    @if($lastGroup !== $option['group'])
+                    @php $lastGroup = $option['group']; @endphp
+                    <p class="mt-1 px-1 text-[9px] font-semibold uppercase tracking-wide text-gray-400 first:mt-0">
+                        {{ $option['group'] === 'ops' ? 'Ops bucket' : 'Post-sell' }}
+                    </p>
+                    @endif
+                    <label class="flex cursor-pointer items-start gap-2 rounded-md px-1 py-0.5 text-xs text-gray-800 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-800/60">
+                        <input type="checkbox"
+                               name="status[]"
+                               value="{{ $option['value'] }}"
+                               class="mt-0.5 rounded border-gray-300 text-blue-700 focus:ring-blue-500"
+                               :checked="isStatusSelected(@js($option['value']))"
+                               @click.prevent="toggleStatus(@js($option['value']))"
+                               data-testid="omnichannel-orders-list-status-{{ $option['value'] }}">
+                        <span>{{ $option['label'] }}</span>
+                    </label>
+                    @endforeach
+                </div>
+            </div>
+            @endif
             @if($showShopFilter ?? ($shopOptions->count() > 1))
             <div class="flex flex-col gap-1" data-testid="omnichannel-filter-shop-ref">
                 <label for="shop_ref" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Shop</label>
@@ -137,6 +192,9 @@
             Rentang tanggal memfilter waktu webhook diterima Aria.
             @endif
             Order ref: partial match; mengisi ini mengabaikan filter tanggal.
+            @if($showListStatusFilter)
+            <span class="block mt-1">Ops / post-sell: pilih lebih dari satu untuk gabungan baris (OR). Kosongkan semua lalu Filter → default <span class="font-medium">Belum diproses</span>. Kartu tab di atas tetap memilih satu bucket (<code>ops_bucket</code>); gunakan checkbox untuk kombinasi.</span>
+            @endif
         </p>
     </div>
 </div>
