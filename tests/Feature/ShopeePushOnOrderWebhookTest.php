@@ -46,7 +46,7 @@ it('increases on_order without jubelio placeholder when push includes item_list'
             'ordersn' => 'SHPONORDER1',
             'status' => 'PROCESSED',
             'item_list' => [
-                ['model_sku' => 'SKU-SHP-ON-1', 'model_quantity_purchased' => 3],
+                ['model_sku' => 'SKU-SHP-ON-1', 'model_quantity_purchased' => 3, 'product_location_id' => ['IDZ']],
             ],
         ],
         'shop_id' => 9,
@@ -94,7 +94,7 @@ it('does not double on_order on duplicate shopee push when reservations exist', 
         'on_order' => 0,
     ]);
 
-    $body = '{"data":{"ordersn":"SHP_IDEM","status":"PROCESSED","item_list":[{"model_sku":"SKU-SHP-IDEM","model_quantity_purchased":2}]},"shop_id":9,"code":3,"timestamp":1}';
+    $body = '{"data":{"ordersn":"SHP_IDEM","status":"PROCESSED","item_list":[{"model_sku":"SKU-SHP-IDEM","model_quantity_purchased":2,"product_location_id":["IDZ"]}]},"shop_id":9,"code":3,"timestamp":1}';
     $callbackUrl = url(route('shopee.push', [], false));
     $authorization = app(ShopeePushSignatureVerifier::class)->sign($callbackUrl, $body);
     $headers = [
@@ -163,7 +163,7 @@ it('fetches get_order_detail when shopee push omits item_list', function () {
                         'order_sn' => 'SHP-API-ON-1',
                         'order_status' => 'PROCESSED',
                         'item_list' => [
-                            ['model_sku' => 'SKU-SHP-API-ON', 'model_quantity_purchased' => 2],
+                            ['model_sku' => 'SKU-SHP-API-ON', 'model_quantity_purchased' => 2, 'product_location_id' => ['IDZ']],
                         ],
                     ],
                 ],
@@ -235,6 +235,7 @@ it('reserves on_order for cod unpaid shopee push without jubelio', function () {
                     'item_id' => 881100,
                     'model_id' => 442200,
                     'model_quantity_purchased' => 1,
+                    'product_location_id' => ['IDZ'],
                 ],
             ],
         ],
@@ -319,7 +320,7 @@ it('skips on_order when shopee push on_order flag is off', function () {
             'ordersn' => 'SHP_OFF',
             'status' => 'PROCESSED',
             'item_list' => [
-                ['model_sku' => 'SKU-SHP-OFF', 'model_quantity_purchased' => 5],
+                ['model_sku' => 'SKU-SHP-OFF', 'model_quantity_purchased' => 5, 'product_location_id' => ['IDZ']],
             ],
         ],
         'shop_id' => 9,
