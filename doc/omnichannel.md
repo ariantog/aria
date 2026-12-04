@@ -19,9 +19,20 @@ Collapsible **Omnichannel** menu (like Transactions):
 
 **Kurir / shipping agent filter (Current orders):** Column `marketplace_channel_orders.shipping_agent` (nullable, normalized label e.g. `JNE`, `JNT`, `SPX`, `Instant`). Filled on webhook/detail warehouse persist from Shopee `get_order_detail.shipping_carrier` (or `package_list`) and TikTok order detail (`shipping_provider_name`, `delivery_option`). Filter: **Kurir** dropdown on `/omnichannel/orders?view=orders` (`shipping_agent` query param, exact match); distinct options scoped to the active date/channel/warehouse filters (max 50). Preserved on ops bucket cards and post-sell KPI chips like `sell_post`. Optional backfill: `php artisan omnichannel:backfill-shipping-agent --limit=50`. Channel filter **Tokopedia (TikTok Partner)** matches rows with `commerce_platform=TOKOPEDIA` (case-insensitive) on unified tables; **TikTok Shop** excludes Tokopedia-tagged rows. The **Shop** list column and filter dropdown appear only when **mapped** sync rows (`shopee_syncs`, `tiktok_shop_syncs`, `marketplace_warehouse_syncs`) expose **more than one** `shop_ref` for the active channel scope — not raw webhook history (single-shop aria3 installs hide the column). A `shop_ref` filter hides the column while keeping the filter visible.
 
-**No fallback warehouse (Shopee):** `aria_warehouse_id` on `marketplace_channel_orders` is set **only** when pickup/`product_location_id` (or persisted `platform_location_id` / `platform_warehouse_id` from a prior detail write) resolves through **`marketplace_warehouse_syncs` / matrix** — not from sole-shop `shopee_syncs`, not from `shopRefToWarehouseMap`, and not from “first mapped row wins”. Push payloads without `item_list` pickup stay **unmapped** until ops clicks **Refresh data** on Current orders (`POST /omnichannel/orders/refresh-data`), which reuses the **same** Shopee path as shadow compare (`ShopeeOrderShadowRecorder::recordFromPush` → `get_order_detail`, then `MarketplaceChannelOrderDetailEnricher` + local shadow/webhook hydrate). Passive list navigation does **not** call marketplace APIs. `POST /omnichannel/orders/warehouse-labels` remains DB/shadow/webhook hydrate only (no API).
+### Current orders: three-layer data flow (Shopee + TikTok)
 
-**Current orders list load:** Summary from `marketplace_channel_orders` only on first paint — no per-row Shopee/TikTok API. **Refresh data** updates **only the orders on the current pagination page** (hidden `ids[]` + preserved filter query).
+| Layer | When | Marketplace API? | Writes |
+|-------|------|------------------|--------|
+| **1. Push ingest** | Webhook HTTP (`/shopee/push`, TikTok inbox job) | **No** inline detail fetch | `marketplace_webhook_events`, stub `marketplace_channel_orders`, Shopee `marketplace_order_shadows` stub; webhook-only warehouse keys from push payload (`item_list` pickup) — **no** sole-shop / shop-map gudang fallback |
+| **2. Cron enrich** | `omnichannel:enrich-channel-orders` (Cron Manager, default **on**, every 5 min, `--limit=30`) | **Yes** — same paths as manual refresh: Shopee `ShopeeOrderShadowRecorder::recordFromPush` → `get_order_detail`; TikTok `TikTokShopOpenApiService::getOrderDetail` via `MarketplaceChannelOrderDetailEnricher` | `aria_warehouse_id`, platform WH/loc, `shipping_agent`, `commerce_platform`, shadow line summary, `detail_enriched_at` |
+| **3. UI** | `GET /omnichannel/orders?view=orders` | **No** on list paint | Read DB only |
+| **3b. Ambil data** | `POST /omnichannel/orders/refresh-data` | **Yes**, **incomplete rows on current page only** (optional checkbox **Semua baris halaman** = force all page ids) | Same as cron enrich for selected ids |
+
+**Data complete** (`MarketplaceChannelOrderDataCompleteness::isDataComplete`): mapped `aria_warehouse_id`, successful detail enrich (`detail_enriched_at`), `shipping_agent` when column exists, TikTok `commerce_platform` when column exists, and at least one persisted line (shadow / webhook / reservation). Incomplete rows are cron candidates and included in the Ambil data form `ids[]`.
+
+**No fallback warehouse (Shopee):** `aria_warehouse_id` is set **only** when pickup/`product_location_id` (or persisted platform keys from a detail write) resolves through **`marketplace_warehouse_syncs` / matrix** — not from sole-shop `shopee_syncs`, not from `shopRefToWarehouseMap`, and not from “first mapped row wins”. `POST /omnichannel/orders/warehouse-labels` remains DB/shadow/webhook hydrate only (no API).
+
+**Current orders list load:** Summary from `marketplace_channel_orders` only on first paint — no per-row Shopee/TikTok API.
 
 **Unified storage flag:** `MARKETPLACE_WEBHOOK_UNIFIED_STORAGE` (`config/marketplace.php`) — dual-write **on** when unset (config default `true`); set `false` in env only to roll back. The UI reads unified tables whenever rows exist (backfill or flag on).
 
@@ -30,7 +41,7 @@ Collapsible **Omnichannel** menu (like Transactions):
 ### Orders lazy detail
 
 - **Events view:** list from `marketplace_webhook_events` only — no marketplace API on first paint; inline payload expand is read-only JSON.
-- **Orders view:** summary from `marketplace_channel_orders` (no Shopee/TikTok/Jubelio API on first paint); optional **Refresh data** for the visible page only.
+- **Orders view:** summary from `marketplace_channel_orders` (no Shopee/TikTok/Jubelio API on first paint); optional **Ambil data** for incomplete rows on the visible page (or all page rows when forced).
 - Expand row or `GET /omnichannel/orders/{channel}/{order_ref}` (HTML fragment or `?format=json`) loads webhook events, stored shadow snippet (Shopee), ingress timeline, and Jubelio invoice links from DB. **TikTok:** on expand, a read-only **Get Order Detail** (`TikTokShopOpenApiService`) resolves `shop_cipher` from `tiktok_shop_syncs` for the latest webhook `shop_ref` (fallback `TIKTOK_SHOP_SHOP_CIPHER`), returns `line_summary` (SKU × qty), a compact `channel_order` snippet (status, platform, payment/total when present), `api_detail_loaded` / `api_error` on credential or HTTP failure (webhooks still shown). Persist `commerce_platform` when the API returns it — no `warehouse_item` or transaction writes. **Events view** keeps raw payload only; TikTok events with `order_ref` show a hint to open **Current orders** for line detail.
 
 ### AWB print → Jubelio queue (Shopee, OMN-66)

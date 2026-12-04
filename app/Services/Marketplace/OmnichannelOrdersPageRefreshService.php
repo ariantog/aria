@@ -20,18 +20,28 @@ class OmnichannelOrdersPageRefreshService
         private MarketplaceChannelOrderWarehousePersist $warehousePersist,
         private MarketplaceChannelOrderDetailEnricher $detailEnricher,
         private ShopeeOrderShadowRecorder $shopeeShadowRecorder,
+        private MarketplaceChannelOrderDataCompleteness $dataCompleteness,
     ) {}
 
     /**
      * @param  EloquentCollection<int, MarketplaceChannelOrder>|Collection<int, MarketplaceChannelOrder>  $orders
      * @return array{refreshed: int, errors: int}
      */
-    public function refresh(EloquentCollection|Collection $orders): array
+    /**
+     * @return array{refreshed: int, errors: int, skipped_complete: int}
+     */
+    public function refresh(EloquentCollection|Collection $orders, bool $refreshAll = false): array
     {
         $refreshed = 0;
         $errors = 0;
+        $skippedComplete = 0;
 
         foreach ($orders as $order) {
+            if (! $refreshAll && $this->dataCompleteness->isDataComplete($order)) {
+                $skippedComplete++;
+
+                continue;
+            }
             try {
                 $this->refreshOne($order);
                 $refreshed++;
@@ -46,7 +56,11 @@ class OmnichannelOrdersPageRefreshService
             }
         }
 
-        return ['refreshed' => $refreshed, 'errors' => $errors];
+        return [
+            'refreshed' => $refreshed,
+            'errors' => $errors,
+            'skipped_complete' => $skippedComplete,
+        ];
     }
 
     public function refreshOne(MarketplaceChannelOrder $order): void

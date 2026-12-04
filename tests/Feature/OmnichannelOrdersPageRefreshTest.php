@@ -131,6 +131,90 @@ it('leaves shopee warehouse empty on index when push omits pickup on multi-gudan
         ->and($html)->not->toMatch('/data-testid="omnichannel-order-gudang-'.$order->id.'"[^>]*>[\s\S]*?Online - WTC/');
 });
 
+it('refresh data skips complete rows unless refresh_all', function () {
+    $admin = User::factory()->create();
+    $shopRef = '76610113';
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS']);
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'ID00XPBYZ',
+        'platform_warehouse_name' => 'Store - CITOS',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    $completeRef = 'COMPLETE-SKIP-1';
+    $incompleteRef = 'INCOMPLETE-SKIP-1';
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => (int) $shopRef,
+        'external_order_sn' => $completeRef,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_MATCHED,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'line_summary' => [['sku' => 'SKU-A', 'qty' => 1, 'amount' => 1000]],
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $completeRef,
+                        'item_list' => [
+                            ['product_location_id' => ['ID00XPBYZ'], 'model_sku' => 'SKU-A', 'model_quantity_purchased' => 1],
+                        ],
+                        'shipping_carrier' => 'JNE',
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    $complete = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $completeRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $warehouse->id,
+        'platform_location_id' => 'ID00XPBYZ',
+        'shipping_agent' => 'JNE',
+        'detail_enriched_at' => now(),
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $incomplete = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $incompleteRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => 0,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $this->mock(ShopeeOrderShadowRecorder::class, function ($mock) use ($incompleteRef): void {
+        $mock->shouldReceive('recordFromPush')
+            ->once()
+            ->withArgs(fn ($shopId, $sn) => $sn === $incompleteRef);
+    });
+
+    $this->mock(MarketplaceChannelOrderDetailEnricher::class, function ($mock) use ($incomplete): void {
+        $mock->shouldReceive('enrichOrder')
+            ->once()
+            ->withArgs(fn ($arg, $force) => $arg->id === $incomplete->id && $force === true);
+    });
+
+    $this->actingAs($admin)
+        ->post(route('omnichannel.orders.refresh-data'), [
+            'ids' => [$complete->id, $incomplete->id],
+            'redirect' => ['view' => 'orders'],
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('success');
+});
+
 it('maps citos only when item_list pickup present after page refresh service', function () {
     $shopRef = '76610113';
     $orderRef = '261203CITOS1';

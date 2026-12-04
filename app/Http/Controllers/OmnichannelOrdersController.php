@@ -9,6 +9,7 @@ use App\Models\Omnichannel;
 use App\Models\Transaction;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbDocumentState;
+use App\Services\Marketplace\MarketplaceChannelOrderDataCompleteness;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPrintGuard;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPromoter;
 use App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher;
@@ -74,6 +75,7 @@ class OmnichannelOrdersController extends Controller
         OmnichannelUserWarehouseScope $warehouseScope,
         OmnichannelOrderSellPostListState $sellPostListState,
         MarketplaceSellPostGuard $sellPostGuard,
+        MarketplaceChannelOrderDataCompleteness $dataCompleteness,
     ): View|RedirectResponse {
         $viewer = $request->user();
         abort_unless(Omnichannel::userCanOrders($viewer), 403);
@@ -137,6 +139,7 @@ class OmnichannelOrdersController extends Controller
         $postSellByOrderId = [];
         $pendingWarehouseIds = [];
         $initialWarehouseLabels = [];
+        $incompleteRefreshOrderIds = [];
         if ($filters['view'] === 'orders' && $rows !== null) {
             foreach ($rows as $row) {
                 $ariaName = $shopResolver->warehouseNameForListRow($row, $shopRefToWarehouse, $warehouseOptions);
@@ -184,6 +187,8 @@ class OmnichannelOrdersController extends Controller
                 ? $sellPostGuard->jubelioQueueBlocksNativeMap($invoices)
                 : [];
 
+            $incompleteRefreshOrderIds = $dataCompleteness->incompleteOrderIds($rows);
+
             foreach ($rows as $row) {
                 $postedId = (int) ($row->posted_transaction_id ?? 0);
                 $prefetched = $postedId > 0 ? $txnsById->get($postedId) : null;
@@ -224,6 +229,7 @@ class OmnichannelOrdersController extends Controller
             'refreshDataUrl' => route('omnichannel.orders.refresh-data'),
             'pendingWarehouseIds' => $pendingWarehouseIds,
             'initialWarehouseLabels' => $initialWarehouseLabels,
+            'incompleteRefreshOrderIds' => $incompleteRefreshOrderIds,
         ]);
     }
 
@@ -237,6 +243,7 @@ class OmnichannelOrdersController extends Controller
             'ids' => ['required', 'array', 'max:50'],
             'ids.*' => ['integer', 'min:1'],
             'redirect' => ['nullable', 'array'],
+            'refresh_all' => ['sometimes', 'boolean'],
         ]);
 
         if (! Schema::hasTable('marketplace_channel_orders')) {
@@ -245,19 +252,32 @@ class OmnichannelOrdersController extends Controller
 
         $ids = array_values(array_unique(array_map('intval', $validated['ids'])));
         $orders = MarketplaceChannelOrder::query()->whereIn('id', $ids)->get();
+        $refreshAll = (bool) ($validated['refresh_all'] ?? false);
 
-        $result = $pageRefresh->refresh($orders);
+        $result = $pageRefresh->refresh($orders, $refreshAll);
 
         $redirectQuery = is_array($validated['redirect'] ?? null) ? $validated['redirect'] : [];
         if ($redirectQuery === []) {
             $redirectQuery = ['view' => 'orders'];
         }
 
-        $message = $result['errors'] > 0
-            ? sprintf('%d order diperbarui, %d gagal.', $result['refreshed'], $result['errors'])
-            : sprintf('%d order diperbarui.', $result['refreshed']);
-
-        $flashKey = $result['errors'] > 0 && $result['refreshed'] === 0 ? 'warning' : 'success';
+        $skipped = (int) ($result['skipped_complete'] ?? 0);
+        if ($result['refreshed'] === 0 && $result['errors'] === 0 && $skipped > 0) {
+            $message = 'Semua baris yang dipilih sudah lengkap — tidak ada API marketplace dipanggil.';
+            $flashKey = 'success';
+        } elseif ($result['errors'] > 0) {
+            $message = sprintf('%d order diperbarui, %d gagal.', $result['refreshed'], $result['errors']);
+            if ($skipped > 0) {
+                $message .= sprintf(' %d sudah lengkap (dilewati).', $skipped);
+            }
+            $flashKey = $result['refreshed'] === 0 ? 'warning' : 'success';
+        } else {
+            $message = sprintf('%d order diperbarui.', $result['refreshed']);
+            if ($skipped > 0) {
+                $message .= sprintf(' %d sudah lengkap (dilewati).', $skipped);
+            }
+            $flashKey = 'success';
+        }
 
         return redirect()
             ->route('omnichannel.orders.index', $redirectQuery)

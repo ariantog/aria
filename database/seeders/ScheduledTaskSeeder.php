@@ -295,6 +295,16 @@ class ScheduledTaskSeeder extends Seeder
         );
 
         \App\Models\ScheduledTask::updateOrCreate(
+            ['command' => 'omnichannel:enrich-channel-orders --limit=30'],
+            [
+                'name' => 'Omnichannel enrich channel orders',
+                'frequency' => 'everyFiveMinutes',
+                'active' => true,
+                'description' => 'Loads Shopee/TikTok order detail for incomplete marketplace_channel_orders (same APIs as shadow refresh and Ambil data). Bounded batch; no sole-shop warehouse fallback.',
+            ]
+        );
+
+        \App\Models\ScheduledTask::updateOrCreate(
             ['command' => 'omnichannel:post-shipped-orders'],
             [
                 'name' => 'Omnichannel post shipped marketplace sells',

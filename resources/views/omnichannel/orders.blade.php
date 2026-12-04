@@ -285,7 +285,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                 Webhook inbox — tanpa API marketplace pada render daftar.
             </p>
             @else
-            <p class="mt-1 text-sm text-gray-600">Current orders — data dari DB; klik <strong>Refresh data</strong> untuk perbarui halaman ini dari API marketplace (sama seperti shadow compare Shopee).</p>
+            <p class="mt-1 text-sm text-gray-600">Current orders — data dari DB; cron mengisi detail order di belakang layar. <strong>Ambil data</strong> memuat ulang hanya baris yang belum lengkap di halaman ini (gudang / kurir / baris SKU).</p>
             <div class="mt-2 flex flex-wrap gap-2">
                 <a href="{{ route('omnichannel.orders.stock-post-panduan-pdf') }}"
                    class="inline-flex items-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-900 hover:bg-blue-100"
@@ -364,8 +364,12 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
             @endif
         </div>
         <div class="flex flex-wrap items-center justify-end gap-2 sm:shrink-0" data-testid="omnichannel-siap-proses-export-toolbar">
+            @php
+                $incompleteRefreshOrderIds = array_map('intval', $incompleteRefreshOrderIds ?? []);
+                $incompleteRefreshIdSet = array_fill_keys($incompleteRefreshOrderIds, true);
+            @endphp
             @if(isset($rows) && $rows !== null && $rows->isNotEmpty())
-            <form method="POST" action="{{ $refreshDataUrl ?? route('omnichannel.orders.refresh-data') }}" class="inline-flex" data-testid="omnichannel-orders-refresh-data-form">
+            <form method="POST" action="{{ $refreshDataUrl ?? route('omnichannel.orders.refresh-data') }}" class="inline-flex flex-wrap items-center gap-2" data-testid="omnichannel-orders-refresh-data-form" x-data="{ forceRefreshAll: false }">
                 @csrf
                 @foreach(request()->query() as $queryKey => $queryValue)
                     @if(is_array($queryValue))
@@ -377,12 +381,17 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                     @endif
                 @endforeach
                 @foreach($rows as $pageOrder)
-                    <input type="hidden" name="ids[]" value="{{ $pageOrder->id }}">
+                    <input type="hidden" name="ids[]" value="{{ $pageOrder->id }}" @if(! isset($incompleteRefreshIdSet[(int) $pageOrder->id])) data-refresh-complete="1" @endif>
                 @endforeach
+                <label class="inline-flex items-center gap-1.5 text-[11px] text-gray-600 dark:text-gray-400">
+                    <input type="checkbox" name="refresh_all" value="1" x-model="forceRefreshAll" class="rounded border-gray-300 text-indigo-700 focus:ring-indigo-500" data-testid="omnichannel-orders-refresh-all">
+                    Semua baris halaman
+                </label>
                 <button type="submit"
-                        class="inline-flex h-9 items-center rounded-lg border border-indigo-300 bg-indigo-50 px-4 text-sm font-medium text-indigo-900 shadow-sm hover:bg-indigo-100 dark:border-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-100"
-                        data-testid="omnichannel-orders-refresh-data">
-                    Refresh data
+                        class="inline-flex h-9 items-center rounded-lg border border-indigo-300 bg-indigo-50 px-4 text-sm font-medium text-indigo-900 shadow-sm hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-100"
+                        data-testid="omnichannel-orders-refresh-data"
+                        :disabled="!forceRefreshAll && @js($incompleteRefreshOrderIds === [])">
+                    Ambil data
                 </button>
             </form>
             @endif
@@ -391,7 +400,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                data-testid="omnichannel-siap-proses-export">
                 Export Siap proses (CSV)
             </a>
-            <p class="hidden max-w-xs text-[10px] text-gray-500 sm:block dark:text-gray-400">Refresh: baris halaman ini saja · Export: semua filter Siap proses.</p>
+            <p class="hidden max-w-xs text-[10px] text-gray-500 sm:block dark:text-gray-400">Ambil data: hanya baris belum lengkap (centang untuk paksa semua baris halaman) · Export: semua filter Siap proses.</p>
         </div>
     </div>
     @endif
@@ -814,7 +823,7 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             <span title="Pickup/location belum terpetakan ke gudang Aria">—</span>
                             <span class="block text-[10px] text-gray-400">Not mapped</span>
                             @else
-                            <span class="text-gray-500" title="Klik Refresh data untuk muat gudang dari detail order">—</span>
+                            <span class="text-gray-500" title="Klik Ambil data atau tunggu cron enrich untuk muat gudang dari detail order">—</span>
                             @endif
                         </td>
                         <td class="{{ $td }} whitespace-nowrap text-gray-600"
