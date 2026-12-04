@@ -16,6 +16,9 @@ class MarketplaceOrderShadow extends Model
 
     public const COMPARE_JUBELIO_MISSING = 'jubelio_missing';
 
+    /** Post-cutover native marketplace sell — no jubelioorders row expected. */
+    public const COMPARE_NATIVE_ONLY = 'native_only';
+
     public const LINE_COMPARE_MATCHED = 'matched';
 
     public const LINE_COMPARE_MISMATCH = 'mismatch';

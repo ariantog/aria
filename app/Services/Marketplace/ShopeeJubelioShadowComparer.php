@@ -13,6 +13,7 @@ class ShopeeJubelioShadowComparer
         private JubelioOrderLineSummary $jubelioLineSummary,
         private ShopeeJubelioShadowLineCompare $lineCompare,
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
+        private OmnichannelJubelioCutoverGate $cutoverGate,
     ) {}
 
     /**
@@ -47,12 +48,18 @@ class ShopeeJubelioShadowComparer
         $lineCompareNote = null;
 
         if ($jubelio === null) {
+            $nativeOnly = $this->cutoverGate->stopFeedingJubelioQueue();
+
             return [
-                'compare_status' => MarketplaceOrderShadow::COMPARE_JUBELIO_MISSING,
+                'compare_status' => $nativeOnly
+                    ? MarketplaceOrderShadow::COMPARE_NATIVE_ONLY
+                    : MarketplaceOrderShadow::COMPARE_JUBELIO_MISSING,
                 'jubelio_invoice' => null,
                 'jubelio_order_status' => null,
                 'jubelio_order_id' => null,
-                'compare_note' => 'Belum ada baris jubelioorders untuk invoice '.$baseInvoice,
+                'compare_note' => $nativeOnly
+                    ? 'Native omnichannel — antrean Jubelio tidak digunakan'
+                    : 'Belum ada baris jubelioorders untuk invoice '.$baseInvoice,
                 'jubelio_line_summary' => null,
                 'line_compare_status' => $lineCompareStatus,
                 'line_compare_note' => null,

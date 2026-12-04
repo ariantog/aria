@@ -11,9 +11,12 @@ $breadcrumbs = [
 $compareLabels = [
     'matched' => ['Matched', 'bg-green-50 text-green-800 border-green-200'],
     'mismatch' => ['Mismatch', 'bg-amber-50 text-amber-900 border-amber-200'],
+    'native_only' => ['Native only', 'bg-slate-50 text-slate-800 border-slate-200'],
     'jubelio_missing' => ['Jubelio belum ada', 'bg-red-50 text-red-800 border-red-200'],
     'pending' => ['Pending', 'bg-gray-50 text-gray-700 border-gray-200'],
 ];
+$sellPost = $orderDetail['sell_post'] ?? null;
+$isNativeOnlyCompare = $shadow->compare_status === \App\Models\MarketplaceOrderShadow::COMPARE_NATIVE_ONLY;
 $lineLabels = [
     'matched' => ['Baris OK', 'bg-green-50 text-green-800 border-green-200'],
     'mismatch' => ['Baris beda', 'bg-amber-50 text-amber-900 border-amber-200'],
@@ -56,7 +59,7 @@ $lineLabels = [
         <span class="rounded border px-2 py-1 text-xs {{ $cBadge }}">{{ $cLabel }}</span>
         <span class="rounded border px-2 py-1 text-xs {{ $lBadge }}">Item: {{ $lLabel }}</span>
         @if($shadow->compare_note)
-        <span class="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-900">{{ $shadow->compare_note }}</span>
+        <span class="rounded border px-2 py-1 text-xs {{ $isNativeOnlyCompare ? 'border-slate-200 bg-slate-50 text-slate-800' : 'border-amber-200 bg-amber-50 text-amber-900' }}">{{ $shadow->compare_note }}</span>
         @endif
     </div>
 
@@ -125,8 +128,8 @@ $lineLabels = [
             @endif
         </div>
 
-        <div class="rounded-xl border border-blue-200 bg-white p-4 shadow-sm dark:border-blue-800/60 dark:bg-gray-800/50">
-            <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Jubelio terkait</h2>
+        <div class="rounded-xl border {{ $isNativeOnlyCompare ? 'border-slate-200 dark:border-slate-700' : 'border-blue-200 dark:border-blue-800/60' }} bg-white p-4 shadow-sm dark:bg-gray-800/50" data-testid="shadow-jubelio-panel">
+            <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">{{ $isNativeOnlyCompare ? 'Posting native' : 'Jubelio terkait' }}</h2>
             @if($jubelioOrder)
             <dl class="mt-3 space-y-1 text-sm text-gray-700">
                 <div class="flex justify-between gap-4"><dt class="text-gray-500">Invoice</dt>
@@ -153,6 +156,26 @@ $lineLabels = [
             </table>
             </div>
             @endif
+            @elseif($isNativeOnlyCompare)
+            <p class="mt-3 text-sm text-slate-700 dark:text-slate-300">Setelah cutover, invoice native (mis. SP-*) diposting langsung ke Aria — antrean <code class="text-xs">jubelioorders</code> tidak dipakai untuk order ini.</p>
+            <p class="mt-2 text-xs text-gray-500">Refresh shadow memperbarui status compare dari API Shopee.</p>
+            @if($sellPost)
+            <dl class="mt-3 space-y-1 border-t border-slate-100 pt-3 text-sm text-gray-700 dark:border-slate-700">
+                <div class="flex justify-between gap-4"><dt class="text-gray-500">Invoice sell</dt>
+                    <dd class="font-mono text-xs">{{ $sellPost['invoice'] ?: '—' }}</dd>
+                </div>
+                @if(!empty($sellPost['transaction_url']))
+                <div class="flex justify-between gap-4"><dt class="text-gray-500">Transaksi</dt>
+                    <dd><a href="{{ $sellPost['transaction_url'] }}" class="text-blue-700 hover:underline">Lihat transaksi</a></dd>
+                </div>
+                @elseif(!empty($sellPost['posted_at']))
+                <div class="flex justify-between gap-4"><dt class="text-gray-500">Diposting</dt><dd class="text-xs">{{ $sellPost['posted_at'] }}</dd></div>
+                @endif
+            </dl>
+            @endif
+            <p class="mt-3 text-sm">
+                <a href="{{ route('omnichannel.orders.index', ['view' => 'orders', 'order_ref' => $shadow->external_order_sn]) }}" class="font-medium text-blue-700 hover:underline">Buka di Current orders →</a>
+            </p>
             @else
             <p class="mt-3 text-sm text-gray-500">Belum ada baris jubelioorders yang cocok.</p>
             @endif

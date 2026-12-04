@@ -17,6 +17,7 @@ class OmnichannelCompareDashboardStats
      *     matched: int,
      *     mismatch: int,
      *     jubelio_missing: int,
+     *     native_only: int,
      *     pending: int,
      *     line_mismatch: int,
      *     jubelio_pending_sell: int,
@@ -30,6 +31,7 @@ class OmnichannelCompareDashboardStats
             $matched = MarketplaceOrderShadow::COMPARE_MATCHED;
             $mismatch = MarketplaceOrderShadow::COMPARE_MISMATCH;
             $jubelioMissing = MarketplaceOrderShadow::COMPARE_JUBELIO_MISSING;
+            $nativeOnly = MarketplaceOrderShadow::COMPARE_NATIVE_ONLY;
             $pending = MarketplaceOrderShadow::COMPARE_PENDING;
             $lineMismatch = MarketplaceOrderShadow::LINE_COMPARE_MISMATCH;
 
@@ -38,9 +40,10 @@ class OmnichannelCompareDashboardStats
                     'COUNT(CASE WHEN compare_status = ? THEN 1 END) AS matched,'
                     .' COUNT(CASE WHEN compare_status = ? THEN 1 END) AS mismatch,'
                     .' COUNT(CASE WHEN compare_status = ? THEN 1 END) AS jubelio_missing,'
+                    .' COUNT(CASE WHEN compare_status = ? THEN 1 END) AS native_only,'
                     .' COUNT(CASE WHEN compare_status = ? THEN 1 END) AS pending,'
                     .' COUNT(CASE WHEN line_compare_status = ? THEN 1 END) AS line_mismatch',
-                    [$matched, $mismatch, $jubelioMissing, $pending, $lineMismatch],
+                    [$matched, $mismatch, $jubelioMissing, $nativeOnly, $pending, $lineMismatch],
                 )
                 ->toBase()
                 ->first();
@@ -49,6 +52,7 @@ class OmnichannelCompareDashboardStats
                 'matched' => (int) ($shadowRow->matched ?? 0),
                 'mismatch' => (int) ($shadowRow->mismatch ?? 0),
                 'jubelio_missing' => (int) ($shadowRow->jubelio_missing ?? 0),
+                'native_only' => (int) ($shadowRow->native_only ?? 0),
                 'pending' => (int) ($shadowRow->pending ?? 0),
                 'line_mismatch' => (int) ($shadowRow->line_mismatch ?? 0),
                 'jubelio_pending_sell' => Jubelioorder::query()

@@ -10,6 +10,7 @@ $breadcrumbs = [
 $statusLabels = [
     'matched' => ['Matched', 'bg-green-50 text-green-800 border-green-200'],
     'mismatch' => ['Mismatch', 'bg-amber-50 text-amber-900 border-amber-200'],
+    'native_only' => ['Native only', 'bg-slate-50 text-slate-800 border-slate-200'],
     'jubelio_missing' => ['Jubelio belum ada', 'bg-red-50 text-red-800 border-red-200'],
     'pending' => ['Pending', 'bg-gray-50 text-gray-700 border-gray-200'],
 ];
@@ -87,7 +88,7 @@ $lineLabels = [
         <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800/50">
             <p class="text-xs font-semibold uppercase text-gray-500">Shadow compare</p>
             <p class="mt-1 text-sm text-gray-800">{{ $stats['matched'] }} match · {{ $stats['mismatch'] }} mismatch</p>
-            <p class="text-xs text-gray-500">{{ $stats['line_mismatch'] }} beda baris · {{ $stats['jubelio_missing'] }} tanpa Jubelio</p>
+            <p class="text-xs text-gray-500">{{ $stats['line_mismatch'] }} beda baris · {{ $stats['native_only'] ?? 0 }} native · {{ $stats['jubelio_missing'] }} Jubelio hilang</p>
         </div>
         @if(\App\Models\Omnichannel::userCanOrders(auth()->user()))
         <a href="{{ route('omnichannel.missed-push.index') }}"
