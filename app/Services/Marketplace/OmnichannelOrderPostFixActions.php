@@ -110,23 +110,6 @@ class OmnichannelOrderPostFixActions
                     'primary',
                 );
             }
-            if ($orderRef !== '' && $channel !== '') {
-                $urlChannel = $channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK
-                    && strtoupper((string) ($order->commerce_platform ?? '')) === 'TOKOPEDIA'
-                    ? 'tokopedia'
-                    : $channel;
-                $actions[] = $this->action(
-                    'defer-jubelio-queue',
-                    'Defer ke native',
-                    route('omnichannel.orders.defer-jubelio-queue', [
-                        'channel' => $urlChannel,
-                        'orderRef' => $orderRef,
-                    ]),
-                    'secondary',
-                    'Tandai antrian Jubelio pending untuk invoice native sebagai ditunda ke omnichannel (tanpa Jubelio cron). CLI: php artisan omnichannel:defer-jubelio-native-queue --invoice=…',
-                    'post',
-                );
-            }
         }
 
         if (str_contains($reason, 'Gudang belum dipetakan') || str_contains($reason, 'Customer channel')) {

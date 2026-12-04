@@ -164,9 +164,6 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/orders/{channel}/{orderRef}/post-sell', [App\Http\Controllers\OmnichannelOrdersController::class, 'postSell'])
         ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
         ->name('omnichannel.orders.post-sell');
-    Route::post('omnichannel/orders/{channel}/{orderRef}/defer-jubelio-queue', [App\Http\Controllers\OmnichannelOrdersController::class, 'deferJubelioQueue'])
-        ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
-        ->name('omnichannel.orders.defer-jubelio-queue');
     Route::post('omnichannel/orders/{channel}/{orderRef}/adjust-on-order', [App\Http\Controllers\OmnichannelOrdersController::class, 'adjustOnOrder'])
         ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
         ->name('omnichannel.orders.adjust-on-order');
