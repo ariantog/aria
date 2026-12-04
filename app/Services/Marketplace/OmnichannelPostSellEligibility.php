@@ -11,11 +11,14 @@ use Carbon\Carbon;
  */
 class OmnichannelPostSellEligibility
 {
+    public const REJECT_SHIPPED_GATE = 'Order belum memenuhi gate shipped.';
+
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private JubelioSellInvoiceGuard $sellInvoiceGuard,
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
         private MarketplaceSellPostGuard $sellPostGuard,
+        private MarketplaceShippingAgentResolver $shippingAgentResolver,
     ) {}
 
     public function masterEnabled(): bool
@@ -103,7 +106,7 @@ class OmnichannelPostSellEligibility
             return 'Order dibatalkan.';
         }
         if (! $this->passesGate($order)) {
-            return 'Order belum memenuhi gate shipped.';
+            return self::REJECT_SHIPPED_GATE;
         }
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
             return 'Gudang Aria belum dipetakan.';
@@ -134,7 +137,7 @@ class OmnichannelPostSellEligibility
         if ($this->isCancelled($order)) {
             return false;
         }
-        if (! $this->passesShippedGate($order)) {
+        if (! $this->passesShippedGate($order) && ! $this->passesReadyToShipInstantManualOverride($order)) {
             return false;
         }
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
@@ -142,6 +145,34 @@ class OmnichannelPostSellEligibility
         }
 
         return true;
+    }
+
+    /**
+     * Shopee READY_TO_SHIP / RETRY_SHIP / PROCESSED (post-AWB webhook) + AWB printed + instant courier: manual-post before SHIPPED.
+     */
+    public function passesReadyToShipInstantManualOverride(MarketplaceChannelOrder $order): bool
+    {
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return false;
+        }
+
+        $status = strtoupper(trim((string) ($order->order_status ?? '')));
+        if (! in_array($status, ['READY_TO_SHIP', 'RETRY_SHIP', 'PROCESSED'], true)) {
+            return false;
+        }
+
+        if ($order->awb_printed_at === null) {
+            return false;
+        }
+
+        return $this->shippingAgentResolver->isInstantOrSameDay(
+            filled($order->shipping_agent ?? null) ? (string) $order->shipping_agent : null,
+        );
+    }
+
+    public function orderIsCancelled(MarketplaceChannelOrder $order): bool
+    {
+        return $this->isCancelled($order);
     }
 
     public function resolveInvoice(MarketplaceChannelOrder $order): string

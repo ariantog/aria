@@ -84,6 +84,10 @@ class OmnichannelOrderSellPostListState
             ? ($blockReason ?? $this->eligibility->rejectReason($order))
             : null;
 
+        if ($rejectReason === OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE) {
+            $rejectReason .= ' Cetak AWB lalu tunggu Shipped';
+        }
+
         return [
             'state' => $state,
             'posted' => in_array($state, [self::STATE_POSTED, self::STATE_LINKED], true),

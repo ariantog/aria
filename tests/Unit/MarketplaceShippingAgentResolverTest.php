@@ -24,6 +24,15 @@ it('extracts shopee shipping_carrier from detail row', function () {
     expect($agent)->toBe('JNT');
 });
 
+it('detects instant or same-day shipping agents', function () {
+    $resolver = app(MarketplaceShippingAgentResolver::class);
+
+    expect($resolver->isInstantOrSameDay('Instant'))->toBeTrue()
+        ->and($resolver->isInstantOrSameDay('Shopee Instant Kurir'))->toBeTrue()
+        ->and($resolver->isInstantOrSameDay('JNE'))->toBeFalse()
+        ->and($resolver->isInstantOrSameDay(null))->toBeFalse();
+});
+
 it('extracts tiktok shipping provider and instant delivery', function () {
     $resolver = app(MarketplaceShippingAgentResolver::class);
 

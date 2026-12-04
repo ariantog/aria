@@ -187,6 +187,154 @@ it('shows disabled manual post in drawer when sku is unlinked', function () {
     expect($html)->toMatch('/data-testid="omnichannel-order-manual-post-actions"[\s\S]*disabled[\s\S]*data-testid="omnichannel-manual-post-sell"/s');
 });
 
+it('allows manual post for shopee instant ready to ship with awb printed', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'INSTANT-RTS-SKU',
+        'price' => 50000,
+        'shopee_item_id' => 88003,
+        'shopee_model_id' => 99003,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 0,
+    ]);
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Shopee Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $orderRef = 'RTS-INSTANT-POST-1';
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'READY_TO_SHIP',
+        'aria_warehouse_id' => $warehouse->id,
+        'awb_printed_at' => now(),
+        'shipping_agent' => 'Instant',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+    ]);
+
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 9001,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'READY_TO_SHIP',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'INSTANT-RTS-SKU',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 88003,
+                    'shopee_model_id' => 99003,
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $eligibility = app(OmnichannelPostSellEligibility::class);
+    expect($eligibility->canOfferManualPost($order->fresh()))->toBeTrue()
+        ->and($eligibility->isEligibleForPosting($order->fresh()))->toBeFalse();
+
+    $admin = omnichannelOrdersUser();
+
+    $this->actingAs($admin)
+        ->post(route('omnichannel.orders.post-sell', ['channel' => 'shopee', 'orderRef' => $orderRef]))
+        ->assertRedirect(route('omnichannel.shopee.show', $orderRef))
+        ->assertSessionHas('success');
+
+    expect((int) $order->fresh()->posted_transaction_id)->toBeGreaterThan(0);
+});
+
+it('allows instant manual post override when shopee order_status is processed after awb print', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'INSTANT-PROC-SKU',
+        'price' => 50000,
+        'shopee_item_id' => 88004,
+        'shopee_model_id' => 99004,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 0,
+    ]);
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Shopee Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $orderRef = '261203UH3RU99V';
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $warehouse->id,
+        'awb_printed_at' => now(),
+        'shipping_agent' => 'Shopee Instant',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+    ]);
+
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 9001,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'INSTANT-PROC-SKU',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 88004,
+                    'shopee_model_id' => 99004,
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $eligibility = app(OmnichannelPostSellEligibility::class);
+    expect($eligibility->passesReadyToShipInstantManualOverride($order->fresh()))->toBeTrue()
+        ->and($eligibility->canOfferManualPost($order->fresh()))->toBeTrue();
+
+    $admin = omnichannelOrdersUser();
+
+    $this->actingAs($admin)
+        ->post(route('omnichannel.orders.post-sell', ['channel' => 'shopee', 'orderRef' => $orderRef]))
+        ->assertRedirect(route('omnichannel.shopee.show', $orderRef))
+        ->assertSessionHas('success');
+});
+
 it('refuses manual post when already posted', function () {
     ['order' => $order, 'warehouse' => $warehouse, 'customer' => $customer] = seedManualPostFixture();
 

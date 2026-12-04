@@ -101,7 +101,7 @@ class OmnichannelOrderStockPostPresenter
         ];
     }
 
-    private function shouldShow(MarketplaceChannelOrder $order): bool
+    public function shouldShow(MarketplaceChannelOrder $order): bool
     {
         if (! $this->eligibility->masterEnabled()) {
             return false;
@@ -115,20 +115,11 @@ class OmnichannelOrderStockPostPresenter
         if ($this->eligibility->alreadyPosted($order)) {
             return false;
         }
-        if ($this->hasPersistedBlockReason($order)) {
-            return true;
-        }
-
-        return $this->eligibility->canOfferManualPost($order);
-    }
-
-    private function hasPersistedBlockReason(MarketplaceChannelOrder $order): bool
-    {
-        if (! Schema::hasColumn('marketplace_channel_orders', 'post_sell_block_reason')) {
+        if ($this->eligibility->orderIsCancelled($order)) {
             return false;
         }
 
-        return trim((string) ($order->post_sell_block_reason ?? '')) !== '';
+        return true;
     }
 
     private function resolvePostSellBlockReason(MarketplaceChannelOrder $order): ?string

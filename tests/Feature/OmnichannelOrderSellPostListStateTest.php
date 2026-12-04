@@ -4,7 +4,34 @@ use App\Models\Jubelioorder;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\Transaction;
 use App\Services\Marketplace\OmnichannelOrderSellPostListState;
+use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use Illuminate\Support\Facades\Schema;
+
+it('appends shipped gate hint on blocked sell list state', function () {
+    config([
+        'marketplace.post_sell.enabled' => true,
+        'marketplace.post_sell.channels' => ['shopee'],
+    ]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => '261203UH3RU99V',
+        'shop_ref' => '100',
+        'order_status' => 'READY_TO_SHIP',
+        'aria_warehouse_id' => 1,
+        'awb_printed_at' => now(),
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    $state = app(OmnichannelOrderSellPostListState::class)->resolve($order);
+
+    expect($state['state'])->toBe(OmnichannelOrderSellPostListState::STATE_BLOCKED)
+        ->and($state['reject_reason'])->toBe(
+            OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE.' Cetak AWB lalu tunggu Shipped'
+        );
+});
 
 it('shows jubelio queue when jubelio row exists without aria sell', function () {
     createMarketplaceChannelOrder([

@@ -31,7 +31,12 @@ class OmnichannelPostSellBlockEvaluator
 
         $reject = $this->eligibility->rejectReason($order);
         if ($reject !== null) {
-            return $reject;
+            if ($reject === OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE
+                && $this->eligibility->passesReadyToShipInstantManualOverride($order)) {
+                // Manual post override — cron eligibility still uses rejectReason unchanged.
+            } else {
+                return $reject;
+            }
         }
 
         $existingInvoice = $this->sellPostGuard->resolveExistingSellInvoice($order);
