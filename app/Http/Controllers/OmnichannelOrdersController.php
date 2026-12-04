@@ -451,6 +451,10 @@ class OmnichannelOrdersController extends Controller
             return response()->json($payload);
         }
 
+        if (! $request->ajax()) {
+            return $this->showChannelPage($request, $channel, $orderRef, $detailReader, $statusPresenter);
+        }
+
         $manualPost = $this->manualSellPostViewState($channel, $orderRef, $channel);
         $stockPost = $this->stockPostPanelForDetail($channel, $orderRef, $channel);
 
