@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\Item;
+use App\Models\Jubelioorder;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\Transaction;
 
@@ -103,11 +104,25 @@ class OmnichannelOrderPostFixActions
 
         if (str_contains($reason, 'Jubelio queue')) {
             if ($invoice !== '') {
+                $jubelioId = Jubelioorder::query()
+                    ->where('type', 'SELL')
+                    ->where('invoice', $invoice)
+                    ->orderByDesc('id')
+                    ->value('id');
+                if ($jubelioId !== null) {
+                    $actions[] = $this->action(
+                        'jubelio-queue-edit',
+                        'Edit baris antrian Jubelio',
+                        route('jubelio.show', (int) $jubelioId),
+                        'primary',
+                        'Hand-off ke native atau edit status/error pada detail Jubelio.',
+                    );
+                }
                 $actions[] = $this->action(
                     'jubelio-queue',
                     'Antrean Jubelio',
                     route('jubelio.index', ['invoice' => $invoice]),
-                    'primary',
+                    'secondary',
                 );
             }
         }

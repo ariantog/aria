@@ -8,6 +8,7 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubelio;
 use App\Models\Jubelioorder;
+use App\Models\Omnichannel;
 use App\Models\Jubelioreturn;
 use App\Models\Jubeliosync;
 use App\Models\Transaction;
@@ -24,6 +25,8 @@ use App\Services\Jubelio\JubelioTransactionSyncPresenter;
 use App\Services\JubelioGetOrdersService;
 use App\Services\JubelioService;
 use App\Services\JubelioStockCheckService;
+use App\Services\Marketplace\MarketplaceSellPostGuard;
+use App\Services\Marketplace\OmnichannelJubelioCutoverGate;
 use App\Services\WarehouseJubelioStockService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -195,8 +198,12 @@ class JubelioController extends Controller
         return $exportService->download($orders);
     }
 
-    public function show(Jubelioorder $jubelio, JubelioOrderShowPresenter $presenter): View
-    {
+    public function show(
+        Jubelioorder $jubelio,
+        JubelioOrderShowPresenter $presenter,
+        MarketplaceSellPostGuard $sellPostGuard,
+        OmnichannelJubelioCutoverGate $cutoverGate,
+    ): View {
         Gate::authorize(Jubelio::getPermissions()['view']);
 
         $order = $jubelio->load(['user', 'trx', 'scanner']);
@@ -209,8 +216,95 @@ class JubelioController extends Controller
             'parties' => $presented['parties'],
             'transactionsUrl' => $order->transactionsSearchUrl(),
             'canDelete' => auth()->user()?->can(Jubelio::getPermissions()['delete']) ?? false,
+            'queueMaintainer' => $this->queueMaintainerContext($order, $sellPostGuard, $cutoverGate),
             'flash' => ['success' => session('success'), 'error' => session('error')],
         ]);
+    }
+
+    public function handOffToNativeOmnichannel(
+        Jubelioorder $jubelio,
+        MarketplaceSellPostGuard $sellPostGuard,
+        OmnichannelJubelioCutoverGate $cutoverGate,
+    ): RedirectResponse {
+        $this->authorizeQueueMaintainerTools();
+
+        $order = $jubelio;
+        $invoice = trim((string) $order->invoice);
+        $context = $this->queueMaintainerContext($order, $sellPostGuard, $cutoverGate);
+
+        if (! ($context['can_hand_off_native'] ?? false)) {
+            return back()->with('error', 'Hand-off ke native omnichannel tidak tersedia untuk baris antrian ini.');
+        }
+
+        $sellPostGuard->finishJubelioSellDeferredToOmnichannel(
+            $order,
+            (int) $order->run_count + 1,
+            auth()->id(),
+        );
+
+        return back()->with(
+            'success',
+            'Antrian Jubelio diselesaikan untuk posting native omnichannel (tanpa transaksi Jubelio). Invoice: '.$invoice,
+        );
+    }
+
+    public function updateQueueMaintainer(Request $request, Jubelioorder $jubelio): RedirectResponse
+    {
+        $this->authorizeQueueMaintainerTools();
+
+        $validated = $request->validate([
+            'status' => ['required', 'integer', 'in:0,1,2'],
+            'error_type' => ['required', 'integer', 'min:0', 'max:99'],
+            'error' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $jubelio->update([
+            'status' => (int) $validated['status'],
+            'error_type' => (int) $validated['error_type'],
+            'error' => $validated['error'] !== null && $validated['error'] !== ''
+                ? $validated['error']
+                : null,
+        ]);
+
+        return back()->with('success', 'Kolom sinkronisasi antrian diperbarui.');
+    }
+
+    /**
+     * @return array{visible: bool, blocks_native: bool, can_hand_off_native: bool, is_deferred: bool}|null
+     */
+    private function queueMaintainerContext(
+        Jubelioorder $order,
+        MarketplaceSellPostGuard $sellPostGuard,
+        OmnichannelJubelioCutoverGate $cutoverGate,
+    ): ?array {
+        if (! Omnichannel::userCanTools(auth()->user())) {
+            return null;
+        }
+
+        $invoice = trim((string) $order->invoice);
+        $blocksNative = $invoice !== '' && $sellPostGuard->jubelioQueueBlocksNative($invoice);
+        $hasSellTxn = $invoice !== '' && $sellPostGuard->existingSellTransactionId($invoice) !== null;
+        $isDeferred = $sellPostGuard->isJubelioDeferredToNative($order);
+
+        $canHandOff = $order->type === 'SELL'
+            && $invoice !== ''
+            && $cutoverGate->isNativeMarketplaceInvoice($invoice)
+            && $blocksNative
+            && ! $hasSellTxn
+            && ! $isDeferred;
+
+        return [
+            'visible' => true,
+            'blocks_native' => $blocksNative,
+            'can_hand_off_native' => $canHandOff,
+            'is_deferred' => $isDeferred,
+        ];
+    }
+
+    private function authorizeQueueMaintainerTools(): void
+    {
+        Gate::authorize(Jubelio::getPermissions()['view']);
+        abort_unless(Omnichannel::userCanTools(auth()->user()), 403);
     }
 
     public function destroy(Request $request, Jubelioorder $jubelio): RedirectResponse

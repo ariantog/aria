@@ -220,6 +220,8 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('jubelio/{jubelio}/refresh-payload', [App\Http\Controllers\JubelioController::class, 'refreshPayload'])->name('jubelio.refresh-payload');
     Route::post('jubelio/{jubelio}/process', [App\Http\Controllers\JubelioController::class, 'processOrder'])->name('jubelio.process');
     Route::post('jubelio/{jubelio}/solve', [App\Http\Controllers\JubelioController::class, 'markSolved'])->name('jubelio.solve');
+    Route::post('jubelio/{jubelio}/hand-off-native', [App\Http\Controllers\JubelioController::class, 'handOffToNativeOmnichannel'])->name('jubelio.hand-off-native');
+    Route::post('jubelio/{jubelio}/queue-maintainer', [App\Http\Controllers\JubelioController::class, 'updateQueueMaintainer'])->name('jubelio.queue-maintainer');
     Route::resource('jubelio', App\Http\Controllers\JubelioController::class);
     Route::get('jubelio-returns', [App\Http\Controllers\JubelioReturnController::class, 'index'])->name('jubelio.returns.index');
     Route::get('jubelio-returns/{jubelioReturn}', [App\Http\Controllers\JubelioReturnController::class, 'show'])->name('jubelio.returns.show');

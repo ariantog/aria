@@ -194,6 +194,10 @@ $sc = $statusConfig[$order->status] ?? ['label' => 'Unknown', 'cls' => 'border b
                 </dl>
             </div>
 
+            @if(!empty($queueMaintainer['visible']))
+            @include('jubelio.partials.queue-maintainer-tools', ['order' => $order, 'queueMaintainer' => $queueMaintainer])
+            @endif
+
             @if($order->trx)
             <div class="rounded-xl border border-blue-500/30 bg-blue-50 p-6 shadow-sm">
                 <h2 class="mb-4 text-lg font-semibold text-blue-700">Linked Transaction</h2>
