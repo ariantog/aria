@@ -67,6 +67,36 @@ it('resolves tiktok pick lines with aria sku and tt invoice ref', function () {
         ->and($lines[0]['name'])->toBe('Test Jersey');
 });
 
+it('resolves tiktok pick lines when seller sku empty but product and variant present', function () {
+    $orderId = '587559814349752251';
+
+    $resolver = app(MarketplaceAwbPickListLineResolver::class);
+
+    $lines = $resolver->pickLinesForTikTokOrder($orderId, [
+        'code' => 0,
+        'data' => [
+            'orders' => [[
+                'id' => $orderId,
+                'commerce_platform' => 'TOKOPEDIA',
+                'line_items' => [[
+                    'quantity' => 1,
+                    'seller_sku' => '',
+                    'product_name' => 'CoreNation Lifting Belt',
+                    'sku_name' => 'PINK, M',
+                    'product_id' => '7490000111',
+                    'sku_id' => '7491000222',
+                ]],
+            ]],
+        ],
+    ]);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['product_name'])->toBe('CoreNation Lifting Belt')
+        ->and($lines[0]['variant_sku'])->toBe('PINK, M')
+        ->and($lines[0]['seller_sku'])->toBe('PINK, M')
+        ->and($lines[0]['qty'])->toBe(1.0);
+});
+
 it('appends pick list page to shipping label pdf', function () {
     $label = new ShopeeAwbPortraitPdf('P', 'mm');
     $label->AddPage('P', [105, 148]);

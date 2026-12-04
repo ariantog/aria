@@ -187,12 +187,77 @@ it('uses integrated fallback pdf when downloaded label lacks item table', functi
         return Http::response(['code' => 999, 'message' => 'unexpected'], 400);
     });
 
-    config(['tiktok_shop.awb_append_pick_list' => true]);
-
     $service = app(TikTokShopShippingDocumentService::class);
     $pdfs = $service->downloadPdfBatchesForShop('test-shop-cipher', [$orderId], assumeDocumentsPrepared: true);
 
     expect(tiktokAwbPdfPageCount($pdfs[0]))->toBe(1)
         ->and(str_contains($pdfs[0], 'Seller SKU'))->toBeTrue()
         ->and(str_contains($pdfs[0], 'SKU-FROM-API'))->toBeTrue();
+});
+
+it('builds integrated fallback when carrier pdf lacks product names', function (): void {
+    $orderId = '587559814349752251';
+    $packageId = 'PKG-JNT-CARRIER';
+
+    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderId, $packageId) {
+        $url = (string) $request->url();
+
+        if (str_contains($url, '/order/202507/orders')) {
+            return Http::response([
+                'code' => 0,
+                'data' => [
+                    'orders' => [
+                        [
+                            'id' => $orderId,
+                            'commerce_platform' => 'TOKOPEDIA',
+                            'shipping_provider_name' => 'J&T Express Hemat',
+                            'packages' => [['id' => $packageId]],
+                            'line_items' => [
+                                [
+                                    'seller_sku' => '',
+                                    'quantity' => 1,
+                                    'product_name' => 'CoreNation Lifting Belt',
+                                    'sku_name' => 'PINK, M',
+                                    'product_id' => '7490000111',
+                                    'sku_id' => '7491000222',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ]);
+        }
+
+        if (str_contains($url, '/packages/'.$packageId.'/shipping_documents')) {
+            return Http::response([
+                'code' => 0,
+                'data' => ['doc_url' => 'https://label.tiktok.test/'.$packageId.'.pdf'],
+            ]);
+        }
+
+        if (str_contains($url, 'label.tiktok.test')) {
+            $label = new ShopeeAwbPortraitPdf('P', 'mm');
+            $label->AddPage('P', [105, 148]);
+            $label->SetFont('Helvetica', '', 12);
+            $label->Cell(30, 8, 'J&T');
+            $label->Ln(8);
+            $label->Cell(80, 8, 'Jumlah / Barang : PINK, M');
+
+            return Http::response($label->Output('S'), 200, ['Content-Type' => 'application/pdf']);
+        }
+
+        return Http::response(['code' => 999, 'message' => 'unexpected'], 400);
+    });
+
+    config([
+        'tiktok_shop.awb_fallback_integrated_label' => true,
+        'tiktok_shop.awb_append_pick_list' => false,
+    ]);
+
+    $service = app(TikTokShopShippingDocumentService::class);
+    $pdfs = $service->downloadPdfBatchesForShop('test-shop-cipher', [$orderId], assumeDocumentsPrepared: true);
+
+    expect(tiktokAwbPdfPageCount($pdfs[0]))->toBe(1)
+        ->and(str_contains($pdfs[0], 'CoreNation Lifting Belt'))->toBeTrue()
+        ->and(str_contains($pdfs[0], 'Seller SKU'))->toBeTrue();
 });

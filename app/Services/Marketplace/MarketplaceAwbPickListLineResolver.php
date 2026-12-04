@@ -71,7 +71,7 @@ class MarketplaceAwbPickListLineResolver
                 $line = array_merge($detailBySku[$marketSku], $line);
             }
             $enriched = $this->enrichLineWithAriaItem($line);
-            if ($enriched['seller_sku'] === '' || $enriched['qty'] <= 0) {
+            if (! $this->lineIsRenderableOnAwb($enriched)) {
                 continue;
             }
             $out[] = $enriched;
@@ -80,7 +80,7 @@ class MarketplaceAwbPickListLineResolver
         if ($out === [] && $orderDetailApi !== null) {
             foreach ($this->tikTokLineSummary->fromOrderDetailResponse($orderDetailApi) as $row) {
                 $enriched = $this->enrichLineWithAriaItem($row);
-                if ($enriched['seller_sku'] === '' || $enriched['qty'] <= 0) {
+                if (! $this->lineIsRenderableOnAwb($enriched)) {
                     continue;
                 }
                 $out[] = $enriched;
@@ -148,19 +148,53 @@ class MarketplaceAwbPickListLineResolver
             $ariaName = trim((string) $item->name);
         }
 
+        $variantSku = trim((string) ($line['variant_sku'] ?? ''));
         $productName = trim((string) ($line['product_name'] ?? ''));
         if ($productName === '' && $ariaName !== '') {
             $productName = $ariaName;
         }
 
+        if ($sellerSku === '') {
+            $sellerSku = $marketSku !== ''
+                ? $marketSku
+                : ($variantSku !== '' ? strtoupper($variantSku) : $this->fallbackSellerSkuFromTikTokIds($line));
+        }
+
         return [
             'sku' => $sellerSku,
-            'name' => $ariaName,
+            'name' => $ariaName !== '' ? $ariaName : $productName,
             'qty' => $qty,
             'product_name' => $productName,
-            'variant_sku' => trim((string) ($line['variant_sku'] ?? '')),
+            'variant_sku' => $variantSku,
             'seller_sku' => $sellerSku,
         ];
+    }
+
+    /**
+     * @param  array{sku: string, name: string, qty: float, product_name: string, variant_sku: string, seller_sku: string}  $line
+     */
+    private function lineIsRenderableOnAwb(array $line): bool
+    {
+        if ((float) ($line['qty'] ?? 0) <= 0) {
+            return false;
+        }
+
+        return trim((string) ($line['seller_sku'] ?? '')) !== ''
+            || trim((string) ($line['product_name'] ?? '')) !== ''
+            || trim((string) ($line['variant_sku'] ?? '')) !== '';
+    }
+
+    /**
+     * @param  array<string, mixed>  $line
+     */
+    private function fallbackSellerSkuFromTikTokIds(array $line): string
+    {
+        $skuId = trim((string) ($line['tiktok_shop_sku_id'] ?? ''));
+        if ($skuId !== '') {
+            return 'SKU:'.$skuId;
+        }
+
+        return '';
     }
 
     /**

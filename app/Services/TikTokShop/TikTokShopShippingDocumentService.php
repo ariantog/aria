@@ -190,10 +190,6 @@ class TikTokShopShippingDocumentService
         ?array $orderDetail,
         ?array $shippingDocJson,
     ): string {
-        if ($this->awbPdfInspector->looksLikeIntegratedSellerCenterLabel($labelPdf)) {
-            return $labelPdf;
-        }
-
         $pickLines = $this->pickListLineResolver->pickLinesForTikTokOrder($orderId, $orderDetail);
         $tableLines = array_map(static fn (array $row) => [
             'product_name' => (string) ($row['product_name'] ?? $row['name'] ?? ''),
@@ -201,6 +197,13 @@ class TikTokShopShippingDocumentService
             'seller_sku' => (string) ($row['seller_sku'] ?? $row['sku'] ?? ''),
             'qty' => (float) ($row['qty'] ?? 0),
         ], $pickLines);
+
+        if (
+            $this->awbPdfInspector->looksLikeIntegratedSellerCenterLabel($labelPdf)
+            && $this->awbPdfInspector->labelContainsPickLineContent($labelPdf, $tableLines)
+        ) {
+            return $labelPdf;
+        }
 
         if ($this->fallbackIntegratedLabelEnabled()) {
             try {
@@ -220,7 +223,7 @@ class TikTokShopShippingDocumentService
             }
         }
 
-        if ($this->appendLegacyPickListPageEnabled()) {
+        if ($this->appendLegacyPickListPageEnabled() || $tableLines !== []) {
             $orderRefLabel = $this->pickListLineResolver->displayInvoiceRef($orderId);
             try {
                 return $this->pickListPdfAppender->appendPickListPage($labelPdf, $orderRefLabel, $pickLines);

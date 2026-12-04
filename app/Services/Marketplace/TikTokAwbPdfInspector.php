@@ -24,7 +24,46 @@ class TikTokAwbPdfInspector
             || str_contains($haystack, 'qtytotal');
         $hasProductColumn = str_contains($haystack, 'product name');
 
-        return ($hasSellerSkuColumn && $hasQtyTotal)
-            || ($hasProductColumn && $hasSellerSkuColumn);
+        $hasIntegratedShell = str_contains($haystack, 'kode pengambilan')
+            || str_contains($haystack, 'nomor order:')
+            || str_contains($haystack, 'in transit by');
+
+        if ($hasIntegratedShell && $hasSellerSkuColumn && ($hasQtyTotal || $hasProductColumn)) {
+            return true;
+        }
+
+        return $hasSellerSkuColumn && $hasQtyTotal && $hasProductColumn;
+    }
+
+    /**
+     * True when at least one expected pick-line identifier appears in PDF bytes (product title or seller SKU).
+     *
+     * @param  list<array{product_name?: string, seller_sku?: string, sku?: string, name?: string}>  $tableLines
+     */
+    public function labelContainsPickLineContent(string $pdfBinary, array $tableLines): bool
+    {
+        if ($tableLines === []) {
+            return true;
+        }
+
+        if (! str_starts_with($pdfBinary, '%PDF')) {
+            return false;
+        }
+
+        $haystack = strtolower($pdfBinary);
+
+        foreach ($tableLines as $line) {
+            foreach (['product_name', 'seller_sku', 'sku', 'name'] as $key) {
+                $needle = trim((string) ($line[$key] ?? ''));
+                if ($needle === '' || mb_strlen($needle) < 3) {
+                    continue;
+                }
+                if (str_contains($haystack, strtolower($needle))) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 }
