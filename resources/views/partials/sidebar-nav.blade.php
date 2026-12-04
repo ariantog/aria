@@ -154,6 +154,7 @@
     $canOmnichannelListingPush = $hasPerm('omnichannel-listing-push')
         || $hasPerm('omnichannel-settings')
         || $isSuperAdmin;
+    $canOmnichannelTools = $hasPerm('omnichannel-tools') || $isSuperAdmin;
     $canOmnichannelItemLinks = $hasPerm('omnichannel-view')
         || $hasPerm('shopee-stock-sync')
         || $hasPerm('tiktok-shop-item-link')
@@ -179,13 +180,17 @@
     if ($canOmnichannelSettings) {
         $omnichannelNavLabels[] = 'Settings';
     }
+    if ($canOmnichannelTools) {
+        $omnichannelNavLabels[] = 'Tools';
+    }
 
     $canOmnichannelNav = $isSuperAdmin
         || $canOmnichannelView
         || $canOmnichannelOrders
         || $canOmnichannelSettings
         || $canOmnichannelItemLinks
-        || $canOmnichannelListingPush;
+        || $canOmnichannelListingPush
+        || $canOmnichannelTools;
 
     $jubelioNavLabels = ['Jubelio'];
     if ($hasPerm('jubelio-view') || $isSuperAdmin) {
@@ -669,6 +674,9 @@
         @endif
         @if($canOmnichannelSettings)
         <a href="{{ route('omnichannel.settings.index') }}" x-show="navLinkVisible('Settings', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $isActive('/omnichannel/settings') ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Settings</a>
+        @endif
+        @if($canOmnichannelTools ?? false)
+        <a href="{{ route('omnichannel.tools.index') }}" x-show="navLinkVisible('Tools', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $isActive('/omnichannel/tools') ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Tools</a>
         @endif
     </div>
 </div>

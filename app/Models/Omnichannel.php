@@ -20,6 +20,7 @@ class Omnichannel
             'settings-edit' => 'omnichannel-settings-edit',
             'listing-push' => 'omnichannel-listing-push',
             'orders-scope-edit' => 'omnichannel-orders-scope-edit',
+            'tools' => 'omnichannel-tools',
         ];
     }
 
@@ -94,6 +95,19 @@ class Omnichannel
         return $user->can(self::getPermissions()['settings-edit']);
     }
 
+    public static function userCanTools(?User $user): bool
+    {
+        if ($user === null) {
+            return false;
+        }
+
+        if ($user->is_superadmin) {
+            return true;
+        }
+
+        return $user->can(self::getPermissions()['tools']);
+    }
+
     public static function userCanListingPush(?User $user): bool
     {
         if ($user === null) {
@@ -122,6 +136,7 @@ class Omnichannel
 
         return self::userCanView($user)
             || self::userCanOrders($user)
-            || self::userCanSettings($user);
+            || self::userCanSettings($user)
+            || self::userCanTools($user);
     }
 }
