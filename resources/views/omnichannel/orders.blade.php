@@ -276,7 +276,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
              }
          }
      }"
-     @if(! $isEventsView) x-init="hydrateWarehouseLabels()" @endif>
+     >
     <div class="flex flex-col justify-between gap-3 md:flex-row md:items-end">
         <div>
             <h1 class="text-2xl font-bold text-gray-900">{{ $pageTitle }}</h1>
@@ -285,7 +285,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                 Webhook inbox — tanpa API marketplace pada render daftar.
             </p>
             @else
-            <p class="mt-1 text-sm text-gray-600">Current orders — klik kartu status; detail baris dimuat lazily.</p>
+            <p class="mt-1 text-sm text-gray-600">Current orders — data dari DB; klik <strong>Refresh data</strong> untuk perbarui halaman ini dari API marketplace (sama seperti shadow compare Shopee).</p>
             <div class="mt-2 flex flex-wrap gap-2">
                 <a href="{{ route('omnichannel.orders.stock-post-panduan-pdf') }}"
                    class="inline-flex items-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-900 hover:bg-blue-100"
@@ -364,12 +364,34 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
             @endif
         </div>
         <div class="flex flex-wrap items-center justify-end gap-2 sm:shrink-0" data-testid="omnichannel-siap-proses-export-toolbar">
+            @if(isset($rows) && $rows !== null && $rows->isNotEmpty())
+            <form method="POST" action="{{ $refreshDataUrl ?? route('omnichannel.orders.refresh-data') }}" class="inline-flex" data-testid="omnichannel-orders-refresh-data-form">
+                @csrf
+                @foreach(request()->query() as $queryKey => $queryValue)
+                    @if(is_array($queryValue))
+                        @foreach($queryValue as $nestedKey => $nestedValue)
+                            <input type="hidden" name="redirect[{{ $queryKey }}][{{ $nestedKey }}]" value="{{ $nestedValue }}">
+                        @endforeach
+                    @else
+                        <input type="hidden" name="redirect[{{ $queryKey }}]" value="{{ $queryValue }}">
+                    @endif
+                @endforeach
+                @foreach($rows as $pageOrder)
+                    <input type="hidden" name="ids[]" value="{{ $pageOrder->id }}">
+                @endforeach
+                <button type="submit"
+                        class="inline-flex h-9 items-center rounded-lg border border-indigo-300 bg-indigo-50 px-4 text-sm font-medium text-indigo-900 shadow-sm hover:bg-indigo-100 dark:border-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-100"
+                        data-testid="omnichannel-orders-refresh-data">
+                    Refresh data
+                </button>
+            </form>
+            @endif
             <a href="{{ route('omnichannel.orders.export-siap-proses', $siapProsesExportQuery) }}"
                class="inline-flex h-9 items-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800/50 dark:text-gray-200"
                data-testid="omnichannel-siap-proses-export">
                 Export Siap proses (CSV)
             </a>
-            <p class="hidden max-w-xs text-[10px] text-gray-500 sm:block dark:text-gray-400">Semua baris filter aktif · antrean Siap proses · satu baris per SKU.</p>
+            <p class="hidden max-w-xs text-[10px] text-gray-500 sm:block dark:text-gray-400">Refresh: baris halaman ini saja · Export: semua filter Siap proses.</p>
         </div>
     </div>
     @endif
@@ -788,26 +810,11 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             data-testid="omnichannel-order-gudang-{{ $row->id }}">
                             @if($gudangName)
                             <span class="font-medium">{{ $gudangName }}</span>
+                            @elseif($gudangUnmapped)
+                            <span title="Pickup/location belum terpetakan ke gudang Aria">—</span>
+                            <span class="block text-[10px] text-gray-400">Not mapped</span>
                             @else
-                            <span x-show="warehousePending(@js($row->id))"
-                                  x-cloak
-                                  class="inline-flex items-center gap-1 text-gray-400"
-                                  data-testid="omnichannel-order-gudang-loading-{{ $row->id }}">
-                                <svg class="h-3.5 w-3.5 animate-spin text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-                                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                                </svg>
-                                <span class="text-[10px]">Loading…</span>
-                            </span>
-                            <span x-show="!warehousePending(@js($row->id)) && warehouseAriaName(@js($row->id))"
-                                  x-cloak
-                                  class="font-medium"
-                                  x-text="warehouseAriaName(@js($row->id))"></span>
-                            <span x-show="!warehousePending(@js($row->id)) && warehouseUnmapped(@js($row->id))" x-cloak>
-                                <span title="Not mapped to an Aria warehouse">—</span>
-                                <span class="block text-[10px] text-gray-400">Not mapped</span>
-                            </span>
-                            <span x-show="!warehousePending(@js($row->id)) && !warehouseAriaName(@js($row->id)) && !warehouseUnmapped(@js($row->id))" x-cloak class="text-gray-500">—</span>
+                            <span class="text-gray-500" title="Klik Refresh data untuk muat gudang dari detail order">—</span>
                             @endif
                         </td>
                         <td class="{{ $td }} whitespace-nowrap text-gray-600"

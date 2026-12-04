@@ -59,14 +59,14 @@ class MarketplaceChannelOrderDetailEnricher
         $this->enrichOrder($order);
     }
 
-    public function enrichOrder(MarketplaceChannelOrder $order): void
+    public function enrichOrder(MarketplaceChannelOrder $order, bool $forceRefresh = false): void
     {
         $channel = strtolower((string) $order->channel);
         if (! $this->shouldAttemptEnrichment($channel)) {
             return;
         }
 
-        if ($this->shouldSkip($order, $channel)) {
+        if (! $forceRefresh && $this->shouldSkip($order, $channel)) {
             return;
         }
 

@@ -159,10 +159,7 @@ class MarketplaceChannelOrderWarehousePersist
     }
 
     /**
-     * Resolve Aria gudang from persisted platform keys, shadow/webhook payload, or sole shop mapping — no live API.
-     */
-    /**
-     * When Shopee pickup keys are persisted, realign aria_warehouse_id (e.g. after sole-shop fallback before item_list arrived).
+     * When Shopee pickup keys are persisted, realign aria_warehouse_id (e.g. wrong row before item_list arrived).
      */
     public function reconcileAriaWarehouseFromPlatformKeys(MarketplaceChannelOrder $order, bool $save = false): bool
     {

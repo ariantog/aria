@@ -173,6 +173,8 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
         ->name('omnichannel.orders.shipping-documents');
     Route::post('omnichannel/orders/warehouse-labels', [App\Http\Controllers\OmnichannelOrdersController::class, 'warehouseLabels'])
         ->name('omnichannel.orders.warehouse-labels');
+    Route::post('omnichannel/orders/refresh-data', [App\Http\Controllers\OmnichannelOrdersController::class, 'refreshPageData'])
+        ->name('omnichannel.orders.refresh-data');
     Route::post('omnichannel/orders/missed-push/{gap}/ingest', [App\Http\Controllers\OmnichannelOrdersController::class, 'ingestMissedPush'])
         ->whereNumber('gap')
         ->name('omnichannel.orders.missed-push.ingest');

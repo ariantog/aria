@@ -26,6 +26,7 @@ use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
+use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\OmnichannelSiapProsesOrdersExport;
 use App\Models\MarketplaceMissedPushGap;
 use App\Services\Marketplace\MarketplaceMissedPushGapQuery;
@@ -220,9 +221,47 @@ class OmnichannelOrdersController extends Controller
             'jubelioActive' => (bool) config('services.jubelio.active'),
             'canReprintAwb' => Omnichannel::userCanReprintAwb($request->user()),
             'warehouseLabelsUrl' => route('omnichannel.orders.warehouse-labels'),
+            'refreshDataUrl' => route('omnichannel.orders.refresh-data'),
             'pendingWarehouseIds' => $pendingWarehouseIds,
             'initialWarehouseLabels' => $initialWarehouseLabels,
         ]);
+    }
+
+    public function refreshPageData(
+        Request $request,
+        OmnichannelOrdersPageRefreshService $pageRefresh,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'max:50'],
+            'ids.*' => ['integer', 'min:1'],
+            'redirect' => ['nullable', 'array'],
+        ]);
+
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return back()->with('error', 'Tabel orders belum ada — jalankan migrasi.');
+        }
+
+        $ids = array_values(array_unique(array_map('intval', $validated['ids'])));
+        $orders = MarketplaceChannelOrder::query()->whereIn('id', $ids)->get();
+
+        $result = $pageRefresh->refresh($orders);
+
+        $redirectQuery = is_array($validated['redirect'] ?? null) ? $validated['redirect'] : [];
+        if ($redirectQuery === []) {
+            $redirectQuery = ['view' => 'orders'];
+        }
+
+        $message = $result['errors'] > 0
+            ? sprintf('%d order diperbarui, %d gagal.', $result['refreshed'], $result['errors'])
+            : sprintf('%d order diperbarui.', $result['refreshed']);
+
+        $flashKey = $result['errors'] > 0 && $result['refreshed'] === 0 ? 'warning' : 'success';
+
+        return redirect()
+            ->route('omnichannel.orders.index', $redirectQuery)
+            ->with($flashKey, $message);
     }
 
     public function exportSiapProses(
@@ -328,7 +367,6 @@ class OmnichannelOrdersController extends Controller
     public function warehouseLabels(
         Request $request,
         MarketplaceChannelOrderWarehousePersist $warehousePersist,
-        MarketplaceChannelOrderDetailEnricher $detailEnricher,
         MarketplaceWebhookShopWarehouseResolver $shopResolver,
     ): JsonResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
@@ -345,15 +383,6 @@ class OmnichannelOrdersController extends Controller
 
         $orders = MarketplaceChannelOrder::query()->whereIn('id', $ids)->get();
         $warehousePersist->hydrateListPage($orders);
-
-        foreach ($orders as $order) {
-            if (! $warehousePersist->orderNeedsWarehouseHydration($order)) {
-                continue;
-            }
-
-            $detailEnricher->enrichOrder($order);
-            $order->refresh();
-        }
 
         $shopRefToWarehouse = $shopResolver->shopRefToWarehouseMap();
         $warehouseNames = $shopResolver->warehouseOptions();

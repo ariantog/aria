@@ -66,24 +66,10 @@ it('hydrates warehouse labels for current orders list rows via json endpoint', f
     expect((int) $order->aria_warehouse_id)->toBe($warehouse->id);
 });
 
-it('warehouse labels endpoint fetches order detail when cache hydrate is insufficient', function () {
-    if (! \Illuminate\Support\Facades\Schema::hasColumn('marketplace_channel_orders', 'detail_enriched_at')) {
-        $this->markTestSkipped('detail_enriched_at column missing');
-    }
-
+it('warehouse labels endpoint does not call marketplace detail enricher', function () {
     $admin = User::factory()->create();
     $shopRef = '7495540735365777507';
-    $platformWhId = '7392489215199020821';
-    $orderRef = 'WH-ENRICH-LAZY-1';
-
-    MarketplaceWarehouseSync::query()->create([
-        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
-        'shop_ref' => $shopRef,
-        'platform_warehouse_id' => $platformWhId,
-        'platform_location_id' => '',
-        'platform_warehouse_name' => 'TTS Hub',
-        'warehouse_id' => Addrbook::factory()->warehouse()->create()->id,
-    ]);
+    $orderRef = 'WH-LABELS-NOAPI-1';
 
     $order = MarketplaceChannelOrder::query()->create([
         'channel' => 'tiktok',
@@ -94,40 +80,33 @@ it('warehouse labels endpoint fetches order detail when cache hydrate is insuffi
         'first_received_at' => now(),
     ]);
 
+    $this->mock(\App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher::class, function ($mock): void {
+        $mock->shouldNotReceive('enrichOrder');
+    });
+
     $this->actingAs($admin)
         ->postJson(route('omnichannel.orders.warehouse-labels'), ['ids' => [$order->id]])
         ->assertOk()
-        ->assertJsonPath('labels.'.$order->id.'.platform_wh', 'TTS Hub');
-
-    $order->refresh();
-    expect($order->detail_enriched_at)->not->toBeNull()
-        ->and($order->platform_warehouse_id)->toBe($platformWhId);
+        ->assertJsonPath('labels.'.$order->id.'.aria_name', null);
 });
 
-it('queues lazy warehouse load when aria warehouse id is not set yet', function () {
+it('shows refresh data button instead of auto warehouse hydrate on orders index', function () {
     $admin = User::factory()->create();
-    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Deferred WH']);
-
-    if (! \Illuminate\Support\Facades\Schema::hasColumn('marketplace_channel_orders', 'platform_warehouse_id')) {
-        $this->markTestSkipped('platform_warehouse_id column missing');
-    }
 
     $order = MarketplaceChannelOrder::query()->create([
         'channel' => 'tiktok',
         'order_ref' => 'LAZY-PENDING-1',
         'shop_ref' => '7495540735365777507',
         'order_status' => 'AWAITING_SHIPMENT',
-        'platform_warehouse_id' => 'wh-only',
         'last_event_at' => now(),
         'first_received_at' => now(),
     ]);
 
-    $html = $this->actingAs($admin)
+    $this->actingAs($admin)
         ->get(route('omnichannel.orders.index', ['view' => 'orders', 'order_ref' => 'LAZY-PENDING-1']))
         ->assertOk()
-        ->getContent();
-
-    expect($html)->toContain('data-testid="omnichannel-order-gudang-loading-'.$order->id.'"');
+        ->assertSee('data-testid="omnichannel-orders-refresh-data"', false)
+        ->assertDontSee('data-testid="omnichannel-order-gudang-loading-'.$order->id.'"', false);
 });
 
 it('hides shop column when only one mapped shop exists even with many webhook shop refs', function () {
