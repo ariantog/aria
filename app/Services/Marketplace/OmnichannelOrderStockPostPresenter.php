@@ -122,15 +122,6 @@ class OmnichannelOrderStockPostPresenter
         return true;
     }
 
-    private function hasPersistedBlockReason(MarketplaceChannelOrder $order): bool
-    {
-        if (! Schema::hasColumn('marketplace_channel_orders', 'post_sell_block_reason')) {
-            return false;
-        }
-
-        return trim((string) ($order->post_sell_block_reason ?? '')) !== '';
-    }
-
     private function resolvePostSellBlockReason(MarketplaceChannelOrder $order): ?string
     {
         if (Schema::hasColumn('marketplace_channel_orders', 'post_sell_block_reason')) {
