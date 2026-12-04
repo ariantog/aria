@@ -27,15 +27,17 @@ class ShopeeOrderPickupLocation
      */
     private function fromPushData(array $pushData): ?array
     {
-        $itemList = $pushData['item_list'] ?? null;
-        if (is_array($itemList)) {
-            $fromItems = $this->fromItemList($itemList);
-            if ($fromItems !== null) {
-                return $fromItems;
-            }
+        $fromPackages = $this->fromPackageList($pushData['package_list'] ?? []);
+        if ($fromPackages !== null) {
+            return $fromPackages;
         }
 
-        return $this->fromOrderRow($pushData);
+        $fromItems = $this->fromItemList($pushData['item_list'] ?? []);
+        if ($fromItems !== null) {
+            return $fromItems;
+        }
+
+        return null;
     }
 
     /**
@@ -43,13 +45,22 @@ class ShopeeOrderPickupLocation
      */
     private function fromOrderRow(array $orderRow): ?array
     {
-        $fromItems = $this->fromItemList($orderRow['item_list'] ?? []);
-        if ($fromItems !== null) {
-            return $fromItems;
+        $fromPackages = $this->fromPackageList($orderRow['package_list'] ?? []);
+        if ($fromPackages !== null) {
+            return $fromPackages;
         }
 
-        $packages = $orderRow['package_list'] ?? [];
-        if (! is_array($packages)) {
+        return $this->fromItemList($orderRow['item_list'] ?? []);
+    }
+
+    /**
+     * Fulfilment package rows (post-process / RTS) reflect ship-from location more reliably than stale item_list rows.
+     *
+     * @param  mixed  $packages
+     */
+    private function fromPackageList(mixed $packages): ?array
+    {
+        if (! is_array($packages) || $packages === []) {
             return null;
         }
 
@@ -65,8 +76,7 @@ class ShopeeOrderPickupLocation
                 if (! is_array($pkgItem)) {
                     continue;
                 }
-                $loc = $pkgItem['product_location_id'] ?? null;
-                $resolved = $this->normalizeLocation($loc);
+                $resolved = $this->normalizeLocation($pkgItem['product_location_id'] ?? null);
                 if ($resolved !== null) {
                     return $resolved;
                 }

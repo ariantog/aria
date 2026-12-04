@@ -254,6 +254,52 @@ it('hydrates shopee aria warehouse when only platform_warehouse_id is stored', f
     expect((int) $order->aria_warehouse_id)->toBe($warehouse->id);
 });
 
+it('realigns aria_warehouse_id when pickup platform key arrives after sole-shop fallback', function () {
+    $wrongWarehouse = Addrbook::factory()->warehouse()->create(['name' => 'Online - Default Fallback']);
+    $pickupWarehouse = Addrbook::factory()->warehouse()->create(['name' => 'Store - BSD Pickup']);
+    $shopRef = '76610113';
+    $orderRef = '261203UH3RU99V';
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDXXBSD1',
+        'platform_warehouse_name' => 'BSD Pickup',
+        'warehouse_id' => $pickupWarehouse->id,
+    ]);
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDZ',
+        'platform_warehouse_name' => 'Online Hub',
+        'warehouse_id' => $wrongWarehouse->id,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'aria_warehouse_id' => $wrongWarehouse->id,
+    ]);
+
+    $persist = app(MarketplaceChannelOrderWarehousePersist::class);
+    $persist->applyResolvedFields($order, [
+        'item_list' => [
+            ['product_location_id' => ['IDXXBSD1']],
+        ],
+    ], save: true);
+
+    $order->refresh();
+    expect($order->platform_location_id)->toBe('IDXXBSD1')
+        ->and((int) $order->aria_warehouse_id)->toBe($pickupWarehouse->id);
+});
+
 it('enriches shopee warehouse from shadow without calling get_order_detail', function () {
     $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Online - Sambisari']);
     $shopRef = '76610113';
