@@ -55,7 +55,7 @@ $breadcrumbs = [
                         <td class="px-3 py-2 text-xs text-gray-600 dark:text-gray-400">{{ $row->platform_warehouse_type ?: '—' }}</td>
                         <td class="px-3 py-2">
                             <input type="hidden" name="mappings[{{ $index }}][id]" value="{{ $row->id }}">
-                            <select name="mappings[{{ $index }}][commerce_platform]" class="{{ $formControlClass }} text-xs">
+                            <select name="mappings[{{ $index }}][commerce_platform]" class="{{ $formControlClassLg }} text-sm min-w-[10rem]" data-testid="matrix-commerce-platform-select">
                                 <option value="" @selected($row->commerce_platform === '')>Keduanya</option>
                                 <option value="TIKTOK_SHOP" @selected($row->commerce_platform === 'TIKTOK_SHOP')>TikTok Shop</option>
                                 <option value="TOKOPEDIA" @selected($row->commerce_platform === 'TOKOPEDIA')>Tokopedia</option>

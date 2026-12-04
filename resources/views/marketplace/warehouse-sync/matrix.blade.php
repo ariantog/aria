@@ -55,7 +55,7 @@
                         <td class="px-3 py-2">{{ $row->platform_warehouse_name ?: '—' }}</td>
                         @if($showCommerceColumn)
                         <td class="px-3 py-2">
-                            <select name="mappings[{{ $index }}][commerce_platform]" class="{{ $formControlClass }} text-xs">
+                            <select name="mappings[{{ $index }}][commerce_platform]" class="{{ $formControlClassLg }} text-sm min-w-[10rem]" data-testid="matrix-commerce-platform-select">
                                 <option value="" @selected($row->commerce_platform === '')>Keduanya</option>
                                 <option value="TIKTOK_SHOP" @selected($row->commerce_platform === 'TIKTOK_SHOP')>TikTok Shop</option>
                                 <option value="TOKOPEDIA" @selected($row->commerce_platform === 'TOKOPEDIA')>Tokopedia</option>
