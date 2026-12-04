@@ -2,6 +2,7 @@
 
 use App\Models\Addrbook;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\Setting;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
@@ -91,6 +92,94 @@ it('cron enrich command persists shopee warehouse from get_order_detail fixture'
     ]))->toBe(0);
 
     $order = MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->first();
+    expect($order)->not->toBeNull()
+        ->and((int) $order->aria_warehouse_id)->toBe($warehouse->id)
+        ->and($order->detail_enriched_at)->not->toBeNull();
+});
+
+it('cron enrich selects incomplete orders outside recent complete window', function () {
+    $shopRef = '76610113';
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Gudang Complete']);
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDZ',
+        'platform_warehouse_name' => 'Pusat',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    for ($i = 1; $i <= 5; $i++) {
+        $orderRef = 'COMPLETE-'.$i;
+        MarketplaceChannelOrder::query()->create([
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            'order_ref' => $orderRef,
+            'shop_ref' => $shopRef,
+            'order_status' => 'PROCESSED',
+            'aria_warehouse_id' => $warehouse->id,
+            'shipping_agent' => 'JNE',
+            'detail_enriched_at' => now(),
+            'last_event_at' => now()->subMinutes($i),
+            'first_received_at' => now(),
+        ]);
+
+        MarketplaceOrderShadow::query()->create([
+            'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+            'shop_id' => (int) $shopRef,
+            'external_order_sn' => $orderRef,
+            'channel_status' => 'PROCESSED',
+            'compare_status' => MarketplaceOrderShadow::COMPARE_MATCHED,
+            'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+            'line_summary' => ['lines' => [['sku' => 'SKU-OK', 'qty' => 1]]],
+        ]);
+    }
+
+    $oldIncompleteRef = 'OLD-INCOMPLETE';
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $oldIncompleteRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now()->subDays(30),
+        'first_received_at' => now()->subDays(30),
+    ]);
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'message' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $oldIncompleteRef,
+                        'order_status' => 'PROCESSED',
+                        'shipping_carrier' => 'JNE',
+                        'item_list' => [
+                            [
+                                'model_sku' => 'SKU-OLD',
+                                'model_quantity_purchased' => 1,
+                                'product_location_id' => ['IDZ'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]),
+    ]);
+
+    $this->mock(ShopeeOrderShadowRecorder::class, function ($mock) use ($shopRef, $oldIncompleteRef): void {
+        $mock->shouldReceive('recordFromPush')
+            ->once()
+            ->withArgs(fn ($shopId, $sn) => (int) $shopId === (int) $shopRef && $sn === $oldIncompleteRef);
+    });
+
+    expect(Artisan::call('omnichannel:enrich-channel-orders', [
+        '--limit' => 1,
+        '--sync' => true,
+    ]))->toBe(0);
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', $oldIncompleteRef)->first();
     expect($order)->not->toBeNull()
         ->and((int) $order->aria_warehouse_id)->toBe($warehouse->id)
         ->and($order->detail_enriched_at)->not->toBeNull();
