@@ -59,6 +59,7 @@ class OmnichannelController extends Controller
             'matched' => $compareCounts['matched'],
             'mismatch' => $compareCounts['mismatch'],
             'jubelio_missing' => $compareCounts['jubelio_missing'],
+            'native_only' => $compareCounts['native_only'],
             'pending' => $compareCounts['pending'],
             'line_mismatch' => $compareCounts['line_mismatch'],
         ];
