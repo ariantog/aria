@@ -148,7 +148,7 @@ class OmnichannelPostSellEligibility
     }
 
     /**
-     * Shopee READY_TO_SHIP + AWB printed + instant/same-day courier: ops may manual-post before SHIPPED webhook.
+     * Shopee READY_TO_SHIP / RETRY_SHIP / PROCESSED (post-AWB webhook) + AWB printed + instant courier: manual-post before SHIPPED.
      */
     public function passesReadyToShipInstantManualOverride(MarketplaceChannelOrder $order): bool
     {
@@ -157,7 +157,7 @@ class OmnichannelPostSellEligibility
         }
 
         $status = strtoupper(trim((string) ($order->order_status ?? '')));
-        if (! in_array($status, ['READY_TO_SHIP', 'RETRY_SHIP'], true)) {
+        if (! in_array($status, ['READY_TO_SHIP', 'RETRY_SHIP', 'PROCESSED'], true)) {
             return false;
         }
 
