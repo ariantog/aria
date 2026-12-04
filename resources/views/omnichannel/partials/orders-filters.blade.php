@@ -26,17 +26,6 @@
         <form method="get" action="{{ route('omnichannel.orders.index') }}" class="flex flex-wrap items-end gap-2"
               @if($showListStatusFilter) x-data="{
                   selectedStatuses: @js($listStatusTokens),
-                  toggleStatus(value) {
-                      const i = this.selectedStatuses.indexOf(value);
-                      if (i === -1) {
-                          this.selectedStatuses.push(value);
-                      } else {
-                          this.selectedStatuses.splice(i, 1);
-                      }
-                  },
-                  isStatusSelected(value) {
-                      return this.selectedStatuses.indexOf(value) !== -1;
-                  },
                   clearAllStatuses() {
                       this.selectedStatuses = [];
                   }
@@ -115,15 +104,16 @@
                         {{ $option['group'] === 'ops' ? 'Ops bucket' : 'Post-sell' }}
                     </p>
                     @endif
-                    <label class="flex cursor-pointer items-start gap-2 rounded-md px-1 py-0.5 text-xs text-gray-800 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-800/60">
+                    @php $statusInputId = 'omnichannel-list-status-'.$option['value']; @endphp
+                    <label for="{{ $statusInputId }}" class="flex cursor-pointer items-start gap-2 rounded-md px-1 py-0.5 text-xs text-gray-800 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-800/60">
                         <input type="checkbox"
+                               id="{{ $statusInputId }}"
                                name="status[]"
                                value="{{ $option['value'] }}"
-                               class="mt-0.5 rounded border-gray-300 text-blue-700 focus:ring-blue-500"
-                               :checked="isStatusSelected(@js($option['value']))"
-                               @click.prevent="toggleStatus(@js($option['value']))"
+                               class="mt-0.5 shrink-0 rounded border-gray-300 text-blue-700 focus:ring-blue-500"
+                               x-model="selectedStatuses"
                                data-testid="omnichannel-orders-list-status-{{ $option['value'] }}">
-                        <span>{{ $option['label'] }}</span>
+                        <span class="select-none">{{ $option['label'] }}</span>
                     </label>
                     @endforeach
                 </div>
