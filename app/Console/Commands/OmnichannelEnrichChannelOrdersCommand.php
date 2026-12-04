@@ -47,14 +47,19 @@ class OmnichannelEnrichChannelOrdersCommand extends Command
                 MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
                 MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
             ]))
-            ->when($orderRef !== null, fn ($q) => $q->where('order_ref', $orderRef))
+            ->when($orderRef !== null, fn ($q) => $q->where('order_ref', $orderRef));
+
+        if ($orderRef === null) {
+            $query = $completeness->incompleteOrdersQuery($query);
+        }
+
+        $candidates = $query
             ->orderByDesc('last_event_at')
             ->orderByDesc('id')
-            ->limit($limit * 5);
+            ->limit($orderRef !== null ? 1 : $limit)
+            ->get();
 
-        $candidates = $query->get();
         $incomplete = $candidates->filter(fn (MarketplaceChannelOrder $order) => ! $completeness->isDataComplete($order))
-            ->take($limit)
             ->values();
 
         if ($incomplete->isEmpty()) {
