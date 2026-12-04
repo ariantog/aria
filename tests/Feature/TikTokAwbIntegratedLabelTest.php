@@ -13,13 +13,34 @@ function tiktokIntegratedPdfPageCount(string $binary): int
 }
 
 it('detects seller center integrated label markers in pdf bytes', function () {
-    $integrated = "%PDF-1.4\nSeller SKU\nProduct Name\nQty Total\n%%EOF";
-    $minimal = '%PDF-1.4 carrier-slip-only';
+    $integrated = "%PDF-1.4\nKode Pengambilan\nSeller SKU\nProduct Name\nQty Total\n%%EOF";
+    $minimal = '%PDF-1.4 carrier-slip-only Jumlah / Barang : PINK, M';
 
     $inspector = app(TikTokAwbPdfInspector::class);
 
     expect($inspector->looksLikeIntegratedSellerCenterLabel($integrated))->toBeTrue()
         ->and($inspector->looksLikeIntegratedSellerCenterLabel($minimal))->toBeFalse();
+});
+
+it('does not treat carrier pdf with isolated seller sku substring as integrated', function () {
+    $carrierLike = "%PDF-1.4\nJ&T\nSeller SKU\nJumlah / Barang : PINK, M\n%%EOF";
+
+    $inspector = app(TikTokAwbPdfInspector::class);
+
+    expect($inspector->looksLikeIntegratedSellerCenterLabel($carrierLike))->toBeFalse();
+});
+
+it('detects when pick line product or sku is missing from label bytes', function () {
+    $inspector = app(TikTokAwbPdfInspector::class);
+
+    $label = '%PDF-1.4 Jumlah / Barang : PINK, M';
+    $lines = [['product_name' => 'CoreNation Lifting Belt', 'seller_sku' => 'LIFTINGBELT-09-PINK-M', 'qty' => 1]];
+
+    expect($inspector->labelContainsPickLineContent($label, $lines))->toBeFalse()
+        ->and($inspector->labelContainsPickLineContent(
+            '%PDF-1.4 LIFTINGBELT-09-PINK-M',
+            $lines,
+        ))->toBeTrue();
 });
 
 it('builds integrated awb pdf with item table columns', function () {
