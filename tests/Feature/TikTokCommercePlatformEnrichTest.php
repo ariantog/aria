@@ -24,7 +24,7 @@ beforeEach(function () {
     ]);
 });
 
-it('dispatches channel order enrich job when tiktok webhook has order_id', function () {
+it('does not dispatch channel order enrich job on tiktok webhook ingest', function () {
     Bus::fake([EnrichMarketplaceChannelOrderJob::class]);
 
     $body = '{"type":1,"tts_notification_id":"enrich-dispatch-1","shop_id":"7495540735365777507","timestamp":1718305585,"data":{"order_id":"TOKO-WEBHOOK-1","order_status":"UNPAID","update_time":1718305585}}';
@@ -43,10 +43,7 @@ it('dispatches channel order enrich job when tiktok webhook has order_id', funct
         $body,
     )->assertOk();
 
-    Bus::assertDispatched(EnrichMarketplaceChannelOrderJob::class, function (EnrichMarketplaceChannelOrderJob $job) {
-        return $job->orderRef === 'TOKO-WEBHOOK-1'
-            && $job->channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK;
-    });
+    Bus::assertNotDispatched(EnrichMarketplaceChannelOrderJob::class);
 });
 
 it('enriches tokopedia commerce_platform from mock driver via job', function () {
@@ -125,7 +122,7 @@ it('backfills commerce_platform on new webhook when channel order already has pl
     );
 
     Bus::assertNotDispatched(EnrichMarketplaceTikTokCommercePlatformJob::class);
-    Bus::assertDispatched(EnrichMarketplaceChannelOrderJob::class, fn (EnrichMarketplaceChannelOrderJob $job) => $job->orderRef === $orderRef);
+    Bus::assertNotDispatched(EnrichMarketplaceChannelOrderJob::class);
 
     expect(MarketplaceWebhookEvent::query()
         ->where('order_ref', $orderRef)

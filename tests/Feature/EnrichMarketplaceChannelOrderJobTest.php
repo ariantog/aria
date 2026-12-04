@@ -8,7 +8,7 @@ use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\Setting;
 use App\Models\WarehouseItem;
-use App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher;
+use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use Illuminate\Support\Facades\Artisan;
@@ -49,7 +49,7 @@ beforeEach(function () {
     }
 });
 
-it('dispatches enrich job after marketplace channel order upsert', function () {
+it('does not dispatch enrich job on marketplace channel order upsert (cron or manual refresh)', function () {
     Bus::fake([EnrichMarketplaceChannelOrderJob::class]);
 
     $recorder = app(MarketplaceWebhookRecorder::class);
@@ -63,10 +63,9 @@ it('dispatches enrich job after marketplace channel order upsert', function () {
         ],
     ], true);
 
-    Bus::assertDispatched(EnrichMarketplaceChannelOrderJob::class, function (EnrichMarketplaceChannelOrderJob $job) {
-        return $job->channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK
-            && $job->orderRef === 'ORD-ENRICH-DISPATCH';
-    });
+    Bus::assertNotDispatched(EnrichMarketplaceChannelOrderJob::class);
+
+    expect(MarketplaceChannelOrder::query()->where('order_ref', 'ORD-ENRICH-DISPATCH')->exists())->toBeTrue();
 });
 
 it('enriches tiktok warehouse and commerce_platform from mock get order detail', function () {
@@ -81,7 +80,7 @@ it('enriches tiktok warehouse and commerce_platform from mock get order detail',
     ]);
 
     (new EnrichMarketplaceChannelOrderJob(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $orderRef))
-        ->handle(app(MarketplaceChannelOrderDetailEnricher::class));
+        ->handle(app(OmnichannelOrdersPageRefreshService::class));
 
     $order = MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->first();
     expect($order)->not->toBeNull()
@@ -146,7 +145,7 @@ it('reserves on_order after shopee detail enrich when push had no item_list', fu
     ]);
 
     (new EnrichMarketplaceChannelOrderJob(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef))
-        ->handle(app(MarketplaceChannelOrderDetailEnricher::class));
+        ->handle(app(OmnichannelOrdersPageRefreshService::class));
 
     $row = WarehouseItem::query()
         ->where('warehouse_id', $warehouse->id)
@@ -199,7 +198,7 @@ it('enriches shopee warehouse keys from mocked get_order_detail', function () {
     ]);
 
     (new EnrichMarketplaceChannelOrderJob(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef))
-        ->handle(app(MarketplaceChannelOrderDetailEnricher::class));
+        ->handle(app(OmnichannelOrdersPageRefreshService::class));
 
     $order = MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->first();
     expect($order)->not->toBeNull()
@@ -228,7 +227,7 @@ it('records enrich error when shopee detail api returns empty', function () {
     ]);
 
     (new EnrichMarketplaceChannelOrderJob(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef))
-        ->handle(app(MarketplaceChannelOrderDetailEnricher::class));
+        ->handle(app(OmnichannelOrdersPageRefreshService::class));
 
     $order = MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->first();
     expect($order->detail_enriched_at)->toBeNull()
@@ -252,5 +251,5 @@ it('does not dispatch enrich on duplicate webhook idempotency', function () {
     $recorder->recordTikTok($payload, true);
     $recorder->recordTikTok($payload, true);
 
-    Bus::assertDispatchedTimes(EnrichMarketplaceChannelOrderJob::class, 1);
+    Bus::assertNotDispatched(EnrichMarketplaceChannelOrderJob::class);
 });

@@ -2,7 +2,8 @@
 
 namespace App\Jobs;
 
-use App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher;
+use App\Models\MarketplaceChannelOrder;
+use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -29,8 +30,23 @@ class EnrichMarketplaceChannelOrderJob implements ShouldBeUnique, ShouldQueue
         return strtolower(trim($this->channel)).':'.trim($this->orderRef);
     }
 
-    public function handle(MarketplaceChannelOrderDetailEnricher $enricher): void
+    public function handle(OmnichannelOrdersPageRefreshService $pageRefresh): void
     {
-        $enricher->enrichByRefs($this->channel, $this->orderRef);
+        $channel = strtolower(trim($this->channel));
+        $orderRef = trim($this->orderRef);
+        if ($orderRef === '') {
+            return;
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $channel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return;
+        }
+
+        $pageRefresh->refreshOne($order);
     }
 }

@@ -2,7 +2,6 @@
 
 namespace App\Services\Marketplace;
 
-use App\Jobs\EnrichMarketplaceChannelOrderJob;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceWebhookEvent;
 use Illuminate\Support\Facades\Log;
@@ -275,20 +274,6 @@ class MarketplaceWebhookRecorder
         $order->save();
 
         $this->warehousePersist->persistFromWebhookEvent($order, $event);
-
-        $this->dispatchDetailEnrichJob($event);
-    }
-
-    protected function dispatchDetailEnrichJob(MarketplaceWebhookEvent $event): void
-    {
-        if (! filled($event->order_ref)) {
-            return;
-        }
-
-        EnrichMarketplaceChannelOrderJob::dispatch(
-            (string) $event->channel,
-            (string) $event->order_ref,
-        );
     }
 
     protected function unifiedStorageEnabled(): bool
