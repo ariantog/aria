@@ -28,6 +28,8 @@ Collapsible **Omnichannel** menu (like Transactions):
 | **3. UI** | `GET /omnichannel/orders?view=orders` | **No** on list paint | Read DB only |
 | **3b. Ambil data** | `POST /omnichannel/orders/refresh-data` | **Yes**, **incomplete rows on current page only** (optional checkbox **Semua baris halaman** = force all page ids) | Same as cron enrich for selected ids |
 
+Production registers the **Cron enrich** task in Cron Manager via migration `2026_12_04_160000_register_omnichannel_enrich_channel_orders_scheduled_task.php` (not seeder-only).
+
 **Data complete** (`MarketplaceChannelOrderDataCompleteness::isDataComplete`): mapped `aria_warehouse_id`, successful detail enrich (`detail_enriched_at`), `shipping_agent` when column exists, TikTok `commerce_platform` when column exists, and at least one persisted line (shadow / webhook / reservation). Incomplete rows are cron candidates and included in the Ambil data form `ids[]`.
 
 **No fallback warehouse (Shopee):** `aria_warehouse_id` is set **only** when pickup/`product_location_id` (or persisted platform keys from a detail write) resolves through **`marketplace_warehouse_syncs` / matrix** — not from sole-shop `shopee_syncs`, not from `shopRefToWarehouseMap`, and not from “first mapped row wins”. `POST /omnichannel/orders/warehouse-labels` remains DB/shadow/webhook hydrate only (no API).
