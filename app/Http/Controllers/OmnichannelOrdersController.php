@@ -686,53 +686,6 @@ class OmnichannelOrdersController extends Controller
             ->with('error', $result['error'] ?? 'Posting gagal.');
     }
 
-    public function deferJubelioQueue(
-        Request $request,
-        string $channel,
-        string $orderRef,
-        MarketplaceSellPostGuard $sellPostGuard,
-        OmnichannelPostSellEligibility $eligibility,
-    ): RedirectResponse {
-        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
-
-        $urlChannel = strtolower($channel);
-        $storageChannel = $this->resolveStorageChannel($urlChannel);
-
-        $order = MarketplaceChannelOrder::query()
-            ->where('channel', $storageChannel)
-            ->where('order_ref', $orderRef)
-            ->first();
-
-        if ($order === null) {
-            return $this->redirectToOrderShow($urlChannel, $orderRef)
-                ->with('error', 'Order tidak ditemukan.');
-        }
-
-        $invoice = trim((string) ($order->expected_sell_invoice ?? ''));
-        if ($invoice === '') {
-            $invoice = $eligibility->resolveInvoice($order);
-        }
-
-        if ($invoice === '') {
-            return $this->redirectToOrderShow($urlChannel, $orderRef)
-                ->with('error', 'Invoice SELL tidak dapat ditentukan untuk order ini.');
-        }
-
-        $updated = $sellPostGuard->reconcilePendingJubelioNativeMarketplaceDefers(
-            10,
-            $invoice,
-            $request->user()?->id,
-        );
-
-        if ($updated > 0) {
-            return $this->redirectToOrderShow($urlChannel, $orderRef)
-                ->with('success', 'Antrian Jubelio untuk '.$invoice.' ditunda ke posting native omnichannel.');
-        }
-
-        return $this->redirectToOrderShow($urlChannel, $orderRef)
-            ->with('warning', 'Tidak ada baris Jubelio pending untuk invoice '.$invoice.' (sudah ditunda atau bukan invoice native).');
-    }
-
     /**
      * @return array{
      *     can_post: bool,
