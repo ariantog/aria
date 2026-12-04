@@ -148,6 +148,10 @@ class MarketplaceChannelOrderWarehousePersist
 
     public function backfillAriaWarehouseFromPersistedPlatform(MarketplaceChannelOrder $order): void
     {
+        if ($this->reconcileAriaWarehouseFromPlatformKeys($order, save: true)) {
+            return;
+        }
+
         if ($this->resolveAndPersistAriaWarehouseFromAvailableContext($order)) {
             return;
         }
@@ -156,8 +160,47 @@ class MarketplaceChannelOrderWarehousePersist
     /**
      * Resolve Aria gudang from persisted platform keys, shadow/webhook payload, or sole shop mapping — no live API.
      */
+    /**
+     * When Shopee pickup keys are persisted, realign aria_warehouse_id (e.g. after sole-shop fallback before item_list arrived).
+     */
+    public function reconcileAriaWarehouseFromPlatformKeys(MarketplaceChannelOrder $order, bool $save = false): bool
+    {
+        if (! $this->hasAriaWarehouseColumn()) {
+            return false;
+        }
+
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return false;
+        }
+
+        if (! $this->orderHasPersistedShopeePickupKey($order)) {
+            return false;
+        }
+
+        $resolved = $this->shopWarehouseResolver->resolveShopeeAriaWarehouseFromPersistedPlatform($order);
+        if ($resolved <= 0) {
+            return false;
+        }
+
+        $current = (int) ($order->aria_warehouse_id ?? 0);
+        if ($resolved === $current) {
+            return false;
+        }
+
+        $order->aria_warehouse_id = $resolved;
+        if ($save) {
+            $order->save();
+        }
+
+        return true;
+    }
+
     public function resolveAndPersistAriaWarehouseFromAvailableContext(MarketplaceChannelOrder $order): bool
     {
+        if ($this->reconcileAriaWarehouseFromPlatformKeys($order, save: true)) {
+            return true;
+        }
+
         if (! $this->hasAriaWarehouseColumn() || (int) ($order->aria_warehouse_id ?? 0) > 0) {
             return false;
         }
@@ -286,11 +329,28 @@ class MarketplaceChannelOrderWarehousePersist
             }
         }
 
+        if ($this->reconcileAriaWarehouseFromPlatformKeys($order, save: false)) {
+            $dirty = true;
+        }
+
         if ($dirty && $save) {
             $order->save();
         }
 
         return $dirty;
+    }
+
+    private function orderHasPersistedShopeePickupKey(MarketplaceChannelOrder $order): bool
+    {
+        if ($this->hasPlatformLocationColumn() && filled($order->platform_location_id ?? null)) {
+            return true;
+        }
+
+        if ($this->hasPlatformWarehouseColumn() && filled($order->platform_warehouse_id ?? null)) {
+            return true;
+        }
+
+        return false;
     }
 
     /**

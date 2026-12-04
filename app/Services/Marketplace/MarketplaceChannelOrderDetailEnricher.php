@@ -27,6 +27,7 @@ class MarketplaceChannelOrderDetailEnricher
         protected MarketplaceTikTokCommercePlatformEnricher $commercePlatformEnricher,
         protected ShopeePushWebhookOnOrderApplicator $shopeeOnOrderApplicator,
         protected TikTokShopWebhookOnOrderApplicator $tikTokOnOrderApplicator,
+        protected ShopeeSyncWarehouseResolver $shopeeSyncWarehouseResolver,
     ) {}
 
     public function shouldAttemptEnrichment(string $channel): bool
@@ -252,13 +253,31 @@ class MarketplaceChannelOrderDetailEnricher
             return;
         }
 
-        $warehouseId = (int) ($order->aria_warehouse_id ?? 0);
         $shopRef = filled($order->shop_ref) ? (string) $order->shop_ref : null;
+        $shopId = $this->shopRefToPositiveInt($shopRef);
+        $warehouseId = (int) ($order->aria_warehouse_id ?? 0);
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
+            && is_array($this->lastShopeeOrderDetailRow)) {
+            $fromDetail = $this->shopeeSyncWarehouseResolver->ariaWarehouseIdForIngest(
+                $shopId,
+                [],
+                $this->lastShopeeOrderDetailRow,
+            );
+            if ($fromDetail > 0) {
+                $warehouseId = $fromDetail;
+                if ($fromDetail !== (int) ($order->aria_warehouse_id ?? 0)
+                    && Schema::hasColumn('marketplace_channel_orders', 'aria_warehouse_id')) {
+                    $order->aria_warehouse_id = $fromDetail;
+                    $order->save();
+                }
+            }
+        }
 
         try {
             if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
                 $this->shopeeOnOrderApplicator->applyFromEnrichedChannelOrder(
-                    $this->shopRefToPositiveInt($shopRef),
+                    $shopId,
                     $orderRef,
                     $order->order_status,
                     $this->lastShopeeOrderDetailRow,
