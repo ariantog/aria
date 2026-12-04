@@ -190,6 +190,19 @@ class MarketplaceShippingAgentResolver
         return $this->normalizeForFilter($value);
     }
 
+    public function isInstantOrSameDay(?string $raw): bool
+    {
+        if ($raw === null || trim($raw) === '') {
+            return false;
+        }
+
+        if ($this->normalizeForFilter($raw) === 'Instant') {
+            return true;
+        }
+
+        return (bool) preg_match('/\b(instant|sameday|same day)\b/i', $raw);
+    }
+
     /**
      * @param  array<string, mixed>  $row
      * @param  list<string>  $keys

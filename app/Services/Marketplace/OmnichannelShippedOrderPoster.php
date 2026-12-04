@@ -174,6 +174,10 @@ class OmnichannelShippedOrderPoster
         $dryRun = $dryRunOverride ?? $this->eligibility->configDryRun();
 
         $reject = $this->eligibility->rejectReason($order);
+        if ($reject === OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE
+            && $this->eligibility->passesReadyToShipInstantManualOverride($order)) {
+            $reject = null;
+        }
         if ($reject !== null) {
             if ($reject === 'Transaction sudah ada.') {
                 $existingInvoice = $this->sellPostGuard->resolveExistingSellInvoice($order)
