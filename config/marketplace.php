@@ -97,6 +97,8 @@ return [
         'batch_size' => 25,
         /** Maintainer drain: max rows processed per run (--drain or explicit --max-per-run). */
         'max_per_run' => (int) env('OMNICHANNEL_POST_SELL_MAX_PER_RUN', 500),
+        /** Cron/CLI: max Jubelio-blocked native invoices deferred per post-shipped-orders tick. */
+        'jubelio_defer_scan_limit' => (int) env('OMNICHANNEL_POST_SELL_JUBELIO_DEFER_SCAN_LIMIT', 200),
         'channels' => ['shopee', 'tiktok'],
         /** When webhook/reservation lines are empty, TikTok/Tokopedia post path may call get_order_detail once. */
         'fetch_tiktok_lines_on_post' => filter_var(
