@@ -27,17 +27,15 @@ class ShopeeOrderPickupLocation
      */
     private function fromPushData(array $pushData): ?array
     {
-        $fromPackages = $this->fromPackageList($pushData['package_list'] ?? []);
-        if ($fromPackages !== null) {
-            return $fromPackages;
+        $itemList = $pushData['item_list'] ?? null;
+        if (is_array($itemList)) {
+            $fromItems = $this->fromItemList($itemList);
+            if ($fromItems !== null) {
+                return $fromItems;
+            }
         }
 
-        $fromItems = $this->fromItemList($pushData['item_list'] ?? []);
-        if ($fromItems !== null) {
-            return $fromItems;
-        }
-
-        return null;
+        return $this->fromOrderRow($pushData);
     }
 
     /**
@@ -45,22 +43,13 @@ class ShopeeOrderPickupLocation
      */
     private function fromOrderRow(array $orderRow): ?array
     {
-        $fromPackages = $this->fromPackageList($orderRow['package_list'] ?? []);
-        if ($fromPackages !== null) {
-            return $fromPackages;
+        $fromItems = $this->fromItemList($orderRow['item_list'] ?? []);
+        if ($fromItems !== null) {
+            return $fromItems;
         }
 
-        return $this->fromItemList($orderRow['item_list'] ?? []);
-    }
-
-    /**
-     * Fulfilment package rows (post-process / RTS) reflect ship-from location more reliably than stale item_list rows.
-     *
-     * @param  mixed  $packages
-     */
-    private function fromPackageList(mixed $packages): ?array
-    {
-        if (! is_array($packages) || $packages === []) {
+        $packages = $orderRow['package_list'] ?? [];
+        if (! is_array($packages)) {
             return null;
         }
 
@@ -76,7 +65,8 @@ class ShopeeOrderPickupLocation
                 if (! is_array($pkgItem)) {
                     continue;
                 }
-                $resolved = $this->normalizeLocation($pkgItem['product_location_id'] ?? null);
+                $loc = $pkgItem['product_location_id'] ?? null;
+                $resolved = $this->normalizeLocation($loc);
                 if ($resolved !== null) {
                     return $resolved;
                 }
