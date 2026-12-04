@@ -21,6 +21,7 @@ class MarketplaceSellPostGuard
         private JubelioSellInvoiceGuard $sellInvoiceGuard,
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
         private JubelioResiScanService $resiScanService,
+        private OmnichannelJubelioCutoverGate $jubelioCutoverGate,
     ) {}
 
     public function invoiceTaken(string $invoice, ?int $exceptJubelioOrderId = null): bool
@@ -413,10 +414,87 @@ class MarketplaceSellPostGuard
     }
 
     /**
-     * Repair legacy rows: SUCCESS + defer message but no sell transaction (blocked native cron).
+     * Defer pending Jubelio SELL rows for native marketplace invoices (SP-/TT-/known prefixes) without Jubelio API.
+     * When a SELL already exists in transactions, uses finish-on-existing instead.
      *
-     * @return int Rows updated
+     * @return int Rows updated (deferred or finished on existing invoice)
      */
+    public function reconcilePendingJubelioNativeMarketplaceDefers(
+        int $limit = 100,
+        ?string $onlyInvoice = null,
+        ?int $executedByUserId = null,
+    ): int {
+        if ($limit <= 0) {
+            return 0;
+        }
+
+        $onlyInvoice = $onlyInvoice !== null ? trim($onlyInvoice) : null;
+        if ($onlyInvoice === '') {
+            $onlyInvoice = null;
+        }
+
+        if ($onlyInvoice !== null && ! $this->jubelioCutoverGate->isNativeMarketplaceInvoice($onlyInvoice)) {
+            return 0;
+        }
+
+        $updated = 0;
+
+        $query = Jubelioorder::query()
+            ->where('type', 'SELL')
+            ->where('status', 0)
+            ->whereNotNull('invoice')
+            ->where('invoice', '!=', '')
+            ->when($onlyInvoice !== null, fn ($q) => $q->where('invoice', $onlyInvoice))
+            ->orderBy('id')
+            ->limit($onlyInvoice !== null ? max($limit, 10) : $limit);
+
+        $query->get()->each(function (Jubelioorder $jubelioOrder) use (&$updated, $executedByUserId): void {
+            $invoice = trim((string) ($jubelioOrder->invoice ?? ''));
+            if ($invoice === '' || ! $this->jubelioCutoverGate->isNativeMarketplaceInvoice($invoice)) {
+                return;
+            }
+
+            if ($this->isJubelioDeferredToNative($jubelioOrder)) {
+                return;
+            }
+
+            $runCount = (int) $jubelioOrder->run_count + 1;
+
+            $matchedInvoice = $this->sellInvoiceGuard->matchingSellInvoiceInTransactions($invoice);
+            if ($matchedInvoice !== null) {
+                $this->finishJubelioSellOnExistingInvoice(
+                    $jubelioOrder,
+                    $runCount,
+                    $executedByUserId,
+                    $matchedInvoice,
+                );
+                $updated++;
+
+                return;
+            }
+
+            $this->finishJubelioSellDeferredToOmnichannel(
+                $jubelioOrder,
+                $runCount,
+                $executedByUserId,
+            );
+            $this->refreshNativeChannelOrderFlagsForDeferredInvoice($invoice);
+            $updated++;
+        });
+
+        return $updated;
+    }
+
+    private function refreshNativeChannelOrderFlagsForDeferredInvoice(string $invoice): void
+    {
+        $channelOrder = $this->findChannelOrderByInvoice($invoice);
+        if ($channelOrder === null) {
+            return;
+        }
+
+        app(OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($channelOrder->fresh());
+    }
+
     public function reconcileMisclassifiedNativeDeferSuccess(int $limit = 500): int
     {
         if ($limit <= 0) {

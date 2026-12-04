@@ -32,12 +32,7 @@ $manualPost = $manualPost ?? null;
         @if(!empty($stockPost['order_fix_actions']))
         <div class="mt-2 flex flex-wrap gap-2" data-testid="omnichannel-order-post-fix-actions">
             @foreach($stockPost['order_fix_actions'] as $action)
-            <a href="{{ $action['url'] }}"
-               title="{{ $action['description'] ?? '' }}"
-               data-testid="omnichannel-post-fix-{{ $action['id'] }}"
-               class="@if(($action['style'] ?? 'primary') === 'secondary') inline-flex h-8 items-center rounded-lg border border-gray-300 bg-white px-3 text-[11px] font-medium text-gray-700 hover:bg-gray-50 @else inline-flex h-8 items-center rounded-lg bg-blue-700 px-3 text-[11px] font-medium text-white hover:bg-blue-800 @endif">
-                {{ $action['label'] }}
-            </a>
+            @include('omnichannel.partials.order-post-fix-action', ['action' => $action, 'size' => 'md'])
             @endforeach
         </div>
         @endif
@@ -56,12 +51,7 @@ $manualPost = $manualPost ?? null;
     @if(!empty($stockPost['order_fix_actions']) && empty($stockPost['post_sell_block_reason']))
     <div class="mt-2 flex flex-wrap gap-2" data-testid="omnichannel-order-post-fix-actions-empty-lines">
         @foreach($stockPost['order_fix_actions'] as $action)
-        <a href="{{ $action['url'] }}"
-           title="{{ $action['description'] ?? '' }}"
-           data-testid="omnichannel-post-fix-{{ $action['id'] }}"
-           class="@if(($action['style'] ?? 'primary') === 'secondary') inline-flex h-8 items-center rounded-lg border border-gray-300 bg-white px-3 text-[11px] font-medium text-gray-700 hover:bg-gray-50 @else inline-flex h-8 items-center rounded-lg bg-blue-700 px-3 text-[11px] font-medium text-white hover:bg-blue-800 @endif">
-            {{ $action['label'] }}
-        </a>
+        @include('omnichannel.partials.order-post-fix-action', ['action' => $action, 'size' => 'md'])
         @endforeach
     </div>
     @endif

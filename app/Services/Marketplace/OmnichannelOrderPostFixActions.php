@@ -9,7 +9,7 @@ use App\Models\Transaction;
 /**
  * Actionable maintainer links for native post block reasons (order detail stock panel).
  *
- * @phpstan-type FixAction array{id: string, label: string, url: string, style: 'primary'|'secondary', description?: string}
+ * @phpstan-type FixAction array{id: string, label: string, url: string, style: 'primary'|'secondary', description?: string, method?: 'get'|'post'}
  */
 class OmnichannelOrderPostFixActions
 {
@@ -108,6 +108,23 @@ class OmnichannelOrderPostFixActions
                     'Antrean Jubelio',
                     route('jubelio.index', ['invoice' => $invoice]),
                     'primary',
+                );
+            }
+            if ($orderRef !== '' && $channel !== '') {
+                $urlChannel = $channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK
+                    && strtoupper((string) ($order->commerce_platform ?? '')) === 'TOKOPEDIA'
+                    ? 'tokopedia'
+                    : $channel;
+                $actions[] = $this->action(
+                    'defer-jubelio-queue',
+                    'Defer ke native',
+                    route('omnichannel.orders.defer-jubelio-queue', [
+                        'channel' => $urlChannel,
+                        'orderRef' => $orderRef,
+                    ]),
+                    'secondary',
+                    'Tandai antrian Jubelio pending untuk invoice native sebagai ditunda ke omnichannel (tanpa Jubelio cron). CLI: php artisan omnichannel:defer-jubelio-native-queue --invoice=…',
+                    'post',
                 );
             }
         }
@@ -376,6 +393,7 @@ class OmnichannelOrderPostFixActions
         string $url,
         string $style,
         ?string $description = null,
+        string $method = 'get',
     ): array {
         $row = [
             'id' => $id,
@@ -385,6 +403,9 @@ class OmnichannelOrderPostFixActions
         ];
         if ($description !== null && $description !== '') {
             $row['description'] = $description;
+        }
+        if ($method === 'post') {
+            $row['method'] = 'post';
         }
 
         return $row;

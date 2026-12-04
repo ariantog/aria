@@ -109,6 +109,8 @@ Operators should still pause Jubelio order posting per channel once native post 
 
 Each `omnichannel:post-shipped-orders` run (including scheduled cron) starts with **`MarketplaceSellPostGuard::reconcileNativeChannelOrdersWithExistingTransactions(500)`**: in-scope rows with `posted_transaction_id` empty but a SELL invoice already in `transactions` (any known Shopee prefix via `ShopeeSyncInvoicePrefix::allKnownPrefixes()`, plus `TT-`) get `posted_transaction_id` backfilled via `reconcileNativeSkipBecauseInvoiceExists`. The Current orders **eligible** filter uses the same prefix list in SQL. After reconcile, refresh post-sell stats (`omnichannel:refresh-post-sell-stats` or wait for the scheduled stats job) so dashboard eligible counts drop.
 
+When Jubelio order cron is off, legacy **pending** `jubelioorders` SELL rows for native invoices (`SP-*`, `TT-*`, known Shopee prefixes via `OmnichannelJubelioCutoverGate`) still blocked native posting until deferred. Each `omnichannel:post-shipped-orders` tick then runs **`MarketplaceSellPostGuard::reconcilePendingJubelioNativeMarketplaceDefers(100)`** (no Jubelio API): pending native-invoice rows are finished with *Native omnichannel posting* (`ERROR_SKIPPED`), or reconciled to SUCCESS when a SELL already exists. Maintainer one-off: `php artisan omnichannel:defer-jubelio-native-queue` (`--limit=`, `--invoice=`); order detail **Stock & post** offers **Defer ke native** when blocked by Jubelio queue.
+
 ## Mutual exclusion
 
 During Jubelio → native cutover, **both** `jubelio:order-jubelio-to-aria` and `omnichannel:post-shipped-orders` may run temporarily. `MarketplaceSellPostGuard` keeps a single SELL per marketplace invoice:
