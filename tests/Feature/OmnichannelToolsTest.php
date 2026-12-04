@@ -1,0 +1,138 @@
+<?php
+
+use App\Models\Addrbook;
+use App\Models\Item;
+use App\Models\MarketplaceOnOrderReservation;
+use App\Models\User;
+use App\Models\WarehouseItem;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\PermissionGenerator;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Spatie\Permission\Models\Permission;
+
+use function Pest\Laravel\actingAs;
+
+beforeEach(function () {
+    app(PermissionGenerator::class)->generateForModule('Omnichannel');
+    Permission::firstOrCreate(['name' => 'omnichannel-tools', 'guard_name' => 'web']);
+    Permission::firstOrCreate(['name' => 'omnichannel-view', 'guard_name' => 'web']);
+
+    if (! Schema::hasTable('marketplace_on_order_reservations')) {
+        $this->markTestSkipped('marketplace_on_order_reservations missing');
+    }
+
+    config(['marketplace.on_order.enabled' => true]);
+});
+
+it('forbids omnichannel tools without permission', function () {
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-view');
+
+    actingAs($user)
+        ->get(route('omnichannel.tools.index'))
+        ->assertForbidden();
+
+    actingAs($user)
+        ->post(route('omnichannel.tools.apply-reconcile'))
+        ->assertForbidden();
+});
+
+it('loads tools page with permission', function () {
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-tools');
+
+    actingAs($user)
+        ->get(route('omnichannel.tools.index'))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-tools-page"', false)
+        ->assertSee('On order reconcile');
+});
+
+it('apply reconcile dry-run via web does not mutate warehouse_item', function () {
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-tools');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create(['code' => 'TOOLS-WEB-DRY']);
+
+    $row = WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 20,
+        'on_order' => 1,
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'TOOLS-WEB-ORD-1',
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 4,
+    ]);
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+
+    actingAs($user)
+        ->post(route('omnichannel.tools.apply-reconcile'), [
+            'warehouse_id' => $warehouse->id,
+        ])
+        ->assertRedirect(route('omnichannel.tools.index', ['warehouse_id' => $warehouse->id]));
+
+    $mutating = collect(DB::getQueryLog())->filter(function (array $q) {
+        $sql = strtoupper($q['query']);
+
+        return str_contains($sql, 'UPDATE ')
+            || str_contains($sql, 'INSERT INTO ')
+            || str_contains($sql, 'DELETE FROM ');
+    });
+
+    expect($mutating)->toBeEmpty();
+
+    $row->refresh();
+    expect((float) $row->on_order)->toBe(1.0);
+});
+
+it('apply reconcile execute via web increases on_order', function () {
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-tools');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create(['code' => 'TOOLS-WEB-EXEC']);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 30,
+        'on_order' => 0,
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => 'TOOLS-WEB-TT-1',
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 3,
+    ]);
+
+    actingAs($user)
+        ->post(route('omnichannel.tools.apply-reconcile'), [
+            'warehouse_id' => $warehouse->id,
+            'execute' => '1',
+            'execute_confirm' => 'APPLY',
+        ])
+        ->assertRedirect();
+
+    $row = WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->first();
+
+    expect((float) $row->on_order)->toBe(3.0)
+        ->and((float) $row->quantity)->toBe(30.0);
+});

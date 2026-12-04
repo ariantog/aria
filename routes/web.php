@@ -190,6 +190,10 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::get('omnichannel/listing-qty-push/item-search', [App\Http\Controllers\OmnichannelListingQtyPushController::class, 'itemSearch'])->name('omnichannel.listing-qty-push.item-search');
     Route::post('omnichannel/listing-qty-push', [App\Http\Controllers\OmnichannelListingQtyPushController::class, 'store'])->name('omnichannel.listing-qty-push.store');
     Route::post('omnichannel/settings/post-sell-dry-run', [App\Http\Controllers\OmnichannelSettingsController::class, 'runPostSellDryRun'])->name('omnichannel.settings.post-sell-dry-run');
+    Route::get('omnichannel/tools', [App\Http\Controllers\OmnichannelToolsController::class, 'index'])->name('omnichannel.tools.index');
+    Route::post('omnichannel/tools/preview-drift', [App\Http\Controllers\OmnichannelToolsController::class, 'previewDrift'])->name('omnichannel.tools.preview-drift');
+    Route::post('omnichannel/tools/backfill-reservations', [App\Http\Controllers\OmnichannelToolsController::class, 'backfillReservations'])->name('omnichannel.tools.backfill-reservations');
+    Route::post('omnichannel/tools/apply-reconcile', [App\Http\Controllers\OmnichannelToolsController::class, 'applyReconcile'])->name('omnichannel.tools.apply-reconcile');
     Route::get('omnichannel/tiktok/{orderRef}', [App\Http\Controllers\OmnichannelOrdersController::class, 'showTikTokPage'])
         ->where('orderRef', '.+')
         ->name('omnichannel.tiktok.show');

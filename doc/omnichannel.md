@@ -9,6 +9,7 @@ Collapsible **Omnichannel** menu (like Transactions):
 | **Orders** | `GET /omnichannel/orders` | `omnichannel-orders`, `omnichannel-view`, or `tiktok-shop-view` |
 | **Compare** | `GET /omnichannel` | `omnichannel-view` (shadow Shopee vs Jubelio — kept separate from Orders) |
 | **Settings** | `GET /omnichannel/settings?tab=…` | `omnichannel-settings` or `omnichannel-view` |
+| **Tools** | `GET /omnichannel/tools` | `omnichannel-tools` (superadmin bypass) |
 
 **Legacy redirect:** `GET /marketplace/webhooks` and `GET /tiktok-shop/webhooks` redirect to **Omnichannel** (`/omnichannel/orders`) with the full query string preserved (including `view=events|orders`).
 
@@ -76,7 +77,21 @@ When Jubelio cron posts that sell (`submit_type = 2`), `TransactionService` dedu
 
 **aria3 maintenance (`omnichannel_settings` missing but `2026_11_22` already migrated):** `php artisan migrate --path=database/migrations/2026_11_23_120000_install_omnichannel_settings_table.php --force` — guarded CREATE only; FLEXI staging / low-stock / Tokopedia values are saved from Settings **Simpan**, not separate migrations or env.
 
-Permissions: `omnichannel-view`, `omnichannel-orders`, `omnichannel-orders-awb-reprint`, `omnichannel-settings`, `omnichannel-settings-edit`, `omnichannel-listing-push` via `App\Models\Omnichannel` + `PermissionGenerator`. Listing push from transaction show: `doc/transaction-marketplace-listing-sync.md`.
+Permissions: `omnichannel-view`, `omnichannel-orders`, `omnichannel-orders-awb-reprint`, `omnichannel-settings`, `omnichannel-settings-edit`, `omnichannel-listing-push`, `omnichannel-tools` via `App\Models\Omnichannel` + `PermissionGenerator`. Listing push from transaction show: `doc/transaction-marketplace-listing-sync.md`.
+
+### Tools — on order reconcile (maintainer UI)
+
+**Route:** `GET /omnichannel/tools` (`Omnichannel::userCanTools`).
+
+Temporary web mirror of `php artisan omnichannel:reconcile-on-order` — calls `OmnichannelOnOrderReconcileService`, `OmnichannelOnOrderReconcileDiagnostics`, and `OmnichannelOnOrderReservationBackfillService` directly (no Artisan shell).
+
+| Action | Route | Notes |
+|--------|-------|--------|
+| Preview drift | `POST /omnichannel/tools/preview-drift` | Optional `warehouse_id`, `item_id`, `limit` — reloads drift table (read-only). |
+| Backfill reservations | `POST /omnichannel/tools/backfill-reservations` | Dry-run by default; `execute` + type `BACKFILL` to write. Optional `fetch_order_lines` (live API) only when executing. |
+| Apply reconcile | `POST /omnichannel/tools/apply-reconcile` | Dry-run unless `execute` + confirm `APPLY`; optional `force` + confirm `FORCE` for decreases. |
+
+Aligns `warehouse_item.on_order` with the active reservation ledger only. When the ledger is empty for open orders, run backfill first. After deploy: `generateForModule('Omnichannel')` and assign **`omnichannel-tools`** to maintainer roles.
 
 **Listing qty push (maintainer):** **Omnichannel → Listing qty push** (`/omnichannel/listing-qty-push`). Search any **linked** SKU + mapped gudang; **Set qty**, **Tambah (+N)**, or **Kurangi (−N)**. Requires `omnichannel-listing-push` (or `omnichannel-settings`). Listing-only API — never `warehouse_item`; audit on **Settings → Listing sync**. **`MARKETPLACE_STOCK_PUSH_ITEM_IDS` not required** for manual push.
 
