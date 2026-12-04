@@ -286,10 +286,14 @@ class JubelioController extends Controller
         $hasSellTxn = $invoice !== '' && $sellPostGuard->existingSellTransactionId($invoice) !== null;
         $isDeferred = $sellPostGuard->isJubelioDeferredToNative($order);
 
+        $pendingNativeQueueHygiene = (int) $order->status === 0
+            && $cutoverGate->stopFeedingJubelioQueue()
+            && $cutoverGate->isNativeMarketplaceInvoice($invoice);
+
         $canHandOff = $order->type === 'SELL'
             && $invoice !== ''
             && $cutoverGate->isNativeMarketplaceInvoice($invoice)
-            && $blocksNative
+            && ($blocksNative || $pendingNativeQueueHygiene)
             && ! $hasSellTxn
             && ! $isDeferred;
 

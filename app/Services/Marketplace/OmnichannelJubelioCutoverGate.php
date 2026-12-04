@@ -36,7 +36,7 @@ class OmnichannelJubelioCutoverGate
         }
 
         $upper = strtoupper($invoice);
-        if (str_starts_with($upper, 'TT-')) {
+        if (str_starts_with($upper, 'TT-') || str_starts_with($upper, 'TP-')) {
             return true;
         }
 

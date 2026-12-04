@@ -679,7 +679,7 @@ it('reconcile post sell stats alias command matches refresh command', function (
     expect($stats['errors'])->toBe(1);
 });
 
-it('kpi flags require expected_sell_invoice for eligible and clear when jubelio queue blocks', function () {
+it('kpi flags require expected_sell_invoice for eligible and ignore native pending jubelio queue', function () {
     if (! Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')) {
         Artisan::call('migrate', [
             '--path' => 'database/migrations/2026_12_03_140000_add_ops_bucket_and_kpi_flags_to_marketplace_channel_orders.php',
@@ -728,11 +728,8 @@ it('kpi flags require expected_sell_invoice for eligible and clear when jubelio 
         'status' => 0,
         'order_status' => 'SHIPPED',
     ]);
-    $jubelioFlags = app(\App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags::class)
-        ->computeForOrder($jubelioOrder->fresh());
-
-    expect($jubelioFlags['post_sell_kpi_eligible'])->toBeFalse()
-        ->and($jubelioFlags['post_sell_kpi_error'])->toBeFalse();
+    expect(app(\App\Services\Marketplace\MarketplaceSellPostGuard::class)
+        ->jubelioQueueBlocksNative($invoice, $jubelioOrder->order_ref))->toBeFalse();
 });
 
 it('backfill sets has_sell_invoice for tiktok TT invoice prefix', function () {

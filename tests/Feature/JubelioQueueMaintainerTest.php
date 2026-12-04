@@ -52,7 +52,7 @@ it('hand off pending native invoice jubelio row so native queue unblock', functi
     ]);
 
     $guard = app(MarketplaceSellPostGuard::class);
-    expect($guard->jubelioQueueBlocksNative($invoice))->toBeTrue();
+    expect($guard->jubelioQueueBlocksNative($invoice))->toBeFalse();
 
     $this->actingAs($user)
         ->post(route('jubelio.hand-off-native', $order))

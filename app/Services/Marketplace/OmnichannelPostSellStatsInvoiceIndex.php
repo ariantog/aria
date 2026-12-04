@@ -109,13 +109,17 @@ class OmnichannelPostSellStatsInvoiceIndex
      * @param  list<string>  $expectedInvoices
      * @return list<string>
      */
-    public function pendingJubelioSellInvoices(array $expectedInvoices): array
-    {
+    public function pendingJubelioSellInvoices(
+        array $expectedInvoices,
+        ?OmnichannelJubelioCutoverGate $cutoverGate = null,
+    ): array {
         if ($expectedInvoices === [] || ! Schema::hasTable('jubelioorders')) {
             return [];
         }
 
-        return Jubelioorder::query()
+        $cutoverGate ??= app(OmnichannelJubelioCutoverGate::class);
+
+        $pending = Jubelioorder::query()
             ->where('type', 'SELL')
             ->where('status', 0)
             ->whereIn('invoice', $expectedInvoices)
@@ -123,5 +127,14 @@ class OmnichannelPostSellStatsInvoiceIndex
             ->pluck('invoice')
             ->map(static fn ($v) => (string) $v)
             ->all();
+
+        if (! $cutoverGate->stopFeedingJubelioQueue()) {
+            return $pending;
+        }
+
+        return array_values(array_filter(
+            $pending,
+            static fn (string $invoice): bool => ! $cutoverGate->isNativeMarketplaceInvoice($invoice),
+        ));
     }
 }
