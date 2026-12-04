@@ -1,7 +1,7 @@
 @php
     require resource_path('views/partials/form-control-class-vars.php');
     $defaultOpen = $defaultOpen ?? true;
-    $perPage = (int) ($filters['per_page'] ?? request()->query('per_page', 25));
+    $perPage = (int) ($filters['per_page'] ?? request()->query('per_page', 50));
     $hasActiveFilters = collect(request()->query())
         ->only(['channel', 'date_from', 'date_to', 'order_ref', 'shop_ref', 'per_page'])
         ->filter(fn ($value) => $value !== null && $value !== '')
