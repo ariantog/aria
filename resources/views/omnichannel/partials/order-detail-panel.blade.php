@@ -77,6 +77,14 @@ $apiDetail = $detail['api_detail'] ?? null;
     </div>
     @endif
     @php $sellPost = $detail['sell_post'] ?? null; @endphp
+    @if(($detail['on_order_pending_open_count'] ?? 0) > 0)
+    <p class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900"
+       data-testid="omnichannel-order-on-order-pending-lines">
+        <span class="font-medium">{{ (int) $detail['on_order_pending_open_count'] }}</span>
+        baris reservasi on_order menunggu link SKU (belum menambah stok fisik).
+    </p>
+    @endif
+
     @include('omnichannel.partials.order-stock-post-panel', [
         'stockPost' => $stockPost ?? null,
         'manualPost' => $manualPost ?? null,
