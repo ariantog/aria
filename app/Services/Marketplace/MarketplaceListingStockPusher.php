@@ -84,6 +84,7 @@ class MarketplaceListingStockPusher
         string $trigger,
         ?string $orderRef = null,
         ?string $channelOnly = null,
+        bool $bypassIdempotency = false,
     ): array {
         $stats = ['pushed' => 0, 'skipped' => 0, 'errors' => []];
 
@@ -110,6 +111,7 @@ class MarketplaceListingStockPusher
                 $trigger,
                 $orderRef,
                 channels: $channelFilter,
+                bypassIdempotency: $bypassIdempotency,
             );
             $stats['pushed'] += $result['pushed'];
             $stats['skipped'] += $result['skipped'];
@@ -321,6 +323,7 @@ class MarketplaceListingStockPusher
         ?array $channels = null,
         ?int $shopeePushCode = null,
         ?int $qtyOverride = null,
+        bool $bypassIdempotency = false,
     ): array {
         $stats = ['pushed' => 0, 'skipped' => 0, 'errors' => []];
         $channel = strtolower((string) ($target['channel'] ?? ''));
@@ -350,7 +353,7 @@ class MarketplaceListingStockPusher
             $qty,
         );
 
-        if ($this->shouldSkipIdempotent($idempotencyKey, $trigger)) {
+        if (! $bypassIdempotency && $this->shouldSkipIdempotent($idempotencyKey, $trigger)) {
             $stats['skipped']++;
             $stats['errors'][] = 'Lokasi '.$channel
                 .($locationId !== '' ? ' / '.$locationId : '')

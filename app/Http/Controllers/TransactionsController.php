@@ -482,38 +482,70 @@ class TransactionsController extends Controller
 
         $validated = $request->validate([
             'side' => ['required', 'integer', Rule::in([JubelioStockSync::SIDE_SENDER, JubelioStockSync::SIDE_RECEIVER])],
+            'mode' => ['nullable', 'string', Rule::in([
+                \App\Services\Marketplace\TransactionMarketplaceListingPush::MODE_ALL,
+                \App\Services\Marketplace\TransactionMarketplaceListingPush::MODE_FAILED_ONLY,
+            ])],
             'channel' => ['nullable', 'string', Rule::in(['shopee', 'tiktok'])],
         ]);
 
         $transaction->load(['details.item']);
+        $mode = $validated['mode'] ?? \App\Services\Marketplace\TransactionMarketplaceListingPush::MODE_ALL;
         $channel = isset($validated['channel']) ? strtolower((string) $validated['channel']) : null;
-        $stats = $listingPush->pushSide($transaction, (int) $validated['side'], $channel);
+        $stats = $listingPush->pushSide(
+            $transaction,
+            (int) $validated['side'],
+            $mode,
+            (int) Auth::id(),
+            $channel,
+        );
 
         return $this->flashMarketplaceListingPushResult($stats);
     }
 
     /**
-     * @param  array{pushed: int, skipped: int, errors: list<string>}  $stats
+     * @param  array{pushed: int, skipped: int, errors: list<string>, no_linked?: bool, summary_message?: string, skipped_unlinked?: list<array{item_id: int, item_code: string, reason: string}>}  $stats
      */
     private function flashMarketplaceListingPushResult(array $stats): RedirectResponse
     {
+        if ($stats['no_linked'] ?? false) {
+            $message = $stats['summary_message'] ?? 'Tidak ada baris SKU yang terhubung ke marketplace — tidak ada API yang dipanggil.';
+
+            return back()->with('success', $message);
+        }
+
         $pushed = (int) ($stats['pushed'] ?? 0);
         $skipped = (int) ($stats['skipped'] ?? 0);
         $errors = $stats['errors'] ?? [];
+        $skippedUnlinked = $stats['skipped_unlinked'] ?? [];
 
-        if ($pushed > 0) {
-            $message = 'Listing marketplace: '.$pushed.' lokasi ter-push.';
+        if ($pushed > 0 && $errors === []) {
+            $message = 'Listing marketplace: '.$pushed.' lokasi ter-push (Shopee + TikTok).';
             if ($skipped > 0) {
-                $message .= ' '.$skipped.' dilewati (allowlist / idempoten).';
+                $message .= ' '.$skipped.' dilewati (belum link / idempoten).';
+            }
+            if ($skippedUnlinked !== []) {
+                $codes = collect($skippedUnlinked)->pluck('item_code')->filter()->take(3)->implode(', ');
+                if ($codes !== '') {
+                    $message .= ' SKU dilewati: '.$codes.'.';
+                }
             }
 
             return back()->with('success', $message);
         }
 
-        if ($skipped > 0 && $errors === []) {
+        if ($pushed > 0 && $errors !== []) {
+            $message = 'Listing marketplace: sebagian berhasil ('.$pushed.' lokasi). '.implode(' ', array_slice($errors, 0, 2));
+
+            return back()
+                ->with('error', $message)
+                ->with('errorMessage', $message);
+        }
+
+        if ($skipped > 0 && $errors === [] && $pushed === 0) {
             return back()->with(
                 'success',
-                'Listing marketplace: tidak ada push baru ('.$skipped.' dilewati — allowlist atau idempoten).',
+                'Listing marketplace: tidak ada push baru ('.$skipped.' dilewati — belum link atau idempoten).',
             );
         }
 
