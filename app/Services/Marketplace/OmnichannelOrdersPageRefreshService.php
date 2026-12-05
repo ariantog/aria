@@ -24,6 +24,9 @@ class OmnichannelOrdersPageRefreshService
         private ShopeeOrderShadowRecorder $shopeeShadowRecorder,
         private MarketplaceChannelOrderDataCompleteness $dataCompleteness,
         private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
+        private MarketplaceWebhookStatusPresenter $statusPresenter,
+        private MarketplaceChannelOrderAwbPromoter $awbPromoter,
+        private MarketplaceChannelOrderOpsBucket $opsBucket,
     ) {}
 
     /**
@@ -90,6 +93,8 @@ class OmnichannelOrdersPageRefreshService
     {
         $this->syncPlatformOrderStatusFromStoredDetail($order);
         $order->refresh();
+        $this->promoteFulfillmentStatusAfterAwbProgress($order);
+        $order->refresh();
         $this->postSellFlagsRefresher->refreshOrder($order);
         $this->enqueueEnrichIfIncomplete($order);
     }
@@ -140,18 +145,7 @@ class OmnichannelOrdersPageRefreshService
 
     public function syncPlatformOrderStatusFromStoredDetail(MarketplaceChannelOrder $order): void
     {
-        $channel = strtolower((string) $order->channel);
-        $liveStatus = null;
-
-        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && Schema::hasTable('marketplace_order_shadows')) {
-            $shadow = MarketplaceOrderShadow::query()
-                ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
-                ->where('external_order_sn', (string) $order->order_ref)
-                ->first();
-            if ($shadow !== null && filled($shadow->channel_status)) {
-                $liveStatus = strtoupper(trim((string) $shadow->channel_status));
-            }
-        }
+        $liveStatus = $this->storedDetailPlatformStatus($order);
 
         if ($liveStatus === null || $liveStatus === '') {
             return;
@@ -161,8 +155,74 @@ class OmnichannelOrdersPageRefreshService
             return;
         }
 
+        if (! $this->statusPresenter->shouldReplaceChannelOrderStatusFromEnrich($order, $liveStatus)) {
+            return;
+        }
+
         $order->order_status = $liveStatus;
         $order->save();
+    }
+
+    /**
+     * Stored compare/detail snapshot status (Shopee shadow today; TikTok/Tokopedia when shadow exists).
+     */
+    private function storedDetailPlatformStatus(MarketplaceChannelOrder $order): ?string
+    {
+        $channel = strtolower((string) $order->channel);
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && Schema::hasTable('marketplace_order_shadows')) {
+            $shadow = MarketplaceOrderShadow::query()
+                ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
+                ->where('external_order_sn', (string) $order->order_ref)
+                ->first();
+            if ($shadow !== null && filled($shadow->channel_status)) {
+                return strtoupper(trim((string) $shadow->channel_status));
+            }
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK && Schema::hasTable('marketplace_order_shadows')) {
+            $shadow = MarketplaceOrderShadow::query()
+                ->where('channel', 'tiktok')
+                ->where('external_order_sn', (string) $order->order_ref)
+                ->first();
+            if ($shadow !== null && filled($shadow->channel_status)) {
+                return strtoupper(trim((string) $shadow->channel_status));
+            }
+        }
+
+        return null;
+    }
+
+    public function promoteFulfillmentStatusAfterAwbProgress(MarketplaceChannelOrder $order): void
+    {
+        if (! $this->orderHasAwbFulfillmentProgress($order)) {
+            return;
+        }
+
+        $channel = strtolower((string) $order->channel);
+        $orderRef = trim((string) $order->order_ref);
+        if ($orderRef === '') {
+            return;
+        }
+
+        $upper = strtoupper(trim((string) ($order->order_status ?? '')));
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && $upper === 'PROCESSED') {
+            $this->awbPromoter->promoteShopeeOrdersAfterAwb([$orderRef]);
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK && $upper === 'AWAITING_SHIPMENT') {
+            $this->awbPromoter->promoteTikTokOrdersAfterAwb([$orderRef]);
+        }
+    }
+
+    private function orderHasAwbFulfillmentProgress(MarketplaceChannelOrder $order): bool
+    {
+        if ($order->awb_printed_at !== null) {
+            return true;
+        }
+
+        return $this->opsBucket->awbMintaDoneForOrder($order);
     }
 
     /**
