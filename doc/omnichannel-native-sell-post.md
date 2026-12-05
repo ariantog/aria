@@ -24,8 +24,8 @@ Registered in Cron Manager as **Omnichannel post shipped marketplace sells** (`e
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `OMNICHANNEL_POST_SELLS` | `false` | Master enable for real posts |
-| `OMNICHANNEL_POST_SELL_DRY_RUN` | `false` | Shadow-era only while `OMNICHANNEL_POST_SELLS=false`. **Ignored when POST_SELLS=true** — scheduled cron posts live. Maintainer shadow: `omnichannel:post-shipped-orders --dry-run`. |
+| `OMNICHANNEL_POST_SELLS` | `true` | Master enable for real posts; set `false` in env to disable |
+| `OMNICHANNEL_POST_SELL_DRY_RUN` | `false` | **Ignored when POST_SELLS=true** — scheduled cron posts live. Maintainer shadow: `omnichannel:post-shipped-orders --dry-run`. |
 | `OMNICHANNEL_POST_SELL_MAX_PER_RUN` | `500` | Maintainer `--drain` / high-volume cap |
 
 Batch size, rolling window, and channels live in `config/marketplace.php` (`post_sell.max_age_days`, `batch_size`, `channels` — default `shopee` + `tiktok`).
@@ -81,7 +81,7 @@ Panel **Stock & post** on Current orders repeats this (column **Fisik**); full o
 Maintainer checklist for production-like validation (dry-run → limited live → post-sell audits): Grok Build Project Context → `docs/native-post-reconcile-aria3-checklist.md`.
 
 1. Enable shadow: `OMNICHANNEL_POST_SELL_DRY_RUN=true`, run cron or manual command; compare logs to Jubelio cron output.
-2. Flip `OMNICHANNEL_POST_SELLS=true`, activate scheduled task in Cron Manager.
+2. Confirm `OMNICHANNEL_POST_SELLS` is enabled (config default `true`; unset env is on), activate scheduled task in Cron Manager.
 3. Disable Jubelio order posting for that channel (maintainer: pause `jubelio:order-jubelio-to-aria` or channel-specific flag).
 4. Do not remove Jubelio stock/listing sync in this phase.
 

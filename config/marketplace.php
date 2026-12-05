@@ -85,7 +85,7 @@ return [
      */
     'post_sell' => [
         'enabled' => filter_var(
-            env('OMNICHANNEL_POST_SELLS', false),
+            env('OMNICHANNEL_POST_SELLS', true),
             FILTER_VALIDATE_BOOLEAN
         ),
         'dry_run' => filter_var(
