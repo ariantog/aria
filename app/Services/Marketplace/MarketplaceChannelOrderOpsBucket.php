@@ -11,13 +11,11 @@ use Illuminate\Support\Facades\Schema;
 /**
  * Ops queue buckets for marketplace_channel_orders (Current orders view).
  *
- * Unprocessed (Siap proses) = pre-arrange queue: Shopee PROCESSED; TikTok AWAITING_SHIPMENT (Jubelio / Seller Center parity).
- * Shopee READY_TO_SHIP / RETRY_SHIP without awb_printed_at → need_awb_print (Perlu cetak AWB), not Siap proses.
- * Ready to ship (Shopee) = READY_TO_SHIP / RETRY_SHIP + Minta AWB done (awb_document_requested_at or
- * awb_document_ready_at) + awb_scanned_at when the scan column exists. Unduh AWB (awb_printed_at) is optional —
- * ops may Lewati scan after Minta AWB without downloading. TikTok AWAITING_COLLECTION only (no AWB/scan gate).
- * Request batal = Shopee IN_CANCEL still awaiting seller accept/reject (Jubelio Request Batal parity): no native SELL
- * posted yet and AWB not printed — excludes stale IN_CANCEL after reject+ship or post-sell.
+ * Linear ops (Shopee, TikTok Shop, Tokopedia on tiktok channel) — steps 1–3 in unprocessed (Siap proses), step 4
+ * ready_to_ship after AWB scan or Lewati scan; step 5 in_transit. List chips show AWB sub-stages on unprocessed rows.
+ * Shopee: PROCESSED + READY_TO_SHIP / RETRY_SHIP until scan (Minta + unduh gates when scan column exists).
+ * TikTok / Tokopedia: AWAITING_SHIPMENT + AWAITING_COLLECTION until awb_scanned_at when scan column exists.
+ * need_awb_print URL filter = scan-pending subset only (legacy; not a separate stat card).
  */
 class MarketplaceChannelOrderOpsBucket
 {
@@ -33,7 +31,7 @@ class MarketplaceChannelOrderOpsBucket
 
     public const BUCKET_CANCELLED = 'cancelled';
 
-    /** Label PDF ready at marketplace but not yet printed in Aria (Cetak AWB). */
+    /** Legacy query filter: scan-pending rows (awb_scanned_at null on pre–Siap kirim statuses). */
     public const BUCKET_NEED_AWB_PRINT = 'need_awb_print';
 
     /** Buyer requested cancel; seller still must accept/reject (Shopee IN_CANCEL). */
@@ -118,10 +116,6 @@ class MarketplaceChannelOrderOpsBucket
      */
     public function aggregateBucketCounts(Builder $baseQuery, string $channelFilter = 'all'): array
     {
-        if ($this->opsBucketCodeColumnAvailable()) {
-            return $this->aggregateBucketCountsByColumn($baseQuery);
-        }
-
         $parts = ['COUNT(*) AS `'.self::BUCKET_ALL.'`'];
 
         foreach (self::ALLOWED as $bucket) {
@@ -234,17 +228,10 @@ class MarketplaceChannelOrderOpsBucket
         $channelEsc = addslashes($channel);
         $statusExpr = 'UPPER(TRIM(order_status))';
 
-        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && $this->shopeeAwbGateEnabled()) {
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && $this->marketplaceAwbGateEnabled()) {
             if ($opsBucket === self::BUCKET_UNPROCESSED) {
-                $unprocessed = array_map(
-                    static fn (string $s) => "'".addslashes(strtoupper($s))."'",
-                    $this->statusesForBucket('shopee', self::BUCKET_UNPROCESSED),
-                );
-
-                $sql = "channel = '{$channelEsc}' AND {$statusExpr} IN (".implode(',', $unprocessed).')';
-                $sql .= ' AND NOT '.$this->shopeeStaleProcessedMintaDonePredicateSql();
-
-                return $sql.$this->opsManualFinishExcludeSqlSuffix();
+                return '('.$this->shopeePreSiapKirimChannelPredicateSql($channelEsc).')'
+                    .$this->opsManualFinishExcludeSqlSuffix();
             }
 
             if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
@@ -252,6 +239,22 @@ class MarketplaceChannelOrderOpsBucket
                 $staleProcessed = $this->shopeeStaleProcessedMintaDonePredicateSql();
                 $sql = "channel = '{$channelEsc}' AND (("
                     ."{$statusExpr} IN ({$upperList}){$awbGateSql}) OR ({$staleProcessed}{$awbGateSql}))";
+                $sql .= $this->readyToShipClearSqlSuffix();
+
+                return $sql.$this->opsManualFinishExcludeSqlSuffix();
+            }
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK && $this->marketplaceAwbScanGateEnabled()) {
+            if ($opsBucket === self::BUCKET_UNPROCESSED) {
+                return '(channel = \''.$channelEsc.'\''.$platformSql.' AND '
+                    .$this->tiktokPreSiapKirimStatusPredicateSql().')'
+                    .$this->opsManualFinishExcludeSqlSuffix();
+            }
+
+            if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
+                $sql = "channel = '{$channelEsc}'{$platformSql} AND {$statusExpr} IN ({$upperList})"
+                    .$this->tiktokReadyToShipAwbGateSqlSuffix();
                 $sql .= $this->readyToShipClearSqlSuffix();
 
                 return $sql.$this->opsManualFinishExcludeSqlSuffix();
@@ -364,7 +367,7 @@ class MarketplaceChannelOrderOpsBucket
         return match ($bucket) {
             self::BUCKET_ALL => 'Semua',
             self::BUCKET_UNPROCESSED => 'Siap proses',
-            self::BUCKET_NEED_AWB_PRINT => 'Perlu cetak AWB',
+            self::BUCKET_NEED_AWB_PRINT => 'Perlu scan AWB',
             self::BUCKET_READY_TO_SHIP => 'Siap kirim',
             self::BUCKET_IN_TRANSIT => 'Dalam pengiriman',
             self::BUCKET_COMPLETED => 'Selesai',
@@ -375,7 +378,7 @@ class MarketplaceChannelOrderOpsBucket
     }
 
     /**
-     * Ops queue pill on Current orders list rows (may differ from tab card title for need_awb_print).
+     * Ops queue pill on Current orders list rows (unprocessed shows AWB sub-stages per channel).
      */
     public function rowOpsBucketChipLabel(MarketplaceChannelOrder $order): ?string
     {
@@ -384,8 +387,11 @@ class MarketplaceChannelOrderOpsBucket
             return null;
         }
 
-        if ($bucket === self::BUCKET_NEED_AWB_PRINT && $this->qualifiesForAwaitingAwbScan($order)) {
-            return 'Perlu scan AWB';
+        if ($bucket === self::BUCKET_UNPROCESSED && $this->channelUsesLinearAwbSubChips($order)) {
+            $sub = $this->unprocessedSubStageChipLabel($order);
+            if ($sub !== null) {
+                return $sub;
+            }
         }
 
         return $this->cardTitle($bucket);
@@ -398,10 +404,6 @@ class MarketplaceChannelOrderOpsBucket
     {
         if ($this->orderOpsManuallyFinished($order)) {
             return self::BUCKET_COMPLETED;
-        }
-
-        if ($this->qualifiesForNeedAwbPrintBucket($order)) {
-            return self::BUCKET_NEED_AWB_PRINT;
         }
 
         return $this->opsBucketForOrderStatus(
@@ -460,20 +462,20 @@ class MarketplaceChannelOrderOpsBucket
             }
             $statuses = array_map('strtoupper', $this->statusesForBucket($statusKey, $bucket));
             if (in_array($upper, $statuses, true)) {
-                if ($this->shopeeReadyTabRequiresAwbScan($statusKey, $upper)) {
+                if ($this->readyTabRequiresAwbScan($statusKey, $upper)) {
                     if ($readyToShipCleared === true && $bucket === self::BUCKET_READY_TO_SHIP) {
                         continue;
                     }
 
-                    if ($awbMintaDone === true && $awbScanned === true) {
+                    if ($awbScanned === true && $this->readyTabScanSatisfied($statusKey, $awbMintaDone)) {
                         return $bucket;
                     }
 
-                    return self::BUCKET_NEED_AWB_PRINT;
+                    return self::BUCKET_UNPROCESSED;
                 }
 
                 if ($this->shopeeReadyTabRequiresAwb($statusKey, $upper) && $awbPrinted !== true) {
-                    return self::BUCKET_NEED_AWB_PRINT;
+                    return self::BUCKET_UNPROCESSED;
                 }
 
                 if ($bucket === self::BUCKET_REQUEST_CANCEL
@@ -509,13 +511,22 @@ class MarketplaceChannelOrderOpsBucket
     private function unprocessedPriorityCaseSql(): string
     {
         $parts = [];
-        foreach ($this->statusesForBucket('shopee', self::BUCKET_UNPROCESSED) as $status) {
-            $parts[] = "(channel = 'shopee' AND UPPER(TRIM(order_status)) = '".addslashes($status)."')";
+        if ($this->shopeeAwbGateEnabled()) {
+            $parts[] = '('.$this->shopeePreSiapKirimChannelPredicateSql('shopee').')';
+        } else {
+            foreach ($this->statusesForBucket('shopee', self::BUCKET_UNPROCESSED) as $status) {
+                $parts[] = "(channel = 'shopee' AND UPPER(TRIM(order_status)) = '".addslashes($status)."')";
+            }
         }
-        foreach ($this->statusesForBucket('tiktok', self::BUCKET_UNPROCESSED) as $status) {
-            $esc = addslashes($status);
-            $parts[] = "(channel = 'tiktok' AND UPPER(TRIM(order_status)) = '{$esc}' AND (commerce_platform IS NULL OR commerce_platform = '' OR UPPER(commerce_platform) != 'TOKOPEDIA'))";
-            $parts[] = "(channel = 'tiktok' AND UPPER(TRIM(order_status)) = '{$esc}' AND UPPER(COALESCE(commerce_platform, '')) = 'TOKOPEDIA')";
+        if ($this->marketplaceAwbScanGateEnabled()) {
+            $parts[] = "(channel = 'tiktok' AND (commerce_platform IS NULL OR commerce_platform = '' OR UPPER(commerce_platform) != 'TOKOPEDIA') AND ".$this->tiktokPreSiapKirimStatusPredicateSql().')';
+            $parts[] = "(channel = 'tiktok' AND UPPER(COALESCE(commerce_platform, '')) = 'TOKOPEDIA' AND ".$this->tiktokPreSiapKirimStatusPredicateSql().')';
+        } else {
+            foreach ($this->statusesForBucket('tiktok', self::BUCKET_UNPROCESSED) as $status) {
+                $esc = addslashes($status);
+                $parts[] = "(channel = 'tiktok' AND UPPER(TRIM(order_status)) = '{$esc}' AND (commerce_platform IS NULL OR commerce_platform = '' OR UPPER(commerce_platform) != 'TOKOPEDIA'))";
+                $parts[] = "(channel = 'tiktok' AND UPPER(TRIM(order_status)) = '{$esc}' AND UPPER(COALESCE(commerce_platform, '')) = 'TOKOPEDIA')";
+            }
         }
 
         if ($parts === []) {
@@ -551,8 +562,14 @@ class MarketplaceChannelOrderOpsBucket
             $inner->where('channel', $channel);
             $this->applyCommercePlatformScope($inner, $platformScope);
 
-            if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && $this->shopeeAwbGateEnabled()) {
+            if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && $this->marketplaceAwbGateEnabled()) {
                 $this->applyShopeeAwbScopedStatuses($inner, $opsBucket, $upperStatuses);
+
+                return;
+            }
+
+            if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK && $this->marketplaceAwbScanGateEnabled()) {
+                $this->applyTikTokAwbScopedStatuses($inner, $opsBucket, $upperStatuses);
 
                 return;
             }
@@ -583,12 +600,7 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         if ($opsBucket === self::BUCKET_UNPROCESSED) {
-            $unprocessedStatuses = array_map(
-                static fn (string $s) => strtoupper($s),
-                $this->statusesForBucket('shopee', self::BUCKET_UNPROCESSED),
-            );
-            $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $unprocessedStatuses);
-            $inner->whereRaw('NOT '.$this->shopeeStaleProcessedMintaDonePredicateSql());
+            $inner->whereRaw($this->shopeePreSiapKirimStatusPredicateSql());
 
             return;
         }
@@ -603,6 +615,31 @@ class MarketplaceChannelOrderOpsBucket
                     $this->applyShopeeReadyToShipAwbGateConstraints($stale);
                 });
             });
+            if ($this->readyToShipClearColumnAvailable()) {
+                $inner->whereNull('ready_to_ship_cleared_at');
+            }
+
+            return;
+        }
+
+        $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);
+    }
+
+    /**
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $inner
+     * @param  list<string>  $upperStatuses
+     */
+    private function applyTikTokAwbScopedStatuses(Builder $inner, string $opsBucket, array $upperStatuses): void
+    {
+        if ($opsBucket === self::BUCKET_UNPROCESSED) {
+            $inner->whereRaw($this->tiktokPreSiapKirimStatusPredicateSql());
+
+            return;
+        }
+
+        if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
+            $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);
+            $inner->whereRaw('awb_scanned_at IS NOT NULL');
             if ($this->readyToShipClearColumnAvailable()) {
                 $inner->whereNull('ready_to_ship_cleared_at');
             }
@@ -665,10 +702,15 @@ class MarketplaceChannelOrderOpsBucket
             && Schema::hasColumn('marketplace_channel_orders', 'ops_bucket_code');
     }
 
-    private function shopeeAwbGateEnabled(): bool
+    private function marketplaceAwbGateEnabled(): bool
     {
         return Schema::hasTable('marketplace_channel_orders')
             && Schema::hasColumn('marketplace_channel_orders', 'awb_printed_at');
+    }
+
+    private function shopeeAwbGateEnabled(): bool
+    {
+        return $this->marketplaceAwbGateEnabled();
     }
 
     private function awbDocumentColumnsAvailable(): bool
@@ -692,33 +734,68 @@ class MarketplaceChannelOrderOpsBucket
         return in_array($upperOrderStatus, $ready, true);
     }
 
-    private function shopeeReadyTabRequiresAwbScan(string $statusKey, string $upperOrderStatus): bool
+    private function readyTabRequiresAwbScan(string $statusKey, string $upperOrderStatus): bool
     {
-        if ($statusKey !== 'shopee' || ! $this->shopeeAwbScanGateEnabled()) {
+        if (! $this->marketplaceAwbScanGateEnabled()) {
             return false;
         }
 
-        $ready = array_map(
-            'strtoupper',
-            $this->statusesForBucket('shopee', self::BUCKET_READY_TO_SHIP),
-        );
+        if ($statusKey === 'shopee' && $this->marketplaceAwbGateEnabled()) {
+            $ready = array_map(
+                'strtoupper',
+                $this->statusesForBucket('shopee', self::BUCKET_READY_TO_SHIP),
+            );
 
-        return in_array($upperOrderStatus, $ready, true);
+            return in_array($upperOrderStatus, $ready, true);
+        }
+
+        if (in_array($statusKey, ['tiktok', 'tokopedia'], true)) {
+            $ready = array_map(
+                'strtoupper',
+                $this->statusesForBucket($statusKey, self::BUCKET_READY_TO_SHIP),
+            );
+
+            return in_array($upperOrderStatus, $ready, true);
+        }
+
+        return false;
+    }
+
+    private function readyTabScanSatisfied(string $statusKey, ?bool $awbMintaDone): bool
+    {
+        if ($statusKey === 'shopee') {
+            return $awbMintaDone === true;
+        }
+
+        return true;
     }
 
     public function awbScannedFlagForOrder(MarketplaceChannelOrder $order): ?bool
     {
-        if (! $this->shopeeAwbScanGateEnabled()) {
+        if (! $this->marketplaceAwbScanGateEnabled()) {
             return null;
         }
 
         return $order->awb_scanned_at !== null;
     }
 
-    private function shopeeAwbScanGateEnabled(): bool
+    private function marketplaceAwbScanGateEnabled(): bool
     {
         return Schema::hasTable('marketplace_channel_orders')
             && Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at');
+    }
+
+    private function shopeeAwbScanGateEnabled(): bool
+    {
+        return $this->marketplaceAwbScanGateEnabled();
+    }
+
+    private function channelUsesLinearAwbSubChips(MarketplaceChannelOrder $order): bool
+    {
+        $channel = strtolower((string) $order->channel);
+
+        return $channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
+            || $channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK;
     }
 
     /**
@@ -793,50 +870,21 @@ class MarketplaceChannelOrderOpsBucket
 
     private function needAwbPrintPredicateSql(): string
     {
-        $clauses = [];
-
-        if ($this->awbDocumentColumnsAvailable()) {
-            $clauses[] = '(awb_document_ready_at IS NOT NULL AND awb_printed_at IS NULL AND '.$this->notPostShipOrderStatusSql().')';
-        }
-
-        if ($this->shopeeAwbGateEnabled()) {
-            $clauses[] = '('.$this->needAwbPrintShopeeClauseSql().')';
-        }
-
-        if ($this->shopeeAwaitingAwbScanClauseSql() !== null) {
-            $clauses[] = '('.$this->shopeeAwaitingAwbScanClauseSql().')';
-        }
+        $clauses = array_filter([
+            $this->shopeeAwaitingAwbScanClauseSql(),
+            $this->tiktokAwaitingAwbScanClauseSql(),
+        ]);
 
         if ($clauses === []) {
             return '0';
         }
 
-        $predicate = implode(' OR ', $clauses);
-
-        return '('.$predicate.')'.$this->opsManualFinishExcludeSqlSuffix();
-    }
-
-    private function needAwbPrintShopeeClauseSql(): string
-    {
-        $channelEsc = addslashes(MarketplaceWebhookRecorder::CHANNEL_SHOPEE);
-        $statusExpr = 'UPPER(TRIM(order_status))';
-        $ready = array_map(
-            static fn (string $s) => "'".addslashes(strtoupper($s))."'",
-            $this->statusesForBucket('shopee', self::BUCKET_READY_TO_SHIP),
-        );
-
-        $mintaClause = $this->awbDocumentColumnsAvailable()
-            ? 'NOT ('.$this->awbMintaDonePredicateSql().')'
-            : 'awb_printed_at IS NULL';
-
-        $scanClause = $this->shopeeAwbScanGateEnabled() ? ' AND awb_scanned_at IS NULL' : '';
-
-        return "channel = '{$channelEsc}' AND {$statusExpr} IN (".implode(',', $ready).") AND {$mintaClause}{$scanClause}";
+        return '('.implode(' OR ', $clauses).')'.$this->opsManualFinishExcludeSqlSuffix();
     }
 
     private function shopeeAwaitingAwbScanClauseSql(): ?string
     {
-        if (! $this->shopeeAwbGateEnabled() || ! $this->shopeeAwbScanGateEnabled()) {
+        if (! $this->marketplaceAwbGateEnabled() || ! $this->marketplaceAwbScanGateEnabled()) {
             return null;
         }
 
@@ -851,113 +899,64 @@ class MarketplaceChannelOrderOpsBucket
             ? $this->awbMintaDonePredicateSql()
             : 'awb_printed_at IS NOT NULL';
 
-        return "channel = '{$channelEsc}' AND {$statusExpr} IN (".implode(',', $ready).") AND ({$minta}) AND awb_scanned_at IS NULL";
-    }
+        $stale = $this->shopeeStaleProcessedMintaDonePredicateSql();
 
-    /**
-     * Platform status already past AWB queue (in transit, done, cancel) — do not keep on need_awb_print.
-     */
-    private function orderMapsToPostShipOpsBucket(MarketplaceChannelOrder $order): bool
-    {
-        $bucket = $this->opsBucketForOrderStatus(
-            (string) $order->channel,
-            $order->commerce_platform,
-            $order->order_status,
-            null,
-            null,
-            null,
-            null,
-            $this->orderReadyToShipCleared($order),
-        );
-
-        return in_array($bucket, [
-            self::BUCKET_IN_TRANSIT,
-            self::BUCKET_COMPLETED,
-            self::BUCKET_CANCELLED,
-            self::BUCKET_REQUEST_CANCEL,
-        ], true);
-    }
-
-    private function notPostShipOrderStatusSql(): string
-    {
-        $statuses = [];
-        foreach (['shopee', 'tiktok', 'tokopedia'] as $scope) {
-            foreach ([
-                self::BUCKET_IN_TRANSIT,
-                self::BUCKET_COMPLETED,
-                self::BUCKET_CANCELLED,
-                self::BUCKET_REQUEST_CANCEL,
-            ] as $bucket) {
-                foreach ($this->statusesForBucket($scope, $bucket) as $status) {
-                    $statuses[strtoupper(trim($status))] = true;
-                }
-            }
-        }
-
-        $quoted = array_map(
-            static fn (string $s) => "'".addslashes($s)."'",
-            array_keys($statuses),
-        );
-
-        return 'UPPER(TRIM(order_status)) NOT IN ('.implode(',', $quoted).')';
-    }
-
-    private function qualifiesForNeedAwbPrintBucket(MarketplaceChannelOrder $order): bool
-    {
-        if ($this->qualifiesForAwaitingAwbScan($order)) {
-            return true;
-        }
-
-        if ($this->shopeeAwbScanGateEnabled()
-            && $order->awb_scanned_at !== null
-            && $this->awbMintaDoneForOrder($order)) {
-            return false;
-        }
-
-        if ($order->awb_printed_at !== null) {
-            return false;
-        }
-
-        if ($this->awbDocumentColumnsAvailable() && $order->awb_document_ready_at !== null) {
-            if ($this->orderMapsToPostShipOpsBucket($order)) {
-                return false;
-            }
-
-            return true;
-        }
-
-        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE
-            || ! $this->shopeeAwbGateEnabled()) {
-            return false;
-        }
-
-        $upper = strtoupper(trim((string) ($order->order_status ?? '')));
-        $ready = array_map(
-            'strtoupper',
-            $this->statusesForBucket('shopee', self::BUCKET_READY_TO_SHIP),
-        );
-
-        return in_array($upper, $ready, true)
-            || ($upper === 'PROCESSED' && $this->awbMintaDoneForOrder($order));
+        return "channel = '{$channelEsc}' AND awb_scanned_at IS NULL AND ({$minta}) AND ({$statusExpr} IN ("
+            .implode(',', $ready).") OR {$stale})";
     }
 
     public function qualifiesForAwaitingAwbScan(MarketplaceChannelOrder $order): bool
     {
-        if (! $this->shopeeAwbScanGateEnabled()
-            || strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE
-            || $order->awb_scanned_at !== null
-            || ! $this->awbMintaDoneForOrder($order)) {
+        if (! $this->marketplaceAwbScanGateEnabled() || $order->awb_scanned_at !== null) {
             return false;
         }
 
+        $channel = strtolower((string) $order->channel);
         $upper = strtoupper(trim((string) ($order->order_status ?? '')));
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            if (! $this->awbMintaDoneForOrder($order)) {
+                return false;
+            }
+
+            $ready = array_map(
+                'strtoupper',
+                $this->statusesForBucket('shopee', self::BUCKET_READY_TO_SHIP),
+            );
+
+            return in_array($upper, $ready, true)
+                || ($upper === 'PROCESSED' && $this->awbMintaDoneForOrder($order));
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            $statusKey = strtoupper((string) $order->commerce_platform) === 'TOKOPEDIA'
+                ? 'tokopedia'
+                : 'tiktok';
+            $ready = array_map(
+                'strtoupper',
+                $this->statusesForBucket($statusKey, self::BUCKET_READY_TO_SHIP),
+            );
+
+            return in_array($upper, $ready, true);
+        }
+
+        return false;
+    }
+
+    private function tiktokAwaitingAwbScanClauseSql(): ?string
+    {
+        if (! $this->marketplaceAwbScanGateEnabled()) {
+            return null;
+        }
+
+        $channelEsc = addslashes(MarketplaceWebhookRecorder::CHANNEL_TIKTOK);
+        $statusExpr = 'UPPER(TRIM(order_status))';
         $ready = array_map(
-            'strtoupper',
-            $this->statusesForBucket('shopee', self::BUCKET_READY_TO_SHIP),
+            static fn (string $s) => "'".addslashes(strtoupper($s))."'",
+            $this->statusesForBucket('tiktok', self::BUCKET_READY_TO_SHIP),
         );
 
-        return in_array($upper, $ready, true)
-            || ($upper === 'PROCESSED' && $this->awbMintaDoneForOrder($order));
+        return "channel = '{$channelEsc}' AND awb_scanned_at IS NULL AND {$statusExpr} IN (".implode(',', $ready).')';
     }
 
     public function awbMintaDoneForOrder(MarketplaceChannelOrder $order): bool
@@ -1073,5 +1072,92 @@ class MarketplaceChannelOrderOpsBucket
     private function opsManualFinishIncludedPredicateSql(): string
     {
         return 'ops_manually_finished_at IS NOT NULL';
+    }
+
+    public function unprocessedSubStageChipLabel(MarketplaceChannelOrder $order): ?string
+    {
+        if ($this->qualifiesForAwaitingAwbScan($order)) {
+            return 'Perlu scan AWB';
+        }
+
+        if ($this->awbDocumentColumnsAvailable()) {
+            if ($order->awb_document_ready_at !== null && $order->awb_printed_at === null) {
+                return 'AWB ready';
+            }
+
+            if ($order->awb_document_requested_at !== null && $order->awb_document_ready_at === null) {
+                return 'Menunggu label';
+            }
+        }
+
+        return 'Siap proses';
+    }
+
+    private function shopeePreSiapKirimChannelPredicateSql(string $channelEsc): string
+    {
+        return "channel = '{$channelEsc}' AND ".$this->shopeePreSiapKirimStatusPredicateSql();
+    }
+
+    private function shopeePreSiapKirimStatusPredicateSql(): string
+    {
+        $statusExpr = 'UPPER(TRIM(order_status))';
+        $ready = array_map(
+            static fn (string $s) => "'".addslashes(strtoupper($s))."'",
+            $this->statusesForBucket('shopee', self::BUCKET_READY_TO_SHIP),
+        );
+        $gateNotMet = $this->shopeeReadyToShipGateNotMetPredicateSql();
+
+        return '('
+            ."({$statusExpr} = 'PROCESSED' OR {$statusExpr} IN (".implode(',', $ready).'))'
+            ." AND {$gateNotMet})";
+    }
+
+    private function shopeeReadyToShipGateNotMetPredicateSql(): string
+    {
+        if ($this->shopeeAwbScanGateEnabled()) {
+            $sql = '(awb_scanned_at IS NULL';
+            if ($this->awbDocumentColumnsAvailable()) {
+                $sql .= ' OR NOT ('.$this->awbMintaDonePredicateSql().')';
+            } else {
+                $sql .= ' OR awb_printed_at IS NULL';
+            }
+
+            return $sql.')';
+        }
+
+        return 'awb_printed_at IS NULL';
+    }
+
+    private function tiktokPreSiapKirimStatusPredicateSql(): string
+    {
+        $statusExpr = 'UPPER(TRIM(order_status))';
+        $shipment = array_map(
+            static fn (string $s) => "'".addslashes(strtoupper($s))."'",
+            $this->statusesForBucket('tiktok', self::BUCKET_UNPROCESSED),
+        );
+        $collection = array_map(
+            static fn (string $s) => "'".addslashes(strtoupper($s))."'",
+            $this->statusesForBucket('tiktok', self::BUCKET_READY_TO_SHIP),
+        );
+        $gateNotMet = $this->tiktokReadyToShipGateNotMetPredicateSql();
+
+        return '('
+            ."{$statusExpr} IN (".implode(',', $shipment).')'
+            ." OR ({$statusExpr} IN (".implode(',', $collection).") AND {$gateNotMet}))"
+        ;
+    }
+
+    private function tiktokReadyToShipGateNotMetPredicateSql(): string
+    {
+        return $this->marketplaceAwbScanGateEnabled()
+            ? 'awb_scanned_at IS NULL'
+            : '1 = 0';
+    }
+
+    private function tiktokReadyToShipAwbGateSqlSuffix(): string
+    {
+        return $this->marketplaceAwbScanGateEnabled()
+            ? ' AND awb_scanned_at IS NOT NULL'
+            : '';
     }
 }

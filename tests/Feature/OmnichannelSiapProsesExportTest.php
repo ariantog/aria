@@ -92,6 +92,7 @@ it('exports orders csv matching default unprocessed list filters', function () {
     $response = $this->actingAs($this->admin)
         ->get(route('omnichannel.orders.export-siap-proses', [
             'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
             'date_from' => '2026-11-20',
             'date_to' => $dateTo,
         ]));
@@ -106,8 +107,9 @@ it('exports orders csv matching default unprocessed list filters', function () {
     $lines = array_values(array_filter(explode("\n", trim($body)), fn ($line) => $line !== ''));
 
     expect($lines[0])->toBe('No Pesanan,SKU,Qty,EXPEDISI');
-    expect($lines)->toHaveCount(2);
+    expect($lines)->toHaveCount(3);
     expect($lines[1])->toBe('SP-EXPORT-UNPROC,GLOVE-01-BLACK-M,2,SPX Standard');
+    expect($lines[2])->toBe('SP-EXPORT-READY,GLOVE-01-BLACK-M,1,JNE');
     expect($lines[1])->toMatch('/^[^,]+,[^,]+,\d+,[^,]+$/');
 
     $dataCols = explode(',', $lines[1]);
@@ -116,7 +118,7 @@ it('exports orders csv matching default unprocessed list filters', function () {
     expect($dataCols[2])->not->toStartWith('"')->not->toStartWith('=');
     expect((int) $dataCols[2])->toBe(2);
 
-    expect($body)->not->toContain('SP-EXPORT-READY');
+    expect($body)->toContain('SP-EXPORT-READY');
 });
 
 it('shows export button on current orders ops view', function () {

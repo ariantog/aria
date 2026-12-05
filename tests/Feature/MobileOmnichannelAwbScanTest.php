@@ -66,7 +66,7 @@ it('scans shopee order by tracking and moves ops bucket to ready to ship', funct
 
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
     expect($ops->resolveOpsBucketCodeForOrder($order->fresh()))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
 
     $response = $this->actingAs($user, 'sanctum')->postJson('/api/mobile/v1/omnichannel/awb-scan', [
         'warehouse_id' => $warehouse->id,

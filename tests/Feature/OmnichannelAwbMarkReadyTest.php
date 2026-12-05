@@ -58,7 +58,7 @@ it('marks shopee order ready via web post without barcode scan', function () {
 
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
     expect($ops->resolveOpsBucketCodeForOrder($order->fresh()))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
 
     $this->actingAs($user)
         ->get(route('omnichannel.orders.show', ['channel' => 'shopee', 'orderRef' => 'MR-SHOPEE-1']))
