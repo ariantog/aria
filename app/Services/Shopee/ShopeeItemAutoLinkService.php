@@ -96,7 +96,7 @@ class ShopeeItemAutoLinkService
      */
     public function discoverForItem(Item $item): array
     {
-        if ((int) ($item->shopee_item_id ?? 0) > 0) {
+        if ($this->itemHasPreservedShopeeLinkIds($item)) {
             return $this->skipped('Already linked');
         }
 
@@ -507,12 +507,23 @@ class ShopeeItemAutoLinkService
             }, fn (Builder $query) => $query->whereRaw('0 = 1'));
     }
 
+    protected function itemHasPreservedShopeeLinkIds(Item $item): bool
+    {
+        return (int) ($item->shopee_item_id ?? 0) > 0
+            || (int) ($item->shopee_model_id ?? 0) > 0;
+    }
+
     protected function eligibleUnlinkedQuery(): Builder
     {
         return $this->eligibleBaseQuery()
             ->where(function (Builder $query) {
-                $query->whereNull('shopee_item_id')
-                    ->orWhere('shopee_item_id', '<=', 0);
+                $query->where(function (Builder $inner) {
+                    $inner->whereNull('shopee_item_id')
+                        ->orWhere('shopee_item_id', '<=', 0);
+                })->where(function (Builder $inner) {
+                    $inner->whereNull('shopee_model_id')
+                        ->orWhere('shopee_model_id', '<=', 0);
+                });
             })
             ->where(function (Builder $query) {
                 $query->whereRaw(

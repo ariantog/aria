@@ -163,6 +163,106 @@ it('does not link parent sku when aria sku is a specific variation', function ()
         ->and($item->fresh()->shopee_model_id)->toBe(1);
 });
 
+it('skips discover and preserves shopee ids when item and model are already linked', function () {
+    $warehouse = seedShopeeMappedWarehouse();
+
+    $item = Item::factory()->create([
+        'code' => 'ALREADY-LINKED-SKU',
+        'shopee_item_id' => 7001,
+        'shopee_model_id' => 8001,
+    ]);
+
+    seedShopeeAutoLinkStock($item, $warehouse);
+
+    $this->mock(ShopeeStockApiService::class, function (MockInterface $mock) {
+        $mock->shouldNotReceive('findExactModelSkuOnCatalogPage');
+        $mock->shouldNotReceive('discoverCandidatesForSku');
+        $mock->shouldNotReceive('modelsByItemIds');
+    });
+
+    $result = app(ShopeeItemAutoLinkService::class)->discoverForItem($item->fresh());
+
+    expect($result['outcome'])->toBe(ShopeeItemLinkAttempt::OUTCOME_SKIPPED)
+        ->and($result['message'])->toBe('Already linked')
+        ->and($item->fresh()->shopee_item_id)->toBe(7001)
+        ->and($item->fresh()->shopee_model_id)->toBe(8001);
+});
+
+it('skips discover and preserves partial shopee_model_id when item id is still empty', function () {
+    $warehouse = seedShopeeMappedWarehouse();
+
+    $item = Item::factory()->create([
+        'code' => 'PARTIAL-MODEL-ONLY',
+        'shopee_item_id' => null,
+        'shopee_model_id' => 8100,
+    ]);
+
+    seedShopeeAutoLinkStock($item, $warehouse);
+
+    $this->mock(ShopeeStockApiService::class, function (MockInterface $mock) {
+        $mock->shouldNotReceive('findExactModelSkuOnCatalogPage');
+        $mock->shouldNotReceive('discoverCandidatesForSku');
+    });
+
+    $result = app(ShopeeItemAutoLinkService::class)->discoverForItem($item->fresh());
+
+    expect($result['outcome'])->toBe(ShopeeItemLinkAttempt::OUTCOME_SKIPPED)
+        ->and($item->fresh()->shopee_item_id)->toBeNull()
+        ->and($item->fresh()->shopee_model_id)->toBe(8100);
+});
+
+it('does not pick already-linked skus in processBatch when another sku is unlinked', function () {
+    $warehouse = seedShopeeMappedWarehouse();
+
+    $linked = Item::factory()->create([
+        'code' => 'BATCH-LINKED',
+        'shopee_item_id' => 9000,
+        'shopee_model_id' => 9001,
+    ]);
+    seedShopeeAutoLinkStock($linked, $warehouse);
+
+    $unlinked = Item::factory()->create([
+        'code' => 'BATCH-UNLINKED-S',
+        'shopee_item_id' => null,
+        'shopee_model_id' => null,
+    ]);
+    seedShopeeAutoLinkStock($unlinked, $warehouse);
+
+    $this->mock(ShopeeStockApiService::class, function (MockInterface $mock) {
+        $mock->shouldReceive('isReady')->andReturn(true);
+        $mock->shouldReceive('itemNameSearchQueries')->andReturn(['BATCH-UNLINKED-S']);
+        $mock->shouldReceive('findExactModelSkuOnCatalogPage')->andReturn([
+            'matches' => [],
+            'api_calls' => 1,
+            'next_offset' => null,
+        ]);
+        $mock->shouldReceive('discoverCandidatesForSku')
+            ->once()
+            ->with('BATCH-UNLINKED-S', 50)
+            ->andReturn([
+                ['item_id' => 9100, 'item_sku' => 'BATCH-UNLINKED', 'item_name' => 'Batch'],
+            ]);
+        $mock->shouldReceive('modelsByItemIds')
+            ->once()
+            ->with([9100])
+            ->andReturn([
+                9100 => [
+                    ['model_id' => 9101, 'model_sku' => 'BATCH-UNLINKED-S'],
+                ],
+            ]);
+    });
+
+    app(ShopeeItemAutoLinkService::class)->processBatch(5);
+
+    $linked->refresh();
+    $unlinked->refresh();
+
+    expect($linked->shopee_item_id)->toBe(9000)
+        ->and($linked->shopee_model_id)->toBe(9001)
+        ->and($unlinked->shopee_item_id)->toBe(9100)
+        ->and($unlinked->shopee_model_id)->toBe(9101);
+});
+
 it('renders shopee auto link dashboard', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('shopee-stock-sync');
