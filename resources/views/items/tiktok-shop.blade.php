@@ -79,5 +79,7 @@ $tiktokPerms = \App\Models\TikTokShop::getPermissions();
             </div>
         </div>
     </div>
+
+    @include('items.partials.marketplace-links-extra', ['item' => $item, 'channel' => 'tiktok'])
 </div>
 @endsection

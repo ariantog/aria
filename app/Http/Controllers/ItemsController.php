@@ -524,7 +524,11 @@ class ItemsController extends Controller
     public function shopee(Item $item, \App\Services\Shopee\ShopeeStockApiService $stockApi)
     {
         Gate::authorize(\App\Models\ShopeeStock::getPermissions()['view']);
-        $item->load(['group', 'tags']);
+        $item->load([
+            'group',
+            'tags',
+            'marketplaceLinks' => fn ($q) => $q->orderBy('id'),
+        ]);
         [$msg, $data] = $this->fetchShopeeStock($item, $stockApi);
 
         $openApi = $stockApi->openApiClient();
@@ -615,7 +619,11 @@ class ItemsController extends Controller
             abort(403);
         }
 
-        $item->load(['group', 'tags']);
+        $item->load([
+            'group',
+            'tags',
+            'marketplaceLinks' => fn ($q) => $q->orderBy('id'),
+        ]);
 
         return view('items.tiktok-shop', [
             'item' => $item,
@@ -755,7 +763,9 @@ class ItemsController extends Controller
         abort_unless(Gate::any([
             \App\Models\Omnichannel::getPermissions()['view'],
             ShopeeStock::getPermissions()['sync'],
+            ShopeeStock::getPermissions()['view'],
             TikTokShop::getPermissions()['item_link'],
+            TikTokShop::getPermissions()['view'],
         ]), 403);
 
         $validated = $request->validate([
@@ -807,7 +817,9 @@ class ItemsController extends Controller
         abort_unless(Gate::any([
             \App\Models\Omnichannel::getPermissions()['view'],
             ShopeeStock::getPermissions()['sync'],
+            ShopeeStock::getPermissions()['view'],
             TikTokShop::getPermissions()['item_link'],
+            TikTokShop::getPermissions()['view'],
         ]), 403);
 
         $result = $linkManage->deleteLink($item, $link);
