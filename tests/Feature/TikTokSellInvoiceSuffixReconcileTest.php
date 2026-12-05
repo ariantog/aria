@@ -8,6 +8,7 @@ use App\Models\Transaction;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 
 beforeEach(function () {
@@ -172,6 +173,32 @@ it('eligibility resolveInvoice matches canonical suffixed invoice', function () 
     $invoice = app(\App\Services\Marketplace\OmnichannelPostSellEligibility::class)->resolveInvoice($order);
 
     expect($invoice)->toBe('TT-'.$orderRef.'-32327');
+});
+
+it('reconcile batch backfills old orders outside rolling window', function () {
+    $orderRef = 'OLD-TT-SUFFIX-RECONCILE';
+    $order = seedTikTokSuffixReconcileOrder($orderRef);
+    $order->forceFill([
+        'marketplace_ordered_at' => now()->subDays(90),
+        'last_event_at' => now()->subDays(60),
+    ])->saveQuietly();
+
+    $suffixInvoice = 'TT-'.$orderRef.'-32327';
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $suffixInvoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+    ]);
+
+    $updated = app(MarketplaceSellPostGuard::class)->reconcileNativeChannelOrdersWithExistingTransactions(
+        app(OmnichannelPostSellEligibility::class),
+        500,
+    );
+
+    expect($updated)->toBeGreaterThanOrEqual(1);
+
+    $order->refresh();
+    expect((int) $order->posted_transaction_id)->toBe((int) $txn->id);
 });
 
 it('native tiktok post creates sell with suffixed invoice when store mapped', function () {

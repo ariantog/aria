@@ -62,7 +62,7 @@ it('shows jubelio queue when jubelio row exists without aria sell', function () 
         ->and($state['invoice'])->toBe('SP-261201QEA61CCW');
 });
 
-it('appends existing invoice on duplicate transaction block reason', function () {
+it('shows linked when sell exists on canonical invoice without posted_transaction_id backfill', function () {
     config([
         'marketplace.post_sell.enabled' => true,
         'marketplace.post_sell.channels' => ['tiktok'],
@@ -74,13 +74,14 @@ it('appends existing invoice on duplicate transaction block reason', function ()
         'shop_ref' => '7495540735365777507',
         'order_status' => 'AWAITING_COLLECTION',
         'aria_warehouse_id' => 1,
+        'posted_transaction_id' => 0,
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
     ]);
 
     $invoice = app(\App\Services\Marketplace\OmnichannelPostSellEligibility::class)->resolveInvoice($order);
-    Transaction::factory()->create([
+    $txn = Transaction::factory()->create([
         'type' => Transaction::TYPE_SELL,
         'invoice' => $invoice,
         'submit_type' => Transaction::SUBMIT_TYPE_MANUAL,
@@ -88,8 +89,37 @@ it('appends existing invoice on duplicate transaction block reason', function ()
 
     $state = app(OmnichannelOrderSellPostListState::class)->resolve($order);
 
-    expect($state['state'])->toBe(OmnichannelOrderSellPostListState::STATE_BLOCKED)
-        ->and($state['reject_reason'])->toBe('Transaction sudah ada. (invoice: '.$invoice.')');
+    expect($state['state'])->toBe(OmnichannelOrderSellPostListState::STATE_LINKED)
+        ->and($state['posted_transaction_id'])->toBe($txn->id)
+        ->and($state['reject_reason'])->toBeNull();
+});
+
+it('shows linked when jubelio suffixed TT sell exists without prefetch', function () {
+    $orderRef = '586928090015303551';
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => $orderRef,
+        'shop_ref' => 'shop-1',
+        'order_status' => 'IN_TRANSIT',
+        'posted_transaction_id' => 0,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    $suffixInvoice = 'TT-'.$orderRef.'-32327';
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $suffixInvoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+    ]);
+
+    $state = app(OmnichannelOrderSellPostListState::class)->resolve($order);
+
+    expect($state['state'])->toBe(OmnichannelOrderSellPostListState::STATE_LINKED)
+        ->and($state['posted_transaction_id'])->toBe($txn->id)
+        ->and($state['invoice'])->toBe($suffixInvoice)
+        ->and($state['reject_reason'])->toBeNull();
 });
 
 it('shows linked with transaction id when sell exists but channel row not backfilled', function () {
