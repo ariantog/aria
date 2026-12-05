@@ -482,6 +482,84 @@ it('shows perlu scan awb ops chip when shopee ready to ship awb printed but not 
         ->assertSee('Perlu scan AWB', false);
 });
 
+it('keeps tiktok awaiting collection in unprocessed until awb scan', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
+        $this->markTestSkipped('awb_scanned_at column missing');
+    }
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => 'TT-COLL-NO-SCAN',
+        'shop_ref' => 'shop-tt-1',
+        'order_status' => 'AWAITING_COLLECTION',
+        'awb_scanned_at' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', ['view' => 'orders', 'ops_bucket' => 'unprocessed']))
+        ->assertOk()
+        ->assertSee('TT-COLL-NO-SCAN', false);
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', ['view' => 'orders', 'ops_bucket' => 'ready_to_ship']))
+        ->assertOk()
+        ->assertDontSee('TT-COLL-NO-SCAN', false);
+});
+
+it('filters need awb print bucket to tiktok awaiting collection without scan', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
+        $this->markTestSkipped('awb_scanned_at column missing');
+    }
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => 'TT-NEED-SCAN',
+        'shop_ref' => 'shop-tt-1',
+        'order_status' => 'AWAITING_COLLECTION',
+        'awb_scanned_at' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => 'TT-AWAIT-SHIP',
+        'shop_ref' => 'shop-tt-1',
+        'order_status' => 'AWAITING_SHIPMENT',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => 'need_awb_print',
+        ]))
+        ->assertOk()
+        ->assertSee('TT-NEED-SCAN', false)
+        ->assertDontSee('TT-AWAIT-SHIP', false);
+});
+
+it('shows perlu scan awb chip for tiktok awaiting collection without scan', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
+        $this->markTestSkipped('awb_scanned_at column missing');
+    }
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => 'TT-CHIP-SCAN',
+        'shop_ref' => 'shop-tt-1',
+        'order_status' => 'AWAITING_COLLECTION',
+        'awb_scanned_at' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    expect($ops->rowOpsBucketChipLabel($order))->toBe('Perlu scan AWB');
+});
+
 it('shows siap proses ops chip when shopee ready to ship without awb printed', function () {
     if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
         $this->markTestSkipped('awb_scanned_at column missing');
