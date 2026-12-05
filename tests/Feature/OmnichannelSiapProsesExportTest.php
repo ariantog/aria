@@ -19,8 +19,8 @@ it('denies siap proses export without orders permission', function () {
         ->assertForbidden();
 });
 
-it('exports unprocessed orders as siap proses csv with canonical headers and filename', function () {
-  $item = Item::factory()->create([
+it('exports orders csv matching default unprocessed list filters', function () {
+    $item = Item::factory()->create([
         'code' => 'GLOVE-01-BLACK-M',
         'shopee_item_id' => 9001,
         'shopee_model_id' => 9002,
@@ -100,7 +100,7 @@ it('exports unprocessed orders as siap proses csv with canonical headers and fil
     $response->assertHeader('content-type', 'text/csv; charset=UTF-8');
 
     $disposition = (string) $response->headers->get('content-disposition');
-    expect($disposition)->toContain('laporan siap proses 251126.csv');
+    expect($disposition)->toContain('laporan pesanan 251126.csv');
 
     $body = $response->streamedContent();
     $lines = array_values(array_filter(explode("\n", trim($body)), fn ($line) => $line !== ''));
@@ -115,6 +115,8 @@ it('exports unprocessed orders as siap proses csv with canonical headers and fil
     expect($dataCols[2])->toMatch('/^\d+$/');
     expect($dataCols[2])->not->toStartWith('"')->not->toStartWith('=');
     expect((int) $dataCols[2])->toBe(2);
+
+    expect($body)->not->toContain('SP-EXPORT-READY');
 });
 
 it('shows export button on current orders ops view', function () {
@@ -131,11 +133,11 @@ it('shows export button on current orders ops view', function () {
         ->get(route('omnichannel.orders.index', ['view' => 'orders']))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-siap-proses-export"', false)
-        ->assertSee('Export Siap proses (CSV)', false);
+        ->assertSee('Export (CSV)', false);
 });
 
-it('forces unprocessed bucket even when export requested from ready_to_ship list', function () {
-    $item = Item::factory()->create(['code' => 'LOOPBAND-01', 'shopee_item_id' => 1, 'shopee_model_id' => 2]);
+it('exports ready_to_ship bucket when that ops tab filter is active', function () {
+    Item::factory()->create(['code' => 'LOOPBAND-01', 'shopee_item_id' => 1, 'shopee_model_id' => 2]);
 
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
@@ -178,6 +180,25 @@ it('forces unprocessed bucket even when export requested from ready_to_ship list
         'first_received_at' => now(),
     ]);
 
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => 'SP-SKIP-READY',
+        'channel_status' => 'READY_TO_SHIP',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'LOOPBAND-01',
+                    'qty' => 3,
+                    'shopee_item_id' => 1,
+                    'shopee_model_id' => 2,
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
     $body = $this->actingAs($this->admin)
         ->get(route('omnichannel.orders.export-siap-proses', [
             'view' => 'orders',
@@ -186,6 +207,61 @@ it('forces unprocessed bucket even when export requested from ready_to_ship list
         ->assertOk()
         ->streamedContent();
 
-    expect($body)->toContain('SP-ONLY-UNPROC')
-        ->and($body)->not->toContain('SP-SKIP-READY');
+    expect($body)->toContain('SP-SKIP-READY')
+        ->and($body)->not->toContain('SP-ONLY-UNPROC');
+});
+
+it('exports unprocessed bucket when ops_bucket unprocessed is in the query', function () {
+    Item::factory()->create(['code' => 'LOOPBAND-01', 'shopee_item_id' => 1, 'shopee_model_id' => 2]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'SP-UNPROC-EXPLICIT',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'PROCESSED',
+        'shipping_agent' => 'Anteraja Reguler',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => 'SP-UNPROC-EXPLICIT',
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'LOOPBAND-01',
+                    'qty' => 1,
+                    'shopee_item_id' => 1,
+                    'shopee_model_id' => 2,
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'SP-READY-OTHER',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'READY_TO_SHIP',
+        'awb_printed_at' => now(),
+        'shipping_agent' => 'J&T',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $body = $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.export-siap-proses', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+        ]))
+        ->assertOk()
+        ->streamedContent();
+
+    expect($body)->toContain('SP-UNPROC-EXPLICIT')
+        ->and($body)->not->toContain('SP-READY-OTHER');
 });
