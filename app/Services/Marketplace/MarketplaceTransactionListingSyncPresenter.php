@@ -4,8 +4,11 @@ namespace App\Services\Marketplace;
 
 use App\Models\Item;
 use App\Models\Transaction;
+use App\Models\TransactionMarketplaceListingSyncRun;
+use App\Models\TransactionMarketplaceListingSyncRunLine;
 use App\Models\User;
 use App\Services\Jubelio\JubelioStockSync;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Transaction show — marketplace listing qty push (pilot; listing APIs only).
@@ -16,6 +19,7 @@ class MarketplaceTransactionListingSyncPresenter
         private MarketplaceListingPushTargetResolver $targets,
         private MarketplaceListingPushAllowlist $allowlist,
         private MarketplaceListingPushAuditSummary $auditSummary,
+        private TransactionMarketplaceListingItemChannels $itemChannels,
     ) {}
 
     /**
@@ -146,33 +150,171 @@ class MarketplaceTransactionListingSyncPresenter
 
         if (in_array($syncCek, ['S', 'B'], true)) {
             $warehouseId = (int) $transaction->sender_id;
-            $panels[] = [
-                'side' => JubelioStockSync::SIDE_SENDER,
-                'warehouse_name' => $transaction->sender->name ?? '',
-                'channels' => $this->channelsWithStatus(
-                    $warehouseId,
-                    $orderRef,
-                    MarketplaceListingStockPusher::TRIGGER_TRANSACTION_MANUAL,
-                    $itemIds,
-                ),
-            ];
+            $panels[] = $this->buildSidePanel(
+                $transaction,
+                JubelioStockSync::SIDE_SENDER,
+                $warehouseId,
+                $transaction->sender->name ?? '',
+                $orderRef,
+                $itemIds,
+            );
         }
 
         if (in_array($syncCek, ['R', 'B'], true)) {
             $warehouseId = (int) $transaction->receiver_id;
-            $panels[] = [
-                'side' => JubelioStockSync::SIDE_RECEIVER,
-                'warehouse_name' => $transaction->receiver->name ?? '',
-                'channels' => $this->channelsWithStatus(
-                    $warehouseId,
-                    $orderRef,
-                    MarketplaceListingStockPusher::TRIGGER_TRANSACTION_MANUAL,
-                    $itemIds,
-                ),
-            ];
+            $panels[] = $this->buildSidePanel(
+                $transaction,
+                JubelioStockSync::SIDE_RECEIVER,
+                $warehouseId,
+                $transaction->receiver->name ?? '',
+                $orderRef,
+                $itemIds,
+            );
         }
 
         return $panels;
+    }
+
+    /**
+     * @param  list<int>  $itemIds
+     * @return array<string, mixed>
+     */
+    private function buildSidePanel(
+        Transaction $transaction,
+        int $side,
+        int $warehouseId,
+        string $warehouseName,
+        string $orderRef,
+        array $itemIds,
+    ): array {
+        $channels = $this->channelsWithStatus(
+            $warehouseId,
+            $orderRef,
+            MarketplaceListingStockPusher::TRIGGER_TRANSACTION_MANUAL,
+            $itemIds,
+        );
+
+        $skippedUnlinked = $this->previewSkippedUnlinked($transaction, $warehouseId);
+        $lastRun = $this->lastRunForSide((int) $transaction->id, $side);
+        $runSkipped = $this->skippedUnlinkedFromRun($lastRun);
+
+        $aggregateStatus = $this->aggregateChannelStatus($channels);
+        if ($lastRun !== null && in_array($lastRun->outcome, [
+            TransactionMarketplaceListingSyncRun::OUTCOME_PARTIAL,
+            TransactionMarketplaceListingSyncRun::OUTCOME_FAILED,
+        ], true)) {
+            $aggregateStatus = $lastRun->outcome === TransactionMarketplaceListingSyncRun::OUTCOME_PARTIAL
+                ? 'partial'
+                : 'failed';
+        } elseif ($lastRun !== null && $lastRun->outcome === TransactionMarketplaceListingSyncRun::OUTCOME_SUCCESS) {
+            $aggregateStatus = 'success';
+        }
+
+        $hasFailedRetry = $lastRun !== null && $lastRun->lines()
+            ->where('outcome', TransactionMarketplaceListingSyncRunLine::OUTCOME_FAILED)
+            ->where('channel', '!=', '')
+            ->exists();
+
+        $linkableCount = $transaction->details
+            ->map(fn ($detail) => $detail->item)
+            ->filter(fn ($item) => $item instanceof Item)
+            ->unique('id')
+            ->filter(fn (Item $item) => $this->itemChannels->itemHasAnyPushableChannel($item, $warehouseId))
+            ->count();
+
+        return [
+            'side' => $side,
+            'warehouse_name' => $warehouseName,
+            'channels' => $channels,
+            'linkable_line_count' => $linkableCount,
+            'skipped_unlinked' => $runSkipped !== [] ? $runSkipped : $skippedUnlinked,
+            'status' => $aggregateStatus,
+            'last_run_at' => $lastRun?->created_at?->format('Y-m-d H:i'),
+            'last_run_summary' => $lastRun?->summary_message,
+            'has_failed_retry' => $hasFailedRetry,
+            'last_run_outcome' => $lastRun?->outcome,
+        ];
+    }
+
+    /**
+     * @return list<array{item_id: int, item_code: string, reason: string}>
+     */
+    private function previewSkippedUnlinked(Transaction $transaction, int $warehouseId): array
+    {
+        $rows = [];
+        foreach ($transaction->details as $detail) {
+            $item = $detail->item;
+            if (! $item instanceof Item) {
+                continue;
+            }
+            if ($this->itemChannels->itemHasAnyPushableChannel($item, $warehouseId)) {
+                continue;
+            }
+            $rows[] = [
+                'item_id' => (int) $item->id,
+                'item_code' => (string) $item->code,
+                'reason' => $this->itemChannels->notLinkedReason($item, $warehouseId),
+            ];
+        }
+
+        return $rows;
+    }
+
+    private function lastRunForSide(int $transactionId, int $side): ?TransactionMarketplaceListingSyncRun
+    {
+        if (! Schema::hasTable('transaction_marketplace_listing_sync_runs')) {
+            return null;
+        }
+
+        return TransactionMarketplaceListingSyncRun::query()
+            ->where('transaction_id', $transactionId)
+            ->where('side', $side)
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /**
+     * @return list<array{item_id: int, item_code: string, reason: string}>
+     */
+    private function skippedUnlinkedFromRun(?TransactionMarketplaceListingSyncRun $run): array
+    {
+        if ($run === null || ! Schema::hasTable('transaction_marketplace_listing_sync_run_lines')) {
+            return [];
+        }
+
+        return $run->lines()
+            ->where('outcome', TransactionMarketplaceListingSyncRunLine::OUTCOME_SKIPPED_NOT_LINKED)
+            ->get()
+            ->map(fn ($line) => [
+                'item_id' => (int) $line->item_id,
+                'item_code' => (string) $line->item_code,
+                'reason' => (string) ($line->detail ?? 'Tidak terhubung ke marketplace.'),
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $channels
+     */
+    private function aggregateChannelStatus(array $channels): ?string
+    {
+        if ($channels === []) {
+            return null;
+        }
+
+        $statuses = collect($channels)->pluck('status')->filter()->values();
+        if ($statuses->contains('failed')) {
+            return 'failed';
+        }
+        if ($statuses->contains('warning')) {
+            return 'warning';
+        }
+        if ($statuses->contains('success')) {
+            return 'success';
+        }
+
+        return null;
     }
 
     /**

@@ -11,21 +11,24 @@ Manual **Aria submit** transactions can push **computed listing sellable** to ma
 | Mapping | At least one `marketplace_warehouse_syncs` row (or legacy `shopee_syncs` / `tiktok_shop_syncs`) on the relevant gudang. |
 | Permission | `omnichannel-listing-push`, or `omnichannel-settings`, or `transactions-transaction-sync`, or `transactions-show`; superadmin bypass. |
 
-**Move** shows **per marketplace** push/retry for sender and receiver gudang (Shopee and TikTok independently), analogous to Jubelio A/B sides.
+**Move** shows **one push per gudang side** (sender and receiver when both mapped). Each push runs **Shopee + TikTok Shop** together for linkable line SKUs.
 
 ## SKU coverage
 
 **Manual push** sends **every line item** on the transaction that has marketplace mapping; SKUs without Shopee item/model or TikTok product/sku link are reported as errors in the flash. **`MARKETPLACE_STOCK_PUSH_ITEM_IDS` does not apply** — that allowlist gates only automatic return listing sync (`OMNICHANNEL_RETURN_LISTING_SYNC` webhook / verify paths).
 
-Audit: `marketplace_listing_stock_pushes` with `trigger = transaction_manual`. Failed rows store **`error_message`** (plus `response_snippet` / HTTP status when present).
+Audit:
 
-The show page displays **last status per channel** on each warehouse side. After a failure, use **Retry Shopee** or **Retry TikTok Shop** (not one combined retry).
+- Per location API call: `marketplace_listing_stock_pushes` with `trigger = transaction_manual` (failed rows store **`error_message`**).
+- Per user sync attempt: `transaction_marketplace_listing_sync_runs` + `transaction_marketplace_listing_sync_run_lines` (skipped-not-linked, per-channel success/failure).
+
+The show page displays **aggregate status** per warehouse side, per-channel sub-status, skipped unlinked SKUs, and **Re-sync baris gagal saja** when the last run had failures.
 
 **TikTok / Tokopedia** uses Partner `POST /product/{version}/products/{product_id}/inventory/update` via `TikTokListingStockWriter` (same OAuth as omnichannel TikTok reads). Path `{version}` defaults to **`202309`** (`TIKTOK_SHOP_INVENTORY_API_VERSION`), not product search `202502`. Tokopedia rows use `commerce_platform=TOKOPEDIA` on warehouse sync mapping; API path is the same Partner stack.
 
 ## Routes
 
-- `POST /transactions/{transaction}/marketplace-listing-sync` — body `side`: `1` = sender, `2` = receiver (Jubelio convention); optional `channel`: `shopee` | `tiktok` (omit = all mapped channels on that side).
+- `POST /transactions/{transaction}/marketplace-listing-sync` — body `side`: `1` = sender, `2` = receiver (Jubelio convention); optional `mode`: `all` (default) | `failed_only`; legacy optional `channel` for maintainer tooling only.
 
 ## Related docs
 
