@@ -5,11 +5,9 @@ namespace App\Services\Marketplace;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\WarehouseItem;
-use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\WarehouseOnOrderService;
 use App\Support\ShopeeTestPushDetector;
 use Illuminate\Support\Facades\Schema;
-use Throwable;
 
 /**
  * Increment warehouse_item.on_order when Shopee ops must pack / print AWB (no Jubelio placeholder).
@@ -22,7 +20,6 @@ class ShopeePushWebhookOnOrderApplicator
         private ShopeeOrderLineSummary $lineSummary,
         private WarehouseOnOrderService $warehouseOnOrder,
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
-        private ShopeeAdminOpenApiService $shopeeApi,
         private OmnichannelPostSellItemMatcher $itemMatcher,
         private ShopeeFlexiOnOrderFollowUp $flexiOnOrderFollowUp,
         private OmnichannelOnOrderPendingLineService $pendingLines,
@@ -121,13 +118,6 @@ class ShopeePushWebhookOnOrderApplicator
         $lines = $this->lineSummary->fromOrderRow($detailRow ?? $pushData)['lines'] ?? [];
 
         if ($lines === []) {
-            $detailRow = $this->fetchOrderDetailRow($orderRef, $shopId) ?? $detailRow;
-            if ($detailRow !== null) {
-                $lines = $this->lineSummary->fromOrderRow($detailRow)['lines'] ?? [];
-            }
-        }
-
-        if ($lines === []) {
             return;
         }
 
@@ -197,30 +187,6 @@ class ShopeePushWebhookOnOrderApplicator
             if ($this->warehouseOnOrder->columnAvailable()) {
                 WarehouseItem::applyOnOrderDelta($warehouseId, $itemId, $qty);
             }
-        }
-    }
-
-    /**
-     * @return array<string, mixed>|null
-     */
-    private function fetchOrderDetailRow(string $orderSn, ?int $shopId): ?array
-    {
-        $orderSn = trim($orderSn);
-        if ($orderSn === '') {
-            return null;
-        }
-
-        try {
-            $detail = $this->shopeeApi->getOrderDetail(
-                $orderSn,
-                $shopId,
-                ShopeeFlexiOrderDetailFields::OPTIONAL,
-            );
-            $row = is_array($detail) ? ($detail['response']['order_list'][0] ?? null) : null;
-
-            return is_array($row) ? $row : null;
-        } catch (Throwable) {
-            return null;
         }
     }
 

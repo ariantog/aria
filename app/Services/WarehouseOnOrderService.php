@@ -77,14 +77,24 @@ class WarehouseOnOrderService
      */
     public function releaseOnPhysicalDeduct(int $warehouseId, int $itemId, float $deductQty): void
     {
+        $this->releaseOnPhysicalDeductReturningQty($warehouseId, $itemId, $deductQty);
+    }
+
+    /**
+     * @return float Qty actually released from on_order (0 when column unavailable or nothing to release).
+     */
+    public function releaseOnPhysicalDeductReturningQty(int $warehouseId, int $itemId, float $deductQty): float
+    {
         if ($warehouseId <= 0 || $itemId <= 0 || $deductQty <= 0 || ! $this->columnAvailable()) {
-            return;
+            return 0.0;
         }
 
         $releaseQty = min($deductQty, $this->currentOnOrder($warehouseId, $itemId));
         if ($releaseQty > 0) {
             WarehouseItem::applyOnOrderDelta($warehouseId, $itemId, -$releaseQty);
         }
+
+        return $releaseQty;
     }
 
     private function currentOnOrder(int $warehouseId, int $itemId): float
