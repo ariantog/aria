@@ -2,10 +2,12 @@
 
 namespace App\Services\Marketplace;
 
+use App\Jobs\EnrichMarketplaceChannelOrderJob;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
@@ -21,6 +23,7 @@ class OmnichannelOrdersPageRefreshService
         private MarketplaceChannelOrderDetailEnricher $detailEnricher,
         private ShopeeOrderShadowRecorder $shopeeShadowRecorder,
         private MarketplaceChannelOrderDataCompleteness $dataCompleteness,
+        private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
     ) {}
 
     /**
@@ -76,6 +79,95 @@ class OmnichannelOrdersPageRefreshService
 
         $this->detailEnricher->enrichOrder($order, forceRefresh: true);
         $order->refresh();
+
+        $this->finishRefreshPipeline($order);
+    }
+
+    /**
+     * After shadow/API writes: sync live status, recompute ops flags, queue cron enrich when gaps remain.
+     */
+    public function finishRefreshPipeline(MarketplaceChannelOrder $order): void
+    {
+        $this->syncPlatformOrderStatusFromStoredDetail($order);
+        $order->refresh();
+        $this->postSellFlagsRefresher->refreshOrder($order);
+        $this->enqueueEnrichIfIncomplete($order);
+    }
+
+    /**
+     * Hydrate channel order from an already-fresh Shopee shadow row (no second get_order_detail).
+     */
+    public function syncChannelOrderAfterShopeeShadow(string $orderRef): void
+    {
+        $orderRef = trim($orderRef);
+        if ($orderRef === '' || ! Schema::hasTable('marketplace_channel_orders')) {
+            return;
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return;
+        }
+
+        $this->warehousePersist->hydrateListPage(collect([$order]));
+        $order->refresh();
+        $this->detailEnricher->enrichOrder($order, forceRefresh: true);
+        $order->refresh();
+        $this->finishRefreshPipeline($order);
+    }
+
+    public function enqueueEnrichIfIncomplete(MarketplaceChannelOrder $order): void
+    {
+        $order->refresh();
+        if ($this->dataCompleteness->isDataComplete($order)) {
+            return;
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'detail_enriched_at')) {
+            $order->detail_enriched_at = null;
+            $order->save();
+        }
+
+        $connection = (string) config('queue.default', 'sync');
+        if ($connection === 'sync') {
+            return;
+        }
+
+        Bus::dispatch(new EnrichMarketplaceChannelOrderJob(
+            (string) $order->channel,
+            (string) $order->order_ref,
+        ));
+    }
+
+    public function syncPlatformOrderStatusFromStoredDetail(MarketplaceChannelOrder $order): void
+    {
+        $channel = strtolower((string) $order->channel);
+        $liveStatus = null;
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && Schema::hasTable('marketplace_order_shadows')) {
+            $shadow = MarketplaceOrderShadow::query()
+                ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
+                ->where('external_order_sn', (string) $order->order_ref)
+                ->first();
+            if ($shadow !== null && filled($shadow->channel_status)) {
+                $liveStatus = strtoupper(trim((string) $shadow->channel_status));
+            }
+        }
+
+        if ($liveStatus === null || $liveStatus === '') {
+            return;
+        }
+
+        if (strtoupper(trim((string) $order->order_status)) === $liveStatus) {
+            return;
+        }
+
+        $order->order_status = $liveStatus;
+        $order->save();
     }
 
     /**

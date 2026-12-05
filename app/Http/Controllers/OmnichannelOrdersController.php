@@ -518,7 +518,56 @@ class OmnichannelOrdersController extends Controller
             'statusPresenter' => $statusPresenter,
             'manualPost' => $manualPost,
             'stockPost' => $stockPost,
+            'liveUpdateUrl' => $this->channelOrderLiveUpdateRoute(strtolower($channel), $orderRef),
         ]);
+    }
+
+    public function updateTikTokFromLive(
+        Request $request,
+        string $orderRef,
+        OmnichannelOrdersPageRefreshService $pageRefresh,
+    ): RedirectResponse {
+        return $this->updateChannelOrderFromLive($request, 'tiktok', $orderRef, $pageRefresh);
+    }
+
+    public function updateTokopediaFromLive(
+        Request $request,
+        string $orderRef,
+        OmnichannelOrdersPageRefreshService $pageRefresh,
+    ): RedirectResponse {
+        return $this->updateChannelOrderFromLive($request, 'tokopedia', $orderRef, $pageRefresh);
+    }
+
+    private function updateChannelOrderFromLive(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        OmnichannelOrdersPageRefreshService $pageRefresh,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        $urlChannel = strtolower($channel);
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Tabel orders belum ada — jalankan migrasi.');
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order tidak ditemukan.');
+        }
+
+        $pageRefresh->refreshOne($order);
+
+        return $this->redirectToOrderShow($urlChannel, $orderRef)
+            ->with('success', 'Order detail updated from live marketplace API.');
     }
 
     /**
@@ -744,6 +793,15 @@ class OmnichannelOrdersController extends Controller
             'block_reason' => $displayBlock,
             'post_sell_block_reason' => $columnReason,
         ];
+    }
+
+    private function channelOrderLiveUpdateRoute(string $urlChannel, string $orderRef): ?string
+    {
+        return match ($urlChannel) {
+            'tiktok' => route('omnichannel.tiktok.update', ['orderRef' => $orderRef]),
+            'tokopedia' => route('omnichannel.tokopedia.update', ['orderRef' => $orderRef]),
+            default => null,
+        };
     }
 
     private function redirectToOrderShow(string $urlChannel, string $orderRef): RedirectResponse
