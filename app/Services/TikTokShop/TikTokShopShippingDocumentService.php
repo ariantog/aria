@@ -206,7 +206,7 @@ class TikTokShopShippingDocumentService
             return $labelPdf;
         }
 
-        if ($this->fallbackIntegratedLabelEnabled()) {
+        if ($this->fallbackIntegratedLabelEnabled() && $tableLines !== []) {
             try {
                 $context = $this->awbLabelContextResolver->resolve(
                     $shopCipher,
