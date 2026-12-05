@@ -3,6 +3,7 @@
 namespace App\Services\TikTokShop;
 
 use App\Models\Item;
+use App\Services\Marketplace\MarketplaceItemLinkCollisionGuard;
 use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 
 /**
@@ -12,6 +13,7 @@ class TikTokShopItemLinkApplier
 {
     public function __construct(
         private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
+        private MarketplaceItemLinkCollisionGuard $linkCollisionGuard,
     ) {}
 
     /**
@@ -61,6 +63,11 @@ class TikTokShopItemLinkApplier
             $this->refreshPostSellFlags($item);
 
             return ['ok' => true, 'unchanged' => true, 'tiktok_shop_sku_id' => $skuId];
+        }
+
+        $collision = $this->linkCollisionGuard->tiktokPairOwnedByOtherItem($item, $productId, $skuId);
+        if ($collision !== null) {
+            return ['ok' => false, 'message' => $collision];
         }
 
         $this->persistLinkOnly($item, $productId, $skuId);

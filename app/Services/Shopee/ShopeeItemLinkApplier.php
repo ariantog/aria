@@ -3,6 +3,7 @@
 namespace App\Services\Shopee;
 
 use App\Models\Item;
+use App\Services\Marketplace\MarketplaceItemLinkCollisionGuard;
 use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 
 /**
@@ -16,6 +17,7 @@ class ShopeeItemLinkApplier
     public function __construct(
         private ShopeeStockApiService $stockApi,
         private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
+        private MarketplaceItemLinkCollisionGuard $linkCollisionGuard,
     ) {}
 
     /**
@@ -64,6 +66,11 @@ class ShopeeItemLinkApplier
             $this->refreshPostSellFlags($item);
 
             return ['ok' => true, 'unchanged' => true, 'shopee_model_id' => $storedModelId];
+        }
+
+        $collision = $this->linkCollisionGuard->shopeePairOwnedByOtherItem($item, $shopeeItemId, $storedModelId);
+        if ($collision !== null) {
+            return ['ok' => false, 'message' => $collision];
         }
 
         $this->persistLinkOnly($item, $shopeeItemId, $storedModelId);
