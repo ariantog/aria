@@ -8,6 +8,9 @@ use Illuminate\Support\Facades\Schema;
 
 class OmnichannelUserWarehouseScope
 {
+    public function __construct(
+        private MarketplaceWebhookShopWarehouseResolver $shopWarehouseResolver,
+    ) {}
     public function seesAllWarehousesIncludingUnmapped(?User $user): bool
     {
         if ($user === null) {
@@ -61,8 +64,10 @@ class OmnichannelUserWarehouseScope
     }
 
     /**
-     * Restrict current-orders list + stats to mapped warehouses the viewer may see.
-     * Unmapped rows (null/0 aria_warehouse_id) are limited to all-warehouse viewers.
+     * Restrict current-orders list + stats to warehouses the viewer may see.
+     * Mapped rows: aria_warehouse_id in the user's allowed set.
+     * Unmapped rows (null/0 aria_warehouse_id): all-warehouse viewers, or scoped viewers when
+     * shop_ref maps to one of their warehouses (same rule as the list warehouse filter).
      *
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
@@ -79,7 +84,29 @@ class OmnichannelUserWarehouseScope
             return;
         }
 
-        $query->whereIn('aria_warehouse_id', $allowed);
+        $shopRefsForAllowed = [];
+        foreach ($allowed as $warehouseId) {
+            $shopRefsForAllowed = array_merge(
+                $shopRefsForAllowed,
+                $this->shopWarehouseResolver->shopRefsForWarehouse($warehouseId),
+            );
+        }
+        $shopRefsForAllowed = array_values(array_unique(array_filter($shopRefsForAllowed)));
+
+        $query->where(function (Builder $outer) use ($allowed, $shopRefsForAllowed): void {
+            $outer->whereIn('aria_warehouse_id', $allowed);
+
+            if ($shopRefsForAllowed === []) {
+                return;
+            }
+
+            $outer->orWhere(function (Builder $unmapped) use ($shopRefsForAllowed): void {
+                $unmapped->where(function (Builder $nullish): void {
+                    $nullish->whereNull('aria_warehouse_id')
+                        ->orWhere('aria_warehouse_id', '<=', 0);
+                })->whereIn('shop_ref', $shopRefsForAllowed);
+            });
+        });
     }
 
     /**

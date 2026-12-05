@@ -74,7 +74,53 @@ it('limits scoped users to allowed aria_warehouse_id rows', function () {
         ->not->toContain('SCOPE-UNMAPPED');
 });
 
-it('shows unmapped orders only to all-warehouse viewers', function () {
+it('shows unmapped orders to scoped users when shop_ref maps to an allowed warehouse', function () {
+    $whA = Addrbook::factory()->warehouse()->create();
+    $whB = Addrbook::factory()->warehouse()->create();
+
+    \App\Models\Shopeesync::factory()->create([
+        'warehouse_id' => $whA->id,
+        'shop_id' => 50101,
+    ]);
+
+    $now = now();
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'SCOPE-UNMAPPED-SHOP',
+        'shop_ref' => '50101',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+    ]);
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'SCOPE-UNMAPPED-OTHER-SHOP',
+        'shop_ref' => '99999',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+    ]);
+
+    $viewer = User::factory()->create(['all_omnichannel_warehouses' => false]);
+    $viewer->omnichannelWarehouses()->sync([$whA->id]);
+
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+    $filters = $inbox->parseFilters(Request::create('/', 'GET', [
+        'view' => 'orders',
+        'ops_bucket' => 'all',
+        'date_from' => now()->subDays(30)->format('Y-m-d'),
+        'date_to' => now()->format('Y-m-d'),
+    ]));
+
+    $refs = $inbox->ordersQuery($filters, $viewer)->pluck('order_ref')->all();
+
+    expect($refs)->toContain('SCOPE-UNMAPPED-SHOP')
+        ->not->toContain('SCOPE-UNMAPPED-OTHER-SHOP');
+});
+
+it('shows unmapped orders only to all-warehouse viewers when shop has no mapping', function () {
     $whA = Addrbook::factory()->warehouse()->create();
     $whB = Addrbook::factory()->warehouse()->create();
     seedWarehouseScopedOrders($whA, $whB);
