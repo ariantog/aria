@@ -152,6 +152,15 @@ All paths key on the same **`SP-{ordersn}`** invoice string (Shopee marketplace 
 
 Response includes `created`, `updated`, and `skipped` arrays.
 
+#### Native omnichannel AWB scan (mobile)
+
+| Path | Route / code |
+|------|----------------|
+| Options | `GET /api/mobile/v1/omnichannel/awb-scan/options` |
+| Scan | `POST /api/mobile/v1/omnichannel/awb-scan` → `OmnichannelAwbScanService` |
+
+Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_number` lookup). **Shopee** requires `awb_printed_at` first; **ready_to_ship** ops bucket also requires scan when the column exists. **TikTok/Tokopedia** treat scan as audit-only (no AWB gate). Replaces Jubelio resi scan for native **SP-/TT-/TP-** invoices only — legacy Jubelio queue rows still use `jubelio/resi-scan`.
+
 **Stock:** Pre-create, resi scan queue, and push callback **do not** change `warehouse_item.quantity`. Physical deduct remains `ProcessJubelioOrder` after SHIPPED.
 
 ### Aria on-order qty (`warehouse_item.on_order`)
@@ -298,8 +307,8 @@ The **Current orders** tab groups rows like Jubelio’s pending / ready queue (n
 | Bucket | Shopee `order_status` | TikTok / Tokopedia |
 |--------|----------------------|-------------------|
 | Unprocessed (Siap proses) | `PROCESSED` (arrange/pick; Jubelio / Seller Center parity) | `AWAITING_SHIPMENT` |
-| Need AWB print | `awb_document_ready_at` set and **`awb_printed_at` null**; Shopee `READY_TO_SHIP` / `RETRY_SHIP` before Cetak AWB | Shopee-only platform-ready rows |
-| Ready to ship | `READY_TO_SHIP`, `RETRY_SHIP` **and** `awb_printed_at` set | `AWAITING_COLLECTION` only (no AWB column gate) |
+| Need AWB print | `awb_document_ready_at` set and **`awb_printed_at` null**; Shopee `READY_TO_SHIP` / `RETRY_SHIP` before Cetak AWB; **also** Shopee printed but **`awb_scanned_at` null** (awaiting mobile scan) | Shopee-only platform-ready rows |
+| Ready to ship | `READY_TO_SHIP`, `RETRY_SHIP` **and** `awb_printed_at` **and** `awb_scanned_at` set | `AWAITING_COLLECTION` only (no AWB/scan gate; optional `awb_scanned_at` audit via mobile) |
 | In transit | `SHIPPED`, `TO_CONFIRM_RECEIVE` | `PARTIALLY_SHIPPING`, `IN_TRANSIT`, `DELIVERED` |
 | Completed | `COMPLETED` | `COMPLETED` |
 | Request cancel | `IN_CANCEL` (no native SELL posted; AWB not printed) | — |

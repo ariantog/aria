@@ -6,6 +6,7 @@ use App\Http\Controllers\Mobile\MobileAuthController;
 use App\Http\Controllers\Mobile\MobileDashboardController;
 use App\Http\Controllers\Mobile\MobileItemController;
 use App\Http\Controllers\Mobile\MobileJubelioResiScanController;
+use App\Http\Controllers\Mobile\MobileOmnichannelAwbScanController;
 use App\Http\Controllers\Mobile\MobilePreferencesController;
 use App\Http\Controllers\Mobile\MobileTransactionController;
 use App\Http\Controllers\Mobile\MobileTransactionListController;
@@ -68,6 +69,9 @@ Route::prefix('mobile/v1')->group(function (): void {
         Route::get('jubelio/resi-scan/options', [MobileJubelioResiScanController::class, 'options']);
         Route::patch('jubelio/resi-scan/defaults', [MobileJubelioResiScanController::class, 'updateDefaults']);
         Route::post('jubelio/resi-scan', [MobileJubelioResiScanController::class, 'store']);
+
+        Route::get('omnichannel/awb-scan/options', [MobileOmnichannelAwbScanController::class, 'options']);
+        Route::post('omnichannel/awb-scan', [MobileOmnichannelAwbScanController::class, 'store']);
 
         Route::get('dashboard', [MobileDashboardController::class, 'show']);
 
