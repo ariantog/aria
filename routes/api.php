@@ -72,6 +72,7 @@ Route::prefix('mobile/v1')->group(function (): void {
 
         Route::get('omnichannel/awb-scan/options', [MobileOmnichannelAwbScanController::class, 'options']);
         Route::post('omnichannel/awb-scan', [MobileOmnichannelAwbScanController::class, 'store']);
+        Route::post('omnichannel/awb-scan/mark-ready', [MobileOmnichannelAwbScanController::class, 'markReady']);
 
         Route::get('dashboard', [MobileDashboardController::class, 'show']);
 

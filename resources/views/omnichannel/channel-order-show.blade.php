@@ -17,6 +17,17 @@ $breadcrumbs = [
             <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">Riwayat webhook dan ringkasan order (read-only).</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+            @if(!empty($awbScanSkip['show']) && !empty($awbScanSkip['post_url']))
+            <form method="POST" action="{{ $awbScanSkip['post_url'] }}"
+                  onsubmit="return confirm('Lewati scan barcode dan pindahkan ke Siap kirim?');">
+                @csrf
+                <button type="submit"
+                        class="inline-flex h-9 items-center rounded-lg bg-blue-700 px-3 text-sm font-medium text-white hover:bg-blue-800"
+                        data-testid="omnichannel-order-mark-awb-ready">
+                    Lewati scan → Siap kirim
+                </button>
+            </form>
+            @endif
             @if(!empty($liveUpdateUrl))
             <form method="POST" action="{{ $liveUpdateUrl }}">
                 @csrf

@@ -49,8 +49,9 @@ Requires `omnichannel-orders`. Exposed in `mobile_actions` as `scan_omnichannel_
 |--------|------|----------------|
 | GET | `/omnichannel/awb-scan/options` | Omnichannel-mapped warehouses + channel list |
 | POST | `/omnichannel/awb-scan` | `warehouse_id`, `barcodes[]` (tracking or order_ref; max 200), optional `remember_defaults` — native SP-/TT-/TP- orders only |
+| POST | `/omnichannel/awb-scan/mark-ready` | `warehouse_id`, plus `order_id` **or** `channel` + `order_ref` — Shopee only; sets `awb_scanned_at` without barcode (same gate as scan) |
 
-Response: `created`, `updated`, `skipped` (each skip has `raw`, optional `order_ref`, `reason`), and `message`. Does not use Jubelio resi-scan routes.
+Response: `created`, `updated`, `skipped` (each skip has `raw`, optional `order_ref`, `reason`), and `message`. Does not use Jubelio resi-scan routes. **mark-ready** returns `message` and `order` (`id`, `order_ref`, `channel`).
 
 ## Dashboard
 

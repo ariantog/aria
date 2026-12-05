@@ -16,6 +16,7 @@ class OmnichannelAwbScanService
         private OmnichannelUserWarehouseScope $warehouseScope,
         private LocationAccessService $locationAccess,
         private OmnichannelPostSellOrderFlagsRefresher $flagsRefresher,
+        private MarketplaceChannelOrderOpsBucket $opsBucket,
     ) {}
 
     /**
@@ -164,6 +165,68 @@ class OmnichannelAwbScanService
             'updated' => $updated,
             'skipped' => $skipped,
         ];
+    }
+
+    public function markScannedWithoutBarcode(User $user, MarketplaceChannelOrder $order): void
+    {
+        if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
+            throw new InvalidArgumentException('Fitur scan AWB belum tersedia di database.');
+        }
+
+        $warehouseId = (int) ($order->aria_warehouse_id ?? 0);
+        $this->assertWarehouseAccess($user, $warehouseId);
+
+        $channel = strtolower((string) $order->channel);
+        if ($channel !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            throw new InvalidArgumentException('Lewati scan hanya untuk pesanan Shopee.');
+        }
+
+        if ($order->awb_printed_at === null) {
+            throw new InvalidArgumentException('AWB belum dicetak — cetak dulu di Current orders.');
+        }
+
+        if ($order->awb_scanned_at !== null) {
+            throw new InvalidArgumentException('Pesanan sudah discan.');
+        }
+
+        if (! $this->opsBucket->qualifiesForAwaitingAwbScan($order)) {
+            throw new InvalidArgumentException('Pesanan tidak menunggu scan AWB.');
+        }
+
+        $order->awb_scanned_at = now();
+        if (Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_by')) {
+            $order->awb_scanned_by = (int) $user->id;
+        }
+
+        $order->save();
+        $this->flagsRefresher->refreshOrder($order->fresh() ?? $order);
+    }
+
+    public function findOrderForMarkReady(
+        int $warehouseId,
+        ?int $orderId = null,
+        ?string $channel = null,
+        ?string $orderRef = null,
+    ): ?MarketplaceChannelOrder {
+        if ($orderId !== null && $orderId > 0) {
+            return MarketplaceChannelOrder::query()
+                ->where('id', $orderId)
+                ->where('aria_warehouse_id', $warehouseId)
+                ->first();
+        }
+
+        $channelKey = strtolower(trim((string) $channel));
+        $ref = trim((string) $orderRef);
+        if ($channelKey === '' || $ref === '') {
+            return null;
+        }
+
+        return MarketplaceChannelOrder::query()
+            ->where('aria_warehouse_id', $warehouseId)
+            ->where('channel', $channelKey)
+            ->where('order_ref', $ref)
+            ->orderByDesc('last_event_at')
+            ->first();
     }
 
   /**

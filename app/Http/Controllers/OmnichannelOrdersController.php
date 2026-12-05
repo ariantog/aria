@@ -26,6 +26,7 @@ use App\Services\Marketplace\OmnichannelOrderSellPostListState;
 use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
+use App\Services\Marketplace\OmnichannelAwbScanService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\OmnichannelSiapProsesOrdersExport;
@@ -510,6 +511,8 @@ class OmnichannelOrdersController extends Controller
         $manualPost = $this->manualSellPostViewState($storageChannel, $orderRef, $channel);
         $stockPost = $this->stockPostPanelForDetail($storageChannel, $orderRef, $channel);
 
+        $awbScanSkip = $this->awbScanSkipViewState($storageChannel, $orderRef, $channel);
+
         return view('omnichannel.channel-order-show', [
             'channelLabel' => $channel === 'tokopedia' ? 'Tokopedia' : ucfirst($storageChannel),
             'storageChannel' => $storageChannel,
@@ -519,7 +522,47 @@ class OmnichannelOrdersController extends Controller
             'manualPost' => $manualPost,
             'stockPost' => $stockPost,
             'liveUpdateUrl' => $this->channelOrderLiveUpdateRoute(strtolower($channel), $orderRef),
+            'awbScanSkip' => $awbScanSkip,
         ]);
+    }
+
+    public function markAwbReadyWithoutScan(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        OmnichannelAwbScanService $scan,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        $urlChannel = strtolower($channel);
+        if ($urlChannel !== 'shopee') {
+            abort(404);
+        }
+
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Tabel marketplace_channel_orders belum ada.');
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', 'shopee')
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order tidak ditemukan.');
+        }
+
+        try {
+            $scan->markScannedWithoutBarcode($request->user(), $order);
+        } catch (\InvalidArgumentException $e) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', $e->getMessage());
+        }
+
+        return $this->redirectToOrderShow($urlChannel, $orderRef)
+            ->with('success', 'Pesanan dipindah ke Siap kirim tanpa scan barcode.');
     }
 
     public function updateTikTokFromLive(
@@ -744,6 +787,41 @@ class OmnichannelOrdersController extends Controller
      *     post_sell_block_reason: ?string,
      * }
      */
+    /**
+     * @return array{show: bool, post_url: ?string}
+     */
+    private function awbScanSkipViewState(string $storageChannel, string $orderRef, string $urlChannel): array
+    {
+        $empty = ['show' => false, 'post_url' => null];
+
+        if (! Schema::hasTable('marketplace_channel_orders')
+            || strtolower($urlChannel) !== 'shopee') {
+            return $empty;
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $empty;
+        }
+
+        $opsBucket = app(MarketplaceChannelOrderOpsBucket::class);
+        if (! $opsBucket->qualifiesForAwaitingAwbScan($order)) {
+            return $empty;
+        }
+
+        return [
+            'show' => true,
+            'post_url' => route('omnichannel.orders.mark-awb-ready', [
+                'channel' => 'shopee',
+                'orderRef' => $orderRef,
+            ]),
+        ];
+    }
+
     private function manualSellPostViewState(string $storageChannel, string $orderRef, string $urlChannel): array
     {
         $empty = [

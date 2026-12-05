@@ -88,4 +88,52 @@ class MobileOmnichannelAwbScanController extends Controller
             'message' => $message,
         ], $status);
     }
+
+    public function markReady(Request $request, OmnichannelAwbScanService $scan): JsonResponse
+    {
+        Gate::authorize(Omnichannel::getPermissions()['orders']);
+
+        $validated = $request->validate([
+            'warehouse_id' => ['required', 'integer', 'min:1'],
+            'order_id' => ['sometimes', 'integer', 'min:1'],
+            'channel' => ['sometimes', 'string', 'max:32'],
+            'order_ref' => ['sometimes', 'string', 'max:128'],
+        ]);
+
+        $orderId = isset($validated['order_id']) ? (int) $validated['order_id'] : null;
+        $channel = isset($validated['channel']) ? strtolower(trim($validated['channel'])) : null;
+        $orderRef = isset($validated['order_ref']) ? trim($validated['order_ref']) : null;
+
+        if (($orderId === null || $orderId <= 0) && ($channel === null || $channel === '' || $orderRef === null || $orderRef === '')) {
+            return response()->json([
+                'message' => 'Kirim order_id atau pasangan channel + order_ref.',
+            ], 422);
+        }
+
+        $order = $scan->findOrderForMarkReady(
+            (int) $validated['warehouse_id'],
+            $orderId,
+            $channel,
+            $orderRef,
+        );
+
+        if ($order === null) {
+            return response()->json(['message' => 'Pesanan omnichannel tidak ditemukan di gudang ini.'], 404);
+        }
+
+        try {
+            $scan->markScannedWithoutBarcode($request->user(), $order);
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'message' => 'Pesanan dipindah ke Siap kirim tanpa scan barcode.',
+            'order' => [
+                'id' => (int) $order->id,
+                'order_ref' => (string) $order->order_ref,
+                'channel' => (string) $order->channel,
+            ],
+        ], 200);
+    }
 }

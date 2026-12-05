@@ -789,7 +789,7 @@ class MarketplaceChannelOrderOpsBucket
         return in_array($upper, $ready, true);
     }
 
-    private function qualifiesForAwaitingAwbScan(MarketplaceChannelOrder $order): bool
+    public function qualifiesForAwaitingAwbScan(MarketplaceChannelOrder $order): bool
     {
         if (! $this->shopeeAwbScanGateEnabled()
             || strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE
