@@ -84,5 +84,9 @@ $breadcrumbs = [
             'showDetailLink' => false,
         ])
     </div>
+
+    @if(!empty($marketplaceApiJsonUrl))
+    @include('omnichannel.partials.marketplace-api-json', ['apiJsonUrl' => $marketplaceApiJsonUrl])
+    @endif
 </div>
 @endsection

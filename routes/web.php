@@ -213,18 +213,24 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/tools/preview-drift', [App\Http\Controllers\OmnichannelToolsController::class, 'previewDrift'])->name('omnichannel.tools.preview-drift');
     Route::post('omnichannel/tools/backfill-reservations', [App\Http\Controllers\OmnichannelToolsController::class, 'backfillReservations'])->name('omnichannel.tools.backfill-reservations');
     Route::post('omnichannel/tools/apply-reconcile', [App\Http\Controllers\OmnichannelToolsController::class, 'applyReconcile'])->name('omnichannel.tools.apply-reconcile');
-    Route::get('omnichannel/tiktok/{orderRef}', [App\Http\Controllers\OmnichannelOrdersController::class, 'showTikTokPage'])
+    Route::match(['get', 'post'], 'omnichannel/tiktok/{orderRef}/api-json', [App\Http\Controllers\OmnichannelOrdersController::class, 'tikTokApiJson'])
         ->where('orderRef', '.+')
-        ->name('omnichannel.tiktok.show');
+        ->name('omnichannel.tiktok.api-json');
     Route::post('omnichannel/tiktok/{orderRef}/update', [App\Http\Controllers\OmnichannelOrdersController::class, 'updateTikTokFromLive'])
         ->where('orderRef', '.+')
         ->name('omnichannel.tiktok.update');
+    Route::get('omnichannel/tiktok/{orderRef}', [App\Http\Controllers\OmnichannelOrdersController::class, 'showTikTokPage'])
+        ->where('orderRef', '.+')
+        ->name('omnichannel.tiktok.show');
     Route::get('omnichannel/tokopedia/{orderRef}', [App\Http\Controllers\OmnichannelOrdersController::class, 'showTokopediaPage'])
         ->where('orderRef', '.+')
         ->name('omnichannel.tokopedia.show');
     Route::post('omnichannel/tokopedia/{orderRef}/update', [App\Http\Controllers\OmnichannelOrdersController::class, 'updateTokopediaFromLive'])
         ->where('orderRef', '.+')
         ->name('omnichannel.tokopedia.update');
+    Route::match(['get', 'post'], 'omnichannel/shopee/{ordersn}/api-json', [App\Http\Controllers\OmnichannelOrdersController::class, 'shopeeApiJson'])
+        ->where('ordersn', '[A-Za-z0-9_-]+')
+        ->name('omnichannel.shopee.api-json');
     Route::get('omnichannel/shopee/{ordersn}', [App\Http\Controllers\OmnichannelOrdersController::class, 'showShopeePage'])
         ->where('ordersn', '[A-Za-z0-9_-]+')
         ->name('omnichannel.shopee.show');
