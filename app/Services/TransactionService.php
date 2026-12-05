@@ -163,7 +163,8 @@ class TransactionService
                 $this->adjustStock($senderId, $senderType, (int) $detail->item_id, -$qty);
 
                 if ($releaseShopeeOnOrder && ! $revert && $qty > 0) {
-                    app(WarehouseOnOrderService::class)->releaseOnPhysicalDeduct(
+                    app(ShopeeJubelioSellOnOrderRelease::class)->releaseOnOrderAndReservationLedgerForSellDetail(
+                        $transaction,
                         $senderId,
                         (int) $detail->item_id,
                         $qty,

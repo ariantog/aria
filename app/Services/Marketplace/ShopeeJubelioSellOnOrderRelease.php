@@ -5,6 +5,7 @@ namespace App\Services\Marketplace;
 use App\Models\Jubelioorder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\Transaction;
+use App\Services\WarehouseOnOrderService;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -19,6 +20,34 @@ class ShopeeJubelioSellOnOrderRelease
     public function __construct(
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
     ) {}
+
+    /**
+     * Release warehouse on_order and consume matching reservation ledger rows for a marketplace sell line.
+     */
+    public function releaseOnOrderAndReservationLedgerForSellDetail(
+        Transaction $transaction,
+        int $warehouseId,
+        int $itemId,
+        float $deductQty,
+    ): void {
+        if ($deductQty <= 0) {
+            return;
+        }
+
+        $released = app(WarehouseOnOrderService::class)
+            ->releaseOnPhysicalDeductReturningQty($warehouseId, $itemId, $deductQty);
+
+        if ($released <= 0) {
+            return;
+        }
+
+        $this->consumeReservationLedgerForSellLine(
+            (string) $transaction->invoice,
+            $warehouseId,
+            $itemId,
+            $released,
+        );
+    }
 
     public function shouldReleaseForTransaction(Transaction $transaction): bool
     {
@@ -89,6 +118,42 @@ class ShopeeJubelioSellOnOrderRelease
         }
 
         return false;
+    }
+
+    private function consumeReservationLedgerForSellLine(
+        string $invoice,
+        int $warehouseId,
+        int $itemId,
+        float $consumedQty,
+    ): void {
+        if ($consumedQty <= 0 || ! Schema::hasTable('marketplace_on_order_reservations')) {
+            return;
+        }
+
+        $parsed = $this->parseMarketplaceSellInvoice(trim($invoice));
+        if ($parsed === null) {
+            return;
+        }
+
+        $reservation = MarketplaceOnOrderReservation::query()
+            ->where('channel', $parsed['channel'])
+            ->where('order_ref', $parsed['order_ref'])
+            ->where('warehouse_id', $warehouseId)
+            ->where('item_id', $itemId)
+            ->first();
+
+        if ($reservation === null) {
+            return;
+        }
+
+        $ledgerQty = (float) $reservation->qty;
+        if ($consumedQty >= $ledgerQty - 0.0001) {
+            $reservation->delete();
+
+            return;
+        }
+
+        $reservation->update(['qty' => $ledgerQty - $consumedQty]);
     }
 
     private function hasOnOrderReservationForInvoice(string $invoice): bool

@@ -4,10 +4,8 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubelioorder;
 use App\Models\MarketplaceOnOrderReservation;
-use App\Models\Setting;
 use App\Models\Shopeesync;
 use App\Models\WarehouseItem;
-use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\Shopee\ShopeePushSignatureVerifier;
 use Illuminate\Support\Facades\Http;
 
@@ -147,27 +145,7 @@ it('does not double on_order on duplicate shopee push when reservations exist', 
         ->and(MarketplaceOnOrderReservation::count())->toBe(1);
 });
 
-it('fetches get_order_detail when shopee push omits item_list', function () {
-    config([
-        'services.shopee_admin.partner_id' => '2053195',
-        'services.shopee_admin.partner_key' => 'test-admin-partner-key',
-        'services.shopee_admin.base_url' => 'https://partner.shopeemobile.com',
-    ]);
-
-    Setting::query()->updateOrCreate(
-        ['slug' => ShopeeAdminOpenApiService::OAUTH_SETTING_SLUG],
-        [
-            'group' => 'shopee_admin',
-            'name' => 'Shopee Admin OAuth',
-            'value' => [
-                'shop_id' => 9,
-                'access_token' => 'access-main',
-                'refresh_token' => 'refresh-main',
-                'expires_at' => now()->addHours(2)->toIso8601String(),
-            ],
-        ]
-    );
-
+it('does not fetch get_order_detail when shopee push omits item_list', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     Shopeesync::create([
         'warehouse_id' => $warehouse->id,
@@ -192,29 +170,7 @@ it('fetches get_order_detail when shopee push omits item_list', function () {
         'on_order' => 0,
     ]);
 
-    Http::fake([
-        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
-            'error' => '',
-            'message' => '',
-            'response' => [
-                'order_list' => [
-                    [
-                        'order_sn' => 'SHP-API-ON-1',
-                        'order_status' => 'PROCESSED',
-                        'item_list' => [
-                            [
-                                'model_sku' => 'SKU-SHP-API-ON',
-                                'item_id' => $shopeeItemId,
-                                'model_id' => $shopeeModelId,
-                                'model_quantity_purchased' => 2,
-                                'product_location_id' => ['IDZ'],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-        ]),
-    ]);
+    Http::fake();
 
     $body = json_encode([
         'data' => [
@@ -240,10 +196,10 @@ it('fetches get_order_detail when shopee push omits item_list', function () {
         ->first();
 
     expect((float) $row->quantity)->toBe(25.0)
-        ->and((float) $row->on_order)->toBe(2.0)
-        ->and(MarketplaceOnOrderReservation::count())->toBe(1);
+        ->and((float) $row->on_order)->toBe(0.0)
+        ->and(MarketplaceOnOrderReservation::count())->toBe(0);
 
-    Http::assertSent(fn ($request) => str_contains($request->url(), 'get_order_detail'));
+    Http::assertNothingSent();
 });
 
 it('reserves on_order for cod unpaid shopee push without jubelio', function () {

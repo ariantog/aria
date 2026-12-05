@@ -555,6 +555,74 @@ it('backfills remaining lines when order already has partial reservations', func
         ->and(MarketplaceOnOrderPendingLine::query()->where('order_ref', 'BFILL-PARTIAL')->count())->toBe(1);
 });
 
+it('shows no stale drift after marketplace sell clears reservation ledger', function () {
+    if (! Schema::hasTable('marketplace_channel_orders')) {
+        $this->markTestSkipped('marketplace_channel_orders missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create(['code' => 'RECON-LEDGER-CLR']);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 2,
+    ]);
+
+    $orderRef = 'RECON-LEDGER-CLR-ORD';
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'order_status' => 'SHIPPED',
+        'posted_transaction_id' => 0,
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 2,
+    ]);
+
+    $transaction = \App\Models\Transaction::factory()->create([
+        'type' => \App\Models\Transaction::TYPE_SELL,
+        'submit_type' => \App\Models\Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'invoice' => 'SP-'.$orderRef,
+        'sender_id' => $warehouse->id,
+        'sender_type' => $warehouse->type,
+        'receiver_id' => $customer->id,
+        'receiver_type' => $customer->type,
+        'status' => \App\Models\Transaction::STATUS_COMPLETED,
+    ]);
+
+    \App\Models\TransactionDetail::factory()->create([
+        'transaction_id' => $transaction->id,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+        'item_id' => $item->id,
+        'quantity' => 2,
+        'transaction_type' => \App\Models\Transaction::TYPE_SELL,
+    ]);
+
+    app(\App\Services\TransactionService::class)->handleTransaction($transaction->fresh('details'));
+
+    MarketplaceChannelOrder::query()
+        ->where('order_ref', $orderRef)
+        ->update(['posted_transaction_id' => $transaction->id, 'posted_at' => now()]);
+
+    expect(MarketplaceOnOrderReservation::count())->toBe(0);
+
+    $rows = app(OmnichannelOnOrderReconcileService::class)->buildDriftRows($warehouse->id, $item->id);
+    expect($rows)->toBeEmpty();
+});
+
 it('excludes cancelled channel order reservations from active target', function () {
     if (! Schema::hasTable('marketplace_channel_orders')) {
         $this->markTestSkipped('marketplace_channel_orders missing');

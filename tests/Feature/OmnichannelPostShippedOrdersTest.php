@@ -5,6 +5,7 @@ use App\Models\Item;
 use App\Models\Jubelioorder;
 use App\Models\Jubeliosync;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\Transaction;
 use App\Models\WarehouseItem;
@@ -267,6 +268,29 @@ it('posts sell and marks channel order posted', function () {
     $order->refresh();
     expect((int) $order->posted_transaction_id)->toBe((int) $txn->id)
         ->and($order->posted_at)->not->toBeNull();
+});
+
+it('clears reservation ledger when native sell posts', function () {
+    ['warehouse' => $warehouse, 'item' => $item, 'order' => $order] = seedNativePostFixture();
+
+    WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->update(['on_order' => 2]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $order->order_ref,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 2,
+    ]);
+
+    $result = app(OmnichannelShippedOrderPoster::class)->postOrder($order->fresh(), false);
+
+    expect($result['posted'])->toBeTrue()
+        ->and(MarketplaceOnOrderReservation::query()->where('order_ref', $order->order_ref)->count())->toBe(0)
+        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(0.0);
 });
 
 it('skips duplicate invoice', function () {
