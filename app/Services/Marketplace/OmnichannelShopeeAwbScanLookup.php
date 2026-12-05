@@ -11,23 +11,24 @@ use Illuminate\Support\Facades\Schema;
  */
 class OmnichannelShopeeAwbScanLookup
 {
-    private const MAX_ORDERS_PER_SHOP = 40;
+    /** Max recent candidate rows per Shopee shop_ref in one scan lookup. */
+    private const MAX_ORDERS_PER_SHOP = 50;
 
-    private const MAX_API_TRACKING_ATTEMPTS = 10;
+    /** Max Shopee API tracking fetches per shop per barcode scan. */
+    private const MAX_API_TRACKING_ATTEMPTS = 12;
 
     public function __construct(
         private ShopeeShippingDocumentService $shopeeShippingDocuments,
-        private OmnichannelShopeeOrderTrackingPersist $trackingPersist,
+        private OmnichannelMarketplaceOrderTrackingPersist $trackingPersist,
     ) {}
 
     public function tryResolveOrderByTrackingBarcode(int $warehouseId, string $normalizedBarcode): ?MarketplaceChannelOrder
     {
-        if (! Schema::hasColumn('marketplace_channel_orders', 'tracking_number')
-            || ! Schema::hasColumn('marketplace_channel_orders', 'awb_document_requested_at')) {
+        if (! Schema::hasColumn('marketplace_channel_orders', 'tracking_number')) {
             return null;
         }
 
-        $barcode = $this->normalizeComparableTracking($normalizedBarcode);
+        $barcode = OmnichannelTrackingCompare::normalize($normalizedBarcode);
         if ($barcode === '') {
             return null;
         }
@@ -39,7 +40,7 @@ class OmnichannelShopeeAwbScanLookup
                 continue;
             }
 
-            $order = $this->scanShopRecentOrders($warehouseId, $shopId, $barcode);
+            $order = $this->scanShopRecentOrders($warehouseId, $shopId, $barcode, $normalizedBarcode);
             if ($order !== null) {
                 return $order;
             }
@@ -56,8 +57,16 @@ class OmnichannelShopeeAwbScanLookup
         return MarketplaceChannelOrder::query()
             ->where('aria_warehouse_id', $warehouseId)
             ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-            ->whereNotNull('awb_document_requested_at')
             ->whereNull('return_dismissed_at')
+            ->where(function ($query): void {
+                $query->whereNotNull('awb_document_requested_at')
+                    ->orWhereNotNull('awb_printed_at')
+                    ->orWhere(function ($ready): void {
+                        if (Schema::hasColumn('marketplace_channel_orders', 'awb_document_ready_at')) {
+                            $ready->whereNotNull('awb_document_ready_at');
+                        }
+                    });
+            })
             ->select('shop_ref')
             ->distinct()
             ->pluck('shop_ref')
@@ -67,14 +76,26 @@ class OmnichannelShopeeAwbScanLookup
             ->all();
     }
 
-    private function scanShopRecentOrders(int $warehouseId, int $shopId, string $barcode): ?MarketplaceChannelOrder
-    {
+    private function scanShopRecentOrders(
+        int $warehouseId,
+        int $shopId,
+        string $normalizedBarcode,
+        string $rawBarcode,
+    ): ?MarketplaceChannelOrder {
         $orders = MarketplaceChannelOrder::query()
             ->where('aria_warehouse_id', $warehouseId)
             ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
             ->where('shop_ref', (string) $shopId)
-            ->whereNotNull('awb_document_requested_at')
             ->whereNull('return_dismissed_at')
+            ->where(function ($query): void {
+                $query->whereNotNull('awb_document_requested_at')
+                    ->orWhereNotNull('awb_printed_at')
+                    ->orWhere(function ($ready): void {
+                        if (Schema::hasColumn('marketplace_channel_orders', 'awb_document_ready_at')) {
+                            $ready->whereNotNull('awb_document_ready_at');
+                        }
+                    });
+            })
             ->orderByDesc('last_event_at')
             ->limit(self::MAX_ORDERS_PER_SHOP)
             ->get();
@@ -86,12 +107,12 @@ class OmnichannelShopeeAwbScanLookup
                 break;
             }
 
-            if ($this->localTrackingMatches($order, $barcode)) {
+            if ($this->localTrackingMatches($order, $rawBarcode)) {
                 return $order;
             }
 
             $orderSn = trim((string) $order->order_ref);
-            if ($orderSn === '' || strcasecmp($orderSn, $barcode) === 0) {
+            if ($orderSn === '' || OmnichannelTrackingCompare::matches($orderSn, $rawBarcode)) {
                 continue;
             }
 
@@ -110,7 +131,7 @@ class OmnichannelShopeeAwbScanLookup
             $this->trackingPersist->applyTrackingIfAllowed($order, $tracking);
             $order->refresh();
 
-            if ($this->localTrackingMatches($order, $barcode)) {
+            if ($this->localTrackingMatches($order, $rawBarcode)) {
                 return $order;
             }
         }
@@ -120,15 +141,9 @@ class OmnichannelShopeeAwbScanLookup
 
     private function localTrackingMatches(MarketplaceChannelOrder $order, string $barcode): bool
     {
-        $stored = $this->normalizeComparableTracking((string) ($order->tracking_number ?? ''));
-
-        return $stored !== '' && strcasecmp($stored, $barcode) === 0;
-    }
-
-    private function normalizeComparableTracking(string $value): string
-    {
-        $value = preg_replace('/[\x00-\x1F\x7F]/u', '', $value) ?? $value;
-
-        return strtoupper(trim($value));
+        return OmnichannelTrackingCompare::matches(
+            $barcode,
+            (string) ($order->tracking_number ?? ''),
+        );
     }
 }
