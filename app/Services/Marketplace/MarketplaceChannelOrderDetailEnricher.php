@@ -78,7 +78,7 @@ class MarketplaceChannelOrderDetailEnricher
 
         try {
             $payload = match ($channel) {
-                MarketplaceWebhookRecorder::CHANNEL_SHOPEE => $this->fetchShopeeWarehousePayload($order),
+                MarketplaceWebhookRecorder::CHANNEL_SHOPEE => $this->fetchShopeeWarehousePayload($order, $forceRefresh),
                 MarketplaceWebhookRecorder::CHANNEL_TIKTOK => $this->fetchTikTokWarehousePayload($order),
                 default => null,
             };
@@ -166,21 +166,33 @@ class MarketplaceChannelOrderDetailEnricher
     /**
      * @return array<string, mixed>|null
      */
-    protected function fetchShopeeWarehousePayload(MarketplaceChannelOrder $order): ?array
+    protected function fetchShopeeWarehousePayload(MarketplaceChannelOrder $order, bool $forceRefresh = false): ?array
     {
         $orderRef = trim((string) $order->order_ref);
         if ($orderRef === '') {
             return null;
         }
 
-        $localPayload = $this->warehousePersist->localWarehousePayloadForOrder($order);
-        if ($localPayload !== null) {
-            $this->lastShopeeOrderDetailRow = array_merge(
-                ['order_status' => $order->order_status],
-                $localPayload,
-            );
+        $shadowOrderRow = $this->warehousePersist->shopeeOrderRowFromShadow($order);
 
-            return $localPayload;
+        if (! $forceRefresh) {
+            $localPayload = $this->warehousePersist->localWarehousePayloadForOrder($order);
+            if ($shadowOrderRow !== null) {
+                $shadowSlice = $this->warehousePersist->shopeePersistPayloadFromOrderRow($shadowOrderRow);
+                $localPayload = $localPayload !== null
+                    ? array_replace($localPayload, $shadowSlice)
+                    : $shadowSlice;
+            }
+
+            if ($localPayload !== null
+                && $this->warehousePersist->shopeeLocalPayloadSatisfiesEnrich($order, $localPayload)) {
+                $this->lastShopeeOrderDetailRow = $shadowOrderRow ?? array_merge(
+                    ['order_status' => $order->order_status],
+                    $localPayload,
+                );
+
+                return $localPayload;
+            }
         }
 
         $shopId = $this->shopRefToPositiveInt($order->shop_ref);
@@ -197,20 +209,7 @@ class MarketplaceChannelOrderDetailEnricher
 
         $this->lastShopeeOrderDetailRow = $orderRow;
 
-        $payload = [
-            'item_list' => $orderRow['item_list'] ?? [],
-        ];
-        if (isset($orderRow['package_list'])) {
-            $payload['package_list'] = $orderRow['package_list'];
-        }
-        if (isset($orderRow['shipping_carrier'])) {
-            $payload['shipping_carrier'] = $orderRow['shipping_carrier'];
-        }
-        if (isset($orderRow['tracking_number'])) {
-            $payload['tracking_number'] = $orderRow['tracking_number'];
-        }
-
-        return $payload;
+        return $this->warehousePersist->shopeePersistPayloadFromOrderRow($orderRow);
     }
 
     /**

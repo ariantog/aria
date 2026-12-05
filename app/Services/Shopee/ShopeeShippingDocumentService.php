@@ -3,6 +3,8 @@
 namespace App\Services\Shopee;
 
 use App\Models\Shopeesync;
+use App\Models\MarketplaceChannelOrder;
+use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelShopeeOrderTrackingPersist;
 use App\Services\Marketplace\ShopeeFlexiOrderDetailFields;
@@ -38,6 +40,7 @@ class ShopeeShippingDocumentService
         private ShopeeAwbPdfPortraitNormalizer $awbPdfPortraitNormalizer,
         private ShopeeShippingDocumentTypeResolver $documentTypeResolver,
         private OmnichannelShopeeOrderTrackingPersist $orderTrackingPersist,
+        private MarketplaceChannelOrderWarehousePersist $channelOrderWarehousePersist,
     ) {}
 
     public function shippingDocumentType(): string
@@ -778,6 +781,8 @@ class ShopeeShippingDocumentService
         if ($orderRow === null) {
             return [['order_sn' => $orderSn]];
         }
+
+        $this->persistShopeeLogisticsFromOrderRow($orderSn, $orderRow);
 
         $orderStatus = strtoupper(trim((string) ($orderRow['order_status'] ?? '')));
         $headerTracking = trim((string) ($orderRow['tracking_number'] ?? ''));
@@ -1564,6 +1569,34 @@ class ShopeeShippingDocumentService
     {
         $map = $this->orderTrackingPersist->trackingByOrderSnFromOrderList($orderList);
         $this->orderTrackingPersist->persistForShopChannel(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $map);
+    }
+
+    /**
+     * @param  array<string, mixed>  $orderRow
+     */
+    private function persistShopeeLogisticsFromOrderRow(string $orderSn, array $orderRow): void
+    {
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return;
+        }
+
+        $orderSn = trim($orderSn);
+        if ($orderSn === '') {
+            return;
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('order_ref', $orderSn)
+            ->orderByDesc('last_event_at')
+            ->first();
+
+        if ($order === null) {
+            return;
+        }
+
+        $payload = $this->channelOrderWarehousePersist->shopeePersistPayloadFromOrderRow($orderRow);
+        $this->channelOrderWarehousePersist->persistFromDetail($order, $payload);
     }
 
     /**

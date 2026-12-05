@@ -34,7 +34,9 @@ class MarketplaceShippingAgentResolver
         $fromRow = $this->stringFromKeys($orderRow, [
             'shipping_carrier',
             'shipping_carrier_name',
+            'checkout_shipping_carrier',
             'shipping_provider',
+            'logistics_channel_name',
         ]);
         if ($fromRow !== null) {
             return $this->normalizeForFilter($fromRow);
@@ -50,6 +52,8 @@ class MarketplaceShippingAgentResolver
                     'shipping_carrier',
                     'shipping_carrier_name',
                     'logistics_channel',
+                    'logistics_channel_name',
+                    'shipping_provider',
                 ]);
                 if ($fromPkg !== null) {
                     return $this->normalizeForFilter($fromPkg);
