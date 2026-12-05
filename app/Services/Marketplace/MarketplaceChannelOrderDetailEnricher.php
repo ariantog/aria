@@ -149,6 +149,11 @@ class MarketplaceChannelOrderDetailEnricher
 
         $localPayload = $this->warehousePersist->localWarehousePayloadForOrder($order);
         if ($localPayload !== null) {
+            $this->lastShopeeOrderDetailRow = array_merge(
+                ['order_status' => $order->order_status],
+                $localPayload,
+            );
+
             return $localPayload;
         }
 

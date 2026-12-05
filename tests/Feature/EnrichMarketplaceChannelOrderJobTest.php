@@ -93,6 +93,8 @@ it('enriches tiktok warehouse and commerce_platform from mock get order detail',
 it('reserves on_order after shopee detail enrich when push had no item_list', function () {
     $shopRef = '76610113';
     $orderRef = 'SHOPEE-ENRICH-ON-ORDER';
+    $shopeeItemId = 88001001;
+    $shopeeModelId = 88002001;
     $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Gudang Online Test']);
 
     MarketplaceWarehouseSync::query()->create([
@@ -104,7 +106,11 @@ it('reserves on_order after shopee detail enrich when push had no item_list', fu
         'warehouse_id' => $warehouse->id,
     ]);
 
-    $item = Item::factory()->create(['code' => 'SKU-ENRICH-ON-ORDER']);
+    $item = Item::factory()->create([
+        'code' => 'SKU-ENRICH-ON-ORDER',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $shopeeModelId,
+    ]);
 
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
@@ -124,6 +130,8 @@ it('reserves on_order after shopee detail enrich when push had no item_list', fu
                         'order_status' => 'PROCESSED',
                         'item_list' => [
                             [
+                                'item_id' => $shopeeItemId,
+                                'model_id' => $shopeeModelId,
                                 'model_sku' => 'SKU-ENRICH-ON-ORDER',
                                 'model_quantity_purchased' => 3,
                                 'product_location_id' => ['IDZ'],
