@@ -760,7 +760,7 @@ class MarketplaceChannelOrderOpsBucket
         $clauses = [];
 
         if ($this->awbDocumentColumnsAvailable()) {
-            $clauses[] = '(awb_document_ready_at IS NOT NULL AND awb_printed_at IS NULL)';
+            $clauses[] = '(awb_document_ready_at IS NOT NULL AND awb_printed_at IS NULL AND '.$this->notPostShipOrderStatusSql().')';
         }
 
         if ($this->shopeeAwbGateEnabled()) {
@@ -816,6 +816,54 @@ class MarketplaceChannelOrderOpsBucket
         return "channel = '{$channelEsc}' AND {$statusExpr} IN (".implode(',', $ready).") AND ({$minta}) AND awb_scanned_at IS NULL";
     }
 
+    /**
+     * Platform status already past AWB queue (in transit, done, cancel) — do not keep on need_awb_print.
+     */
+    private function orderMapsToPostShipOpsBucket(MarketplaceChannelOrder $order): bool
+    {
+        $bucket = $this->opsBucketForOrderStatus(
+            (string) $order->channel,
+            $order->commerce_platform,
+            $order->order_status,
+            null,
+            null,
+            null,
+            null,
+            $this->orderReadyToShipCleared($order),
+        );
+
+        return in_array($bucket, [
+            self::BUCKET_IN_TRANSIT,
+            self::BUCKET_COMPLETED,
+            self::BUCKET_CANCELLED,
+            self::BUCKET_REQUEST_CANCEL,
+        ], true);
+    }
+
+    private function notPostShipOrderStatusSql(): string
+    {
+        $statuses = [];
+        foreach (['shopee', 'tiktok', 'tokopedia'] as $scope) {
+            foreach ([
+                self::BUCKET_IN_TRANSIT,
+                self::BUCKET_COMPLETED,
+                self::BUCKET_CANCELLED,
+                self::BUCKET_REQUEST_CANCEL,
+            ] as $bucket) {
+                foreach ($this->statusesForBucket($scope, $bucket) as $status) {
+                    $statuses[strtoupper(trim($status))] = true;
+                }
+            }
+        }
+
+        $quoted = array_map(
+            static fn (string $s) => "'".addslashes($s)."'",
+            array_keys($statuses),
+        );
+
+        return 'UPPER(TRIM(order_status)) NOT IN ('.implode(',', $quoted).')';
+    }
+
     private function qualifiesForNeedAwbPrintBucket(MarketplaceChannelOrder $order): bool
     {
         if ($this->qualifiesForAwaitingAwbScan($order)) {
@@ -833,6 +881,10 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         if ($this->awbDocumentColumnsAvailable() && $order->awb_document_ready_at !== null) {
+            if ($this->orderMapsToPostShipOpsBucket($order)) {
+                return false;
+            }
+
             return true;
         }
 
