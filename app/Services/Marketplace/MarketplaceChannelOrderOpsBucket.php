@@ -375,6 +375,23 @@ class MarketplaceChannelOrderOpsBucket
     }
 
     /**
+     * Ops queue pill on Current orders list rows (may differ from tab card title for need_awb_print).
+     */
+    public function rowOpsBucketChipLabel(MarketplaceChannelOrder $order): ?string
+    {
+        $bucket = $this->resolveOpsBucketCodeForOrder($order);
+        if ($bucket === null) {
+            return null;
+        }
+
+        if ($bucket === self::BUCKET_NEED_AWB_PRINT && $this->qualifiesForAwaitingAwbScan($order)) {
+            return 'Perlu scan AWB';
+        }
+
+        return $this->cardTitle($bucket);
+    }
+
+    /**
      * Reverse-map a stored platform order_status to the ops queue bucket (Current orders UI).
      */
     public function resolveOpsBucketCodeForOrder(MarketplaceChannelOrder $order): ?string
