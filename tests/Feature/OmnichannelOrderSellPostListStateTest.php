@@ -62,6 +62,36 @@ it('shows jubelio queue when jubelio row exists without aria sell', function () 
         ->and($state['invoice'])->toBe('SP-261201QEA61CCW');
 });
 
+it('appends existing invoice on duplicate transaction block reason', function () {
+    config([
+        'marketplace.post_sell.enabled' => true,
+        'marketplace.post_sell.channels' => ['tiktok'],
+    ]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => '587448129058866288',
+        'shop_ref' => '7495540735365777507',
+        'order_status' => 'AWAITING_COLLECTION',
+        'aria_warehouse_id' => 1,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    $invoice = app(\App\Services\Marketplace\OmnichannelPostSellEligibility::class)->resolveInvoice($order);
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $invoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_MANUAL,
+    ]);
+
+    $state = app(OmnichannelOrderSellPostListState::class)->resolve($order);
+
+    expect($state['state'])->toBe(OmnichannelOrderSellPostListState::STATE_BLOCKED)
+        ->and($state['reject_reason'])->toBe('Transaction sudah ada. (invoice: '.$invoice.')');
+});
+
 it('shows linked with transaction id when sell exists but channel row not backfilled', function () {
     $order = createMarketplaceChannelOrder([
         'channel' => 'shopee',

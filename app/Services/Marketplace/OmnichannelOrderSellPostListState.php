@@ -88,6 +88,13 @@ class OmnichannelOrderSellPostListState
             $rejectReason .= ' Cetak AWB lalu tunggu Shipped';
         }
 
+        if ($rejectReason === 'Transaction sudah ada.') {
+            $existingInvoice = $this->sellPostGuard->resolveExistingSellInvoice($order);
+            if ($existingInvoice !== null && $existingInvoice !== '') {
+                $rejectReason = 'Transaction sudah ada. (invoice: '.$existingInvoice.')';
+            }
+        }
+
         return [
             'state' => $state,
             'posted' => in_array($state, [self::STATE_POSTED, self::STATE_LINKED], true),

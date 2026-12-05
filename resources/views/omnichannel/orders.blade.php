@@ -813,9 +813,6 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                 $sellInvoice = trim((string) ($postSellRow['invoice'] ?? ''));
                                 $sellReject = $postSellRow['reject_reason']
                                     ?? (filled($row->post_sell_block_reason ?? null) ? (string) $row->post_sell_block_reason : null);
-                                $sellRejectShort = $sellReject !== null && $sellReject !== ''
-                                    ? \Illuminate\Support\Str::limit($sellReject, 48)
-                                    : null;
                                 $sellTxnUrl = $sellTxnId > 0 ? route('transactions.show', $sellTxnId) : null;
                             @endphp
                             @if($sellState === 'posted')
@@ -849,8 +846,10 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             <span class="inline-flex rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900"
                                   data-testid="omnichannel-order-sell-state-blocked-{{ $row->id }}"
                                   @if($sellReject) title="{{ $sellReject }}" @endif>Blocked</span>
-                            @if($sellRejectShort)
-                            <span class="mt-0.5 block max-w-[7rem] truncate text-[10px] text-amber-800" title="{{ $sellReject }}">{{ $sellRejectShort }}</span>
+                            @if($sellReject !== null && $sellReject !== '')
+                            <span class="mt-0.5 block max-w-[14rem] break-all text-[10px] leading-snug text-amber-800"
+                                  title="{{ $sellReject }}"
+                                  data-testid="omnichannel-order-sell-block-reason-{{ $row->id }}">{{ $sellReject }}</span>
                             @endif
                             @else
                             <span class="text-gray-400">—</span>
