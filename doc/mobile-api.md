@@ -34,6 +34,8 @@ Requires `jubelio-view`. Exposed in `mobile_actions` as `scan_resi` when allowed
 | GET | `/jubelio/resi-scan/options` | Warehouses with Jubelio mappings, marketplace list, saved defaults |
 | PATCH | `/jubelio/resi-scan/defaults` | `warehouse_id`, `marketplace` |
 | POST | `/jubelio/resi-scan` | `warehouse_id`, `marketplace` (`shopee`, `tiktok`, …), `barcodes[]` (courier resi / AWB), optional `remember_defaults` |
+| GET | `/omnichannel/awb-scan/options` | Omnichannel-mapped warehouses + channel list; permission `omnichannel-orders` |
+| POST | `/omnichannel/awb-scan` | `warehouse_id`, `barcodes[]` (tracking or order_ref; max 200), optional `remember_defaults` — native SP-/TT-/TP- orders only |
 
 Submit **courier AWB / label resi** only: barcodes matching the selected marketplace’s Jubelio `salesorder_no` prefix (e.g. `SP-…`, `LZ-…-18697`) are skipped server-side with *Scan nomor resi (AWB), bukan nomor invoice Jubelio.*
 

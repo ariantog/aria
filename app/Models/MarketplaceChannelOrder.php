@@ -36,6 +36,9 @@ class MarketplaceChannelOrder extends Model
         'updated_at',
         'awb_printed_by',
         'awb_printed_at',
+        'awb_scanned_by',
+        'awb_scanned_at',
+        'tracking_number',
         'awb_document_requested_at',
         'awb_document_ready_at',
         'posted_transaction_id',
@@ -70,6 +73,8 @@ class MarketplaceChannelOrder extends Model
             'detail_enriched_at' => 'datetime',
             'awb_printed_by' => 'integer',
             'awb_printed_at' => 'datetime',
+            'awb_scanned_by' => 'integer',
+            'awb_scanned_at' => 'datetime',
             'awb_document_requested_at' => 'datetime',
             'awb_document_ready_at' => 'datetime',
             'posted_transaction_id' => 'integer',
@@ -101,6 +106,11 @@ class MarketplaceChannelOrder extends Model
     public function awbPrintedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'awb_printed_by');
+    }
+
+    public function awbScannedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'awb_scanned_by');
     }
 
     public function lastWebhookEvent(): BelongsTo

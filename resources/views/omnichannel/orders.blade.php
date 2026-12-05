@@ -694,6 +694,9 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                         <td class="{{ $td }}">
                             @php
                                 $orderDisplayStatus = $statusPresenter->displayStatus($row->channel, $row->order_status);
+                                $awbScannedChip = \Illuminate\Support\Facades\Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')
+                                    ? filled($row->awb_scanned_at ?? null)
+                                    : null;
                                 $orderOpsBucket = $opsBucketService?->opsBucketForOrderStatus(
                                     (string) $row->channel,
                                     $row->commerce_platform ?? null,
@@ -702,6 +705,7 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                     (int) ($row->posted_transaction_id ?? 0) > 0
                                         ? (int) $row->posted_transaction_id
                                         : null,
+                                    $awbScannedChip,
                                 );
                                 $orderOpsBucketLabel = $orderOpsBucket
                                     ? $opsBucketService->cardTitle($orderOpsBucket)

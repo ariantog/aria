@@ -23,6 +23,8 @@ class UserPreferenceRegistry
 
     public const MOBILE_RESI_SCAN_MARKETPLACE_SLUG = 'mobile.jubelio_resi_scan.marketplace';
 
+    public const MOBILE_OMNICHANNEL_AWB_SCAN_WAREHOUSE_SLUG = 'mobile.omnichannel_awb_scan.warehouse_id';
+
     public const MOBILE_POS_SENDER_ID_SLUG = 'mobile.pos.sender_id';
 
     public const MOBILE_POS_RECEIVER_ID_SLUG = 'mobile.pos.receiver_id';

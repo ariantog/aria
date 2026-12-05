@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\Schema;
  *
  * Unprocessed (Siap proses) = pre-arrange queue: Shopee PROCESSED; TikTok AWAITING_SHIPMENT (Jubelio / Seller Center parity).
  * Shopee READY_TO_SHIP / RETRY_SHIP without awb_printed_at → need_awb_print (Perlu cetak AWB), not Siap proses.
- * Ready to ship = Shopee printed AWB + those statuses; TikTok AWAITING_COLLECTION only (no awb_printed_at gate yet).
+ * Ready to ship = Shopee READY_TO_SHIP / RETRY_SHIP + awb_printed_at + awb_scanned_at (when scan column exists);
+ * TikTok AWAITING_COLLECTION only (no AWB/scan gate; scan is audit-only).
  * Request batal = Shopee IN_CANCEL still awaiting seller accept/reject (Jubelio Request Batal parity): no native SELL
  * posted yet and AWB not printed — excludes stale IN_CANCEL after reject+ship or post-sell.
  */
@@ -243,7 +244,12 @@ class MarketplaceChannelOrderOpsBucket
             }
 
             if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
-                return "channel = '{$channelEsc}' AND {$statusExpr} IN ({$upperList}) AND awb_printed_at IS NOT NULL";
+                $sql = "channel = '{$channelEsc}' AND {$statusExpr} IN ({$upperList}) AND awb_printed_at IS NOT NULL";
+                if ($this->shopeeAwbScanGateEnabled()) {
+                    $sql .= ' AND awb_scanned_at IS NOT NULL';
+                }
+
+                return $sql;
             }
         }
 
@@ -357,6 +363,7 @@ class MarketplaceChannelOrderOpsBucket
             (int) ($order->posted_transaction_id ?? 0) > 0
                 ? (int) $order->posted_transaction_id
                 : null,
+            $this->awbScannedFlagForOrder($order),
         );
     }
 
@@ -366,6 +373,7 @@ class MarketplaceChannelOrderOpsBucket
         ?string $orderStatus,
         ?bool $awbPrinted = null,
         ?int $postedTransactionId = null,
+        ?bool $awbScanned = null,
     ): ?string {
         if ($orderStatus === null || trim($orderStatus) === '') {
             return null;
@@ -396,6 +404,10 @@ class MarketplaceChannelOrderOpsBucket
             $statuses = array_map('strtoupper', $this->statusesForBucket($statusKey, $bucket));
             if (in_array($upper, $statuses, true)) {
                 if ($this->shopeeReadyTabRequiresAwb($statusKey, $upper) && $awbPrinted !== true) {
+                    return self::BUCKET_NEED_AWB_PRINT;
+                }
+
+                if ($this->shopeeReadyTabRequiresAwbScan($statusKey, $upper) && $awbPrinted === true && $awbScanned !== true) {
                     return self::BUCKET_NEED_AWB_PRINT;
                 }
 
@@ -510,6 +522,9 @@ class MarketplaceChannelOrderOpsBucket
         if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
             $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses)
                 ->whereNotNull('awb_printed_at');
+            if ($this->shopeeAwbScanGateEnabled()) {
+                $inner->whereNotNull('awb_scanned_at');
+            }
 
             return;
         }
@@ -596,6 +611,35 @@ class MarketplaceChannelOrderOpsBucket
         return in_array($upperOrderStatus, $ready, true);
     }
 
+    private function shopeeReadyTabRequiresAwbScan(string $statusKey, string $upperOrderStatus): bool
+    {
+        if ($statusKey !== 'shopee' || ! $this->shopeeAwbScanGateEnabled()) {
+            return false;
+        }
+
+        $ready = array_map(
+            'strtoupper',
+            $this->statusesForBucket('shopee', self::BUCKET_READY_TO_SHIP),
+        );
+
+        return in_array($upperOrderStatus, $ready, true);
+    }
+
+    public function awbScannedFlagForOrder(MarketplaceChannelOrder $order): ?bool
+    {
+        if (! $this->shopeeAwbScanGateEnabled()) {
+            return null;
+        }
+
+        return $order->awb_scanned_at !== null;
+    }
+
+    private function shopeeAwbScanGateEnabled(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at');
+    }
+
     /**
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
@@ -678,6 +722,10 @@ class MarketplaceChannelOrderOpsBucket
             $clauses[] = '('.$this->needAwbPrintShopeeClauseSql().')';
         }
 
+        if ($this->shopeeAwaitingAwbScanClauseSql() !== null) {
+            $clauses[] = '('.$this->shopeeAwaitingAwbScanClauseSql().')';
+        }
+
         if ($clauses === []) {
             return '0';
         }
@@ -697,8 +745,28 @@ class MarketplaceChannelOrderOpsBucket
         return "channel = '{$channelEsc}' AND {$statusExpr} IN (".implode(',', $ready).') AND awb_printed_at IS NULL';
     }
 
+    private function shopeeAwaitingAwbScanClauseSql(): ?string
+    {
+        if (! $this->shopeeAwbGateEnabled() || ! $this->shopeeAwbScanGateEnabled()) {
+            return null;
+        }
+
+        $channelEsc = addslashes(MarketplaceWebhookRecorder::CHANNEL_SHOPEE);
+        $statusExpr = 'UPPER(TRIM(order_status))';
+        $ready = array_map(
+            static fn (string $s) => "'".addslashes(strtoupper($s))."'",
+            $this->statusesForBucket('shopee', self::BUCKET_READY_TO_SHIP),
+        );
+
+        return "channel = '{$channelEsc}' AND {$statusExpr} IN (".implode(',', $ready).') AND awb_printed_at IS NOT NULL AND awb_scanned_at IS NULL';
+    }
+
     private function qualifiesForNeedAwbPrintBucket(MarketplaceChannelOrder $order): bool
     {
+        if ($this->qualifiesForAwaitingAwbScan($order)) {
+            return true;
+        }
+
         if ($order->awb_printed_at !== null) {
             return false;
         }
@@ -709,6 +777,24 @@ class MarketplaceChannelOrderOpsBucket
 
         if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE
             || ! $this->shopeeAwbGateEnabled()) {
+            return false;
+        }
+
+        $upper = strtoupper(trim((string) ($order->order_status ?? '')));
+        $ready = array_map(
+            'strtoupper',
+            $this->statusesForBucket('shopee', self::BUCKET_READY_TO_SHIP),
+        );
+
+        return in_array($upper, $ready, true);
+    }
+
+    private function qualifiesForAwaitingAwbScan(MarketplaceChannelOrder $order): bool
+    {
+        if (! $this->shopeeAwbScanGateEnabled()
+            || strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE
+            || $order->awb_printed_at === null
+            || $order->awb_scanned_at !== null) {
             return false;
         }
 

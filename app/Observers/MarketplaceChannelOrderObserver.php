@@ -55,7 +55,7 @@ class MarketplaceChannelOrderObserver
     {
         $keys = ['order_status', 'channel', 'commerce_platform', 'shop_ref', 'aria_warehouse_id'];
 
-        foreach (['awb_printed_at', 'awb_document_ready_at', 'posted_transaction_id', 'shipping_agent'] as $column) {
+        foreach (['awb_printed_at', 'awb_scanned_at', 'awb_document_ready_at', 'posted_transaction_id', 'shipping_agent'] as $column) {
             if (Schema::hasColumn('marketplace_channel_orders', $column)) {
                 $keys[] = $column;
             }

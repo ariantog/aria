@@ -344,6 +344,14 @@ class MarketplaceChannelOrderWarehousePersist
             }
         }
 
+        if ($this->hasTrackingNumberColumn() && ! filled($order->tracking_number ?? null)) {
+            $tracking = $this->extractTrackingFromChannelPayload($channel, $payload);
+            if (filled($tracking)) {
+                $order->tracking_number = mb_substr($tracking, 0, 128);
+                $dirty = true;
+            }
+        }
+
         if ($this->hasShippingAgentColumn() && ! filled($order->shipping_agent ?? null)) {
             $agent = $this->shippingAgentResolver->extractFromChannelPayload($channel, $payload);
             if (filled($agent)) {
@@ -547,5 +555,58 @@ class MarketplaceChannelOrderWarehousePersist
     {
         return Schema::hasTable('marketplace_channel_orders')
             && Schema::hasColumn('marketplace_channel_orders', 'shipping_agent');
+    }
+
+    private function hasTrackingNumberColumn(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'tracking_number');
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function extractTrackingFromChannelPayload(string $channel, array $payload): string
+    {
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $tracking = trim((string) ($payload['tracking_number'] ?? ''));
+            if ($tracking !== '') {
+                return $tracking;
+            }
+
+            $packages = is_array($payload['package_list'] ?? null) ? $payload['package_list'] : [];
+            foreach ($packages as $package) {
+                if (! is_array($package)) {
+                    continue;
+                }
+                $pkgTracking = trim((string) ($package['tracking_number'] ?? ''));
+                if ($pkgTracking !== '') {
+                    return $pkgTracking;
+                }
+            }
+
+            return '';
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            $order = is_array($payload['order'] ?? null) ? $payload['order'] : $payload;
+            $tracking = trim((string) ($order['tracking_number'] ?? ''));
+            if ($tracking !== '') {
+                return $tracking;
+            }
+
+            $packages = is_array($order['packages'] ?? null) ? $order['packages'] : [];
+            foreach ($packages as $package) {
+                if (! is_array($package)) {
+                    continue;
+                }
+                $pkgTracking = trim((string) ($package['tracking_number'] ?? ''));
+                if ($pkgTracking !== '') {
+                    return $pkgTracking;
+                }
+            }
+        }
+
+        return '';
     }
 }

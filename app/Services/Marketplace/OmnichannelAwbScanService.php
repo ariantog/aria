@@ -1,0 +1,283 @@
+<?php
+
+namespace App\Services\Marketplace;
+
+use App\Models\Addrbook;
+use App\Models\MarketplaceChannelOrder;
+use App\Models\User;
+use App\Services\LocationAccessService;
+use Illuminate\Support\Facades\Schema;
+use InvalidArgumentException;
+
+class OmnichannelAwbScanService
+{
+    public function __construct(
+        private MarketplaceUnlinkedItemsService $unlinkedItems,
+        private OmnichannelUserWarehouseScope $warehouseScope,
+        private LocationAccessService $locationAccess,
+        private OmnichannelPostSellOrderFlagsRefresher $flagsRefresher,
+    ) {}
+
+    /**
+     * @return list<array{key: string, label: string}>
+     */
+    public function channelOptions(): array
+    {
+        return [
+            ['key' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE, 'label' => 'Shopee'],
+            ['key' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK, 'label' => 'TikTok Shop'],
+            ['key' => 'tokopedia', 'label' => 'Tokopedia'],
+        ];
+    }
+
+    /**
+     * @return list<array{id: int, name: string, channels: list<string>}>
+     */
+    public function warehouseOptions(User $user): array
+    {
+        $options = $this->unlinkedItems->warehouseOptions();
+        $filtered = [];
+
+        foreach ($options as $row) {
+            $warehouseId = (int) ($row['id'] ?? 0);
+            if ($warehouseId <= 0) {
+                continue;
+            }
+
+            if (! $this->userMayScanWarehouse($user, $warehouseId)) {
+                continue;
+            }
+
+            $filtered[] = [
+                'id' => $warehouseId,
+                'name' => (string) ($row['name'] ?? ('Gudang #'.$warehouseId)),
+                'channels' => array_values($row['channels'] ?? []),
+            ];
+        }
+
+        return $filtered;
+    }
+
+    public function assertWarehouseAccess(User $user, int $warehouseId): void
+    {
+        if ($warehouseId <= 0) {
+            throw new InvalidArgumentException('Gudang tidak valid.');
+        }
+
+        $warehouse = Addrbook::query()->find($warehouseId);
+        if (! $warehouse || (int) $warehouse->type !== Addrbook::TYPE_WAREHOUSE) {
+            throw new InvalidArgumentException('Gudang tidak valid.');
+        }
+
+        if (! $this->locationAccess->canAccessAddrbook($user, $warehouse)) {
+            throw new InvalidArgumentException('Anda tidak memiliki akses ke gudang ini.');
+        }
+
+        if (! $this->userMayScanWarehouse($user, $warehouseId)) {
+            throw new InvalidArgumentException('Gudang tidak ada di scope omnichannel Anda.');
+        }
+
+        $mapped = collect($this->unlinkedItems->warehouseOptions())
+            ->first(fn (array $row) => (int) ($row['id'] ?? 0) === $warehouseId);
+
+        if ($mapped === null) {
+            throw new InvalidArgumentException('Gudang belum punya mapping marketplace omnichannel.');
+        }
+    }
+
+    /**
+     * @param  list<string>  $rawBarcodes
+     * @return array{
+     *   created: list<array{id: int, order_ref: string, channel: string}>,
+     *   updated: list<array{id: int, order_ref: string, channel: string}>,
+     *   skipped: list<array{raw: string, order_ref: string|null, reason: string}>
+     * }
+     */
+    public function scanBarcodes(User $user, int $warehouseId, array $rawBarcodes): array
+    {
+        $this->assertWarehouseAccess($user, $warehouseId);
+
+        if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
+            throw new InvalidArgumentException('Fitur scan AWB belum tersedia di database.');
+        }
+
+        $created = [];
+        $updated = [];
+        $skipped = [];
+        $seenOrders = [];
+
+        foreach ($rawBarcodes as $raw) {
+            $rawString = is_string($raw) ? trim($raw) : '';
+            if ($rawString === '') {
+                continue;
+            }
+
+            $order = $this->findOrderForBarcode($warehouseId, $rawString);
+            if ($order === null) {
+                $skipped[] = [
+                    'raw' => $rawString,
+                    'order_ref' => null,
+                    'reason' => 'Pesanan omnichannel tidak ditemukan di gudang ini.',
+                ];
+
+                continue;
+            }
+
+            $orderKey = strtolower((string) $order->channel).':'.$order->order_ref;
+            if (isset($seenOrders[$orderKey])) {
+                $skipped[] = [
+                    'raw' => $rawString,
+                    'order_ref' => (string) $order->order_ref,
+                    'reason' => 'Duplikat dalam pengiriman ini.',
+                ];
+
+                continue;
+            }
+            $seenOrders[$orderKey] = true;
+
+            $result = $this->scanSingleOrder($user, $order, $rawString);
+            if ($result['status'] === 'skipped') {
+                $skipped[] = [
+                    'raw' => $rawString,
+                    'order_ref' => (string) $order->order_ref,
+                    'reason' => $result['reason'],
+                ];
+
+                continue;
+            }
+
+            $payload = [
+                'id' => (int) $order->id,
+                'order_ref' => (string) $order->order_ref,
+                'channel' => (string) $order->channel,
+            ];
+
+            if ($result['status'] === 'created') {
+                $created[] = $payload;
+            } else {
+                $updated[] = $payload;
+            }
+        }
+
+        return [
+            'created' => $created,
+            'updated' => $updated,
+            'skipped' => $skipped,
+        ];
+    }
+
+  /**
+     * @return array{status: 'created'|'updated'|'skipped', reason?: string}
+     */
+    private function scanSingleOrder(User $user, MarketplaceChannelOrder $order, string $rawBarcode): array
+    {
+        $channel = strtolower((string) $order->channel);
+        $requiresAwbPrint = $channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE;
+
+        if ($requiresAwbPrint && $order->awb_printed_at === null) {
+            return [
+                'status' => 'skipped',
+                'reason' => 'AWB belum dicetak — cetak dulu di Current orders.',
+            ];
+        }
+
+        $alreadyScanned = $order->awb_scanned_at !== null;
+        $now = now();
+        $userId = (int) $user->id;
+
+        if ($alreadyScanned) {
+            if (Schema::hasColumn('marketplace_channel_orders', 'tracking_number')
+                && ! filled($order->tracking_number ?? null)
+                && $this->barcodeLooksLikeTracking($rawBarcode, $order)) {
+                $order->tracking_number = mb_substr(trim($rawBarcode), 0, 128);
+                $order->save();
+                $this->flagsRefresher->refreshOrder($order);
+
+                return ['status' => 'updated'];
+            }
+
+            return [
+                'status' => 'skipped',
+                'reason' => 'Pesanan sudah discan.',
+            ];
+        }
+
+        $order->awb_scanned_at = $now;
+        if (Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_by')) {
+            $order->awb_scanned_by = $userId;
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'tracking_number')
+            && ! filled($order->tracking_number ?? null)
+            && $this->barcodeLooksLikeTracking($rawBarcode, $order)) {
+            $order->tracking_number = mb_substr(trim($rawBarcode), 0, 128);
+        }
+
+        $order->save();
+        $this->flagsRefresher->refreshOrder($order->fresh() ?? $order);
+
+        return ['status' => 'created'];
+    }
+
+    private function findOrderForBarcode(int $warehouseId, string $barcode): ?MarketplaceChannelOrder
+    {
+        $candidates = array_values(array_unique(array_filter([
+            $barcode,
+            $this->normalizeBarcodeToOrderRef($barcode),
+        ], static fn (string $v) => trim($v) !== '')));
+
+        $query = MarketplaceChannelOrder::query()
+            ->where('aria_warehouse_id', $warehouseId)
+            ->whereIn('channel', [
+                MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            ]);
+
+        return $query->where(function ($outer) use ($candidates, $barcode): void {
+            foreach ($candidates as $candidate) {
+                $outer->orWhere('order_ref', $candidate);
+            }
+
+            if (Schema::hasColumn('marketplace_channel_orders', 'tracking_number')) {
+                $outer->orWhere('tracking_number', $barcode);
+            }
+        })->orderByDesc('last_event_at')->first();
+    }
+
+    private function normalizeBarcodeToOrderRef(string $barcode): string
+    {
+        $trimmed = trim($barcode);
+        if (preg_match('/^SP-(.+)$/i', $trimmed, $m) === 1) {
+            return trim((string) $m[1]);
+        }
+
+        if (preg_match('/^TT-(.+)$/i', $trimmed, $m) === 1) {
+            return trim((string) $m[1]);
+        }
+
+        if (preg_match('/^TP-(.+)$/i', $trimmed, $m) === 1) {
+            return trim((string) $m[1]);
+        }
+
+        return $trimmed;
+    }
+
+    private function barcodeLooksLikeTracking(string $barcode, MarketplaceChannelOrder $order): bool
+    {
+        $barcode = trim($barcode);
+        $orderRef = trim((string) $order->order_ref);
+
+        return $barcode !== '' && strcasecmp($barcode, $orderRef) !== 0;
+    }
+
+    private function userMayScanWarehouse(User $user, int $warehouseId): bool
+    {
+        if ($this->warehouseScope->seesAllWarehousesIncludingUnmapped($user)) {
+            return true;
+        }
+
+        $allowed = $this->warehouseScope->allowedWarehouseIdsForUser($user);
+
+        return in_array($warehouseId, $allowed, true);
+    }
+}
