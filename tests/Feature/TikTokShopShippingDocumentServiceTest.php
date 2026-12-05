@@ -112,6 +112,73 @@ beforeEach(function (): void {
     );
 });
 
+it('prepares label when arrange shipment fails but shipping document is available after poll', function (): void {
+    $orderId = '587448129058866288';
+    $packageId = 'PKG-AWAITING-COLLECTION';
+
+    $shipAttempted = false;
+    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderId, $packageId, &$shipAttempted) {
+        $url = (string) $request->url();
+
+        if (str_contains($url, '/order/202507/orders')) {
+            return Http::response([
+                'code' => 0,
+                'data' => [
+                    'orders' => [
+                        [
+                            'id' => $orderId,
+                            'order_status' => 'AWAITING_COLLECTION',
+                            'tracking_number' => 'JY2442768540',
+                            'packages' => [
+                                [
+                                    'id' => $packageId,
+                                    'tracking_number' => 'JY2442768540',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ]);
+        }
+
+        if (str_contains($url, '/packages/'.$packageId.'/ship') && $request->method() === 'POST') {
+            $shipAttempted = true;
+
+            return Http::response([
+                'code' => 1,
+                'message' => 'Arrange shipment failed, If multiple retry have failed, please contact the platform for assistance',
+            ], 400);
+        }
+
+        if (str_contains($url, '/packages/'.$packageId.'/shipping_documents')) {
+            if (! $shipAttempted) {
+                return Http::response(['code' => 0, 'data' => ['doc_url' => '']]);
+            }
+
+            return Http::response([
+                'code' => 0,
+                'data' => [
+                    'doc_url' => 'https://label.tiktok.test/'.$packageId.'.pdf',
+                    'tracking_number' => 'JY2442768540',
+                ],
+            ]);
+        }
+
+        if (str_contains($url, 'label.tiktok.test')) {
+            return Http::response('%PDF-1.4 arranged-already', 200, ['Content-Type' => 'application/pdf']);
+        }
+
+        return Http::response(['code' => 999, 'message' => 'unexpected '.$url], 400);
+    });
+
+    $service = app(TikTokShopShippingDocumentService::class);
+
+    $service->prepareShippingDocumentsForShop('test-shop-cipher', [$orderId]);
+
+    Http::assertSent(fn ($request) => str_contains((string) $request->url(), '/ship')
+        && $request->method() === 'POST');
+});
+
 it('ships package then downloads shipping label pdf from doc_url', function (): void {
     $orderId = '5790123456789';
     $packageId = 'PKG-ABC-999';

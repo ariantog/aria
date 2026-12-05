@@ -119,9 +119,7 @@ class TikTokShopShippingDocumentService
                 continue;
             }
 
-            $this->shipPackageWithRetry($shopCipher, $packageId);
-            $polled = $this->pollShippingDocument($shopCipher, $packageId);
-            $this->persistTrackingFromShippingDocumentJson($orderId, $polled['json'] ?? null);
+            $this->shipThenPollShippingDocument($shopCipher, $packageId, $orderDetail, $orderId);
         }
     }
 
@@ -178,8 +176,7 @@ class TikTokShopShippingDocumentService
                 if ($assumePrepared) {
                     $doc = $this->pollShippingDocument($shopCipher, $packageId, assumePreparedDownload: true);
                 } else {
-                    $this->shipPackageWithRetry($shopCipher, $packageId);
-                    $doc = $this->pollShippingDocument($shopCipher, $packageId);
+                    $doc = $this->shipThenPollShippingDocument($shopCipher, $packageId, $orderDetail, $orderId);
                 }
             }
 
@@ -340,12 +337,43 @@ class TikTokShopShippingDocumentService
         return array_values(array_unique($ids));
     }
 
-    private function shipPackageWithRetry(string $shopCipher, string $packageId): void
+    /**
+     * @param  array<string, mixed>  $orderDetail
+     * @return array{url: string, json: array<string, mixed>}
+     */
+    private function shipThenPollShippingDocument(
+        string $shopCipher,
+        string $packageId,
+        array $orderDetail,
+        string $orderId,
+    ): array {
+        $shipError = null;
+        try {
+            $this->shipPackageWithRetry($shopCipher, $packageId, $orderDetail);
+        } catch (\RuntimeException $e) {
+            $shipError = $e;
+        }
+
+        try {
+            return $this->pollShippingDocument($shopCipher, $packageId);
+        } catch (\RuntimeException $pollError) {
+            if ($shipError !== null) {
+                throw $shipError;
+            }
+
+            throw $pollError;
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $orderDetail
+     */
+    private function shipPackageWithRetry(string $shopCipher, string $packageId, ?array $orderDetail = null): void
     {
         try {
             $this->openApi->shipPackage($shopCipher, $packageId);
         } catch (\RuntimeException $e) {
-            if ($this->exceptionIsIgnorableShipFailure($e)) {
+            if ($this->exceptionIsIgnorableShipFailure($e, $orderDetail)) {
                 Log::info('TikTok ship package benign failure', [
                     'package_id' => $packageId,
                     'message' => $e->getMessage(),
@@ -435,14 +463,76 @@ class TikTokShopShippingDocumentService
         return $body;
     }
 
-    private function exceptionIsIgnorableShipFailure(\RuntimeException $exception): bool
+    /**
+     * @param  array<string, mixed>|null  $orderDetail
+     */
+    private function exceptionIsIgnorableShipFailure(\RuntimeException $exception, ?array $orderDetail = null): bool
     {
+        if ($orderDetail !== null && $this->orderDetailIndicatesShipmentArranged($orderDetail)) {
+            return true;
+        }
+
         $haystack = strtolower($exception->getMessage());
 
         return str_contains($haystack, 'already')
             || str_contains($haystack, 'shipped')
             || str_contains($haystack, 'awaiting_collection')
-            || str_contains($haystack, 'duplicate');
+            || str_contains($haystack, 'duplicate')
+            || str_contains($haystack, 'arrange shipment failed')
+            || str_contains($haystack, 'arrangement failed');
+    }
+
+    /**
+     * @param  array<string, mixed>  $orderDetail
+     */
+    private function orderDetailIndicatesShipmentArranged(array $orderDetail): bool
+    {
+        $order = $this->openApi->extractFirstOrder($orderDetail);
+        if ($order === null) {
+            return false;
+        }
+
+        $status = strtoupper(trim((string) ($order['order_status'] ?? $order['status'] ?? '')));
+        $postShipmentStatuses = [
+            'AWAITING_COLLECTION',
+            'IN_TRANSIT',
+            'DELIVERED',
+            'COMPLETED',
+            'SHIPPED',
+        ];
+        if ($status !== '' && in_array($status, $postShipmentStatuses, true)) {
+            return $this->orderDetailHasTrackingNumber($order);
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array<string, mixed>  $order
+     */
+    private function orderDetailHasTrackingNumber(array $order): bool
+    {
+        foreach (['tracking_number', 'tracking_no', 'tracking_id'] as $key) {
+            if (trim((string) ($order[$key] ?? '')) !== '') {
+                return true;
+            }
+        }
+
+        $packages = $order['packages'] ?? $order['package_list'] ?? [];
+        if (is_array($packages)) {
+            foreach ($packages as $package) {
+                if (! is_array($package)) {
+                    continue;
+                }
+                foreach (['tracking_number', 'tracking_no', 'tracking_id'] as $key) {
+                    if (trim((string) ($package[$key] ?? '')) !== '') {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     private function documentPollMaxSeconds(bool $preparedDownload = false): int
