@@ -308,13 +308,13 @@ Code: `MarketplaceWebhookStatusPresenter` (ranks, COD, skip tracking/fulfillment
 
 ### Current orders ops buckets (`view=orders`)
 
-The **Current orders** tab groups rows like Jubelio’s pending / ready queue (not only `last_event_at` sort). Query param **`ops_bucket`**: `all` | `unprocessed` | `need_awb_print` | `ready_to_ship` | `in_transit` | `completed` | `request_cancel` | `cancelled`. **Default** when the param is omitted: **`all`** (Semua — every ops bucket in the date window; events view ignores this). Stat cards on the list include **Request batal** (`request_cancel`). There is **no** separate “Perlu cetak AWB” stat card — Shopee AWB prep (Minta / unduh / pre-scan) lives on **Siap proses** (`unprocessed`); list chips show sub-stages (**Siap proses**, **Menunggu label**, **AWB ready**, **Perlu scan AWB**). Legacy `ops_bucket=need_awb_print` narrows to **Perlu scan AWB** only (printed, Minta done, `awb_scanned_at` null).
+The **Current orders** tab groups rows like Jubelio’s pending / ready queue (not only `last_event_at` sort). Query param **`ops_bucket`**: `all` | `unprocessed` | `need_awb_print` | `ready_to_ship` | `in_transit` | `completed` | `request_cancel` | `cancelled`. **Default** when the param is omitted: **`all`** (Semua — every ops bucket in the date window; events view ignores this). Stat cards on the list include **Request batal** (`request_cancel`). There is **no** separate “Perlu cetak AWB” stat card — pre–Siap kirim work (Minta / unduh / pre-scan) lives on **Siap proses** (`unprocessed`) for **Shopee, TikTok Shop, and Tokopedia**; list chips show sub-stages (**Siap proses**, **Menunggu label**, **AWB ready**, **Perlu scan AWB**). Legacy `ops_bucket=need_awb_print` narrows to **Perlu scan AWB** only (`awb_scanned_at` null on pre-ship statuses).
 
 | Bucket | Shopee `order_status` | TikTok / Tokopedia |
 |--------|----------------------|-------------------|
-| Unprocessed (Siap proses) | `PROCESSED` and `READY_TO_SHIP` / `RETRY_SHIP` until **Siap kirim** (Minta AWB → unduh → scan, or Lewati scan); chips show AWB sub-stage | `AWAITING_SHIPMENT` |
-| Need AWB print (filter only) | Shopee Minta done, label printed, **`awb_scanned_at` null** — same rows as chip **Perlu scan AWB** | — |
-| Ready to ship | `READY_TO_SHIP`, `RETRY_SHIP` **and** Minta done **and** `awb_scanned_at` set (stale `PROCESSED` + minta + scan counts the same) | `AWAITING_COLLECTION` only (no AWB/scan gate; optional `awb_scanned_at` audit via mobile) |
+| Unprocessed (Siap proses) | `PROCESSED` and `READY_TO_SHIP` / `RETRY_SHIP` until scan or Lewati scan → Siap kirim; AWB sub-stage chips | `AWAITING_SHIPMENT` and `AWAITING_COLLECTION` until **`awb_scanned_at`** (same chips; Tokopedia = `commerce_platform=TOKOPEDIA` on tiktok channel) |
+| Need AWB print (filter only) | Scan-pending Shopee rows (chip **Perlu scan AWB**) | Scan-pending TikTok/Tokopedia `AWAITING_COLLECTION` |
+| Ready to ship | `READY_TO_SHIP` / `RETRY_SHIP` + Minta done + **`awb_scanned_at`** (stale `PROCESSED` + minta + scan included) | `AWAITING_COLLECTION` + **`awb_scanned_at`** |
 | In transit | `SHIPPED`, `TO_CONFIRM_RECEIVE` | `PARTIALLY_SHIPPING`, `IN_TRANSIT`, `DELIVERED` |
 | Completed | `COMPLETED` | `COMPLETED` |
 | Request cancel | `IN_CANCEL` (no native SELL posted; AWB not printed) | — |

@@ -23,7 +23,7 @@ function seedOpsBucketFixtureOrders(): void
         ['channel' => 'shopee', 'order_ref' => 'OPS-READY-NOAWB', 'order_status' => 'READY_TO_SHIP', 'last' => $now->copy()->subMinutes(3)],
         ['channel' => 'shopee', 'order_ref' => 'OPS-SHIP-S', 'order_status' => 'SHIPPED', 'last' => $now],
         ['channel' => 'tiktok', 'order_ref' => 'OPS-UNPROC-T', 'order_status' => 'AWAITING_SHIPMENT', 'last' => $now->copy()->subMinutes(2)],
-        ['channel' => 'tiktok', 'order_ref' => 'OPS-READY-T', 'order_status' => 'AWAITING_COLLECTION', 'last' => $now],
+        ['channel' => 'tiktok', 'order_ref' => 'OPS-READY-T', 'order_status' => 'AWAITING_COLLECTION', 'last' => $now, 'awb_scanned_at' => Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at') ? $now : null],
         ['channel' => 'tiktok', 'commerce_platform' => 'TOKOPEDIA', 'order_ref' => 'OPS-DONE-TK', 'order_status' => 'COMPLETED', 'last' => $now],
         ['channel' => 'shopee', 'order_ref' => 'OPS-CANCEL-S', 'order_status' => 'CANCELLED', 'last' => $now],
     ];
@@ -409,8 +409,17 @@ it('reverse-maps platform status to ops bucket for list chips', function () {
     }
     expect($service->opsBucketForOrderStatus('tiktok', null, 'AWAITING_SHIPMENT'))
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
-    expect($service->opsBucketForOrderStatus('tiktok', 'TOKOPEDIA', 'AWAITING_COLLECTION'))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+    if (Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
+        expect($service->opsBucketForOrderStatus('tiktok', 'TOKOPEDIA', 'AWAITING_COLLECTION', false, null, false, false))
+            ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
+        expect($service->opsBucketForOrderStatus('tiktok', 'TOKOPEDIA', 'AWAITING_COLLECTION', false, null, true, false))
+            ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+        expect($service->opsBucketForOrderStatus('tiktok', null, 'AWAITING_COLLECTION', false, null, false, false))
+            ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
+    } else {
+        expect($service->opsBucketForOrderStatus('tiktok', 'TOKOPEDIA', 'AWAITING_COLLECTION'))
+            ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+    }
     expect($service->opsBucketForOrderStatus('shopee', null, 'UNPAID'))
         ->toBeNull();
     expect($service->opsBucketForOrderStatus('shopee', null, 'SHIPPED'))
