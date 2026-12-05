@@ -101,7 +101,8 @@ it('renders shopee shadow detail page', function () {
         ->get(route('omnichannel.shopee.show', $shadow->external_order_sn))
         ->assertOk()
         ->assertSee('DETAILSN1', false)
-        ->assertSee('Ringkasan Shopee', false);
+        ->assertSee('data-testid="omnichannel-channel-order-show-page"', false)
+        ->assertSee('data-testid="omnichannel-shopee-stored-detail"', false);
 });
 
 it('lazy-loads shopee detail when opening shadow show from stub', function () {
@@ -164,7 +165,7 @@ it('lazy-loads shopee detail when opening shadow show from stub', function () {
         ->get(route('omnichannel.shopee.show', 'LAZYSTUB1'))
         ->assertOk()
         ->assertSee('LAZYSTUB1', false)
-        ->assertSee('shadow-detail-fetched-now', false);
+        ->assertSee('omnichannel-detail-fetched-now', false);
 
     $shadow = MarketplaceOrderShadow::query()->where('external_order_sn', 'LAZYSTUB1')->first();
     expect($shadow)->not->toBeNull()
@@ -256,7 +257,7 @@ it('shows shopee push and jubelio inbox timestamps on the dashboard', function (
     $this->actingAs($user)
         ->get(route('omnichannel.shopee.show', $shadow->external_order_sn))
         ->assertOk()
-        ->assertSee('Ingress (Aria)', false)
+        ->assertSee('Ingress timeline', false)
         ->assertSee($shopeeLabel, false)
         ->assertSee($jubelioLabel, false)
         ->assertSee('+45s', false);

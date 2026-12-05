@@ -220,7 +220,7 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/tokopedia/{orderRef}/update', [App\Http\Controllers\OmnichannelOrdersController::class, 'updateTokopediaFromLive'])
         ->where('orderRef', '.+')
         ->name('omnichannel.tokopedia.update');
-    Route::get('omnichannel/shopee/{ordersn}', [App\Http\Controllers\OmnichannelController::class, 'showShopee'])
+    Route::get('omnichannel/shopee/{ordersn}', [App\Http\Controllers\OmnichannelOrdersController::class, 'showShopeePage'])
         ->where('ordersn', '[A-Za-z0-9_-]+')
         ->name('omnichannel.shopee.show');
     Route::post('omnichannel/shopee/{ordersn}/refresh', [App\Http\Controllers\OmnichannelController::class, 'refreshShopee'])

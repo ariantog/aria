@@ -17,7 +17,7 @@ beforeEach(function () {
     config(['marketplace.on_order.enabled' => false]);
 });
 
-it('shows Detail link instead of Shadow compare on expanded order panel', function () {
+it('shows Detail link for shopee and tiktok on expanded order panel', function () {
     $admin = User::factory()->create();
 
     $orderRef = '2612041VMKP8BN';
@@ -49,7 +49,26 @@ it('shows Detail link instead of Shadow compare on expanded order panel', functi
 
     expect($html)->toContain('data-testid="omnichannel-order-detail-link"')
         ->and($html)->toContain('>Detail<')
-        ->and($html)->not->toContain('Shadow compare Shopee');
+        ->and($html)->not->toContain('Shadow compare');
+
+    $tiktokRef = 'TIKTOK-DETAIL-LINK-1';
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => $tiktokRef,
+        'shop_ref' => 'shop-99',
+        'order_status' => 'AWAITING_SHIPMENT',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $tiktokHtml = $this->actingAs($admin)
+        ->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])
+        ->get(route('omnichannel.orders.show', ['channel' => 'tiktok', 'orderRef' => $tiktokRef]))
+        ->assertOk()
+        ->getContent();
+
+    expect($tiktokHtml)->toContain('data-testid="omnichannel-order-detail-link"')
+        ->and($tiktokHtml)->toContain(route('omnichannel.tiktok.show', $tiktokRef));
 });
 
 it('shopee detail Update refreshes channel order and enqueues enrich when still incomplete', function () {
@@ -146,7 +165,7 @@ it('renders Update button on shopee detail page', function () {
         ->get(route('omnichannel.shopee.show', 'UPDATE-BTN-1'))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-order-detail-update"', false)
-        ->assertSee('Update', false)
+        ->assertSee('Ambil data terbaru', false)
         ->assertDontSee('Refresh dari Shopee', false);
 });
 
@@ -175,7 +194,8 @@ it('tiktok detail page exposes Update and refreshes via live API path', function
     $this->actingAs($admin)
         ->get(route('omnichannel.tiktok.show', $orderRef))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-order-detail-update"', false);
+        ->assertSee('data-testid="omnichannel-order-detail-update"', false)
+        ->assertSee('Ambil data terbaru', false);
 
     $this->actingAs($admin)
         ->post(route('omnichannel.tiktok.update', $orderRef))

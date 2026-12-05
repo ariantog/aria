@@ -113,9 +113,9 @@ Aligns `warehouse_item.on_order` with the active reservation ledger only. When t
 
 **Listing qty push (maintainer):** **Omnichannel → Listing qty push** (`/omnichannel/listing-qty-push`). Search any **linked** SKU + mapped gudang; **Set qty**, **Tambah (+N)**, or **Kurangi (−N)**. Requires `omnichannel-listing-push` (or `omnichannel-settings`). Listing-only API — never `warehouse_item`; audit on **Settings → Listing sync**. **`MARKETPLACE_STOCK_PUSH_ITEM_IDS` not required** for manual push.
 
-**Legacy route:** `/omnichannel` (shadow compare index)
+**Legacy route:** `/omnichannel` (Shopee Jubelio compare index)
 
-**Read-only guarantee (phase 1):** Shopee push **immediately upserts** a minimal `marketplace_order_shadows` row on HTTP (order status push code 3). **Full** Shopee `get_order_detail` + Jubelio line compare runs **on demand** when ops open `/omnichannel/shopee/{ordersn}` or post **Refresh** — not on every push. This path never creates `transactions`, changes `warehouse_item`, or calls `ProcessJubelioOrder`.
+**Read-only guarantee (phase 1):** Shopee push **immediately upserts** a minimal `marketplace_order_shadows` row on HTTP (order status push code 3). **Full** Shopee `get_order_detail` + Jubelio line compare runs **on demand** when ops open order detail `/omnichannel/shopee/{ordersn}` (or Current orders detail) or post **Ambil data terbaru** — not on every push. This path never creates `transactions`, changes `warehouse_item`, or calls `ProcessJubelioOrder`.
 
 Disable shadow entirely: `SHOPEE_PUSH_SHADOW_ENABLED=false` (push callback still returns 200).
 
@@ -228,10 +228,10 @@ Jubelio may not enqueue **export / FLEXI Malaysia** orders. Aria can ingest them
 Jubelio remains the default posting path for Indonesia Shopee. Shopee **Order Status push (3)**:
 
 1. **Sync stub** — upsert `marketplace_order_shadows` with `ordersn`, `shop_id`, push status, `compare_status=pending` (no queue worker; list may show `belum dimuat` for lines until detail is opened).
-2. **Lazy enrich** — `OmnichannelController@showShopee` (and `refreshShopee`) calls `ShopeeOrderShadowRecorder::recordFromPush` → Shopee `get_order_detail`, line summary, Jubelio compare (`{prefix}-{ordersn}` from `shopee_syncs`). Cached detail reuses the row for `SHOPEE_PUSH_SHADOW_DETAIL_TTL_SECONDS` (default 300).
+2. **Lazy enrich** — `OmnichannelOrdersController@showShopeePage` (and `OmnichannelController@refreshShopee`) calls `ShopeeOrderShadowRecorder::recordFromPush` → Shopee `get_order_detail`, line summary, Jubelio compare (`{prefix}-{ordersn}` from `shopee_syncs`). Cached detail reuses the row for `SHOPEE_PUSH_SHADOW_DETAIL_TTL_SECONDS` (default 300).
 3. **Pre-create (flag)** — `ShopeeJubelioQueuePrecreator` after shadow stub; see table above.
 
-Detail page: `/omnichannel/shopee/{ordersn}` — **Refresh** forces a new API fetch.
+Order detail (Shopee + TikTok): `/omnichannel/shopee/{ordersn}`, `/omnichannel/tiktok/{orderRef}` — shared `channel-order-show` layout; **Ambil data terbaru** forces a new marketplace API fetch.
 
 ## Requirements
 

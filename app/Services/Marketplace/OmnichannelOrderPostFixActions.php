@@ -59,11 +59,11 @@ class OmnichannelOrderPostFixActions
         if (str_contains($reason, 'Baris item tidak ditemukan')) {
             if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && $orderRef !== '') {
                 $actions[] = $this->action(
-                    'shopee-shadow',
-                    'Detail / Update',
+                    'shopee-order-detail',
+                    'Order detail',
                     route('omnichannel.shopee.show', $orderRef),
                     'primary',
-                    'Buka Detail order Shopee lalu Update untuk muat live API dan baris post.',
+                    'Buka order detail Shopee lalu Ambil data terbaru untuk muat API live dan baris post.',
                 );
             }
             $actions[] = $this->action(

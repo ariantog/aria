@@ -49,8 +49,7 @@ it('renders native_only shadow detail without jubelio error copy', function () {
     $this->actingAs($user)
         ->get(route('omnichannel.shopee.show', 'NATIVEDET1'))
         ->assertOk()
-        ->assertSee('Native only', false)
-        ->assertSee('Posting native', false)
-        ->assertSee('antrean', false)
-        ->assertDontSee('Belum ada baris jubelioorders yang cocok', false);
+        ->assertSee('data-testid="omnichannel-channel-order-show-page"', false)
+        ->assertSee('native_only', false)
+        ->assertDontSee('shadow compare', false);
 });

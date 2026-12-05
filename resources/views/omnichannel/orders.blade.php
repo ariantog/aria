@@ -17,6 +17,7 @@ $crumbLabel = match ($activeView) {
 
 @section('content')
 @php
+use App\Support\OmnichannelChannelOrderDetailUrl;
 use Illuminate\Support\Facades\Schema;
 $breadcrumbs = [
     ['title' => 'Omnichannel', 'href' => route('omnichannel.orders.index', ['view' => $filters['view'] ?? 'events'])],
@@ -621,13 +622,28 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                         $payloadJson = json_encode($row->payload ?? [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                         $payloadPreview = \Illuminate\Support\Str::limit($payloadJson, 80, '…');
                         $channelLabel = $omnichannelChannelLabel($row);
+                        $eventDetailPageUrl = filled($row->order_ref ?? null)
+                            ? OmnichannelChannelOrderDetailUrl::pageUrl(
+                                (string) $row->channel,
+                                (string) $row->order_ref,
+                                $row->commerce_platform ?? null,
+                            )
+                            : null;
                     @endphp
                     <tr class="hover:bg-gray-50/80">
                         <td class="{{ $td }} font-mono text-[11px]">{{ $row->id }}</td>
                         <td class="{{ $td }} whitespace-nowrap text-gray-600">{{ $row->received_at?->format('Y-m-d H:i:s') ?? '—' }}</td>
                         <td class="{{ $td }}">{{ $channelLabel }}</td>
                         <td class="{{ $td }} text-[11px] text-gray-700">{{ $statusPresenter->eventTypeLabel($row->channel, $row->event_type) }}</td>
-                        <td class="{{ $td }} font-mono text-[11px] break-all">{{ $row->order_ref ?? '—' }}</td>
+                        <td class="{{ $td }} font-mono text-[11px] break-all">
+                            @if($eventDetailPageUrl)
+                            <a href="{{ $eventDetailPageUrl }}"
+                               class="font-medium text-blue-700 hover:underline"
+                               data-testid="omnichannel-order-ref-link-{{ $row->id }}">{{ $row->order_ref }}</a>
+                            @else
+                            {{ $row->order_ref ?? '—' }}
+                            @endif
+                        </td>
                         <td class="{{ $td }}">
                             @php
                                 $displayStatus = $statusPresenter->displayStatus($row->channel, $row->order_status);
@@ -740,6 +756,11 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                         $gudangName = $shopResolver->warehouseNameForListRow($row, $shopRefToWarehouse, $warehouseNames);
                         $gudangUnmapped = filled($row->shop_ref) && $gudangName === null;
                         $detailUrl = route('omnichannel.orders.show', ['channel' => $row->channel, 'orderRef' => $row->order_ref]);
+                        $channelDetailPageUrl = OmnichannelChannelOrderDetailUrl::pageUrl(
+                            (string) $row->channel,
+                            (string) $row->order_ref,
+                            $row->commerce_platform ?? null,
+                        );
                         $channelLabel = $omnichannelChannelLabel($row);
                         $postSellRow = $postSellByOrderId[$row->id] ?? null;
                         $awbRow = [
@@ -780,7 +801,15 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             </button>
                         </td>
                         <td class="{{ $td }}">{{ $channelLabel }}</td>
-                        <td class="{{ $td }} font-mono text-[11px] break-all">{{ $row->order_ref }}</td>
+                        <td class="{{ $td }} font-mono text-[11px] break-all">
+                            @if($channelDetailPageUrl)
+                            <a href="{{ $channelDetailPageUrl }}"
+                               class="font-medium text-blue-700 hover:underline"
+                               data-testid="omnichannel-order-ref-link-{{ $row->id }}">{{ $row->order_ref }}</a>
+                            @else
+                            {{ $row->order_ref }}
+                            @endif
+                        </td>
                         <td class="{{ $td }}">
                             @php
                                 $orderDisplayStatus = $statusPresenter->displayStatus($row->channel, $row->order_status);

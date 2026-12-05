@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Item;
 use App\Models\Jubelioorder;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOrderShadow;
 use App\Models\Omnichannel;
 use App\Models\Transaction;
 use App\Models\WarehouseItem;
@@ -30,10 +31,12 @@ use App\Services\Marketplace\OmnichannelAwbScanService;
 use App\Services\Marketplace\OmnichannelShopeeReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
+use App\Services\Marketplace\ShopeeOrderShadowRecorder;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelSiapProsesOrdersExport;
 use App\Models\MarketplaceMissedPushGap;
+use App\Support\OmnichannelChannelOrderDetailUrl;
 use App\Services\Marketplace\MarketplaceMissedPushGapQuery;
-use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\ShopeeMissedPushReconcileService;
 use App\Services\Omnichannel\OmnichannelOrderErrorsGuidePdfService;
 use App\Services\Omnichannel\OmnichannelStockPostPanelGuidePdfService;
@@ -475,6 +478,66 @@ class OmnichannelOrdersController extends Controller
         ]);
     }
 
+    public function showShopeePage(
+        Request $request,
+        string $orderRef,
+        ShopeeOrderShadowRecorder $shadowRecorder,
+        OmnichannelOrdersPageRefreshService $pageRefresh,
+        OmnichannelOrderDetailReader $detailReader,
+        MarketplaceWebhookStatusPresenter $statusPresenter,
+    ): View {
+        $shadow = Schema::hasTable('marketplace_order_shadows')
+            ? MarketplaceOrderShadow::query()
+                ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
+                ->where('external_order_sn', $orderRef)
+                ->first()
+            : null;
+
+        $detailFetchedNow = false;
+        $detailFromCache = false;
+
+        if ($shadow !== null && ! $shadow->detailFresh()) {
+            $shadow = $shadowRecorder->recordFromPush(
+                $shadow->shop_id,
+                $orderRef,
+                $shadow->channel_status,
+                (int) ($shadow->last_push_code ?? 3),
+            );
+            $detailFetchedNow = true;
+        }
+
+        if ($detailFetchedNow) {
+            $pageRefresh->syncChannelOrderAfterShopeeShadow($orderRef);
+        }
+
+        if ($shadow !== null) {
+            $detailFromCache = ! $detailFetchedNow && $shadow->detailLoaded();
+        }
+
+        $hasChannelOrder = Schema::hasTable('marketplace_channel_orders')
+            && MarketplaceChannelOrder::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                ->where('order_ref', $orderRef)
+                ->exists();
+
+        if ($shadow === null && ! $hasChannelOrder) {
+            abort(404);
+        }
+
+        return $this->showChannelPage(
+            $request,
+            'shopee',
+            $orderRef,
+            $detailReader,
+            $statusPresenter,
+            allowMissingChannelOrder: true,
+            detailFetchHints: [
+                'detailFetchedNow' => $detailFetchedNow,
+                'detailFromCache' => $detailFromCache,
+            ],
+        );
+    }
+
     public function showTikTokPage(
         Request $request,
         string $orderRef,
@@ -499,6 +562,8 @@ class OmnichannelOrdersController extends Controller
         string $orderRef,
         OmnichannelOrderDetailReader $detailReader,
         MarketplaceWebhookStatusPresenter $statusPresenter,
+        bool $allowMissingChannelOrder = false,
+        ?array $detailFetchHints = null,
     ): View {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -509,7 +574,7 @@ class OmnichannelOrdersController extends Controller
                 ->where('channel', $storageChannel)
                 ->where('order_ref', $orderRef)
                 ->exists();
-            if (! $exists) {
+            if (! $exists && ! $allowMissingChannelOrder) {
                 abort(404);
             }
         }
@@ -533,6 +598,8 @@ class OmnichannelOrdersController extends Controller
             'liveUpdateUrl' => $this->channelOrderLiveUpdateRoute(strtolower($channel), $orderRef),
             'awbScanSkip' => $awbScanSkip,
             'readyToShipClear' => $readyToShipClear,
+            'detailFetchedNow' => (bool) ($detailFetchHints['detailFetchedNow'] ?? false),
+            'detailFromCache' => (bool) ($detailFetchHints['detailFromCache'] ?? false),
         ]);
     }
 
@@ -828,7 +895,7 @@ class OmnichannelOrdersController extends Controller
         $pageRefresh->refreshOne($order);
 
         return $this->redirectToOrderShow($urlChannel, $orderRef)
-            ->with('success', 'Order detail updated from live marketplace API.');
+            ->with('success', 'Detail order diperbarui dari API marketplace.');
     }
 
     /**
@@ -1128,6 +1195,7 @@ class OmnichannelOrdersController extends Controller
     private function channelOrderLiveUpdateRoute(string $urlChannel, string $orderRef): ?string
     {
         return match ($urlChannel) {
+            'shopee' => route('omnichannel.shopee.refresh', ['ordersn' => $orderRef]),
             'tiktok' => route('omnichannel.tiktok.update', ['orderRef' => $orderRef]),
             'tokopedia' => route('omnichannel.tokopedia.update', ['orderRef' => $orderRef]),
             default => null,
@@ -1136,12 +1204,7 @@ class OmnichannelOrdersController extends Controller
 
     private function redirectToOrderShow(string $urlChannel, string $orderRef): RedirectResponse
     {
-        return match ($urlChannel) {
-            'tokopedia' => redirect()->route('omnichannel.tokopedia.show', ['orderRef' => $orderRef]),
-            'tiktok' => redirect()->route('omnichannel.tiktok.show', ['orderRef' => $orderRef]),
-            'shopee' => redirect()->route('omnichannel.shopee.show', ['ordersn' => $orderRef]),
-            default => redirect()->route('omnichannel.orders.show', ['channel' => $urlChannel, 'orderRef' => $orderRef]),
-        };
+        return redirect()->to(OmnichannelChannelOrderDetailUrl::pageUrlForUrlChannel($urlChannel, $orderRef));
     }
 
     private function resolveStorageChannel(string $channel): string
