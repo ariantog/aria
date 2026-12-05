@@ -79,12 +79,10 @@ class MarketplaceWebhookInboxQuery
         if ($view === 'orders') {
             $hasOpsParam = $request->query->has('ops_bucket');
             $rawOps = $hasOpsParam ? (string) $request->query('ops_bucket', '') : '';
-            if ($hasOpsParam && strtolower(trim($rawOps)) === MarketplaceChannelOrderOpsBucket::BUCKET_ALL) {
+            if (! $hasOpsParam || trim($rawOps) === '' || strtolower(trim($rawOps)) === MarketplaceChannelOrderOpsBucket::BUCKET_ALL) {
                 $opsBucket = MarketplaceChannelOrderOpsBucket::BUCKET_ALL;
-            } elseif ($hasOpsParam && $rawOps !== '') {
-                $opsBucket = MarketplaceChannelOrderOpsBucket::normalize($rawOps, $view);
             } else {
-                $opsBucket = MarketplaceChannelOrderOpsBucket::DEFAULT_ORDERS_VIEW;
+                $opsBucket = MarketplaceChannelOrderOpsBucket::normalize($rawOps, $view);
             }
         }
 

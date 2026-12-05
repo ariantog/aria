@@ -389,7 +389,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
             $isActive = in_array($bucket, $listStatusTokens, true)
                 || ($listStatusMode !== 'union'
                     && $activeOpsBucket === $bucket)
-                || ($bucket === \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED
+                || ($bucket === \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_ALL
                     && $listStatusMode === 'default'
                     && ! request()->query->has('ops_bucket')
                     && ! request()->query->has('status'));
