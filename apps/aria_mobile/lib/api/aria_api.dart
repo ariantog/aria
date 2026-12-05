@@ -194,6 +194,34 @@ class AriaApi {
     return _decodeObject(r);
   }
 
+  Future<Map<String, dynamic>> getOmnichannelAwbScanOptions() async {
+    final r = await http.get(_u('/omnichannel/awb-scan/options'), headers: _headers);
+    return _decodeObject(r);
+  }
+
+  Future<Map<String, dynamic>> submitOmnichannelAwbScan({
+    required int warehouseId,
+    required List<String> barcodes,
+    bool rememberDefaults = false,
+  }) async {
+    final headers = Map<String, String>.from(_headers);
+    headers['Content-Type'] = 'application/json';
+    final r = await http.post(
+      _u('/omnichannel/awb-scan'),
+      headers: headers,
+      body: jsonEncode({
+        'warehouse_id': warehouseId,
+        'barcodes': barcodes,
+        'remember_defaults': rememberDefaults,
+      }),
+    );
+    final j = _decodeJson(r);
+    if (j is Map<String, dynamic> && j.containsKey('skipped')) {
+      return j;
+    }
+    return _decodeObject(r);
+  }
+
   Future<List<int>> fetchReceiptPdf(int transactionId) async {
     final r = await http.get(_u('/transactions/$transactionId/receipt'), headers: _headers);
     if (r.statusCode >= 200 && r.statusCode < 300) {

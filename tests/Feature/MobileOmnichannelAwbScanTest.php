@@ -174,3 +174,13 @@ it('resolves order by order_ref barcode', function () {
         ->assertCreated()
         ->assertJsonPath('created.0.order_ref', 'ORDERSN-55');
 });
+
+it('exposes scan_omnichannel_awb in mobile actions when omnichannel-orders is granted', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $response = $this->actingAs($user, 'sanctum')->getJson('/api/mobile/v1/me');
+
+    $response->assertSuccessful();
+    expect($response->json('mobile_actions'))->toContain('scan_omnichannel_awb');
+});
