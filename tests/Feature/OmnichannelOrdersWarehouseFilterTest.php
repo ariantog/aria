@@ -63,6 +63,7 @@ it('narrows orders view by mapped warehouse via shop_ref and aria_warehouse_id',
     $query = [
         'view' => 'orders',
         'channel' => 'shopee',
+        'ops_bucket' => 'all',
         'warehouse_id' => $warehouseA->id,
         'date_from' => now()->subDays(7)->format('Y-m-d'),
         'date_to' => now()->format('Y-m-d'),
