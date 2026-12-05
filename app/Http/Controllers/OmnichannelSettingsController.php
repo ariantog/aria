@@ -11,6 +11,7 @@ use App\Models\Shopeesync;
 use App\Models\TikTokShop;
 use App\Models\TiktokShopSync;
 use App\Services\JubelioService;
+use App\Services\Marketplace\OmnichannelOnOrderListingSyncSettings;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellTestHarnessService;
 use App\Services\Marketplace\OmnichannelPostShippedCronRunService;
@@ -115,6 +116,8 @@ class OmnichannelSettingsController extends Controller
             OmnichannelSettingStore::KEY_FLEXI_STAGING_WAREHOUSE_ID,
             0,
         );
+        $onOrderCrossChannelListingSync = app(OmnichannelOnOrderListingSyncSettings::class)
+            ->crossChannelEnabled();
         $physicalWarehouses = collect();
         if ($tab === 'warehouse') {
             $physicalWarehouses = Addrbook::query()
@@ -146,6 +149,7 @@ class OmnichannelSettingsController extends Controller
             'tokopediaStoreId' => $tokopediaStoreId ?? '',
             'tokopediaNotes' => $tokopediaNotes ?? '',
             'flexiStagingWarehouseId' => $flexiStagingWarehouseId,
+            'onOrderCrossChannelListingSync' => $onOrderCrossChannelListingSync,
             'physicalWarehouses' => $physicalWarehouses,
             'settingsTableExists' => $settings->tableExists(),
             'shopeeAdminConnection' => $shopeeAdmin->getConnectionStatus(),
@@ -275,6 +279,25 @@ class OmnichannelSettingsController extends Controller
         return redirect()
             ->route('omnichannel.settings.index', ['tab' => 'warehouse'])
             ->with('success', 'Gudang staging FLEXI disimpan.');
+    }
+
+    public function updateOnOrderListingSync(Request $request, OmnichannelSettingStore $settings): RedirectResponse
+    {
+        abort_unless(Omnichannel::userCanSettingsEdit($request->user()), 403);
+        abort_unless($settings->tableExists(), 503, 'Migrasi omnichannel_settings belum dijalankan.');
+
+        $validated = $request->validate([
+            'on_order_cross_channel_listing_sync' => ['required', 'in:0,1'],
+        ]);
+
+        $settings->set(
+            OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC,
+            $validated['on_order_cross_channel_listing_sync'] === '1' ? '1' : '0',
+        );
+
+        return redirect()
+            ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
+            ->with('success', 'On-order cross-channel listing sync disimpan.');
     }
 
     public function cutoverChecklistPdf(Request $request, OmnichannelCutoverChecklistPdfService $pdf): Response
