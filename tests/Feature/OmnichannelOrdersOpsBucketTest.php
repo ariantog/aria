@@ -51,7 +51,7 @@ it('defaults current orders view to unprocessed ops bucket', function () {
         ->assertSee('data-testid="omnichannel-ops-bucket-unprocessed"', false)
         ->assertSee('OPS-UNPROC-S', false)
         ->assertSee('OPS-UNPROC-T', false)
-        ->assertSee('OPS-READY-NOAWB', false)
+        ->assertDontSee('OPS-READY-NOAWB', false)
         ->assertDontSee('OPS-READY-S', false)
         ->assertDontSee('OPS-SHIP-S', false);
 });
@@ -117,7 +117,7 @@ it('exposes stat card counts per ops bucket', function () {
         ]))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-ops-bucket-unprocessed"', false)
-        ->assertSee('>3<', false);
+        ->assertSee('>2<', false);
 });
 
 it('filters request cancel bucket to shopee in_cancel only', function () {
@@ -224,7 +224,7 @@ it('filters need awb print bucket to ready unprinted labels', function () {
         ->assertDontSee('ALREADY-PRINTED', false);
 });
 
-it('keeps shopee ready_to_ship without awb in unprocessed bucket', function () {
+it('places shopee ready_to_ship without awb in need awb print bucket not siap proses', function () {
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
         'order_ref' => 'WEBHOOK-READY',
@@ -236,6 +236,11 @@ it('keeps shopee ready_to_ship without awb in unprocessed bucket', function () {
 
     $this->actingAs($this->admin)
         ->get(route('omnichannel.orders.index', ['view' => 'orders', 'ops_bucket' => 'unprocessed']))
+        ->assertOk()
+        ->assertDontSee('WEBHOOK-READY', false);
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', ['view' => 'orders', 'ops_bucket' => 'need_awb_print']))
         ->assertOk()
         ->assertSee('WEBHOOK-READY', false);
 
@@ -273,11 +278,42 @@ it('reverse-maps platform status to ops bucket for list chips', function () {
     expect($service->opsBucketForOrderStatus('shopee', null, 'PROCESSED'))
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
     expect($service->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', false))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT);
+    expect($service->opsBucketForOrderStatus('shopee', null, 'RETRY_SHIP', false))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT);
     expect($service->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', true))
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
     expect($service->opsBucketForOrderStatus('tiktok', null, 'AWAITING_SHIPMENT'))
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
     expect($service->opsBucketForOrderStatus('tiktok', 'TOKOPEDIA', 'AWAITING_COLLECTION'))
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+    expect($service->opsBucketForOrderStatus('shopee', null, 'UNPAID'))
+        ->toBeNull();
+    expect($service->opsBucketForOrderStatus('shopee', null, 'SHIPPED'))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
+});
+
+it('excludes shopee retry_ship without awb from unprocessed aggregate count', function () {
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'RETRY-NO-AWB',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'RETRY_SHIP',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'PROC-SIAP',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    $counts = $ops->aggregateBucketCounts(MarketplaceChannelOrder::query());
+
+    expect($counts['unprocessed'])->toBe(1)
+        ->and($counts['need_awb_print'])->toBe(1);
 });

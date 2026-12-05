@@ -295,8 +295,8 @@ The **Current orders** tab groups rows like Jubelio’s pending / ready queue (n
 
 | Bucket | Shopee `order_status` | TikTok / Tokopedia |
 |--------|----------------------|-------------------|
-| Unprocessed | `PROCESSED` (needs AWB/pick); also `READY_TO_SHIP` / `RETRY_SHIP` when **`awb_printed_at` is null** (webhook may advance platform status before Cetak AWB) | `AWAITING_SHIPMENT` |
-| Need AWB print | `awb_document_ready_at` set and **`awb_printed_at` null** (any status in date window) | same |
+| Unprocessed (Siap proses) | `PROCESSED` (arrange/pick; Jubelio / Seller Center parity) | `AWAITING_SHIPMENT` |
+| Need AWB print | `awb_document_ready_at` set and **`awb_printed_at` null**; Shopee `READY_TO_SHIP` / `RETRY_SHIP` before Cetak AWB | Shopee-only platform-ready rows |
 | Ready to ship | `READY_TO_SHIP`, `RETRY_SHIP` **and** `awb_printed_at` set | `AWAITING_COLLECTION` only (no AWB column gate) |
 | In transit | `SHIPPED`, `TO_CONFIRM_RECEIVE` | `PARTIALLY_SHIPPING`, `IN_TRANSIT`, `DELIVERED` |
 | Completed | `COMPLETED` | `COMPLETED` |
