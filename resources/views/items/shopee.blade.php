@@ -87,5 +87,7 @@ $breadcrumbs = [
             @endif
         </div>
     </div>
+
+    @include('items.partials.marketplace-links-extra', ['item' => $item, 'channel' => 'shopee'])
 </div>
 @endsection

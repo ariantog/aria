@@ -177,3 +177,20 @@ it('stores and destroys shopee links through item show routes', function () {
 
     expect(ItemMarketplaceLink::query()->whereKey($promoRow->id)->exists())->toBeFalse();
 });
+
+it('shows additional shopee listings panel on shopee tab when user can edit and view shopee', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo(['items-edit', 'shopee-stock-view']);
+
+    $item = Item::factory()->create([
+        'shopee_item_id' => 12001,
+        'shopee_model_id' => 13001,
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('items.shopee', $item))
+        ->assertOk()
+        ->assertSee('data-testid="item-marketplace-shopee-extra-panel"', false)
+        ->assertSee('data-testid="item-marketplace-shopee-add-form"', false)
+        ->assertSee('Tambah link Shopee', false);
+});
