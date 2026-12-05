@@ -177,7 +177,7 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/orders/mark-awb-ready', [App\Http\Controllers\OmnichannelOrdersController::class, 'bulkMarkAwbReadyWithoutScan'])
         ->name('omnichannel.orders.bulk-mark-awb-ready');
     Route::post('omnichannel/orders/{channel}/{orderRef}/clear-ready-to-ship', [App\Http\Controllers\OmnichannelOrdersController::class, 'clearShopeeReadyToShip'])
-        ->where(['channel' => 'shopee', 'orderRef' => '.+'])
+        ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
         ->name('omnichannel.orders.clear-ready-to-ship');
     Route::post('omnichannel/orders/clear-ready-to-ship', [App\Http\Controllers\OmnichannelOrdersController::class, 'bulkClearShopeeReadyToShip'])
         ->name('omnichannel.orders.bulk-clear-ready-to-ship');

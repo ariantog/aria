@@ -54,6 +54,7 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
             'awb_requested' => filled($orderRow->awb_document_requested_at ?? null)
                 || filled($orderRow->awb_document_ready_at ?? null),
             'ready_to_ship_cleared' => filled($orderRow->ready_to_ship_cleared_at ?? null),
+            'ops_bucket_code' => (string) ($orderRow->ops_bucket_code ?? ''),
         ];
     }
 }
@@ -105,7 +106,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
              return row.channel === 'shopee' && row.awb_requested && !row.awb_scanned;
          },
          rowClearReadyToShipEligible(row) {
-             return row.channel === 'shopee' && row.awb_requested && row.awb_scanned && !row.ready_to_ship_cleared;
+             return row.ops_bucket_code === 'ready_to_ship' && !row.ready_to_ship_cleared;
          },
          rowKey(channel, orderRef) {
              return channel + ':' + orderRef;
