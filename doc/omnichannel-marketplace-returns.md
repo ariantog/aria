@@ -20,6 +20,8 @@ Maintainer flow when Shopee bumps listing sellable on buyer return:
 3. Ops **Verify** physical receipt.
 4. **Verify listing push** (optional): push sellable to **mapped** Shopee + TikTok/Tokopedia warehouses for allowlisted SKUs (physical RETURN still posted separately).
 5. **Manual Push Shopee listing** (Returns row action): push Aria sellable for **every line SKU** on that Shopee return to mapped Shopee locations — **bypasses** `MARKETPLACE_STOCK_PUSH_ITEM_IDS`; still skips SKUs without Shopee item/model link or missing warehouse mapping. Available **before or after Verify** (not gated on workflow status). Does not post RETURN or change `warehouse_item`. Audit trigger: `return_manual_shopee`.
+6. **Manual Push semua channel listing** (Returns row action): push sellable for **every line SKU** to **all** mapped Shopee + TikTok/Tokopedia warehouses on the return’s `aria_warehouse_id` — any return channel; **no** `MARKETPLACE_STOCK_PUSH_ITEM_IDS`. Audit trigger: `return_manual_all_channels`.
+7. **Verify bundle (pilot, opt-in):** **Settings → Fulfillment** → `return_verify_bundle_post_and_listing` (default **off**). When on **and** `OMNICHANNEL_POST_RETURNS=true`, **Verify** chains: physical verify → post RETURN (if eligible) → manual all-channel listing push (not the allowlist-gated `OMNICHANNEL_RETURN_LISTING_SYNC` verify push).
 
 Sellable formula (pilot): `max(0, physical − on_order − promo_lock − safety_buffer)` with safety buffer from **Omnichannel → Settings → Low stock (Shopee)** (`omnichannel_settings.shopee_low_stock_threshold`). Promo lock = `0` until Grok locks ship.
 
@@ -40,8 +42,9 @@ Config (`config/marketplace.php` → `post_return`): `require_physical_verify` d
 
 **Verify behaviour**
 
-- Flag off (default): **Verify** only sets `return_verified_*`; user posts RETURN separately; no listing API on returns.
-- `OMNICHANNEL_RETURN_LISTING_SYNC=true`: Shopee `TO_RETURN` / cancel webhooks run listing correct; **Verify** runs `OmnichannelReturnVerifyListingPush::afterVerify` (listing push only) for line SKUs on `aria_warehouse_id` mapped shops. RETURN stock still requires `OMNICHANNEL_POST_RETURNS` + manual Post / cron.
+- Flag off (default): **Verify** only sets `return_verified_*`; user posts RETURN separately; no listing API on returns (unless verify bundle toggle is on in Settings → Fulfillment).
+- `OMNICHANNEL_RETURN_LISTING_SYNC=true`: Shopee `TO_RETURN` / cancel webhooks run listing correct; **Verify** runs `OmnichannelReturnVerifyListingPush::afterVerify` (allowlist-gated listing push only) when verify bundle is **off**. RETURN stock still requires `OMNICHANNEL_POST_RETURNS` + manual Post / cron unless verify bundle handles post.
+- Verify bundle on: **Verify** runs `OmnichannelReturnVerifyBundleFollowUp` instead (post RETURN + all-channel listing, no pilot allowlist).
 
 ## Behaviour table
 
@@ -49,7 +52,9 @@ Config (`config/marketplace.php` → `post_return`): `require_physical_verify` d
 |--------|------------------------|------------------------|
 | Shopee `TO_RETURN` / cancel webhook | Yes, if `OMNICHANNEL_RETURN_LISTING_SYNC` + SKU allowlist | — |
 | Returns **Verify** | — | Yes, if `OMNICHANNEL_RETURN_LISTING_SYNC` + allowlist |
-| Returns **Push Shopee listing** (manual) | — | Yes, all line SKUs (no pilot allowlist); Shopee v1 only |
+| Returns **Push Shopee listing** (manual) | — | Yes, all line SKUs (no pilot allowlist); Shopee only |
+| Returns **Push semua channel listing** (manual) | — | Yes, all line SKUs on all mapped channels (no pilot allowlist) |
+| Returns **Verify** + bundle toggle + `OMNICHANNEL_POST_RETURNS` | — | Post RETURN then all-channel listing (no allowlist) |
 | Physical stock | Never on webhook/listing push | Only when RETURN transaction posts |
 
 ## Transaction show (manual push)
@@ -61,6 +66,8 @@ For **manual** inventory transactions, ops can push listing sellable from **`/tr
 - `OmnichannelReturnShopeeListingCorrector` — hook from `PersistShopeePushInboxJob` (push code 3).
 - `OmnichannelReturnVerifyListingPush` — chained from `OmnichannelReturnsController@verify`.
 - `OmnichannelReturnManualShopeeListingPush` — `OmnichannelReturnsController@pushShopeeListing` (POST `omnichannel.returns.push-shopee-listing`).
+- `OmnichannelReturnManualAllChannelsListingPush` — `OmnichannelReturnsController@pushAllChannelsListing` (POST `omnichannel.returns.push-all-channels-listing`).
+- `OmnichannelReturnVerifyBundleFollowUp` — chained from `OmnichannelReturnsController@verify` when Settings → Fulfillment bundle toggle is on.
 - `MarketplaceListingStockPusher`, `ShopeeListingStockWriter`, `TikTokListingStockWriter`.
 - `doc/omnichannel-native-sell-post.md` — native SELL/RETURN posting flags (complementary).
 

@@ -7,7 +7,9 @@ use App\Models\Omnichannel;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelReturnOrderPoster;
+use App\Services\Marketplace\OmnichannelReturnManualAllChannelsListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualShopeeListingPush;
+use App\Services\Marketplace\OmnichannelReturnVerifyBundleFollowUp;
 use App\Services\Marketplace\OmnichannelReturnVerifyListingPush;
 use App\Services\Marketplace\OmnichannelReturnQueueReconciler;
 use Illuminate\Http\RedirectResponse;
@@ -45,8 +47,10 @@ class OmnichannelReturnsController extends Controller
 
         $reconciler = app(OmnichannelReturnQueueReconciler::class);
         $manualShopeePush = app(OmnichannelReturnManualShopeeListingPush::class);
+        $manualAllChannelsPush = app(OmnichannelReturnManualAllChannelsListingPush::class);
         $auditSummary = app(\App\Services\Marketplace\MarketplaceListingPushAuditSummary::class);
         $canPushShopeeListingByOrderId = [];
+        $canPushAllChannelsListingByOrderId = [];
         $shopeeListingStatusByOrderId = [];
 
         if ($tableReady) {
@@ -69,6 +73,7 @@ class OmnichannelReturnsController extends Controller
                     $existingReturnByOrderId[$row->id] = $txnId;
                 }
                 $canPushShopeeListingByOrderId[$row->id] = $manualShopeePush->canPush($row);
+                $canPushAllChannelsListingByOrderId[$row->id] = $manualAllChannelsPush->canPush($row);
                 if ($canPushShopeeListingByOrderId[$row->id]) {
                     $shopeeListingStatusByOrderId[$row->id] = $auditSummary->summarizeChannelBatch(
                         (string) $row->order_ref,
@@ -91,8 +96,27 @@ class OmnichannelReturnsController extends Controller
             'workflow' => $workflow,
             'eligibility' => $eligibility,
             'canPushShopeeListingByOrderId' => $canPushShopeeListingByOrderId,
+            'canPushAllChannelsListingByOrderId' => $canPushAllChannelsListingByOrderId,
             'shopeeListingStatusByOrderId' => $shopeeListingStatusByOrderId,
         ]);
+    }
+
+    public function pushAllChannelsListing(
+        Request $request,
+        MarketplaceChannelOrder $marketplaceChannelOrder,
+        OmnichannelReturnManualAllChannelsListingPush $manualPush,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        if (! $manualPush->canPush($marketplaceChannelOrder)) {
+            return back()->with('error', 'Push semua channel tidak tersedia untuk return ini (baris SKU dan gudang terpetakan diperlukan).');
+        }
+
+        $stats = $manualPush->push($marketplaceChannelOrder);
+        $message = $manualPush->flashMessage($stats, (string) $marketplaceChannelOrder->order_ref);
+        $level = $manualPush->flashLevel($stats);
+
+        return back()->with($level, $message);
     }
 
     public function pushShopeeListing(
@@ -118,6 +142,7 @@ class OmnichannelReturnsController extends Controller
         MarketplaceChannelOrder $marketplaceChannelOrder,
         OmnichannelMarketplaceReturnWorkflow $workflow,
         OmnichannelReturnVerifyListingPush $verifyListingPush,
+        OmnichannelReturnVerifyBundleFollowUp $verifyBundle,
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -133,6 +158,15 @@ class OmnichannelReturnsController extends Controller
             );
         } catch (\Throwable $e) {
             return back()->with('error', $e->getMessage());
+        }
+
+        if ($verifyBundle->shouldRun()) {
+            $bundle = $verifyBundle->afterVerify($marketplaceChannelOrder);
+
+            return back()->with(
+                $verifyBundle->flashLevel($bundle),
+                $verifyBundle->flashMessage($bundle, (string) $marketplaceChannelOrder->order_ref),
+            );
         }
 
         $followUp = $verifyListingPush->afterVerify($marketplaceChannelOrder, $request->user());

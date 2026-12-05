@@ -18,6 +18,8 @@ class MarketplaceListingStockPusher
 
     public const TRIGGER_RETURN_MANUAL_SHOPEE = 'return_manual_shopee';
 
+    public const TRIGGER_RETURN_MANUAL_ALL_CHANNELS = 'return_manual_all_channels';
+
     public const TRIGGER_TRANSACTION_MANUAL = 'transaction_manual';
 
     public const TRIGGER_SETTINGS_PILOT = 'settings_pilot_test';
@@ -310,6 +312,56 @@ class MarketplaceListingStockPusher
     }
 
     /**
+     * Manual Returns UI: push sellable on every mapped channel for line SKUs (no pilot allowlist).
+     *
+     * @param  list<array{sku: string, qty: float}>  $lines
+     * @return array{pushed: int, skipped: int, errors: list<string>}
+     */
+    public function pushManualAllChannelsForReturnLines(
+        array $lines,
+        int $ariaWarehouseId,
+        ?string $orderRef = null,
+    ): array {
+        $stats = ['pushed' => 0, 'skipped' => 0, 'errors' => []];
+        $targets = $this->targets->targetsForWarehouse($ariaWarehouseId);
+
+        if ($targets === []) {
+            $stats['errors'][] = 'No marketplace warehouse mapping for this gudang.';
+
+            return $stats;
+        }
+
+        foreach ($lines as $line) {
+            $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
+            if ($sku === '') {
+                continue;
+            }
+
+            $item = Item::query()->whereRaw('UPPER(code) = ?', [$sku])->first();
+            if ($item === null) {
+                $stats['skipped']++;
+                $stats['errors'][] = 'SKU '.$sku.' not found.';
+
+                continue;
+            }
+
+            foreach ($targets as $target) {
+                $result = $this->pushOne(
+                    $item,
+                    $target,
+                    self::TRIGGER_RETURN_MANUAL_ALL_CHANNELS,
+                    $orderRef,
+                );
+                $stats['pushed'] += $result['pushed'];
+                $stats['skipped'] += $result['skipped'];
+                $stats['errors'] = array_merge($stats['errors'], $result['errors']);
+            }
+        }
+
+        return $stats;
+    }
+
+    /**
      * @param  list<string>|null  $channels  null = infer from target
      * @return array{pushed: int, skipped: int, errors: list<string>, audit_id?: int}
      */
@@ -442,6 +494,7 @@ class MarketplaceListingStockPusher
         return ! in_array($trigger, [
             self::TRIGGER_TRANSACTION_MANUAL,
             self::TRIGGER_RETURN_MANUAL_SHOPEE,
+            self::TRIGGER_RETURN_MANUAL_ALL_CHANNELS,
             self::TRIGGER_SETTINGS_PILOT,
             self::TRIGGER_FLEXI_ON_ORDER_RESERVE,
             self::TRIGGER_ON_ORDER_CROSS_CHANNEL_RESERVE,
