@@ -8,7 +8,7 @@
         <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div>
                 <label class="block text-sm font-medium text-gray-900">Omnichannel warehouse scope</label>
-                <p class="mt-0.5 text-sm text-gray-500">Limits which mapped Aria gudang appear on Omnichannel → Current orders for this user.</p>
+                <p class="mt-0.5 text-sm text-gray-500">When subset is on and at least one gudang is selected, limits mapped orders on Omnichannel → Current orders. Orders without a persisted gudang stay visible to everyone with access until enrich sets <code class="text-xs">aria_warehouse_id</code>.</p>
             </div>
             <label class="flex cursor-pointer items-center gap-2">
                 <input type="hidden" name="all_omnichannel_warehouses" :value="allWarehouses ? 1 : 0">

@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Addrbook;
+use App\Models\MarketplaceChannelOrder;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use App\Services\Marketplace\OmnichannelUserWarehouseScope;
@@ -49,7 +50,20 @@ function seedWarehouseScopedOrders(Addrbook $whA, Addrbook $whB): void
     ]);
 }
 
-it('shows all orders to scoped users regardless of aria_warehouse_id pivot', function () {
+function ordersRefsForUser(User $viewer): array
+{
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+    $filters = $inbox->parseFilters(Request::create('/', 'GET', [
+        'view' => 'orders',
+        'ops_bucket' => 'all',
+        'date_from' => now()->subDays(30)->format('Y-m-d'),
+        'date_to' => now()->format('Y-m-d'),
+    ]));
+
+    return $inbox->ordersQuery($filters, $viewer)->pluck('order_ref')->all();
+}
+
+it('lets scoped users see unmapped orders', function () {
     $whA = Addrbook::factory()->warehouse()->create(['name' => 'Scope A']);
     $whB = Addrbook::factory()->warehouse()->create(['name' => 'Scope B']);
     seedWarehouseScopedOrders($whA, $whB);
@@ -59,20 +73,62 @@ it('shows all orders to scoped users regardless of aria_warehouse_id pivot', fun
     ]);
     $viewer->omnichannelWarehouses()->sync([$whA->id]);
 
-    $inbox = app(MarketplaceWebhookInboxQuery::class);
-    $filters = $inbox->parseFilters(Request::create('/', 'GET', [
-        'view' => 'orders',
-        'ops_bucket' => 'all',
-        'date_from' => now()->subDays(30)->format('Y-m-d'),
-        'date_to' => now()->format('Y-m-d'),
-    ]));
+    $refs = ordersRefsForUser($viewer);
 
-    $refs = $inbox->ordersQuery($filters, $viewer)->pluck('order_ref')->all();
-
-    expect($refs)->toContain('SCOPE-WH-A', 'SCOPE-WH-B', 'SCOPE-UNMAPPED');
+    expect($refs)->toContain('SCOPE-UNMAPPED', 'SCOPE-WH-A');
+    expect($refs)->not->toContain('SCOPE-WH-B');
 });
 
-it('does not hide unmapped orders from scoped users when shop_ref is unmapped to their warehouse', function () {
+it('hides mapped orders outside scope after enrich sets aria_warehouse_id', function () {
+    $whA = Addrbook::factory()->warehouse()->create();
+    $whB = Addrbook::factory()->warehouse()->create();
+
+    $now = now();
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'SCOPE-ENRICH-HIDE',
+        'shop_ref' => 'shop-scope',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+    ]);
+
+    $viewer = User::factory()->create(['all_omnichannel_warehouses' => false]);
+    $viewer->omnichannelWarehouses()->sync([$whA->id]);
+
+    expect(ordersRefsForUser($viewer))->toContain('SCOPE-ENRICH-HIDE');
+
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update(['aria_warehouse_id' => $whB->id]);
+
+    expect(ordersRefsForUser($viewer))->not->toContain('SCOPE-ENRICH-HIDE');
+});
+
+it('shows all mapped and unmapped orders to all-warehouse users', function () {
+    $whA = Addrbook::factory()->warehouse()->create();
+    $whB = Addrbook::factory()->warehouse()->create();
+    seedWarehouseScopedOrders($whA, $whB);
+
+    $viewer = User::factory()->create(['all_omnichannel_warehouses' => true]);
+
+    expect(ordersRefsForUser($viewer))->toContain('SCOPE-WH-A', 'SCOPE-WH-B', 'SCOPE-UNMAPPED');
+});
+
+it('shows mapped orders anywhere for default users without active ACL', function () {
+    $whA = Addrbook::factory()->warehouse()->create();
+    $whB = Addrbook::factory()->warehouse()->create();
+    seedWarehouseScopedOrders($whA, $whB);
+
+    $viewer = User::factory()->create(['all_omnichannel_warehouses' => true]);
+
+    expect(ordersRefsForUser($viewer))->toContain('SCOPE-WH-B');
+
+    $subsetNoPivot = User::factory()->create(['all_omnichannel_warehouses' => false]);
+
+    expect(ordersRefsForUser($subsetNoPivot))->toContain('SCOPE-WH-A', 'SCOPE-WH-B', 'SCOPE-UNMAPPED');
+});
+
+it('does not use shop_ref to hide unmapped rows from scoped users', function () {
     $whA = Addrbook::factory()->warehouse()->create();
     $whB = Addrbook::factory()->warehouse()->create();
 
@@ -104,20 +160,12 @@ it('does not hide unmapped orders from scoped users when shop_ref is unmapped to
     $viewer = User::factory()->create(['all_omnichannel_warehouses' => false]);
     $viewer->omnichannelWarehouses()->sync([$whA->id]);
 
-    $inbox = app(MarketplaceWebhookInboxQuery::class);
-    $filters = $inbox->parseFilters(Request::create('/', 'GET', [
-        'view' => 'orders',
-        'ops_bucket' => 'all',
-        'date_from' => now()->subDays(30)->format('Y-m-d'),
-        'date_to' => now()->format('Y-m-d'),
-    ]));
-
-    $refs = $inbox->ordersQuery($filters, $viewer)->pluck('order_ref')->all();
+    $refs = ordersRefsForUser($viewer);
 
     expect($refs)->toContain('SCOPE-UNMAPPED-SHOP', 'SCOPE-UNMAPPED-OTHER-SHOP');
 });
 
-it('applies no warehouse ACL to stats queries for scoped users', function () {
+it('applies the same warehouse ACL to stats queries as the list', function () {
     $whA = Addrbook::factory()->warehouse()->create();
     $whB = Addrbook::factory()->warehouse()->create();
     seedWarehouseScopedOrders($whA, $whB);
@@ -132,11 +180,11 @@ it('applies no warehouse ACL to stats queries for scoped users', function () {
         'date_to' => now()->format('Y-m-d'),
     ]));
 
-    expect($inbox->ordersQueryForStats($filters, $viewer)->count())->toBe(3);
+    expect($inbox->ordersQueryForStats($filters, $viewer)->count())->toBe(2);
     expect($inbox->ordersQueryForStats($filters)->count())->toBe(3);
 });
 
-it('shows all warehouse dropdown options for scoped omnichannel users', function () {
+it('filters warehouse dropdown options for scoped omnichannel users', function () {
     $whA = Addrbook::factory()->warehouse()->create(['name' => 'Dropdown A']);
     $whB = Addrbook::factory()->warehouse()->create(['name' => 'Dropdown B']);
 
@@ -167,16 +215,20 @@ it('shows all warehouse dropdown options for scoped omnichannel users', function
         ->get(route('omnichannel.orders.index', ['view' => 'orders']))
         ->assertOk()
         ->assertSee('Dropdown A', false)
-        ->assertSee('Dropdown B', false);
+        ->assertDontSee('Dropdown B', false);
 });
 
 it('still exposes seesAllWarehousesIncludingUnmapped for user admin metadata', function () {
     $allViewer = User::factory()->create(['all_omnichannel_warehouses' => true]);
     $scopedViewer = User::factory()->create(['all_omnichannel_warehouses' => false]);
+    $whA = Addrbook::factory()->warehouse()->create();
+    $scopedViewer->omnichannelWarehouses()->sync([$whA->id]);
+    $inactiveSubset = User::factory()->create(['all_omnichannel_warehouses' => false]);
 
     $scope = app(OmnichannelUserWarehouseScope::class);
 
     expect($scope->seesAllWarehousesIncludingUnmapped($allViewer))->toBeTrue();
+    expect($scope->seesAllWarehousesIncludingUnmapped($inactiveSubset))->toBeTrue();
     expect($scope->seesAllWarehousesIncludingUnmapped($scopedViewer))->toBeFalse();
 });
 
