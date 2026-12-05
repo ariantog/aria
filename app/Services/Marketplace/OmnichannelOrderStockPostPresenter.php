@@ -185,12 +185,23 @@ class OmnichannelOrderStockPostPresenter
             $physicalShort,
         );
 
+        $marketplaceSku = strtoupper(trim((string) ($rawLine['sku'] ?? '')));
+        $itemCodeUrl = null;
+        if ($itemCode !== null && $itemCode !== '') {
+            $itemCodeUrl = $item !== null
+                ? $item->catalogIndexSearchUrl()
+                : Item::catalogIndexSearchUrlForCode($itemCode);
+        } elseif ($marketplaceSku !== '') {
+            $itemCodeUrl = Item::catalogIndexSearchUrlForCode($marketplaceSku);
+        }
+
         return [
             'line_index' => $index,
             'marketplace_line_id' => $marketplaceLineId,
-            'marketplace_sku' => strtoupper(trim((string) ($rawLine['sku'] ?? ''))),
+            'marketplace_sku' => $marketplaceSku,
             'item_id' => $itemId > 0 ? $itemId : null,
             'item_code' => $itemCode,
+            'item_code_url' => $itemCodeUrl,
             'item_name' => $item?->name,
             'warehouse_id' => $warehouseId,
             'warehouse_name' => $warehouseName,

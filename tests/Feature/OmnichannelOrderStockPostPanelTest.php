@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\ItemType;
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubeliosync;
@@ -389,4 +390,145 @@ it('does not set item_links_url or standalone link when Shopee line is already l
     expect($html)->not->toMatch(
         '/<a href="[^"]*item-links[^"]*"[^>]*class="mt-1 inline-flex[^"]*"[^>]*>\s*Hubungkan di Item links\s*<\/a>/',
     );
+});
+
+it('exposes catalog index search url on presenter line for matched SKU', function () {
+    ['item' => $item, 'order' => $order] = seedStockPanelFixture(['order_ref' => 'STOCK-PANEL-SKU-URL']);
+
+    $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'tiktok');
+    $line = $presented['lines'][0];
+
+    $expected = $item->catalogIndexSearchUrl();
+    expect($line['item_code_url'])->toBe($expected)
+        ->and($expected)->toContain('search=')
+        ->and($expected)->toContain('STOCK-PANEL-SKU');
+
+    $html = $this->actingAs(stockPanelUser())
+        ->get(route('omnichannel.tiktok.show', $order->order_ref))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-order-stock-post-sku-link"', false)
+        ->getContent();
+
+    expect($html)->toContain(e($expected));
+});
+
+it('routes asset lancar matched SKU to assetlancar index search', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'type' => ItemType::ASSET_LANCAR,
+        'code' => 'BAG-16-08-BLACK',
+        'price' => 40000,
+        'tiktok_shop_product_id' => 'PROD-AL-1',
+        'tiktok_shop_sku_id' => 'SKU-AL-1',
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 0,
+    ]);
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $orderRef = 'STOCK-PANEL-AL-SKU';
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'IN_TRANSIT',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 1,
+    ]);
+
+    $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'tiktok');
+    $line = $presented['lines'][0];
+
+    $expected = route('assetlancar.index', ['search' => 'BAG-16-08-BLACK']);
+    expect($line['item_code_url'])->toBe($expected);
+
+    $html = $this->actingAs(stockPanelUser())
+        ->get(route('omnichannel.tiktok.show', $order->order_ref))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-order-stock-post-sku-link"', false)
+        ->getContent();
+
+    expect($html)->toContain(e($expected))
+        ->and($html)->not->toContain('/items?'.'search=BAG');
+});
+
+it('links unmatched marketplace sku to items index search while keeping item links fix', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $orderRef = 'SHOPEE-SKU-SEARCH-LINK';
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'COMPLETED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+        'post_sell_block_reason' => 'SKU belum terhubung Shopee: model_id 44002.',
+    ]);
+
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 9001,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'COMPLETED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'SHOPEE-FIX-SKU-2',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 88002,
+                    'shopee_model_id' => 44002,
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $expectedSearch = route('items.index', ['search' => 'SHOPEE-FIX-SKU-2']);
+
+    $this->actingAs(stockPanelUser())
+        ->get(route('omnichannel.orders.show', ['channel' => 'shopee', 'orderRef' => $orderRef]))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-order-stock-post-sku-link"', false)
+        ->assertSee(e($expectedSearch), false)
+        ->assertSee('data-testid="omnichannel-line-fix-item-links-shopee"', false);
 });

@@ -74,7 +74,11 @@ $manualPost = $manualPost ?? null;
                 <tr class="border-b border-gray-50 align-top" data-testid="omnichannel-order-stock-post-line">
                     <td class="py-1.5 pr-2 font-mono text-[10px]">{{ $line['marketplace_line_id'] ?? '—' }}</td>
                     <td class="py-1.5 pr-2">
-                        @if(!empty($line['item_code']))
+                        @if(!empty($line['item_code_url']))
+                        <a href="{{ $line['item_code_url'] }}"
+                           class="font-mono text-blue-600 hover:underline @if(!empty($line['item_code'])) font-medium @endif"
+                           data-testid="omnichannel-order-stock-post-sku-link">{{ !empty($line['item_code']) ? $line['item_code'] : $line['marketplace_sku'] }}</a>
+                        @elseif(!empty($line['item_code']))
                         <span class="font-mono font-medium">{{ $line['item_code'] }}</span>
                         @elseif(!empty($line['marketplace_sku']))
                         <span class="font-mono text-gray-500">{{ $line['marketplace_sku'] }}</span>
