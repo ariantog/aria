@@ -123,6 +123,7 @@ return new class extends Migration
         (require __DIR__.'/2026_12_03_100000_add_mco_exp_sell_inv_index.php')->up();
         (require __DIR__.'/2026_12_03_120000_add_post_sell_flags_to_marketplace_channel_orders.php')->up();
         (require __DIR__.'/2026_12_03_140000_add_ops_bucket_and_kpi_flags_to_marketplace_channel_orders.php')->up();
+        (require __DIR__.'/2026_12_05_120000_install_marketplace_on_order_pending_lines_table.php')->up();
     }
 
     public function down(): void
