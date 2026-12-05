@@ -2,6 +2,7 @@
 
 use App\Models\Jubelioorder;
 use App\Models\User;
+use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use App\Services\Marketplace\OmnichannelOrdersListStatusFilter;
 use App\Services\PermissionGenerator;
@@ -167,6 +168,96 @@ it('applies multi status ops buckets when filtering by order ref', function () {
     $refs = $inbox->ordersQuery($filters)->pluck('order_ref')->all();
 
     expect($refs)->toBe(['587580447102895997']);
+});
+
+it('unions three ops buckets when status is set without legacy ops_bucket', function () {
+    $now = now();
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'TRIPLE-UNPROC',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'PROCESSED',
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'TRIPLE-AWB',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'READY_TO_SHIP',
+        'awb_document_ready_at' => $now,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'TRIPLE-READY',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'READY_TO_SHIP',
+        'awb_document_requested_at' => $now,
+        'awb_printed_at' => $now,
+        'awb_scanned_at' => $now,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'TRIPLE-SHIPPED',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'SHIPPED',
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    $statuses = [
+        MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+        MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT,
+        MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+    ];
+
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+    $filters = $inbox->parseFilters(Request::create('/', 'GET', [
+        'view' => 'orders',
+        'channel' => 'all',
+        'status' => $statuses,
+        'date_from' => $now->copy()->subDays(30)->format('Y-m-d'),
+        'date_to' => $now->format('Y-m-d'),
+    ]));
+
+    expect($filters['list_status']['mode'])->toBe('union')
+        ->and($filters['list_status']['ops_buckets'])->toEqual($statuses);
+
+    $refs = $inbox->ordersQuery($filters)->pluck('order_ref')->all();
+
+    expect($refs)->toContain('TRIPLE-UNPROC', 'TRIPLE-AWB', 'TRIPLE-READY')
+        ->and($refs)->not->toContain('TRIPLE-SHIPPED');
+});
+
+it('does not embed hidden ops_bucket=all in the orders filter form', function () {
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ALL,
+            'channel' => 'all',
+        ]))
+        ->assertOk()
+        ->assertSee('prepareListStatusSubmit', false)
+        ->assertDontSee('name="ops_bucket" value="all"', false);
+});
+
+it('keeps hidden ops_bucket when a single tab bucket is active', function () {
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+            'channel' => 'all',
+        ]))
+        ->assertOk()
+        ->assertSee('name="ops_bucket" value="ready_to_ship"', false);
 });
 
 it('applies ops bucket tab when filtering by order ref', function () {

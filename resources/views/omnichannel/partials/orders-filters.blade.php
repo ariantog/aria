@@ -7,6 +7,8 @@
     $listStatusOptions = $listStatusOptions ?? [];
     $showListStatusFilter = ($filters['view'] ?? 'events') === 'orders' && $listStatusOptions !== [];
     $usesStatusQueryParam = request()->query->has('status');
+    $legacyOpsBucketHidden = ($filters['ops_bucket'] ?? null)
+        && ($filters['ops_bucket'] ?? null) !== \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_ALL;
 @endphp
 
 <div class="rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800/50" data-testid="omnichannel-orders-filters" x-data="{ showFilters: {{ $defaultOpen ? 'true' : 'false' }} }">
@@ -24,17 +26,37 @@
     </div>
     <div x-show="showFilters" x-cloak class="p-3">
         <form method="get" action="{{ route('omnichannel.orders.index') }}" class="flex flex-wrap items-end gap-2"
-              @if($showListStatusFilter) x-data="{
+              @if($showListStatusFilter)
+              x-data="{
                   selectedStatuses: @js($listStatusTokens),
                   clearAllStatuses() {
                       this.selectedStatuses = [];
+                  },
+                  prepareListStatusSubmit(event) {
+                      if (this.selectedStatuses.length === 0) {
+                          return;
+                      }
+                      const form = event.target;
+                      form.querySelectorAll('input[data-legacy-ops-filter]').forEach((el) => el.remove());
+                      form.querySelectorAll('input[type=checkbox][name=&quot;status[]&quot;]').forEach((el) => {
+                          el.disabled = true;
+                      });
+                      this.selectedStatuses.forEach((token) => {
+                          const input = document.createElement('input');
+                          input.type = 'hidden';
+                          input.name = 'status[]';
+                          input.value = token;
+                          form.appendChild(input);
+                      });
                   }
-              }" @endif>
-            @if(($filters['view'] ?? 'events') === 'orders' && ! $usesStatusQueryParam && filled($filters['ops_bucket'] ?? null))
-            <input type="hidden" name="ops_bucket" value="{{ $filters['ops_bucket'] }}">
+              }"
+              @submit="prepareListStatusSubmit($event)"
+              @endif>
+            @if(($filters['view'] ?? 'events') === 'orders' && ! $usesStatusQueryParam && $legacyOpsBucketHidden)
+            <input type="hidden" name="ops_bucket" value="{{ $filters['ops_bucket'] }}" data-legacy-ops-filter>
             @endif
             @if(($filters['view'] ?? 'events') === 'orders' && ! $usesStatusQueryParam && filled($filters['sell_post'] ?? null))
-            <input type="hidden" name="sell_post" value="{{ $filters['sell_post'] }}">
+            <input type="hidden" name="sell_post" value="{{ $filters['sell_post'] }}" data-legacy-ops-filter>
             @endif
             @if(($showShippingAgentFilter ?? false) === false && filled($filters['shipping_agent'] ?? null))
             <input type="hidden" name="shipping_agent" value="{{ $filters['shipping_agent'] }}">
