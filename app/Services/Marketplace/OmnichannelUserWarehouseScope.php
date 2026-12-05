@@ -27,7 +27,12 @@ class OmnichannelUserWarehouseScope
             return true;
         }
 
-        return (bool) $user->all_omnichannel_warehouses;
+        if ((bool) $user->all_omnichannel_warehouses) {
+            return true;
+        }
+
+        // Subset mode: ACL is active only when at least one warehouse is selected.
+        return $this->pivotWarehouseIdsForUser($user) === [];
     }
 
     /**
@@ -39,6 +44,58 @@ class OmnichannelUserWarehouseScope
             return [];
         }
 
+        return $this->pivotWarehouseIdsForUser($user);
+    }
+
+    /**
+     * Row ACL uses persisted aria_warehouse_id only. Unmapped rows stay visible to every
+     * omnichannel viewer until enrich sets a positive gudang id.
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    public function applyOrdersScope(Builder $query, ?User $user): void
+    {
+        if ($user === null || $this->seesAllWarehousesIncludingUnmapped($user)) {
+            return;
+        }
+
+        $allowed = $this->allowedWarehouseIdsForUser($user);
+        if ($allowed === []) {
+            return;
+        }
+
+        $query->where(function (Builder $outer) use ($allowed): void {
+            $outer->where(function (Builder $unmapped): void {
+                $unmapped->whereNull('aria_warehouse_id')
+                    ->orWhere('aria_warehouse_id', '<=', 0);
+            })->orWhereIn('aria_warehouse_id', $allowed);
+        });
+    }
+
+    /**
+     * @param  array<int, string>  $warehouseOptions
+     * @return array<int, string>
+     */
+    public function filterWarehouseOptionsForUser(array $warehouseOptions, ?User $user): array
+    {
+        if ($user === null || $this->seesAllWarehousesIncludingUnmapped($user)) {
+            return $warehouseOptions;
+        }
+
+        $allowed = array_flip($this->allowedWarehouseIdsForUser($user));
+
+        return array_filter(
+            $warehouseOptions,
+            fn (string $name, int $id) => isset($allowed[$id]),
+            ARRAY_FILTER_USE_BOTH,
+        );
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function pivotWarehouseIdsForUser(User $user): array
+    {
         if (! Schema::hasTable('user_omnichannel_warehouses')) {
             return [];
         }
@@ -58,24 +115,5 @@ class OmnichannelUserWarehouseScope
             ->filter(fn (int $id) => $id > 0)
             ->values()
             ->all();
-    }
-
-    /**
-     * Omnichannel order visibility is gated by permission only; user warehouse pivot does not hide rows.
-     *
-     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
-     */
-    public function applyOrdersScope(Builder $query, ?User $user): void
-    {
-        // no-op
-    }
-
-    /**
-     * @param  array<int, string>  $warehouseOptions
-     * @return array<int, string>
-     */
-    public function filterWarehouseOptionsForUser(array $warehouseOptions, ?User $user): array
-    {
-        return $warehouseOptions;
     }
 }

@@ -18,6 +18,7 @@ class OmnichannelAwbScanService
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private OmnichannelShopeeAwbScanLookup $shopeeScanLookup,
         private OmnichannelTikTokAwbScanLookup $tikTokScanLookup,
+        private OmnichannelUserWarehouseScope $warehouseScope,
     ) {}
 
     /**
@@ -439,6 +440,12 @@ class OmnichannelAwbScanService
 
     private function userMayScanWarehouse(User $user, int $warehouseId): bool
     {
-        return true;
+        if ($this->warehouseScope->seesAllWarehousesIncludingUnmapped($user)) {
+            return true;
+        }
+
+        $allowed = $this->warehouseScope->allowedWarehouseIdsForUser($user);
+
+        return in_array($warehouseId, $allowed, true);
     }
 }
