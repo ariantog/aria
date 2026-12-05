@@ -248,3 +248,22 @@ it('orderShippingDocumentsReady probe returns true only for ready status', funct
 
     expect(app(ShopeeShippingDocumentService::class)->orderShippingDocumentsReady(100, $orderSn))->toBeTrue();
 });
+
+it('syncs channel order status forward from get_order_detail row', function () {
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'SYNC-STATUS-SN',
+        'shop_ref' => '100',
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    $synced = app(OmnichannelShopeeAwbStaleHeal::class)->syncOrderStatusFromOrderRow($order, [
+        'order_sn' => 'SYNC-STATUS-SN',
+        'order_status' => 'READY_TO_SHIP',
+    ]);
+
+    expect($synced)->toBeTrue();
+    expect($order->fresh()->order_status)->toBe('READY_TO_SHIP');
+});

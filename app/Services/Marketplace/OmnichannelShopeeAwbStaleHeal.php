@@ -5,6 +5,7 @@ namespace App\Services\Marketplace;
 use App\Models\MarketplaceChannelOrder;
 use App\Services\Shopee\ShopeeShippingDocumentService;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 /**
@@ -17,7 +18,54 @@ class OmnichannelShopeeAwbStaleHeal
         private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
         private ShopeeShippingDocumentService $shopeeAwb,
         private OmnichannelShopeeOrderTrackingPersist $orderTrackingPersist,
+        private MarketplaceWebhookStatusPresenter $statusPresenter,
     ) {}
+
+    /**
+     * Persist Shopee get_order_detail status when API is ahead of stored summary (e.g. PROCESSED → READY_TO_SHIP).
+     *
+     * @param  array<string, mixed>|null  $orderRow  get_order_detail order_list[0]
+     */
+    public function syncOrderStatusFromOrderRow(MarketplaceChannelOrder $order, ?array $orderRow): bool
+    {
+        if (! Schema::hasColumn('marketplace_channel_orders', 'order_status')) {
+            return false;
+        }
+
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return false;
+        }
+
+        if (! is_array($orderRow)) {
+            return false;
+        }
+
+        $ingestStatus = isset($orderRow['order_status']) ? trim((string) $orderRow['order_status']) : '';
+        if ($ingestStatus === '') {
+            return false;
+        }
+
+        $summaryStatus = $this->statusPresenter->resolveSummaryStatusForChannelOrder(
+            MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            $ingestStatus,
+            $orderRow,
+        );
+
+        if ($summaryStatus === null
+            || ! $this->statusPresenter->shouldReplaceChannelOrderStatus(
+                MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                $order->order_status,
+                $summaryStatus,
+            )) {
+            return false;
+        }
+
+        $order->order_status = $summaryStatus;
+        $order->save();
+        $this->postSellFlagsRefresher->refreshOrder($order);
+
+        return true;
+    }
 
     public function attemptHeal(MarketplaceChannelOrder $order): bool
     {

@@ -113,7 +113,15 @@ class MarketplaceChannelOrderDetailEnricher
         }
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-            $this->shopeeAwbStaleHeal->attemptHeal($order->fresh() ?? $order);
+            $orderForShopee = $order->fresh() ?? $order;
+            if ($this->lastShopeeOrderDetailRow !== null) {
+                $this->shopeeAwbStaleHeal->syncOrderStatusFromOrderRow(
+                    $orderForShopee,
+                    $this->lastShopeeOrderDetailRow,
+                );
+                $orderForShopee = $orderForShopee->fresh() ?? $orderForShopee;
+            }
+            $this->shopeeAwbStaleHeal->attemptHeal($orderForShopee);
         }
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK
