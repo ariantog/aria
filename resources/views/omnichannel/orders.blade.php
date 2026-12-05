@@ -56,7 +56,7 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
     }
 }
 $hasActiveFilters = collect(request()->query())
-    ->only(['channel', 'view', 'date_from', 'date_to', 'order_ref', 'order_status', 'shop_ref', 'warehouse_id', 'per_page', 'ops_bucket', 'sell_post', 'shipping_agent', 'awb_state', 'status'])
+    ->only(['channel', 'view', 'date_from', 'date_to', 'order_ref', 'order_status', 'shop_ref', 'warehouse_id', 'per_page', 'ops_bucket', 'sell_post', 'shipping_agent', 'awb_state', 'tracking', 'status'])
     ->filter(fn ($value) => $value !== null && $value !== '')
     ->isNotEmpty();
 $listStatusTokens = $filters['list_status_tokens'] ?? [];
@@ -73,6 +73,8 @@ $showShopColumn = $showShopColumn ?? ($shopOptions->count() > 1 && blank($filter
 $ordersTableColspan = $showShopColumn ? 13 : 12;
 $showShippingAgentColumn = ! $isEventsView && Schema::hasColumn('marketplace_channel_orders', 'shipping_agent');
 $showAwbStateFilter = ! $isEventsView && \App\Services\Marketplace\OmnichannelAwbStateOrderFilter::columnsAvailable();
+$showTrackingNumberColumn = ! $isEventsView && Schema::hasColumn('marketplace_channel_orders', 'tracking_number');
+$showTrackingFilter = $showTrackingNumberColumn;
 $eventsTableColspan = $showShopColumn ? 10 : 9;
 @endphp
 
@@ -452,6 +454,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
         'shippingAgentOptions' => $shippingAgentOptions ?? [],
         'showShippingAgentFilter' => ! $isEventsView && ($showShippingAgentColumn ?? false),
         'showAwbStateFilter' => $showAwbStateFilter ?? false,
+        'showTrackingFilter' => $showTrackingFilter ?? false,
         'listStatusTokens' => $listStatusTokens,
         'listStatusOptions' => \App\Services\Marketplace\OmnichannelOrdersListStatusFilter::filterSelectOptions(),
     ])
@@ -784,6 +787,13 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             </span>
                             @else
                             —
+                            @endif
+                            @if($showTrackingNumberColumn && filled($row->tracking_number ?? null))
+                            <div class="mt-1 font-mono text-[10px] text-gray-700 break-all"
+                                 data-testid="omnichannel-order-tracking-{{ $row->id }}"
+                                 title="Nomor resi / tracking kurir">
+                                {{ $row->tracking_number }}
+                            </div>
                             @endif
                         </td>
                         @if($showShippingAgentColumn)

@@ -516,6 +516,87 @@ it('resolves tiktok scan via bounded tracking fallback when db tracking empty', 
         ->and($order->awb_scanned_at)->not->toBeNull();
 });
 
+it('scans shopee by tracking with minta awb only without aria print', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::query()->create([
+        'shop_id' => 90150,
+        'warehouse_id' => $warehouse->id,
+        'shopee_location_id' => 'LOC-MINTA-ONLY',
+        'shopee_warehouse_id' => 90150,
+        'shopee_warehouse_name' => 'Shopee Minta Only',
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'MINTA-NO-PRINT',
+        'shop_ref' => '90150',
+        'order_status' => 'READY_TO_SHIP',
+        'aria_warehouse_id' => $warehouse->id,
+        'awb_document_requested_at' => now()->subHour(),
+        'awb_document_ready_at' => now(),
+        'awb_printed_at' => null,
+        'tracking_number' => 'SPX-MINTA-ONLY-1',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $this->actingAs($user, 'sanctum')->postJson('/api/mobile/v1/omnichannel/awb-scan', [
+        'warehouse_id' => $warehouse->id,
+        'barcodes' => ['SPX-MINTA-ONLY-1'],
+    ])
+        ->assertCreated()
+        ->assertJsonPath('created.0.order_ref', 'MINTA-NO-PRINT');
+});
+
+it('scans tokopedia-on-tiktok channel row by tracking without aria awb print', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::query()->create([
+        'shop_id' => 90300,
+        'warehouse_id' => $warehouse->id,
+        'shopee_location_id' => 'LOC-TP',
+        'shopee_warehouse_id' => 90300,
+        'shopee_warehouse_name' => 'Map Tokopedia WH',
+    ]);
+
+    $orderRef = '587580121926633456';
+    $tracking = '004696767175';
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'commerce_platform' => 'TOKOPEDIA',
+        'order_ref' => $orderRef,
+        'shop_ref' => 'tokopedia-cipher',
+        'order_status' => 'AWAITING_COLLECTION',
+        'aria_warehouse_id' => $warehouse->id,
+        'awb_document_ready_at' => now()->subHour(),
+        'awb_printed_at' => null,
+        'tracking_number' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    app(OmnichannelMarketplaceOrderTrackingPersist::class)->persistForShopChannel('tiktok', [
+        $orderRef => $tracking,
+    ]);
+
+    $this->actingAs($user, 'sanctum')->postJson('/api/mobile/v1/omnichannel/awb-scan', [
+        'warehouse_id' => $warehouse->id,
+        'barcodes' => [$tracking],
+    ])
+        ->assertCreated()
+        ->assertJsonPath('created.0.order_ref', $orderRef);
+
+    $order->refresh();
+    expect($order->awb_scanned_at)->not->toBeNull()
+        ->and($order->tracking_number)->toBe($tracking);
+});
+
 it('exposes scan_omnichannel_awb in mobile actions when omnichannel-orders is granted', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('omnichannel-orders');

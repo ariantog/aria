@@ -66,6 +66,13 @@ class MarketplaceWebhookInboxQuery
         $orderRef = trim((string) $request->query('order_ref', ''));
         $orderRef = $orderRef !== '' ? $orderRef : null;
 
+        $tracking = null;
+        if ($view === 'orders'
+            && Schema::hasColumn('marketplace_channel_orders', 'tracking_number')) {
+            $trackingRaw = trim((string) $request->query('tracking', ''));
+            $tracking = $trackingRaw !== '' ? $trackingRaw : null;
+        }
+
         $perPage = min(max((int) $request->query('per_page', 50), 10), 100);
 
         $opsBucket = null;
@@ -110,6 +117,7 @@ class MarketplaceWebhookInboxQuery
             'warehouse_id' => $warehouseId,
             'order_status' => $orderStatus,
             'order_ref' => $orderRef,
+            'tracking' => $tracking,
             'per_page' => $perPage,
             'ops_bucket' => $opsBucket,
             'sell_post' => $sellPost,
@@ -153,8 +161,9 @@ class MarketplaceWebhookInboxQuery
         $this->applyShopAndWarehouse($query, 'shop_ref', $filters);
         $this->applyOrderStatus($query, 'order_status', $filters['order_status']);
         $this->applyOrderRef($query, $filters);
+        $this->applyTracking($query, $filters);
 
-        $skipOpsBucket = filled($filters['order_ref'] ?? null);
+        $skipOpsBucket = filled($filters['order_ref'] ?? null) || filled($filters['tracking'] ?? null);
         if (! $skipOpsBucket) {
             $this->listStatusFilter->applyToOrdersQuery($query, $filters, $filters['channel'], false);
         }
@@ -195,6 +204,7 @@ class MarketplaceWebhookInboxQuery
         $this->applyShopAndWarehouse($query, 'shop_ref', $filtersWithoutOps);
         $this->applyOrderStatus($query, 'order_status', $filtersWithoutOps['order_status']);
         $this->applyOrderRef($query, $filtersWithoutOps);
+        $this->applyTracking($query, $filtersWithoutOps);
 
         if (filled($filtersWithoutOps['shipping_agent'] ?? null)) {
             $query->where('shipping_agent', $filtersWithoutOps['shipping_agent']);
@@ -356,7 +366,7 @@ class MarketplaceWebhookInboxQuery
      */
     protected function applyDateRange(Builder $query, string $column, array $filters): void
     {
-        if (filled($filters['order_ref'] ?? null)) {
+        if (filled($filters['order_ref'] ?? null) || filled($filters['tracking'] ?? null)) {
             return;
         }
 
@@ -375,5 +385,33 @@ class MarketplaceWebhookInboxQuery
         }
 
         $query->where('order_ref', 'like', '%'.$orderRef.'%');
+    }
+
+    /**
+     * @param  Builder<MarketplaceWebhookEvent>|Builder<MarketplaceChannelOrder>  $query
+     * @param  array<string, mixed>  $filters
+     */
+    protected function applyTracking(Builder $query, array $filters): void
+    {
+        $tracking = $filters['tracking'] ?? null;
+        if (! filled($tracking)
+            || ! Schema::hasColumn('marketplace_channel_orders', 'tracking_number')) {
+            return;
+        }
+
+        $tracking = trim((string) $tracking);
+        $normalized = OmnichannelTrackingCompare::normalize($tracking);
+        if ($normalized === '') {
+            $query->where('tracking_number', 'like', '%'.$tracking.'%');
+
+            return;
+        }
+
+        $query->whereNotNull('tracking_number')
+            ->where('tracking_number', '!=', '')
+            ->whereRaw(
+                "REPLACE(REPLACE(UPPER(TRIM(tracking_number)), ' ', ''), '-', '') LIKE ?",
+                ['%'.$normalized.'%'],
+            );
     }
 }

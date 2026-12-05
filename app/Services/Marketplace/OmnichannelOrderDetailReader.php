@@ -29,6 +29,7 @@ class OmnichannelOrderDetailReader
         protected OmnichannelPostSellEligibility $postSellEligibility,
         protected OmnichannelOnOrderPendingLineService $onOrderPendingLines,
         protected OmnichannelPostSellLineResolver $postSellLineResolver,
+        protected OmnichannelMarketplaceOrderTrackingPersist $orderTrackingPersist,
     ) {}
 
     /**
@@ -288,6 +289,14 @@ class OmnichannelOrderDetailReader
                     ? strtoupper((string) $channelOrder->commerce_platform)
                     : null,
             ], fn ($v) => filled($v));
+        }
+
+        if ($channelOrder !== null) {
+            $tracking = $this->orderTrackingPersist->trackingFromTikTokOrderDetail($apiResponse, $orderRef);
+            if ($tracking !== '') {
+                $this->orderTrackingPersist->applyTrackingIfAllowed($channelOrder, $tracking);
+                $channelOrder->refresh();
+            }
         }
 
         return [

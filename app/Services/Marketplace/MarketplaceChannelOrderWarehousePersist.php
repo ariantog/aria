@@ -589,7 +589,7 @@ class MarketplaceChannelOrderWarehousePersist
         }
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            $order = is_array($payload['order'] ?? null) ? $payload['order'] : $payload;
+            $order = $this->tikTokOrderSliceFromPayload($payload);
             $tracking = trim((string) ($order['tracking_number'] ?? ''));
             if ($tracking !== '') {
                 return $tracking;
@@ -608,5 +608,27 @@ class MarketplaceChannelOrderWarehousePersist
         }
 
         return '';
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function tikTokOrderSliceFromPayload(array $payload): array
+    {
+        if (is_array($payload['order'] ?? null)) {
+            return $payload['order'];
+        }
+
+        $orders = $payload['data']['orders'] ?? null;
+        if (is_array($orders)) {
+            foreach ($orders as $row) {
+                if (is_array($row)) {
+                    return $row;
+                }
+            }
+        }
+
+        return $payload;
     }
 }
