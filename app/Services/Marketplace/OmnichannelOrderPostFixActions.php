@@ -60,10 +60,10 @@ class OmnichannelOrderPostFixActions
             if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && $orderRef !== '') {
                 $actions[] = $this->action(
                     'shopee-shadow',
-                    'Shadow compare / refresh line',
+                    'Detail / Update',
                     route('omnichannel.shopee.show', $orderRef),
                     'primary',
-                    'Muat detail Shopee API untuk mengisi baris post.',
+                    'Buka Detail order Shopee lalu Update untuk muat live API dan baris post.',
                 );
             }
             $actions[] = $this->action(

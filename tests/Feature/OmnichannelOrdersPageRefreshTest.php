@@ -8,13 +8,16 @@ use App\Models\Shopeesync;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
+use App\Jobs\EnrichMarketplaceChannelOrderJob;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\ShopeeOrderShadowRecorder;
 use App\Services\PermissionGenerator;
+use Illuminate\Support\Facades\Bus;
 
 beforeEach(function () {
     app(PermissionGenerator::class)->generateForModule('Omnichannel');
     config(['marketplace.on_order.enabled' => false]);
+    Bus::fake([EnrichMarketplaceChannelOrderJob::class]);
 });
 
 it('does not hydrate or enrich on orders index GET', function () {

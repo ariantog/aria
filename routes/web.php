@@ -199,9 +199,15 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::get('omnichannel/tiktok/{orderRef}', [App\Http\Controllers\OmnichannelOrdersController::class, 'showTikTokPage'])
         ->where('orderRef', '.+')
         ->name('omnichannel.tiktok.show');
+    Route::post('omnichannel/tiktok/{orderRef}/update', [App\Http\Controllers\OmnichannelOrdersController::class, 'updateTikTokFromLive'])
+        ->where('orderRef', '.+')
+        ->name('omnichannel.tiktok.update');
     Route::get('omnichannel/tokopedia/{orderRef}', [App\Http\Controllers\OmnichannelOrdersController::class, 'showTokopediaPage'])
         ->where('orderRef', '.+')
         ->name('omnichannel.tokopedia.show');
+    Route::post('omnichannel/tokopedia/{orderRef}/update', [App\Http\Controllers\OmnichannelOrdersController::class, 'updateTokopediaFromLive'])
+        ->where('orderRef', '.+')
+        ->name('omnichannel.tokopedia.update');
     Route::get('omnichannel/shopee/{ordersn}', [App\Http\Controllers\OmnichannelController::class, 'showShopee'])
         ->where('ordersn', '[A-Za-z0-9_-]+')
         ->name('omnichannel.shopee.show');

@@ -3,14 +3,18 @@
 namespace App\Http\Controllers;
 
 use App\Models\Jubelioorder;
+use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\Omnichannel;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\OmnichannelOrderDetailReader;
 use App\Services\Marketplace\OmnichannelCompareDashboardStats;
+use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\OmnichannelReceivedTimes;
 use App\Services\Marketplace\ShopeeOrderShadowRecorder;
+use Illuminate\Support\Facades\Schema;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -97,6 +101,7 @@ class OmnichannelController extends Controller
         Request $request,
         string $ordersn,
         ShopeeOrderShadowRecorder $shadowRecorder,
+        OmnichannelOrdersPageRefreshService $pageRefresh,
         OmnichannelReceivedTimes $receivedTimes,
         OmnichannelOrderDetailReader $detailReader,
         MarketplaceWebhookStatusPresenter $statusPresenter,
@@ -119,6 +124,10 @@ class OmnichannelController extends Controller
             $detailFetchedNow = true;
         }
 
+        if ($detailFetchedNow) {
+            $pageRefresh->syncChannelOrderAfterShopeeShadow($ordersn);
+        }
+
         $orderDetail = $detailReader->build(MarketplaceOrderShadow::CHANNEL_SHOPEE, $ordersn);
 
         return view('omnichannel.shopee-show', array_merge(
@@ -132,8 +141,11 @@ class OmnichannelController extends Controller
         ));
     }
 
-    public function refreshShopee(string $ordersn, ShopeeOrderShadowRecorder $shadowRecorder): RedirectResponse
-    {
+    public function refreshShopee(
+        string $ordersn,
+        ShopeeOrderShadowRecorder $shadowRecorder,
+        OmnichannelOrdersPageRefreshService $pageRefresh,
+    ): RedirectResponse {
         Gate::authorize(Omnichannel::getPermissions()['view']);
 
         $shadow = MarketplaceOrderShadow::query()
@@ -141,16 +153,27 @@ class OmnichannelController extends Controller
             ->where('external_order_sn', $ordersn)
             ->firstOrFail();
 
-        $shadowRecorder->recordFromPush(
-            $shadow->shop_id,
-            $ordersn,
-            $shadow->channel_status,
-            (int) ($shadow->last_push_code ?? 3),
-        );
+        $channelOrder = Schema::hasTable('marketplace_channel_orders')
+            ? MarketplaceChannelOrder::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                ->where('order_ref', $ordersn)
+                ->first()
+            : null;
+
+        if ($channelOrder !== null) {
+            $pageRefresh->refreshOne($channelOrder);
+        } else {
+            $shadowRecorder->recordFromPush(
+                $shadow->shop_id,
+                $ordersn,
+                $shadow->channel_status,
+                (int) ($shadow->last_push_code ?? 3),
+            );
+        }
 
         return redirect()
             ->route('omnichannel.shopee.show', $ordersn)
-            ->with('success', 'Shadow Shopee diperbarui dari API (read-only).');
+            ->with('success', 'Order detail updated from live Shopee API.');
     }
 
     /**

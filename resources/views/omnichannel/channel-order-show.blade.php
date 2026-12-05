@@ -17,6 +17,16 @@ $breadcrumbs = [
             <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">Riwayat webhook dan ringkasan order (read-only).</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+            @if(!empty($liveUpdateUrl))
+            <form method="POST" action="{{ $liveUpdateUrl }}">
+                @csrf
+                <button type="submit"
+                        class="inline-flex h-9 items-center rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-800 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                        data-testid="omnichannel-order-detail-update">
+                    Update
+                </button>
+            </form>
+            @endif
             <a href="{{ route('omnichannel.orders.index', ['view' => 'orders', 'channel' => $storageChannel === 'tiktok' && ($detail['commerce_platform'] ?? '') === 'TOKOPEDIA' ? 'tokopedia' : $storageChannel]) }}"
                class="text-sm font-medium text-blue-700 hover:underline">← Kembali ke Current orders</a>
         </div>

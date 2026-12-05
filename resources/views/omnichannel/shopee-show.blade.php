@@ -35,7 +35,7 @@ $lineLabels = [
             @if($detailFetchedNow ?? false)
             <p class="mt-1 text-xs text-gray-500" data-testid="shadow-detail-fetched-now">Detail Shopee + compare dimuat sekarang dari API.</p>
             @elseif($detailFromCache ?? false)
-            <p class="mt-1 text-xs text-gray-500" data-testid="shadow-detail-from-cache">Detail dari cache shadow (buka Refresh untuk paksa ambil ulang).</p>
+            <p class="mt-1 text-xs text-gray-500" data-testid="shadow-detail-from-cache">Detail dari cache shadow (gunakan Update untuk ambil ulang dari API).</p>
             @endif
         </div>
         <div class="flex flex-wrap items-center gap-2">
@@ -43,8 +43,8 @@ $lineLabels = [
                 @csrf
                 <button type="submit"
                         class="inline-flex h-9 items-center rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-800 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-                        data-testid="shadow-refresh-button">
-                    Refresh dari Shopee
+                        data-testid="omnichannel-order-detail-update">
+                    Update
                 </button>
             </form>
             <a href="{{ route('omnichannel.index') }}" class="text-sm font-medium text-blue-700 hover:underline">← Kembali ke daftar</a>
