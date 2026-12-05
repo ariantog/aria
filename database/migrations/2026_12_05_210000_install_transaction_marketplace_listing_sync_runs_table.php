@@ -6,6 +6,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    public const LINES_RUN_FK = 'txn_mp_list_sync_lines_run_fk';
+
     public function up(): void
     {
         if (! Schema::hasTable('transaction_marketplace_listing_sync_runs')) {
@@ -23,17 +25,15 @@ return new class extends Migration
                 $table->unsignedSmallInteger('failed_count')->default(0);
                 $table->timestamps();
 
-                $table->index(['transaction_id', 'side'], 'tx_mkt_lst_sync_tx_side_idx');
-                $table->index(['warehouse_id', 'created_at'], 'tx_mkt_lst_sync_wh_idx');
+                $table->index(['transaction_id', 'side'], 'txn_mp_list_sync_tx_side_idx');
+                $table->index(['warehouse_id', 'created_at'], 'txn_mp_list_sync_wh_crt_idx');
             });
         }
 
         if (! Schema::hasTable('transaction_marketplace_listing_sync_run_lines')) {
             Schema::create('transaction_marketplace_listing_sync_run_lines', function (Blueprint $table) {
                 $table->id();
-                $table->foreignId('sync_run_id')
-                    ->constrained('transaction_marketplace_listing_sync_runs')
-                    ->cascadeOnDelete();
+                $table->unsignedBigInteger('sync_run_id');
                 $table->unsignedInteger('item_id');
                 $table->string('item_code', 64)->default('');
                 $table->string('channel', 16)->default('');
@@ -42,8 +42,13 @@ return new class extends Migration
                 $table->unsignedBigInteger('listing_push_id')->nullable();
                 $table->timestamps();
 
-                $table->index(['sync_run_id', 'outcome'], 'tx_mkt_lst_sync_ln_run_idx');
-                $table->index(['item_id', 'channel'], 'tx_mkt_lst_sync_ln_item_idx');
+                $table->index(['sync_run_id', 'outcome'], 'txn_mp_list_sync_ln_run_idx');
+                $table->index(['item_id', 'channel'], 'txn_mp_list_sync_ln_item_idx');
+
+                $table->foreign('sync_run_id', self::LINES_RUN_FK)
+                    ->references('id')
+                    ->on('transaction_marketplace_listing_sync_runs')
+                    ->cascadeOnDelete();
             });
         }
     }

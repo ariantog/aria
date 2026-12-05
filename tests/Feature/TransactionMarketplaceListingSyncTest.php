@@ -17,6 +17,9 @@ use App\Services\PermissionGenerator;
 use App\Services\Shopee\ShopeeStockOpenApiService;
 use App\Services\TikTokShop\TikTokShopOAuthService;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use function Pest\Laravel\artisan;
 use Spatie\Permission\Models\Permission;
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\post;
@@ -528,5 +531,40 @@ describe('transaction marketplace listing sync POST', function () {
             ->assertSee('partial', false)
             ->assertSee('Shopee update_stock rejected.', false)
             ->assertSee('data-testid="tx-marketplace-listing-retry-failed-1"', false);
+    });
+});
+
+describe('transaction marketplace listing sync migrations', function () {
+    it('runs install migration path on sqlite after dropping tables', function () {
+        Schema::dropIfExists('transaction_marketplace_listing_sync_run_lines');
+        Schema::dropIfExists('transaction_marketplace_listing_sync_runs');
+
+        DB::table('migrations')->where('migration', 'like', '%210000_install_transaction_marketplace_listing_sync_runs_table%')->delete();
+        DB::table('migrations')->where('migration', 'like', '%211000_ensure_txn_mp_list_sync_lines_foreign_key%')->delete();
+
+        artisan('migrate', [
+            '--path' => 'database/migrations/2026_12_05_210000_install_transaction_marketplace_listing_sync_runs_table.php',
+            '--force' => true,
+        ])->assertSuccessful();
+
+        expect(Schema::hasTable('transaction_marketplace_listing_sync_runs'))->toBeTrue()
+            ->and(Schema::hasTable('transaction_marketplace_listing_sync_run_lines'))->toBeTrue();
+
+        $run = TransactionMarketplaceListingSyncRun::query()->create([
+            'transaction_id' => 1,
+            'side' => 1,
+            'warehouse_id' => 1,
+            'outcome' => TransactionMarketplaceListingSyncRun::OUTCOME_SUCCESS,
+        ]);
+
+        TransactionMarketplaceListingSyncRunLine::query()->create([
+            'sync_run_id' => $run->id,
+            'item_id' => 1,
+            'item_code' => 'MIG-OK',
+            'channel' => 'shopee',
+            'outcome' => TransactionMarketplaceListingSyncRunLine::OUTCOME_SUCCESS,
+        ]);
+
+        expect(TransactionMarketplaceListingSyncRunLine::query()->count())->toBe(1);
     });
 });
