@@ -51,6 +51,40 @@ it('loads tools page with permission', function () {
         ->assertSee('On order reconcile');
 });
 
+it('shows clickable item and warehouse links in drift preview table', function () {
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-tools');
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Tools Gudang Online']);
+    $item = Item::factory()->create(['code' => 'TOOLS-LINK-SKU']);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 0,
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'TOOLS-LINK-ORD',
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 2,
+    ]);
+
+    actingAs($user)
+        ->get(route('omnichannel.tools.index', ['warehouse_id' => $warehouse->id]))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-tools-drift-item-'.$item->id.'"', false)
+        ->assertSee('data-testid="omnichannel-tools-drift-warehouse-'.$warehouse->id.'"', false)
+        ->assertSee($item->showUrl(), false)
+        ->assertSee($warehouse->transactionsUrl(), false)
+        ->assertSee('Tools Gudang Online', false)
+        ->assertSee('TOOLS-LINK-SKU', false);
+});
+
 it('apply reconcile dry-run via web does not mutate warehouse_item', function () {
     User::factory()->create();
     $user = User::factory()->create();
