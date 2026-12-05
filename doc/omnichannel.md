@@ -159,7 +159,7 @@ Response includes `created`, `updated`, and `skipped` arrays.
 | Options | `GET /api/mobile/v1/omnichannel/awb-scan/options` |
 | Scan | `POST /api/mobile/v1/omnichannel/awb-scan` → `OmnichannelAwbScanService` |
 
-Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_number` lookup). **Shopee** requires `awb_printed_at` first; **ready_to_ship** ops bucket also requires scan when the column exists. **TikTok/Tokopedia** treat scan as audit-only (no AWB gate). Replaces Jubelio resi scan for native **SP-/TT-/TP-** invoices only — legacy Jubelio queue rows still use `jubelio/resi-scan`.
+Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_number` lookup). **Shopee** requires Minta AWB (`awb_document_requested_at`) / label print first; **ready_to_ship** ops bucket also requires scan when the column exists. Printed Shopee labels usually encode the courier **tracking** barcode (resi), not the `order_sn` — **Minta AWB** resolves tracking via Shopee `get_tracking_number` and persists it on `marketplace_channel_orders.tracking_number`. Native scan matches **`order_ref`**, **`SP-{ordersn}`**, or **tracking** (case-insensitive); if the DB row still has no tracking, scan may call Shopee once for recent Minta-done orders in that gudang (bounded). **TikTok/Tokopedia** treat scan as audit-only (no AWB gate). Replaces Jubelio resi scan for native **SP-/TT-/TP-** invoices only — legacy Jubelio queue rows still use `jubelio/resi-scan`.
 
 **Stock:** Pre-create, resi scan queue, and push callback **do not** change `warehouse_item.quantity`. Physical deduct remains `ProcessJubelioOrder` after SHIPPED.
 

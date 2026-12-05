@@ -17,6 +17,7 @@ class OmnichannelAwbScanService
         private LocationAccessService $locationAccess,
         private OmnichannelPostSellOrderFlagsRefresher $flagsRefresher,
         private MarketplaceChannelOrderOpsBucket $opsBucket,
+        private OmnichannelShopeeAwbScanLookup $shopeeScanLookup,
     ) {}
 
     /**
@@ -108,7 +109,7 @@ class OmnichannelAwbScanService
         $seenOrders = [];
 
         foreach ($rawBarcodes as $raw) {
-            $rawString = is_string($raw) ? trim($raw) : '';
+            $rawString = $this->sanitizeBarcode(is_string($raw) ? $raw : '');
             if ($rawString === '') {
                 continue;
             }
@@ -284,10 +285,8 @@ class OmnichannelAwbScanService
 
     private function findOrderForBarcode(int $warehouseId, string $barcode): ?MarketplaceChannelOrder
     {
-        $candidates = array_values(array_unique(array_filter([
-            $barcode,
-            $this->normalizeBarcodeToOrderRef($barcode),
-        ], static fn (string $v) => trim($v) !== '')));
+        $barcode = $this->sanitizeBarcode($barcode);
+        $candidates = $this->barcodeOrderRefCandidates($barcode);
 
         $query = MarketplaceChannelOrder::query()
             ->where('aria_warehouse_id', $warehouseId)
@@ -296,15 +295,72 @@ class OmnichannelAwbScanService
                 MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
             ]);
 
-        return $query->where(function ($outer) use ($candidates, $barcode): void {
+        $order = $query->where(function ($outer) use ($candidates, $barcode): void {
             foreach ($candidates as $candidate) {
                 $outer->orWhere('order_ref', $candidate);
             }
 
             if (Schema::hasColumn('marketplace_channel_orders', 'tracking_number')) {
-                $outer->orWhere('tracking_number', $barcode);
+                $trackingUpper = strtoupper(trim($barcode));
+                if ($trackingUpper !== '') {
+                    $outer->orWhereRaw('UPPER(tracking_number) = ?', [$trackingUpper]);
+                }
             }
         })->orderByDesc('last_event_at')->first();
+
+        if ($order !== null) {
+            return $order;
+        }
+
+        if ($this->shouldAttemptShopeeTrackingFallback($barcode)) {
+            return $this->shopeeScanLookup->tryResolveOrderByTrackingBarcode($warehouseId, $barcode);
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function barcodeOrderRefCandidates(string $barcode): array
+    {
+        $barcode = $this->sanitizeBarcode($barcode);
+        $normalized = $this->normalizeBarcodeToOrderRef($barcode);
+        $candidates = array_values(array_unique(array_filter([
+            $barcode,
+            $normalized,
+        ], static fn (string $v) => trim($v) !== '')));
+
+        foreach ([$barcode, $normalized] as $value) {
+            $value = trim($value);
+            if ($value === '' || preg_match('/^\d+$/', $value) !== 1) {
+                continue;
+            }
+            $stripped = ltrim($value, '0');
+            if ($stripped !== '' && $stripped !== $value) {
+                $candidates[] = $stripped;
+            }
+        }
+
+        return array_values(array_unique($candidates));
+    }
+
+    private function shouldAttemptShopeeTrackingFallback(string $barcode): bool
+    {
+        $barcode = trim($barcode);
+        if ($barcode === '') {
+            return false;
+        }
+
+        // Invoice-style SP-/TT-/TP- scans are order-ref only (local query already covered them).
+        return preg_match('/^(SP|TT|TP)-/i', $barcode) !== 1;
+    }
+
+    private function sanitizeBarcode(string $barcode): string
+    {
+        $barcode = preg_replace('/[\x00-\x1F\x7F]/u', '', $barcode) ?? $barcode;
+
+        return trim($barcode);
     }
 
     private function normalizeBarcodeToOrderRef(string $barcode): string

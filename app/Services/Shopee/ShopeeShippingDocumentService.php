@@ -3,6 +3,8 @@
 namespace App\Services\Shopee;
 
 use App\Models\Shopeesync;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelShopeeOrderTrackingPersist;
 use App\Services\Marketplace\ShopeeFlexiOrderDetailFields;
 use App\Services\Shopee\Support\ShopeeAwbPortraitPdf;
 use App\Support\ShopeeAdminOAuthStore;
@@ -35,6 +37,7 @@ class ShopeeShippingDocumentService
         private ShopeeAdminOpenApiService $shopeeApi,
         private ShopeeAwbPdfPortraitNormalizer $awbPdfPortraitNormalizer,
         private ShopeeShippingDocumentTypeResolver $documentTypeResolver,
+        private OmnichannelShopeeOrderTrackingPersist $orderTrackingPersist,
     ) {}
 
     public function shippingDocumentType(): string
@@ -90,6 +93,7 @@ class ShopeeShippingDocumentService
 
         foreach (array_chunk($orderSns, self::MAX_ORDERS_PER_BATCH) as $chunk) {
             $orderList = $this->buildOrderListForOrderSns($shopId, $chunk);
+            $this->persistResolvedTrackingForOrderList($orderList);
             foreach (array_chunk($orderList, self::MAX_ORDERS_PER_BATCH) as $apiChunk) {
                 if ($apiChunk === []) {
                     continue;
@@ -98,6 +102,32 @@ class ShopeeShippingDocumentService
                 $this->ensureShippingDocumentsReady($shopId, $apiChunk);
             }
         }
+    }
+
+    /**
+     * Resolve logistics tracking from Shopee for Minta AWB / scan backfill (reuses package resolution).
+     *
+     * @param  list<string>  $orderSns
+     * @return array<string, string> order_sn => tracking_number
+     */
+    public function collectTrackingForOrderSns(int $shopId, array $orderSns): array
+    {
+        $orderSns = $this->normalizeOrderSnList($orderSns);
+        if ($orderSns === []) {
+            return [];
+        }
+
+        $this->assertShopAuthorized($shopId);
+
+        $map = [];
+        foreach (array_chunk($orderSns, self::MAX_ORDERS_PER_BATCH) as $chunk) {
+            $orderList = $this->buildOrderListForOrderSns($shopId, $chunk);
+            foreach ($this->orderTrackingPersist->trackingByOrderSnFromOrderList($orderList) as $sn => $tracking) {
+                $map[$sn] = $tracking;
+            }
+        }
+
+        return $map;
     }
 
     /**
@@ -1502,6 +1532,15 @@ class ShopeeShippingDocumentService
         if (! $this->shopeeApi->hasShopAuthorizationFor($shopId)) {
             throw new \RuntimeException("Shop {$shopId} belum diotorisasi (Shopee Admin OAuth).");
         }
+    }
+
+    /**
+     * @param  list<array{order_sn: string, package_number?: string, tracking_number?: string}>  $orderList
+     */
+    private function persistResolvedTrackingForOrderList(array $orderList): void
+    {
+        $map = $this->orderTrackingPersist->trackingByOrderSnFromOrderList($orderList);
+        $this->orderTrackingPersist->persistForShopChannel(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $map);
     }
 
     /**
