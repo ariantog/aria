@@ -123,6 +123,21 @@ class Tag extends Model
             ->first();
     }
 
+    public static function findAssetLancarTypeTag(string $code): ?Tag
+    {
+        $normalized = strtoupper(trim($code));
+
+        if ($normalized === '') {
+            return null;
+        }
+
+        return static::query()
+            ->where('type', self::TYPE_TYPE)
+            ->where('item_type', ItemType::ASSET_LANCAR->value)
+            ->whereRaw('UPPER(code) = ?', [$normalized])
+            ->first();
+    }
+
     public static function findSizeTag(string $code): ?self
     {
         $normalized = strtoupper(trim($code));

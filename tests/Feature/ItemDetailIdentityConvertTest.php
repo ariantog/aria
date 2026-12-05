@@ -215,6 +215,51 @@ it('shows convert panel when group link exists but asset type tag is missing', f
         ->assertSee('missing the asset TYPE tag', false);
 });
 
+it('restores missing asset type tag from detail convert and hides the panel', function () {
+    $bagType = Tag::factory()->create([
+        'type' => Tag::TYPE_TYPE,
+        'item_type' => ItemType::ASSET_LANCAR->value,
+        'code' => 'BAG',
+        'name' => 'Bag',
+    ]);
+
+    $group = \App\Models\ItemGroup::factory()->create([
+        'master' => 'BAG-16-08',
+        'variant' => 'BLACK',
+        'name' => 'MARATHON 2.0 RUNNING BELT BLACK',
+    ]);
+
+    $item = Item::factory()->create([
+        'type' => ItemType::ASSET_LANCAR,
+        'group_id' => $group->id,
+        'code' => 'BAG-16-08-BLACK',
+        'pcode' => 'BAG-16-08',
+        'name' => 'MARATHON 2.0 RUNNING BELT BLACK',
+        'genre' => 0,
+    ]);
+    $item->tags()->sync([
+        Tag::where('code', 'BLACK')->first()->id,
+        Tag::where('code', 'AS')->first()->id,
+    ]);
+
+    $this->actingAs($this->user)
+        ->post(route('assetlancar.convert-identity', $item))
+        ->assertRedirect(route('assetlancar.show', $item))
+        ->assertSessionHas('success');
+
+    $item->refresh()->load('tags');
+
+    expect($item->tags->contains(fn (Tag $tag) => $tag->id === $bagType->id))->toBeTrue()
+        ->and($item->genre)->toBe($bagType->id)
+        ->and(app(LegacyItemConverterService::class)->detailConvertContext($item)['visible'])->toBeFalse();
+
+    $this->actingAs($this->user)
+        ->get(route('assetlancar.show', $item))
+        ->assertOk()
+        ->assertDontSee('Legacy SKU Conversion', false)
+        ->assertDontSee('Convert to new SKU', false);
+});
+
 it('shows convert panel without convert permission but blocks the button', function () {
     Permission::firstOrCreate(['name' => 'assetLancar-list', 'guard_name' => 'web']);
     $viewer = User::factory()->create();

@@ -762,7 +762,8 @@ class LegacyItemConverterService
                 throw new \RuntimeException('JAHIT tag is required for manufactured items.');
             }
         } elseif ($itemType === ItemType::ASSET_LANCAR) {
-            $assetTypeTag = $this->resolveAssetLancarTypeTag($item);
+            $assetTypeTag = $this->resolveAssetLancarTypeTag($item)
+                ?? $this->inferAssetLancarTypeTagFromPcode((string) $parse->pcode);
         }
 
         $effectiveTypeTag = $typeTag ?? $assetTypeTag;
@@ -919,6 +920,19 @@ class LegacyItemConverterService
         }
 
         return null;
+    }
+
+    protected function inferAssetLancarTypeTagFromPcode(string $pcode): ?Tag
+    {
+        $pcode = strtoupper(trim($pcode));
+
+        if ($pcode === '') {
+            return null;
+        }
+
+        $typeCode = explode('-', $pcode)[0] ?? '';
+
+        return Tag::findAssetLancarTypeTag($typeCode);
     }
 
     protected function preserveLegacyCode(Item $item, string $newCode, ?string $explicitLegacy = null): void
