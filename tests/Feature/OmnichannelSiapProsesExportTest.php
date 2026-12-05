@@ -94,6 +94,7 @@ it('exports orders csv matching default unprocessed list filters', function () {
             'view' => 'orders',
             'date_from' => '2026-11-20',
             'date_to' => $dateTo,
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
         ]));
 
     $response->assertOk();

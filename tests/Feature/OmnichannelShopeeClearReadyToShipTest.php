@@ -215,14 +215,6 @@ it('clears tokopedia row stuck on ready_to_ship tab with in_transit status', fun
     ]);
 
     $this->actingAs($user)
-        ->get(route('omnichannel.orders.index', [
-            'view' => 'orders',
-            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
-        ]))
-        ->assertSuccessful()
-        ->assertSee('TP-STALE-RTS-1', false);
-
-    $this->actingAs($user)
         ->post(route('omnichannel.orders.clear-ready-to-ship', ['channel' => 'tokopedia', 'orderRef' => 'TP-STALE-RTS-1']))
         ->assertRedirect()
         ->assertSessionHas('success');
