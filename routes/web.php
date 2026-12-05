@@ -181,6 +181,11 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
         ->name('omnichannel.orders.clear-ready-to-ship');
     Route::post('omnichannel/orders/clear-ready-to-ship', [App\Http\Controllers\OmnichannelOrdersController::class, 'bulkClearShopeeReadyToShip'])
         ->name('omnichannel.orders.bulk-clear-ready-to-ship');
+    Route::post('omnichannel/orders/{channel}/{orderRef}/mark-finished', [App\Http\Controllers\OmnichannelOrdersController::class, 'markOrderFinished'])
+        ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
+        ->name('omnichannel.orders.mark-finished');
+    Route::post('omnichannel/orders/mark-finished', [App\Http\Controllers\OmnichannelOrdersController::class, 'bulkMarkOrderFinished'])
+        ->name('omnichannel.orders.bulk-mark-finished');
     Route::post('omnichannel/orders/warehouse-labels', [App\Http\Controllers\OmnichannelOrdersController::class, 'warehouseLabels'])
         ->name('omnichannel.orders.warehouse-labels');
     Route::post('omnichannel/orders/refresh-data', [App\Http\Controllers\OmnichannelOrdersController::class, 'refreshPageData'])

@@ -16,6 +16,7 @@ class Omnichannel
             'view' => 'omnichannel-view',
             'orders' => 'omnichannel-orders',
             'awb-reprint' => 'omnichannel-orders-awb-reprint',
+            'orders-mark-finished' => 'omnichannel-orders-mark-finished',
             'settings' => 'omnichannel-settings',
             'settings-edit' => 'omnichannel-settings-edit',
             'listing-push' => 'omnichannel-listing-push',
@@ -65,6 +66,19 @@ class Omnichannel
         }
 
         return $user->can(self::getPermissions()['awb-reprint']);
+    }
+
+    public static function userCanMarkFinished(?User $user): bool
+    {
+        if ($user === null) {
+            return false;
+        }
+
+        if ($user->is_superadmin) {
+            return true;
+        }
+
+        return $user->can(self::getPermissions()['orders-mark-finished']);
     }
 
     public static function userCanSettings(?User $user): bool

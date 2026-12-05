@@ -28,6 +28,7 @@ use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelAwbScanService;
+use App\Services\Marketplace\OmnichannelMarkOrderFinishedService;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
@@ -237,6 +238,7 @@ class OmnichannelOrdersController extends Controller
             'postSellByOrderId' => $postSellByOrderId,
             'jubelioActive' => (bool) config('services.jubelio.active'),
             'canReprintAwb' => Omnichannel::userCanReprintAwb($request->user()),
+            'canMarkFinished' => Omnichannel::userCanMarkFinished($request->user()),
             'warehouseLabelsUrl' => route('omnichannel.orders.warehouse-labels'),
             'refreshDataUrl' => route('omnichannel.orders.refresh-data'),
             'pendingWarehouseIds' => $pendingWarehouseIds,
@@ -764,6 +766,139 @@ class OmnichannelOrdersController extends Controller
         return $response;
     }
 
+    public function markOrderFinished(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        OmnichannelMarkOrderFinishedService $markFinishedService,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanMarkFinished($request->user()), 403);
+
+        $urlChannel = strtolower($channel);
+        if (! in_array($urlChannel, $this->markFinishedUrlChannels(), true)) {
+            abort(404);
+        }
+
+        if (! $markFinishedService->columnsReady()) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Kolom tandai selesai belum tersedia — jalankan migrasi.');
+        }
+
+        $validated = $request->validate([
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order tidak ditemukan.');
+        }
+
+        try {
+            $markFinishedService->markFinished(
+                $request->user(),
+                $order,
+                $validated['note'] ?? null,
+            );
+        } catch (\InvalidArgumentException $e) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', $e->getMessage());
+        }
+
+        return $this->redirectToOrderShow($urlChannel, $orderRef)
+            ->with('success', 'Order ditandai selesai (tanpa posting retur).');
+    }
+
+    public function bulkMarkOrderFinished(
+        Request $request,
+        OmnichannelMarkOrderFinishedService $markFinishedService,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanMarkFinished($request->user()), 403);
+
+        if (! $markFinishedService->columnsReady()) {
+            return redirect()->back()->with('error', 'Kolom tandai selesai belum tersedia — jalankan migrasi.');
+        }
+
+        $validated = $request->validate([
+            'rows' => ['required', 'array', 'min:1'],
+            'rows.*.channel' => ['required', 'string', 'max:32'],
+            'rows.*.order_ref' => ['required', 'string', 'max:64'],
+            'rows.*.shop_ref' => ['nullable', 'string', 'max:64'],
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $successRefs = [];
+        $skippedLines = [];
+        $notFoundRefs = [];
+
+        foreach ($validated['rows'] as $row) {
+            $channel = strtolower(trim((string) $row['channel']));
+            $orderRef = trim((string) $row['order_ref']);
+            if ($orderRef === '') {
+                continue;
+            }
+
+            if (! in_array($channel, $this->markFinishedUrlChannels(), true)) {
+                $skippedLines[] = "{$orderRef} (channel tidak didukung)";
+
+                continue;
+            }
+
+            $storageChannel = $this->resolveStorageChannel($channel);
+
+            $order = MarketplaceChannelOrder::query()
+                ->where('channel', $storageChannel)
+                ->where('order_ref', $orderRef)
+                ->first();
+
+            if ($order === null) {
+                $notFoundRefs[] = $orderRef;
+
+                continue;
+            }
+
+            try {
+                $markFinishedService->markFinished(
+                    $request->user(),
+                    $order,
+                    $validated['note'] ?? null,
+                );
+                $successRefs[] = $orderRef;
+            } catch (\InvalidArgumentException $e) {
+                $skippedLines[] = "{$orderRef}: {$e->getMessage()}";
+            }
+        }
+
+        if ($successRefs === [] && $skippedLines === [] && $notFoundRefs === []) {
+            return redirect()->back()->with('error', 'Tidak ada baris order yang valid dipilih.');
+        }
+
+        $response = redirect()->back();
+
+        if ($successRefs !== []) {
+            $response->with(
+                'success',
+                count($successRefs).' order ditandai selesai: '.implode(', ', $successRefs),
+            );
+        }
+
+        if ($skippedLines !== []) {
+            $response->with('warning', implode(' · ', $skippedLines));
+        }
+
+        if ($notFoundRefs !== []) {
+            $response->with('warning', 'Tidak ditemukan: '.implode(', ', $notFoundRefs));
+        }
+
+        return $response;
+    }
+
     public function bulkMarkAwbReadyWithoutScan(
         Request $request,
         OmnichannelAwbScanService $scan,
@@ -1088,6 +1223,14 @@ class OmnichannelOrdersController extends Controller
      * @return list<string>
      */
     private function readyToShipClearUrlChannels(): array
+    {
+        return ['shopee', 'tiktok', 'tokopedia'];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function markFinishedUrlChannels(): array
     {
         return ['shopee', 'tiktok', 'tokopedia'];
     }
