@@ -241,22 +241,17 @@ class MarketplaceChannelOrderOpsBucket
                     $this->statusesForBucket('shopee', self::BUCKET_UNPROCESSED),
                 );
 
-                return "channel = '{$channelEsc}' AND {$statusExpr} IN (".implode(',', $unprocessed).')'
-                    .$this->opsManualFinishExcludeSqlSuffix();
+                $sql = "channel = '{$channelEsc}' AND {$statusExpr} IN (".implode(',', $unprocessed).')';
+                $sql .= ' AND NOT '.$this->shopeeStaleProcessedMintaDonePredicateSql();
+
+                return $sql.$this->opsManualFinishExcludeSqlSuffix();
             }
 
             if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
-                $sql = "channel = '{$channelEsc}' AND {$statusExpr} IN ({$upperList})";
-                if ($this->shopeeAwbScanGateEnabled()) {
-                    $sql .= ' AND awb_scanned_at IS NOT NULL';
-                    if ($this->awbDocumentColumnsAvailable()) {
-                        $sql .= ' AND ('.$this->awbMintaDonePredicateSql().')';
-                    } else {
-                        $sql .= ' AND awb_printed_at IS NOT NULL';
-                    }
-                } else {
-                    $sql .= ' AND awb_printed_at IS NOT NULL';
-                }
+                $awbGateSql = $this->shopeeReadyToShipAwbGateSqlSuffix();
+                $staleProcessed = $this->shopeeStaleProcessedMintaDonePredicateSql();
+                $sql = "channel = '{$channelEsc}' AND (("
+                    ."{$statusExpr} IN ({$upperList}){$awbGateSql}) OR ({$staleProcessed}{$awbGateSql}))";
                 $sql .= $this->readyToShipClearSqlSuffix();
 
                 return $sql.$this->opsManualFinishExcludeSqlSuffix();
@@ -426,6 +421,10 @@ class MarketplaceChannelOrderOpsBucket
             return null;
         }
 
+        if ($this->shopeeStaleProcessedWithMintaDone($channel, $upper, $awbMintaDone)) {
+            $upper = 'READY_TO_SHIP';
+        }
+
         $statusKey = match (strtolower($channel)) {
             MarketplaceWebhookRecorder::CHANNEL_SHOPEE => 'shopee',
             MarketplaceWebhookRecorder::CHANNEL_TIKTOK => strtoupper((string) $commercePlatform) === 'TOKOPEDIA'
@@ -572,25 +571,21 @@ class MarketplaceChannelOrderOpsBucket
                 $this->statusesForBucket('shopee', self::BUCKET_UNPROCESSED),
             );
             $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $unprocessedStatuses);
+            $inner->whereRaw('NOT '.$this->shopeeStaleProcessedMintaDonePredicateSql());
 
             return;
         }
 
         if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
-            $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);
-            if ($this->shopeeAwbScanGateEnabled()) {
-                $inner->whereNotNull('awb_scanned_at');
-                if ($this->awbDocumentColumnsAvailable()) {
-                    $inner->where(function (Builder $minta): void {
-                        $minta->whereNotNull('awb_document_requested_at')
-                            ->orWhereNotNull('awb_document_ready_at');
-                    });
-                } else {
-                    $inner->whereNotNull('awb_printed_at');
-                }
-            } else {
-                $inner->whereNotNull('awb_printed_at');
-            }
+            $inner->where(function (Builder $group) use ($upperStatuses): void {
+                $group->where(function (Builder $ready) use ($upperStatuses): void {
+                    $ready->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);
+                    $this->applyShopeeReadyToShipAwbGateConstraints($ready);
+                })->orWhere(function (Builder $stale): void {
+                    $stale->whereRaw($this->shopeeStaleProcessedMintaDonePredicateSql());
+                    $this->applyShopeeReadyToShipAwbGateConstraints($stale);
+                });
+            });
             if ($this->readyToShipClearColumnAvailable()) {
                 $inner->whereNull('ready_to_ship_cleared_at');
             }
@@ -925,7 +920,8 @@ class MarketplaceChannelOrderOpsBucket
             $this->statusesForBucket('shopee', self::BUCKET_READY_TO_SHIP),
         );
 
-        return in_array($upper, $ready, true);
+        return in_array($upper, $ready, true)
+            || ($upper === 'PROCESSED' && $this->awbMintaDoneForOrder($order));
     }
 
     public function qualifiesForAwaitingAwbScan(MarketplaceChannelOrder $order): bool
@@ -943,7 +939,8 @@ class MarketplaceChannelOrderOpsBucket
             $this->statusesForBucket('shopee', self::BUCKET_READY_TO_SHIP),
         );
 
-        return in_array($upper, $ready, true);
+        return in_array($upper, $ready, true)
+            || ($upper === 'PROCESSED' && $this->awbMintaDoneForOrder($order));
     }
 
     public function awbMintaDoneForOrder(MarketplaceChannelOrder $order): bool
@@ -959,6 +956,63 @@ class MarketplaceChannelOrderOpsBucket
     private function awbMintaDonePredicateSql(): string
     {
         return 'awb_document_requested_at IS NOT NULL OR awb_document_ready_at IS NOT NULL';
+    }
+
+    private function shopeeStaleProcessedWithMintaDone(
+        string $channel,
+        string $upperOrderStatus,
+        ?bool $awbMintaDone,
+    ): bool {
+        return strtolower($channel) === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
+            && $this->shopeeAwbGateEnabled()
+            && $upperOrderStatus === 'PROCESSED'
+            && $awbMintaDone === true;
+    }
+
+  /**
+     * Shopee PROCESSED summary with Minta AWB done — treat like READY_TO_SHIP for ops gates (not Siap proses).
+     */
+    private function shopeeStaleProcessedMintaDonePredicateSql(): string
+    {
+        return '(UPPER(TRIM(order_status)) = \'PROCESSED\' AND ('.$this->awbMintaDonePredicateSql().'))';
+    }
+
+    private function shopeeReadyToShipAwbGateSqlSuffix(): string
+    {
+        if ($this->shopeeAwbScanGateEnabled()) {
+            $sql = ' AND awb_scanned_at IS NOT NULL';
+            if ($this->awbDocumentColumnsAvailable()) {
+                $sql .= ' AND ('.$this->awbMintaDonePredicateSql().')';
+            } else {
+                $sql .= ' AND awb_printed_at IS NOT NULL';
+            }
+
+            return $sql;
+        }
+
+        return ' AND awb_printed_at IS NOT NULL';
+    }
+
+    /**
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    private function applyShopeeReadyToShipAwbGateConstraints(Builder $query): void
+    {
+        if ($this->shopeeAwbScanGateEnabled()) {
+            $query->whereNotNull('awb_scanned_at');
+            if ($this->awbDocumentColumnsAvailable()) {
+                $query->where(function (Builder $minta): void {
+                    $minta->whereNotNull('awb_document_requested_at')
+                        ->orWhereNotNull('awb_document_ready_at');
+                });
+            } else {
+                $query->whereNotNull('awb_printed_at');
+            }
+
+            return;
+        }
+
+        $query->whereNotNull('awb_printed_at');
     }
 
     public function orderReadyToShipCleared(MarketplaceChannelOrder $order): bool

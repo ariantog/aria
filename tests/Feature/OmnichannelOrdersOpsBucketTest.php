@@ -327,6 +327,69 @@ it('validates ops bucket via presenter service', function () {
     expect($service->statusesForBucket('tiktok', 'ready_to_ship'))->toBe(['AWAITING_COLLECTION']);
 });
 
+it('resolves stale shopee PROCESSED with awb printed away from unprocessed', function () {
+    $now = now();
+    $scanAt = Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at') ? $now : null;
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'STALE-PROCESSED-AWB',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'PROCESSED',
+        'awb_document_requested_at' => $now->copy()->subHour(),
+        'awb_printed_at' => $now,
+        'awb_scanned_at' => $scanAt,
+        'last_event_at' => $now,
+        'first_received_at' => $now->subDay(),
+    ]);
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    $resolved = $ops->resolveOpsBucketCodeForOrder($order);
+
+    expect($resolved)->not->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED)
+        ->and($resolved)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+        ]))
+        ->assertOk()
+        ->assertDontSee('STALE-PROCESSED-AWB', false);
+});
+
+it('puts stale shopee PROCESSED with awb printed but no scan in need awb print when scan gate exists', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
+        $this->markTestSkipped('awb_scanned_at column missing');
+    }
+
+    $now = now();
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'STALE-PROCESSED-NOSCAN',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'PROCESSED',
+        'awb_document_requested_at' => $now->copy()->subHour(),
+        'awb_printed_at' => $now,
+        'awb_scanned_at' => null,
+        'last_event_at' => $now,
+        'first_received_at' => $now->subDay(),
+    ]);
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    $order = MarketplaceChannelOrder::query()->where('order_ref', 'STALE-PROCESSED-NOSCAN')->first();
+    expect($ops->resolveOpsBucketCodeForOrder($order))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT);
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+        ]))
+        ->assertOk()
+        ->assertDontSee('STALE-PROCESSED-NOSCAN', false);
+});
+
 it('reverse-maps platform status to ops bucket for list chips', function () {
     $service = app(MarketplaceChannelOrderOpsBucket::class);
     expect($service->opsBucketForOrderStatus('shopee', null, 'PROCESSED'))
