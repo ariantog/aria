@@ -7,6 +7,10 @@ use Illuminate\Support\Facades\Log;
 
 class MarketplaceItemLinkClearService
 {
+    public function __construct(
+        private ItemMarketplaceLinkManageService $marketplaceLinkManage,
+        private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
+    ) {}
     public const CHANNEL_SHOPEE = 'shopee';
 
     public const CHANNEL_TIKTOK = 'tiktok';
@@ -43,6 +47,21 @@ class MarketplaceItemLinkClearService
 
         foreach ($updates as $column => $value) {
             $item->{$column} = $value;
+        }
+
+        if (in_array($channel, [self::CHANNEL_SHOPEE, self::CHANNEL_TIKTOK], true)) {
+            $this->marketplaceLinkManage->deleteAllLinksForChannel($item, $channel);
+            if ($channel === self::CHANNEL_SHOPEE) {
+                $this->postSellFlagsRefresher->refreshOrdersAffectedByItemLinkChange($item, [
+                    'shopee_item_id',
+                    'shopee_model_id',
+                ]);
+            } else {
+                $this->postSellFlagsRefresher->refreshOrdersAffectedByItemLinkChange($item, [
+                    'tiktok_shop_product_id',
+                    'tiktok_shop_sku_id',
+                ]);
+            }
         }
 
         Log::info('marketplace_item_link_cleared', [

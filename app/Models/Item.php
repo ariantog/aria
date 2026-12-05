@@ -163,6 +163,11 @@ class Item extends Model
         return $this->hasMany(WarehouseItem::class);
     }
 
+    public function marketplaceLinks(): HasMany
+    {
+        return $this->hasMany(ItemMarketplaceLink::class, 'item_id');
+    }
+
     public function jubelioLinkAttempts(): HasMany
     {
         return $this->hasMany(JubelioItemLinkAttempt::class);

@@ -1,4 +1,6 @@
 @php
+    use App\Services\Marketplace\MarketplaceWebhookRecorder;
+
     $shopeePerms = \App\Models\ShopeeStock::getPermissions();
     $tiktokPerms = \App\Models\TikTokShop::getPermissions();
 
@@ -23,12 +25,42 @@
             $shopeePerms['sync'],
             $tiktokPerms['item_link'],
         ]);
+
+    $canManageMultiLinks = \Illuminate\Support\Facades\Gate::check(\App\Models\Item::getPermissions()['edit'])
+        && \Illuminate\Support\Facades\Gate::any([
+            \App\Models\Omnichannel::getPermissions()['view'],
+            $shopeePerms['sync'],
+            $tiktokPerms['item_link'],
+        ]);
+
+    $allLinks = $item->relationLoaded('marketplaceLinks')
+        ? $item->marketplaceLinks
+        : collect();
+
+    $shopeeLinks = $allLinks
+        ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+        ->where('shopee_item_id', '>', 0)
+        ->sortBy('id')
+        ->values();
+
+    $tiktokLinks = $allLinks
+        ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+        ->filter(fn ($row) => filled($row->tiktok_shop_product_id) && filled($row->tiktok_shop_sku_id))
+        ->sortBy('id')
+        ->values();
+
+    $primaryShopeeLinkId = $shopeeLinks->first()?->id;
+    $primaryTiktokLinkId = $tiktokLinks->first()?->id;
+
+    require resource_path('views/partials/form-control-class-vars.php');
 @endphp
 @if($showJubelio || $showShopee || $showTikTok)
 <div class="mt-6 overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm" data-testid="item-marketplace-links-card">
     <div class="border-b border-gray-100 bg-gray-50 px-6 py-4">
         <h3 class="text-sm font-semibold uppercase tracking-wider text-gray-900">Marketplace links</h3>
-        <p class="mt-0.5 text-xs text-gray-500">Channel product IDs — kelola detail di tab masing-masing.</p>
+        <p class="mt-0.5 text-xs text-gray-500">
+            Kolom SKU menampilkan link utama (baris ID terkecil). Tambah listing promo/alternatif di bawah tanpa menimpa pasangan lain.
+        </p>
     </div>
     <div class="divide-y divide-gray-100">
         @if($showJubelio)
@@ -60,63 +92,200 @@
         </div>
         @endif
         @if($showShopee)
-        <div class="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between" data-testid="item-marketplace-shopee-row">
-            <div class="min-w-0">
-                <p class="text-[10px] font-bold uppercase tracking-widest text-orange-700">Shopee</p>
-                <p class="mt-1 text-sm text-gray-900">
-                    @if($shopeeLinked)
-                        <span class="inline-flex rounded-full border border-orange-200 bg-orange-100 px-2.5 py-0.5 font-mono text-xs text-orange-900" data-testid="item-marketplace-shopee-id">
-                            {{ $item->shopee_item_id }}@if((int) ($item->shopee_model_id ?? 0) > 0)/{{ $item->shopee_model_id }}@endif
-                        </span>
-                    @else
-                        <span class="text-gray-500" data-testid="item-marketplace-shopee-unlinked">Not linked</span>
+        <div class="px-6 py-4" data-testid="item-marketplace-shopee-row">
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div class="min-w-0">
+                    <p class="text-[10px] font-bold uppercase tracking-widest text-orange-700">Shopee</p>
+                    <p class="mt-1 text-sm text-gray-900">
+                        @if($shopeeLinked)
+                            <span class="inline-flex rounded-full border border-orange-200 bg-orange-100 px-2.5 py-0.5 font-mono text-xs text-orange-900" data-testid="item-marketplace-shopee-id">
+                                {{ $item->shopee_item_id }}@if((int) ($item->shopee_model_id ?? 0) > 0)/{{ $item->shopee_model_id }}@endif
+                            </span>
+                            <span class="ml-1 text-[10px] uppercase text-gray-500">utama</span>
+                        @else
+                            <span class="text-gray-500" data-testid="item-marketplace-shopee-unlinked">Not linked</span>
+                        @endif
+                    </p>
+                </div>
+                <div class="flex shrink-0 flex-wrap items-center gap-2">
+                    <a href="{{ $shopeeHref }}"
+                       data-testid="item-marketplace-shopee-link"
+                       class="inline-flex items-center justify-center rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-orange-700">
+                        {{ $shopeeLinked ? 'Kelola' : 'Link' }}
+                    </a>
+                    @if($canClearLinks && ($shopeeLinked || $shopeeLinks->isNotEmpty()))
+                        <form method="POST" action="{{ route('items.marketplace-link.clear', $item) }}" class="inline" data-testid="item-marketplace-shopee-clear-form" onsubmit="return confirm('Hapus semua link Shopee untuk SKU {{ $item->code }}? Kolom dan semua baris link akan dikosongkan.');">
+                            @csrf
+                            <input type="hidden" name="channel" value="shopee">
+                            <button type="submit" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 hover:bg-red-100" data-testid="item-marketplace-shopee-clear">Clear semua Shopee</button>
+                        </form>
                     @endif
-                </p>
+                </div>
             </div>
-            <div class="flex shrink-0 flex-wrap items-center gap-2">
-                <a href="{{ $shopeeHref }}"
-                   data-testid="item-marketplace-shopee-link"
-                   class="inline-flex items-center justify-center rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-orange-700">
-                    {{ $shopeeLinked ? 'Kelola' : 'Link' }}
-                </a>
-                @if($canClearLinks && $shopeeLinked)
-                    <form method="POST" action="{{ route('items.marketplace-link.clear', $item) }}" class="inline" data-testid="item-marketplace-shopee-clear-form" onsubmit="return confirm('Hapus link Shopee untuk SKU {{ $item->code }}?');">
-                        @csrf
-                        <input type="hidden" name="channel" value="shopee">
-                        <button type="submit" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 hover:bg-red-100" data-testid="item-marketplace-shopee-clear">Clear Shopee link</button>
-                    </form>
-                @endif
-            </div>
+
+            @if($shopeeLinks->isNotEmpty())
+                <div class="mt-4 overflow-x-auto" data-testid="item-marketplace-shopee-links-table">
+                    <table class="min-w-full text-left text-xs text-gray-700">
+                        <thead class="border-b border-gray-100 text-[10px] uppercase tracking-wide text-gray-500">
+                            <tr>
+                                <th class="py-2 pr-3 font-medium">IDs</th>
+                                <th class="py-2 pr-3 font-medium">Label</th>
+                                <th class="py-2 pr-3 font-medium">Shop ref</th>
+                                <th class="py-2 pr-3 font-medium"></th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-50">
+                            @foreach($shopeeLinks as $link)
+                                <tr data-testid="item-marketplace-shopee-link-row-{{ $link->id }}">
+                                    <td class="py-2 pr-3 font-mono">
+                                        {{ $link->shopee_item_id }}/{{ $link->shopee_model_id }}
+                                        @if((int) $link->id === (int) $primaryShopeeLinkId)
+                                            <span class="ml-1 rounded bg-orange-50 px-1.5 py-0.5 text-[10px] text-orange-800">utama</span>
+                                        @endif
+                                    </td>
+                                    <td class="py-2 pr-3">{{ $link->label ?: '—' }}</td>
+                                    <td class="py-2 pr-3 font-mono">{{ filled($link->shop_ref) ? $link->shop_ref : '—' }}</td>
+                                    <td class="py-2 pr-3 text-right">
+                                        @if($canManageMultiLinks)
+                                            <form method="POST" action="{{ route('items.marketplace-links.destroy', [$item, $link->id]) }}" class="inline" data-testid="item-marketplace-shopee-link-delete-{{ $link->id }}" onsubmit="return confirm('Hapus baris link Shopee {{ $link->shopee_item_id }}/{{ $link->shopee_model_id }}?');">
+                                                @csrf
+                                                <button type="submit" class="text-xs font-medium text-red-700 hover:text-red-900">Hapus</button>
+                                            </form>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+
+            @if($canManageMultiLinks)
+                <form method="POST" action="{{ route('items.marketplace-links.store', $item) }}" class="mt-4 rounded-lg border border-dashed border-orange-200 bg-orange-50/40 p-3" data-testid="item-marketplace-shopee-add-form">
+                    @csrf
+                    <input type="hidden" name="channel" value="shopee">
+                    <p class="text-[10px] font-semibold uppercase tracking-wide text-orange-800">Tambah link Shopee</p>
+                    <div class="mt-2 flex flex-wrap items-end gap-2">
+                        <div>
+                            <label class="text-[10px] font-medium uppercase text-gray-500" for="shopee_add_item_id">item_id</label>
+                            <input type="number" name="shopee_item_id" id="shopee_add_item_id" min="1" required class="{{ $formControlClassSm }} w-36" data-testid="item-marketplace-shopee-add-item-id">
+                        </div>
+                        <div>
+                            <label class="text-[10px] font-medium uppercase text-gray-500" for="shopee_add_model_id">model_id</label>
+                            <input type="number" name="shopee_model_id" id="shopee_add_model_id" min="1" required class="{{ $formControlClassSm }} w-36" data-testid="item-marketplace-shopee-add-model-id">
+                        </div>
+                        <div>
+                            <label class="text-[10px] font-medium uppercase text-gray-500" for="shopee_add_label">Label</label>
+                            <input type="text" name="label" id="shopee_add_label" maxlength="128" placeholder="promo, main…" class="{{ $formControlClassSm }} w-40" data-testid="item-marketplace-shopee-add-label">
+                        </div>
+                        <div>
+                            <label class="text-[10px] font-medium uppercase text-gray-500" for="shopee_add_shop_ref">shop_ref</label>
+                            <input type="text" name="shop_ref" id="shopee_add_shop_ref" maxlength="64" class="{{ $formControlClassSm }} w-32" data-testid="item-marketplace-shopee-add-shop-ref">
+                        </div>
+                        <button type="submit" class="h-9 rounded-lg bg-orange-700 px-4 text-sm font-medium text-white hover:bg-orange-800" data-testid="item-marketplace-shopee-add-submit">Tambah</button>
+                    </div>
+                    @error('marketplace_link')
+                        <p class="mt-2 text-[10px] text-red-600">{{ $message }}</p>
+                    @enderror
+                </form>
+            @endif
         </div>
         @endif
         @if($showTikTok)
-        <div class="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between" data-testid="item-marketplace-tiktok-row">
-            <div class="min-w-0">
-                <p class="text-[10px] font-bold uppercase tracking-widest text-violet-700">TikTok / Tokopedia</p>
-                <p class="mt-1 text-sm text-gray-900">
-                    @if($tiktokLinked)
-                        <span class="font-mono text-xs text-violet-900 break-all" data-testid="item-marketplace-tiktok-id" title="{{ $item->tiktok_shop_product_id }}/{{ $item->tiktok_shop_sku_id }}">
-                            {{ $item->tiktok_shop_product_id }}@if(filled($item->tiktok_shop_sku_id))<span class="text-gray-500"> / </span>{{ $item->tiktok_shop_sku_id }}@endif
-                        </span>
-                    @else
-                        <span class="text-gray-500" data-testid="item-marketplace-tiktok-unlinked">Not linked</span>
+        <div class="px-6 py-4" data-testid="item-marketplace-tiktok-row">
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div class="min-w-0">
+                    <p class="text-[10px] font-bold uppercase tracking-widest text-violet-700">TikTok / Tokopedia</p>
+                    <p class="mt-1 text-sm text-gray-900">
+                        @if($tiktokLinked)
+                            <span class="font-mono text-xs text-violet-900 break-all" data-testid="item-marketplace-tiktok-id" title="{{ $item->tiktok_shop_product_id }}/{{ $item->tiktok_shop_sku_id }}">
+                                {{ $item->tiktok_shop_product_id }}@if(filled($item->tiktok_shop_sku_id))<span class="text-gray-500"> / </span>{{ $item->tiktok_shop_sku_id }}@endif
+                            </span>
+                            <span class="ml-1 text-[10px] uppercase text-gray-500">utama</span>
+                        @else
+                            <span class="text-gray-500" data-testid="item-marketplace-tiktok-unlinked">Not linked</span>
+                        @endif
+                    </p>
+                </div>
+                <div class="flex shrink-0 flex-wrap items-center gap-2">
+                    <a href="{{ $tiktokHref }}"
+                       data-testid="item-marketplace-tiktok-link"
+                       class="inline-flex items-center justify-center rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-violet-700">
+                        {{ $tiktokLinked ? 'Kelola' : 'Link' }}
+                    </a>
+                    @if($canClearLinks && ($tiktokLinked || $tiktokLinks->isNotEmpty()))
+                        <form method="POST" action="{{ route('items.marketplace-link.clear', $item) }}" class="inline" data-testid="item-marketplace-tiktok-clear-form" onsubmit="return confirm('Hapus semua link TikTok untuk SKU {{ $item->code }}? Kolom dan semua baris link akan dikosongkan.');">
+                            @csrf
+                            <input type="hidden" name="channel" value="tiktok">
+                            <button type="submit" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 hover:bg-red-100" data-testid="item-marketplace-tiktok-clear">Clear semua TikTok</button>
+                        </form>
                     @endif
-                </p>
+                </div>
             </div>
-            <div class="flex shrink-0 flex-wrap items-center gap-2">
-                <a href="{{ $tiktokHref }}"
-                   data-testid="item-marketplace-tiktok-link"
-                   class="inline-flex items-center justify-center rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-violet-700">
-                    {{ $tiktokLinked ? 'Kelola' : 'Link' }}
-                </a>
-                @if($canClearLinks && $tiktokLinked)
-                    <form method="POST" action="{{ route('items.marketplace-link.clear', $item) }}" class="inline" data-testid="item-marketplace-tiktok-clear-form" onsubmit="return confirm('Hapus link TikTok untuk SKU {{ $item->code }}?');">
-                        @csrf
-                        <input type="hidden" name="channel" value="tiktok">
-                        <button type="submit" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 hover:bg-red-100" data-testid="item-marketplace-tiktok-clear">Clear TikTok link</button>
-                    </form>
-                @endif
-            </div>
+
+            @if($tiktokLinks->isNotEmpty())
+                <div class="mt-4 overflow-x-auto" data-testid="item-marketplace-tiktok-links-table">
+                    <table class="min-w-full text-left text-xs text-gray-700">
+                        <thead class="border-b border-gray-100 text-[10px] uppercase tracking-wide text-gray-500">
+                            <tr>
+                                <th class="py-2 pr-3 font-medium">Product / SKU</th>
+                                <th class="py-2 pr-3 font-medium">Label</th>
+                                <th class="py-2 pr-3 font-medium">Shop ref</th>
+                                <th class="py-2 pr-3 font-medium"></th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-50">
+                            @foreach($tiktokLinks as $link)
+                                <tr data-testid="item-marketplace-tiktok-link-row-{{ $link->id }}">
+                                    <td class="py-2 pr-3 font-mono break-all">
+                                        {{ $link->tiktok_shop_product_id }} / {{ $link->tiktok_shop_sku_id }}
+                                        @if((int) $link->id === (int) $primaryTiktokLinkId)
+                                            <span class="ml-1 rounded bg-violet-50 px-1.5 py-0.5 text-[10px] text-violet-800">utama</span>
+                                        @endif
+                                    </td>
+                                    <td class="py-2 pr-3">{{ $link->label ?: '—' }}</td>
+                                    <td class="py-2 pr-3 font-mono">{{ filled($link->shop_ref) ? $link->shop_ref : '—' }}</td>
+                                    <td class="py-2 pr-3 text-right">
+                                        @if($canManageMultiLinks)
+                                            <form method="POST" action="{{ route('items.marketplace-links.destroy', [$item, $link->id]) }}" class="inline" data-testid="item-marketplace-tiktok-link-delete-{{ $link->id }}" onsubmit="return confirm('Hapus baris link TikTok ini?');">
+                                                @csrf
+                                                <button type="submit" class="text-xs font-medium text-red-700 hover:text-red-900">Hapus</button>
+                                            </form>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+
+            @if($canManageMultiLinks)
+                <form method="POST" action="{{ route('items.marketplace-links.store', $item) }}" class="mt-4 rounded-lg border border-dashed border-violet-200 bg-violet-50/40 p-3" data-testid="item-marketplace-tiktok-add-form">
+                    @csrf
+                    <input type="hidden" name="channel" value="tiktok">
+                    <p class="text-[10px] font-semibold uppercase tracking-wide text-violet-800">Tambah link TikTok</p>
+                    <div class="mt-2 flex flex-wrap items-end gap-2">
+                        <div>
+                            <label class="text-[10px] font-medium uppercase text-gray-500" for="tiktok_add_product_id">product_id</label>
+                            <input type="text" name="tiktok_shop_product_id" id="tiktok_add_product_id" maxlength="64" required class="{{ $formControlClassSm }} w-44" data-testid="item-marketplace-tiktok-add-product-id">
+                        </div>
+                        <div>
+                            <label class="text-[10px] font-medium uppercase text-gray-500" for="tiktok_add_sku_id">sku_id</label>
+                            <input type="text" name="tiktok_shop_sku_id" id="tiktok_add_sku_id" maxlength="64" required class="{{ $formControlClassSm }} w-44" data-testid="item-marketplace-tiktok-add-sku-id">
+                        </div>
+                        <div>
+                            <label class="text-[10px] font-medium uppercase text-gray-500" for="tiktok_add_label">Label</label>
+                            <input type="text" name="label" id="tiktok_add_label" maxlength="128" placeholder="promo, main…" class="{{ $formControlClassSm }} w-40" data-testid="item-marketplace-tiktok-add-label">
+                        </div>
+                        <div>
+                            <label class="text-[10px] font-medium uppercase text-gray-500" for="tiktok_add_shop_ref">shop_ref</label>
+                            <input type="text" name="shop_ref" id="tiktok_add_shop_ref" maxlength="64" class="{{ $formControlClassSm }} w-32" data-testid="item-marketplace-tiktok-add-shop-ref">
+                        </div>
+                        <button type="submit" class="h-9 rounded-lg bg-violet-700 px-4 text-sm font-medium text-white hover:bg-violet-800" data-testid="item-marketplace-tiktok-add-submit">Tambah</button>
+                    </div>
+                </form>
+            @endif
         </div>
         @endif
     </div>
