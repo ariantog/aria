@@ -19,7 +19,7 @@ class ShopeeItemAutoLinkController extends Controller
         return view('shopee.item-auto-link.index', [
             'runner' => $service->runner(),
             'stats' => $service->dashboardStats(),
-            'attempts' => $service->recentAttempts(50),
+            'attempts' => $service->recentDebugAttempts(),
             'stockReady' => app(\App\Services\Shopee\ShopeeStockApiService::class)->isReady(),
             'flash' => ['success' => session('success'), 'error' => session('error')],
         ]);
