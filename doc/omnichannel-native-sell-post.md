@@ -64,6 +64,8 @@ Uses ops buckets from `MarketplaceChannelOrderOpsBucket` / webhook status map:
 
 ## Cutover runbook
 
+Maintainer checklist for production-like validation (dry-run → limited live → post-sell audits): Grok Build Project Context → `docs/native-post-reconcile-aria3-checklist.md`.
+
 1. Enable shadow: `OMNICHANNEL_POST_SELL_DRY_RUN=true`, run cron or manual command; compare logs to Jubelio cron output.
 2. Flip `OMNICHANNEL_POST_SELLS=true`, activate scheduled task in Cron Manager.
 3. Disable Jubelio order posting for that channel (maintainer: pause `jubelio:order-jubelio-to-aria` or channel-specific flag).
