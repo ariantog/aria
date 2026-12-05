@@ -5,6 +5,7 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\Shopeesync;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
+use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\PermissionGenerator;
 use Illuminate\Support\Facades\Schema;
@@ -131,11 +132,52 @@ it('clears tokopedia URL channel for tiktok storage row', function () {
         ->assertSessionHas('success');
 });
 
-it('qualifies for clear when stored ops bucket is ready_to_ship but live status is in transit', function () {
+it('resolves in_transit tokopedia with awb minta done to in_transit not need_awb_print', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
     $order = createMarketplaceChannelOrder([
         'channel' => 'tiktok',
         'commerce_platform' => 'TOKOPEDIA',
         'order_ref' => '587580447102895996',
+        'shop_ref' => 'shop-tp-stale',
+        'order_status' => 'IN_TRANSIT',
+        'awb_document_requested_at' => now()->subHour(),
+        'awb_document_ready_at' => now(),
+        'awb_printed_at' => null,
+        'ready_to_ship_cleared_at' => now(),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update([
+        'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT,
+    ]);
+    $order->refresh();
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    expect($ops->resolveOpsBucketCodeForOrder($order))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
+
+    app(OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($order->fresh());
+    $order->refresh();
+
+    expect($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
+        ]))
+        ->assertSuccessful()
+        ->assertSee('587580447102895996', false);
+});
+
+it('qualifies for clear when stored ops bucket is ready_to_ship but live status is in transit', function () {
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'commerce_platform' => 'TOKOPEDIA',
+        'order_ref' => '587580447102895996-RTS',
         'shop_ref' => 'shop-tp-stale',
         'order_status' => 'IN_TRANSIT',
         'last_event_at' => now(),

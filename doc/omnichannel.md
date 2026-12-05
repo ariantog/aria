@@ -312,7 +312,7 @@ The **Current orders** tab groups rows like Jubelio’s pending / ready queue (n
 | Bucket | Shopee `order_status` | TikTok / Tokopedia |
 |--------|----------------------|-------------------|
 | Unprocessed (Siap proses) | `PROCESSED` (arrange/pick; Jubelio / Seller Center parity) | `AWAITING_SHIPMENT` |
-| Need AWB print | `awb_document_ready_at` set and **`awb_printed_at` null**; Shopee `READY_TO_SHIP` / `RETRY_SHIP` before Cetak AWB; **also** Shopee printed but **`awb_scanned_at` null** (awaiting mobile scan) | Shopee-only platform-ready rows |
+| Need AWB print | `awb_document_ready_at` set and **`awb_printed_at` null**; Shopee `READY_TO_SHIP` / `RETRY_SHIP` before Cetak AWB; **also** Shopee printed but **`awb_scanned_at` null** (awaiting mobile scan) | Shopee pre-ship rows only — shipped TikTok/Tokopedia rows (e.g. `IN_TRANSIT`) are **not** kept on `need_awb_print` after Minta AWB |
 | Ready to ship | `READY_TO_SHIP`, `RETRY_SHIP` **and** `awb_printed_at` **and** `awb_scanned_at` set | `AWAITING_COLLECTION` only (no AWB/scan gate; optional `awb_scanned_at` audit via mobile) |
 | In transit | `SHIPPED`, `TO_CONFIRM_RECEIVE` | `PARTIALLY_SHIPPING`, `IN_TRANSIT`, `DELIVERED` |
 | Completed | `COMPLETED` | `COMPLETED` |
