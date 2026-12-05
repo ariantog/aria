@@ -91,8 +91,24 @@ $fmtQty = static function (float|int|string|null $n): string {
                 <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
                     @foreach($rows as $dr)
                     <tr class="text-gray-800 dark:text-gray-200">
-                        <td class="px-3 py-1.5 font-mono text-xs">{{ $dr['item_code'] }}</td>
-                        <td class="px-3 py-1.5">#{{ $dr['warehouse_id'] }}</td>
+                        <td class="px-3 py-1.5 font-mono text-xs">
+                            @if(filled($dr['item_show_url'] ?? null))
+                            <a href="{{ $dr['item_show_url'] }}"
+                               class="text-blue-600 hover:underline dark:text-blue-400"
+                               data-testid="omnichannel-tools-drift-item-{{ $dr['item_id'] ?? 0 }}">{{ $dr['item_code'] }}</a>
+                            @else
+                            {{ $dr['item_code'] }}
+                            @endif
+                        </td>
+                        <td class="px-3 py-1.5">
+                            @if(filled($dr['warehouse_url'] ?? null))
+                            <a href="{{ $dr['warehouse_url'] }}"
+                               class="text-blue-600 hover:underline dark:text-blue-400"
+                               data-testid="omnichannel-tools-drift-warehouse-{{ $dr['warehouse_id'] }}">{{ $dr['warehouse_name'] ?? ('#'.$dr['warehouse_id']) }}</a>
+                            @else
+                            #{{ $dr['warehouse_id'] }}
+                            @endif
+                        </td>
                         <td class="px-3 py-1.5">{{ $dr['current_on_order'] }}</td>
                         <td class="px-3 py-1.5">{{ $dr['target_on_order'] }}</td>
                         <td class="px-3 py-1.5 font-medium">{{ $dr['delta'] }}</td>

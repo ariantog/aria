@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Addrbook;
+use App\Models\Item;
 use App\Models\Omnichannel;
 use App\Services\Marketplace\OmnichannelOnOrderJubelioAuditService;
 use App\Services\Marketplace\OmnichannelOnOrderReconcileDiagnostics;
@@ -288,11 +290,33 @@ class OmnichannelToolsController extends Controller
      */
     private function presentDriftRows(Collection $rows): array
     {
+        if ($rows->isEmpty()) {
+            return [];
+        }
+
+        $items = Item::query()
+            ->whereIn('id', $rows->pluck('item_id')->unique()->all())
+            ->get()
+            ->keyBy('id');
+        $warehouses = Addrbook::query()
+            ->whereIn('id', $rows->pluck('warehouse_id')->unique()->all())
+            ->get()
+            ->keyBy('id');
+
         $out = [];
         foreach ($rows as $row) {
+            /** @var Item|null $item */
+            $item = $items->get($row->item_id);
+            /** @var Addrbook|null $warehouse */
+            $warehouse = $warehouses->get($row->warehouse_id);
+
             $out[] = [
+                'item_id' => $row->item_id,
                 'item_code' => $row->item_code,
+                'item_show_url' => $item?->showUrl(),
                 'warehouse_id' => $row->warehouse_id,
+                'warehouse_name' => $warehouse?->name,
+                'warehouse_url' => $warehouse?->transactionsUrl(),
                 'current_on_order' => $this->fmt($row->current_on_order),
                 'target_on_order' => $this->fmt($row->target_on_order),
                 'delta' => $this->fmt($row->delta),
