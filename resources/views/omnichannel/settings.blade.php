@@ -283,7 +283,7 @@ $tabs = [
             <p class="mt-2 text-xs text-gray-500">
                 <code class="text-xs">omnichannel:post-shipped-orders</code> memposting saat order masuk bucket <strong>in transit</strong> atau <strong>completed</strong>
                 (status webhook Shopee / TikTok / Tokopedia). Master enable tetap di env
-                <code class="text-xs">OMNICHANNEL_POST_SELLS</code> / dry-run (opt-in).
+                <code class="text-xs">OMNICHANNEL_POST_SELLS</code> (default on; set false to disable) / dry-run.
             </p>
             <p class="mt-2 text-xs text-gray-500">
                 Tab ready-to-ship dan cetak AWB tetap alur operasional; <code class="text-xs">awb_printed_at</code> tidak mengontrol posting akuntansi.

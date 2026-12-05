@@ -104,7 +104,7 @@ $lastStats = is_array($postSellHarnessLastRun['stats'] ?? null) ? $postSellHarne
             <a href="{{ route('omnichannel.orders.index') }}" class="font-medium text-blue-800 underline">Current orders</a>.
         </li>
         <li>
-            Go-live: <code class="text-xs">OMNICHANNEL_POST_SELLS=true</code> dan aktifkan
+            Go-live: pastikan <code class="text-xs">OMNICHANNEL_POST_SELLS</code> tetap aktif (default config <code class="text-xs">true</code>; set <code class="text-xs">false</code> di env untuk menonaktifkan), lalu aktifkan
             <a href="{{ route('scheduled-tasks.index') }}" class="font-medium text-blue-800 underline">Cron Manager</a>
             — <strong>Omnichannel post shipped marketplace sells</strong>.
         </li>
