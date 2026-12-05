@@ -211,29 +211,27 @@ it('excludes in_cancel with posted sell from request cancel bucket count and lis
         ->assertDontSee('REQ-CANCEL-POSTED', false);
 });
 
-it('filters need awb print bucket to ready unprinted labels', function () {
-    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_document_ready_at')) {
-        $this->markTestSkipped('AWB document columns missing');
+it('filters need awb print bucket to scan pending shopee rows only', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
+        $this->markTestSkipped('awb_scanned_at column missing');
     }
 
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
-        'order_ref' => 'NEED-PRINT',
+        'order_ref' => 'NEED-SCAN-FILTER',
         'shop_ref' => 'shop-1',
-        'order_status' => 'PROCESSED',
-        'awb_document_ready_at' => now(),
-        'awb_printed_at' => null,
+        'order_status' => 'READY_TO_SHIP',
+        'awb_document_requested_at' => now(),
+        'awb_printed_at' => now(),
+        'awb_scanned_at' => null,
         'last_event_at' => now(),
         'first_received_at' => now(),
     ]);
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
-        'order_ref' => 'ALREADY-PRINTED',
+        'order_ref' => 'ONLY-SIAP-PROSES',
         'shop_ref' => 'shop-1',
-        'order_status' => 'READY_TO_SHIP',
-        'awb_document_ready_at' => now(),
-        'awb_printed_at' => now(),
-        'awb_scanned_at' => Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at') ? now() : null,
+        'order_status' => 'PROCESSED',
         'last_event_at' => now(),
         'first_received_at' => now(),
     ]);
@@ -244,11 +242,11 @@ it('filters need awb print bucket to ready unprinted labels', function () {
             'ops_bucket' => 'need_awb_print',
         ]))
         ->assertOk()
-        ->assertSee('NEED-PRINT', false)
-        ->assertDontSee('ALREADY-PRINTED', false);
+        ->assertSee('NEED-SCAN-FILTER', false)
+        ->assertDontSee('ONLY-SIAP-PROSES', false);
 });
 
-it('places shopee ready_to_ship without awb in need awb print bucket not siap proses', function () {
+it('places shopee ready_to_ship without awb in siap proses unprocessed bucket', function () {
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
         'order_ref' => 'WEBHOOK-READY',
@@ -261,12 +259,12 @@ it('places shopee ready_to_ship without awb in need awb print bucket not siap pr
     $this->actingAs($this->admin)
         ->get(route('omnichannel.orders.index', ['view' => 'orders', 'ops_bucket' => 'unprocessed']))
         ->assertOk()
-        ->assertDontSee('WEBHOOK-READY', false);
+        ->assertSee('WEBHOOK-READY', false);
 
     $this->actingAs($this->admin)
         ->get(route('omnichannel.orders.index', ['view' => 'orders', 'ops_bucket' => 'need_awb_print']))
         ->assertOk()
-        ->assertSee('WEBHOOK-READY', false);
+        ->assertDontSee('WEBHOOK-READY', false);
 
     $this->actingAs($this->admin)
         ->get(route('omnichannel.orders.index', ['view' => 'orders', 'ops_bucket' => 'ready_to_ship']))
@@ -358,7 +356,7 @@ it('resolves stale shopee PROCESSED with awb printed away from unprocessed', fun
         ->assertDontSee('STALE-PROCESSED-AWB', false);
 });
 
-it('puts stale shopee PROCESSED with awb printed but no scan in need awb print when scan gate exists', function () {
+it('puts stale shopee PROCESSED with awb printed but no scan in unprocessed when scan gate exists', function () {
     if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
         $this->markTestSkipped('awb_scanned_at column missing');
     }
@@ -379,7 +377,7 @@ it('puts stale shopee PROCESSED with awb printed but no scan in need awb print w
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
     $order = MarketplaceChannelOrder::query()->where('order_ref', 'STALE-PROCESSED-NOSCAN')->first();
     expect($ops->resolveOpsBucketCodeForOrder($order))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
 
     $this->actingAs($this->admin)
         ->get(route('omnichannel.orders.index', [
@@ -387,7 +385,7 @@ it('puts stale shopee PROCESSED with awb printed but no scan in need awb print w
             'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
         ]))
         ->assertOk()
-        ->assertDontSee('STALE-PROCESSED-NOSCAN', false);
+        ->assertSee('STALE-PROCESSED-NOSCAN', false);
 });
 
 it('reverse-maps platform status to ops bucket for list chips', function () {
@@ -395,12 +393,12 @@ it('reverse-maps platform status to ops bucket for list chips', function () {
     expect($service->opsBucketForOrderStatus('shopee', null, 'PROCESSED'))
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
     expect($service->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', false, null, false, false))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
     expect($service->opsBucketForOrderStatus('shopee', null, 'RETRY_SHIP', false, null, false, false))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
     if (Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
         expect($service->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', true, null, false, true))
-            ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT);
+            ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
         expect($service->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', false, null, true, true))
             ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
         expect($service->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', true, null, true, true))
@@ -419,7 +417,7 @@ it('reverse-maps platform status to ops bucket for list chips', function () {
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
 });
 
-it('excludes shopee retry_ship without awb from unprocessed aggregate count', function () {
+it('includes shopee retry_ship without awb in unprocessed aggregate count', function () {
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
         'order_ref' => 'RETRY-NO-AWB',
@@ -440,8 +438,8 @@ it('excludes shopee retry_ship without awb from unprocessed aggregate count', fu
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
     $counts = $ops->aggregateBucketCounts(MarketplaceChannelOrder::query());
 
-    expect($counts['unprocessed'])->toBe(1)
-        ->and($counts['need_awb_print'])->toBe(1);
+    expect($counts['unprocessed'])->toBe(2)
+        ->and($counts['need_awb_print'])->toBe(0);
 });
 
 it('shows perlu scan awb ops chip when shopee ready to ship awb printed but not scanned', function () {
@@ -475,7 +473,7 @@ it('shows perlu scan awb ops chip when shopee ready to ship awb printed but not 
         ->assertSee('Perlu scan AWB', false);
 });
 
-it('shows perlu cetak awb ops chip when shopee ready to ship without awb printed', function () {
+it('shows siap proses ops chip when shopee ready to ship without awb printed', function () {
     if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
         $this->markTestSkipped('awb_scanned_at column missing');
     }
@@ -491,7 +489,7 @@ it('shows perlu cetak awb ops chip when shopee ready to ship without awb printed
     ]);
 
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
-    expect($ops->rowOpsBucketChipLabel($order))->toBe('Perlu cetak AWB');
+    expect($ops->rowOpsBucketChipLabel($order))->toBe('Siap proses');
 
     $this->actingAs($this->admin)
         ->get(route('omnichannel.orders.index', [
@@ -499,6 +497,6 @@ it('shows perlu cetak awb ops chip when shopee ready to ship without awb printed
             'order_ref' => 'CHIP-PRINT-AWB',
         ]))
         ->assertOk()
-        ->assertSee('Perlu cetak AWB', false)
-        ->assertDontSee('Perlu scan AWB', false);
+        ->assertSee('Siap proses', false)
+        ->assertDontSee('Perlu cetak AWB', false);
 });

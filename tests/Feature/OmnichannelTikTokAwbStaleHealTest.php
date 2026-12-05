@@ -132,7 +132,7 @@ it('heals awaiting collection with tracking into awb ready', function () {
 
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
     expect($ops->resolveOpsBucketCodeForOrder($order))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 });
 
 it('heal artisan command marks ready for stale menunggu rows', function () {
