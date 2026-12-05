@@ -27,6 +27,7 @@ class OmnichannelOrderDetailReader
         protected ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
         protected MarketplaceWebhookShopWarehouseResolver $shopWarehouseResolver,
         protected OmnichannelPostSellEligibility $postSellEligibility,
+        protected OmnichannelOnOrderPendingLineService $onOrderPendingLines,
     ) {}
 
     /**
@@ -150,6 +151,7 @@ class OmnichannelOrderDetailReader
             'awb_print' => $this->resolveAwbPrintForDetail($channelOrder),
             'awb_print_history' => $this->resolveAwbPrintHistoryForDetail($channel, $orderRef),
             'sell_post' => $this->resolveSellPostForDetail($channelOrder),
+            'on_order_pending_open_count' => $this->onOrderPendingLines->countOpenForOrder($channel, $orderRef),
         ];
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {

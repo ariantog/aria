@@ -22,6 +22,7 @@ class TikTokShopWebhookOnOrderApplicator
         private WarehouseOnOrderService $warehouseOnOrder,
         private TikTokShopOpenApiService $openApi,
         private OmnichannelPostSellItemMatcher $itemMatcher,
+        private OmnichannelOnOrderPendingLineService $pendingLines,
     ) {}
 
     public function enabled(): bool
@@ -193,6 +194,8 @@ class TikTokShopWebhookOnOrderApplicator
 
             $item = $this->itemMatcher->resolveItemForOnOrderReservation($channel, $line);
             if ($item === null) {
+                $this->pendingLines->queueUnlinkedLine($channel, $orderRef, $warehouseId, $line);
+
                 continue;
             }
 

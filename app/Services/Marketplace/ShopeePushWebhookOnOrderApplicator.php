@@ -25,6 +25,7 @@ class ShopeePushWebhookOnOrderApplicator
         private ShopeeAdminOpenApiService $shopeeApi,
         private OmnichannelPostSellItemMatcher $itemMatcher,
         private ShopeeFlexiOnOrderFollowUp $flexiOnOrderFollowUp,
+        private OmnichannelOnOrderPendingLineService $pendingLines,
     ) {}
 
     public function enabled(): bool
@@ -167,6 +168,8 @@ class ShopeePushWebhookOnOrderApplicator
 
             $item = $this->itemMatcher->resolveItemForOnOrderReservation($channel, $line);
             if ($item === null) {
+                $this->pendingLines->queueUnlinkedLine($channel, $orderRef, $warehouseId, $line);
+
                 continue;
             }
 

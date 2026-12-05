@@ -27,6 +27,7 @@ class OmnichannelPostSellOrderFlagsRefresher
         private OmnichannelPostSellStatsScope $statsScope,
         private OmnichannelPostSellEligibility $eligibility,
         private OmnichannelOnOrderReserveAfterItemLinkService $onOrderReserveAfterItemLink,
+        private OmnichannelOnOrderPendingLineService $onOrderPendingLines,
     ) {}
 
     public function refreshOrder(MarketplaceChannelOrder $order): bool
@@ -63,14 +64,18 @@ class OmnichannelPostSellOrderFlagsRefresher
             return 0;
         }
 
+        $this->onOrderPendingLines->resolveForLinkedItem($item, $keys);
+
         $orderRefs = $this->orderRefsForItemMarketplaceLinks($item, $keys);
-        if ($orderRefs === []) {
+        if ($orderRefs !== []) {
+            $this->onOrderReserveAfterItemLink->reserveForOrderRefs($orderRefs);
+        }
+
+        if (! $this->postSellFlags->columnsReady()) {
             return 0;
         }
 
-        $this->onOrderReserveAfterItemLink->reserveForOrderRefs($orderRefs);
-
-        if (! $this->postSellFlags->columnsReady()) {
+        if ($orderRefs === []) {
             return 0;
         }
 
