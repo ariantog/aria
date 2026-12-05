@@ -174,6 +174,8 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
         ->name('omnichannel.orders.shipping-documents.request');
     Route::post('omnichannel/orders/shipping-documents', [App\Http\Controllers\OmnichannelOrdersController::class, 'downloadShippingDocuments'])
         ->name('omnichannel.orders.shipping-documents');
+    Route::post('omnichannel/orders/mark-awb-ready', [App\Http\Controllers\OmnichannelOrdersController::class, 'bulkMarkAwbReadyWithoutScan'])
+        ->name('omnichannel.orders.bulk-mark-awb-ready');
     Route::post('omnichannel/orders/warehouse-labels', [App\Http\Controllers\OmnichannelOrdersController::class, 'warehouseLabels'])
         ->name('omnichannel.orders.warehouse-labels');
     Route::post('omnichannel/orders/refresh-data', [App\Http\Controllers\OmnichannelOrdersController::class, 'refreshPageData'])

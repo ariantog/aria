@@ -565,6 +565,98 @@ class OmnichannelOrdersController extends Controller
             ->with('success', 'Pesanan dipindah ke Siap kirim tanpa scan barcode.');
     }
 
+    public function bulkMarkAwbReadyWithoutScan(
+        Request $request,
+        OmnichannelAwbScanService $scan,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return redirect()->back()->with('error', 'Tabel marketplace_channel_orders belum ada.');
+        }
+
+        $validated = $request->validate([
+            'rows' => ['required', 'array', 'min:1'],
+            'rows.*.channel' => ['required', 'string', 'max:32'],
+            'rows.*.order_ref' => ['required', 'string', 'max:64'],
+            'rows.*.shop_ref' => ['nullable', 'string', 'max:64'],
+        ]);
+
+        $successRefs = [];
+        $skippedLines = [];
+        $notFoundRefs = [];
+
+        foreach ($validated['rows'] as $row) {
+            $channel = strtolower(trim((string) $row['channel']));
+            $orderRef = trim((string) $row['order_ref']);
+            if ($orderRef === '') {
+                continue;
+            }
+
+            if ($channel !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+                $skippedLines[] = "{$orderRef} (bukan Shopee)";
+
+                continue;
+            }
+
+            $order = MarketplaceChannelOrder::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                ->where('order_ref', $orderRef)
+                ->first();
+
+            if ($order === null) {
+                $notFoundRefs[] = $orderRef;
+
+                continue;
+            }
+
+            try {
+                $scan->markScannedWithoutBarcode($request->user(), $order);
+                $successRefs[] = $orderRef;
+            } catch (\InvalidArgumentException $e) {
+                $skippedLines[] = "{$orderRef}: {$e->getMessage()}";
+            }
+        }
+
+        if ($successRefs === [] && $skippedLines === [] && $notFoundRefs === []) {
+            return redirect()->back()->with('error', 'Tidak ada baris order yang valid dipilih.');
+        }
+
+        $response = redirect()->back();
+
+        if ($successRefs !== []) {
+            $response->with(
+                'success',
+                count($successRefs).' order Shopee dipindah ke Siap kirim tanpa scan: '.implode(', ', $successRefs),
+            );
+        }
+
+        if ($skippedLines !== []) {
+            $preview = array_slice($skippedLines, 0, 8);
+            $tail = count($skippedLines) > 8 ? ' …' : '';
+            session()->flash(
+                'warning',
+                count($skippedLines).' order dilewati — '.implode('; ', $preview).$tail,
+            );
+        }
+
+        if ($notFoundRefs !== []) {
+            session()->flash(
+                'warning',
+                count($notFoundRefs).' order tidak ditemukan: '.implode(', ', array_slice($notFoundRefs, 0, 8)),
+            );
+        }
+
+        if ($successRefs === []) {
+            return $response->with(
+                'error',
+                'Tidak ada order yang bisa dipindah ke Siap kirim (Minta AWB dulu, belum discan).',
+            );
+        }
+
+        return $response;
+    }
+
     public function updateTikTokFromLive(
         Request $request,
         string $orderRef,

@@ -49,6 +49,9 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
             'awb_ready' => filled($orderRow->awb_document_ready_at ?? null),
             'awb_pending' => filled($orderRow->awb_document_requested_at ?? null)
                 && blank($orderRow->awb_document_ready_at ?? null),
+            'awb_scanned' => filled($orderRow->awb_scanned_at ?? null),
+            'awb_requested' => filled($orderRow->awb_document_requested_at ?? null)
+                || filled($orderRow->awb_document_ready_at ?? null),
         ];
     }
 }
@@ -88,9 +91,13 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
          canReprintAwb: @js($canReprintAwb ?? false),
          awbPrinting: false,
          awbRequesting: false,
+         awbMarkingReady: false,
          selected: {},
          rowAwbSelectable(row) {
              return this.canReprintAwb || !row.awb_printed;
+         },
+         rowMarkReadyEligible(row) {
+             return row.channel === 'shopee' && row.awb_requested && !row.awb_scanned;
          },
          rowKey(channel, orderRef) {
              return channel + ':' + orderRef;
@@ -175,6 +182,28 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                  }
              }
              this.awbPrinting = true;
+             form.submit();
+         },
+         submitMarkAwbReady(e) {
+             e.preventDefault();
+             const form = this.$refs.awbMarkReadyForm;
+             if (!form || !this.appendAwbRowsToForm(form)) {
+                 return;
+             }
+             const rows = Object.values(this.selected);
+             const notEligible = rows.filter((row) => !this.rowMarkReadyEligible(row));
+             if (notEligible.length > 0) {
+                 const ok = confirm(
+                     notEligible.length + ' order tidak memenuhi syarat (Shopee, sudah Minta AWB, belum discan) — akan dilewati. Lanjut?',
+                 );
+                 if (!ok) {
+                     return;
+                 }
+             }
+             if (!confirm('Lewati scan barcode dan pindahkan order terpilih ke Siap kirim?')) {
+                 return;
+             }
+             this.awbMarkingReady = true;
              form.submit();
          },
          async toggleDetail(channel, orderRef, url) {
@@ -500,6 +529,20 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                         <span x-show="!awbPrinting" x-cloak>Unduh AWB</span>
                     </button>
                 </form>
+                <form method="post"
+                      action="{{ route('omnichannel.orders.bulk-mark-awb-ready') }}"
+                      x-ref="awbMarkReadyForm">
+                    @csrf
+                    <button type="button"
+                            @click="submitMarkAwbReady($event)"
+                            class="{{ $formControlClassSm }} border-teal-600 bg-teal-600 px-3 font-semibold text-white hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-50"
+                            data-testid="omnichannel-mark-awb-ready-button"
+                            :disabled="selectedCount() === 0 || awbMarkingReady"
+                            title="Shopee — sudah Minta AWB, belum discan">
+                        <span x-show="awbMarkingReady" x-cloak>Memproses…</span>
+                        <span x-show="!awbMarkingReady" x-cloak>Lewati scan → Siap kirim</span>
+                    </button>
+                </form>
             </div>
         </div>
         @endif
@@ -663,6 +706,9 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             'awb_ready' => filled($row->awb_document_ready_at ?? null),
                             'awb_pending' => filled($row->awb_document_requested_at ?? null)
                                 && blank($row->awb_document_ready_at ?? null),
+                            'awb_scanned' => filled($row->awb_scanned_at ?? null),
+                            'awb_requested' => filled($row->awb_document_requested_at ?? null)
+                                || filled($row->awb_document_ready_at ?? null),
                         ];
                         $awbAlreadyPrinted = filled($row->awb_printed_at ?? null);
                         $awbDocumentReady = filled($row->awb_document_ready_at ?? null);

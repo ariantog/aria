@@ -15,6 +15,11 @@ beforeEach(function () {
             '--path' => 'database/migrations/2026_12_05_180000_add_awb_scan_columns_to_marketplace_channel_orders.php',
         ]);
     }
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_document_requested_at')) {
+        $this->artisan('migrate', [
+            '--path' => 'database/migrations/2026_11_24_220000_add_awb_document_ready_columns_to_marketplace_channel_orders.php',
+        ]);
+    }
 });
 
 it('requires omnichannel-orders permission for awb scan options', function () {
@@ -46,6 +51,7 @@ it('scans shopee order by tracking and moves ops bucket to ready to ship', funct
         'shop_ref' => '90001',
         'order_status' => 'READY_TO_SHIP',
         'aria_warehouse_id' => $warehouse->id,
+        'awb_document_requested_at' => now()->subHours(2),
         'awb_printed_at' => now()->subHour(),
         'tracking_number' => 'SPX-SCAN-001',
         'last_event_at' => now(),
@@ -72,7 +78,7 @@ it('scans shopee order by tracking and moves ops bucket to ready to ship', funct
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 });
 
-it('skips shopee scan when awb not printed', function () {
+it('skips shopee scan when minta awb not done', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('omnichannel-orders');
 
@@ -102,7 +108,7 @@ it('skips shopee scan when awb not printed', function () {
         ->assertOk()
         ->assertJsonCount(0, 'created')
         ->assertJsonCount(1, 'skipped')
-        ->assertJsonPath('skipped.0.reason', 'AWB belum dicetak — cetak dulu di Current orders.');
+        ->assertJsonPath('skipped.0.reason', 'Minta AWB dulu di Current orders.');
 });
 
 it('accepts tiktok scan for audit without awb printed', function () {
@@ -162,6 +168,7 @@ it('resolves order by order_ref barcode', function () {
         'shop_ref' => '90004',
         'order_status' => 'READY_TO_SHIP',
         'aria_warehouse_id' => $warehouse->id,
+        'awb_document_requested_at' => now()->subHour(),
         'awb_printed_at' => now(),
         'last_event_at' => now(),
         'first_received_at' => now(),
