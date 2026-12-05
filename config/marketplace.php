@@ -11,6 +11,11 @@ return [
             env('MARKETPLACE_ON_ORDER_ENABLED', true),
             FILTER_VALIDATE_BOOLEAN
         ),
+        /** Domestic Shopee ID + TikTok cross-channel listing after reserve (UI toggle overrides when set). */
+        'cross_channel_listing_sync' => filter_var(
+            env('MARKETPLACE_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC', false),
+            FILTER_VALIDATE_BOOLEAN
+        ),
     ],
 
     /**

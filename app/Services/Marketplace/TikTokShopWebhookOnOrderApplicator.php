@@ -8,7 +8,9 @@ use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use App\Services\WarehouseOnOrderService;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 /**
  * Increment warehouse_item.on_order on TikTok paid / awaiting-shipment webhooks only.
@@ -23,6 +25,7 @@ class TikTokShopWebhookOnOrderApplicator
         private TikTokShopOpenApiService $openApi,
         private OmnichannelPostSellItemMatcher $itemMatcher,
         private OmnichannelOnOrderPendingLineService $pendingLines,
+        private OmnichannelOnOrderCrossChannelListingSync $crossChannelListingSync,
     ) {}
 
     public function enabled(): bool
@@ -64,12 +67,16 @@ class TikTokShopWebhookOnOrderApplicator
             return;
         }
 
-        $this->applyLines(
+        $newReservedItemIds = $this->applyLines(
             MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
             $orderRef,
             $warehouseId,
             $lines,
         );
+
+        if ($newReservedItemIds !== []) {
+            $this->runCrossChannelListingSync($shopRef, $warehouseId, $newReservedItemIds, $orderRef);
+        }
     }
 
     /**
@@ -138,12 +145,42 @@ class TikTokShopWebhookOnOrderApplicator
             return;
         }
 
-        $this->applyLines(
+        $newReservedItemIds = $this->applyLines(
             MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
             $orderRef,
             $warehouseId,
             $lines,
         );
+
+        if ($newReservedItemIds !== []) {
+            $this->runCrossChannelListingSync($shopRef, $warehouseId, $newReservedItemIds, $orderRef);
+        }
+    }
+
+    /**
+     * @param  list<int>  $itemIds
+     */
+    private function runCrossChannelListingSync(
+        ?string $shopRef,
+        int $warehouseId,
+        array $itemIds,
+        string $orderRef,
+    ): void {
+        try {
+            $this->crossChannelListingSync->pushAfterReserve(
+                MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+                filled($shopRef) ? $shopRef : null,
+                $warehouseId,
+                $itemIds,
+                $orderRef,
+            );
+        } catch (Throwable $e) {
+            Log::warning('on_order cross-channel listing sync failed', [
+                'order_ref' => $orderRef,
+                'shop_ref' => $shopRef,
+                'message' => $e->getMessage(),
+            ]);
+        }
     }
 
     private function channelOrderForEligibility(string $orderRef, ?string $fallbackStatus): MarketplaceChannelOrder
@@ -166,11 +203,14 @@ class TikTokShopWebhookOnOrderApplicator
 
     /**
      * @param  list<array{sku: string, qty: float}>  $lines
+     * @return list<int>  Item ids for newly created reservations only
      */
-    public function applyLines(string $channel, string $orderRef, int $warehouseId, array $lines): void
+    public function applyLines(string $channel, string $orderRef, int $warehouseId, array $lines): array
     {
+        $newItemIds = [];
+
         if ($warehouseId <= 0 || $lines === [] || ! Schema::hasTable('marketplace_on_order_reservations')) {
-            return;
+            return $newItemIds;
         }
 
         foreach ($lines as $line) {
@@ -210,6 +250,10 @@ class TikTokShopWebhookOnOrderApplicator
             if ($this->warehouseOnOrder->columnAvailable()) {
                 WarehouseItem::applyOnOrderDelta($warehouseId, $itemId, $qty);
             }
+
+            $newItemIds[] = $itemId;
         }
+
+        return $newItemIds;
     }
 }

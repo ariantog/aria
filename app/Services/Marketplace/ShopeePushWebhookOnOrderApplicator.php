@@ -7,7 +7,9 @@ use App\Models\MarketplaceOnOrderReservation;
 use App\Models\WarehouseItem;
 use App\Services\WarehouseOnOrderService;
 use App\Support\ShopeeTestPushDetector;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 /**
  * Increment warehouse_item.on_order when Shopee ops must pack / print AWB (no Jubelio placeholder).
@@ -23,6 +25,7 @@ class ShopeePushWebhookOnOrderApplicator
         private OmnichannelPostSellItemMatcher $itemMatcher,
         private ShopeeFlexiOnOrderFollowUp $flexiOnOrderFollowUp,
         private OmnichannelOnOrderPendingLineService $pendingLines,
+        private OmnichannelOnOrderCrossChannelListingSync $crossChannelListingSync,
     ) {}
 
     public function enabled(): bool
@@ -129,7 +132,7 @@ class ShopeePushWebhookOnOrderApplicator
             return;
         }
 
-        $this->applyLines(
+        $newReservedItemIds = $this->applyLines(
             MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
             $orderRef,
             $warehouseId,
@@ -138,16 +141,55 @@ class ShopeePushWebhookOnOrderApplicator
 
         if ($this->shopeeInvoicePrefix->isFlexiExportShop($shopId)) {
             $this->flexiOnOrderFollowUp->afterReserve($shopId, $orderRef, $warehouseId, $lines);
+        } elseif ($newReservedItemIds !== []) {
+            $this->runCrossChannelListingSync(
+                MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                $shopId !== null && $shopId > 0 ? (string) $shopId : null,
+                $warehouseId,
+                $newReservedItemIds,
+                $orderRef,
+            );
+        }
+    }
+
+    /**
+     * @param  list<int>  $itemIds
+     */
+    private function runCrossChannelListingSync(
+        string $originChannel,
+        ?string $originShopRef,
+        int $warehouseId,
+        array $itemIds,
+        string $orderRef,
+    ): void {
+        try {
+            $this->crossChannelListingSync->pushAfterReserve(
+                $originChannel,
+                $originShopRef,
+                $warehouseId,
+                $itemIds,
+                $orderRef,
+            );
+        } catch (Throwable $e) {
+            Log::warning('on_order cross-channel listing sync failed', [
+                'order_ref' => $orderRef,
+                'origin_channel' => $originChannel,
+                'origin_shop_ref' => $originShopRef,
+                'message' => $e->getMessage(),
+            ]);
         }
     }
 
     /**
      * @param  list<array<string, mixed>>  $lines
+     * @return list<int>  Item ids for newly created reservations only
      */
-    public function applyLines(string $channel, string $orderRef, int $warehouseId, array $lines): void
+    public function applyLines(string $channel, string $orderRef, int $warehouseId, array $lines): array
     {
+        $newItemIds = [];
+
         if ($warehouseId <= 0 || $lines === [] || ! Schema::hasTable('marketplace_on_order_reservations')) {
-            return;
+            return $newItemIds;
         }
 
         foreach ($lines as $line) {
@@ -187,7 +229,11 @@ class ShopeePushWebhookOnOrderApplicator
             if ($this->warehouseOnOrder->columnAvailable()) {
                 WarehouseItem::applyOnOrderDelta($warehouseId, $itemId, $qty);
             }
+
+            $newItemIds[] = $itemId;
         }
+
+        return $newItemIds;
     }
 
     /**

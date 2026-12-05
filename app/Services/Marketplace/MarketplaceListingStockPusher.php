@@ -24,6 +24,8 @@ class MarketplaceListingStockPusher
 
     public const TRIGGER_FLEXI_ON_ORDER_RESERVE = 'flexi_on_order_reserve';
 
+    public const TRIGGER_ON_ORDER_CROSS_CHANNEL_RESERVE = 'on_order_cross_channel_reserve';
+
     public function __construct(
         private MarketplaceListingPushAllowlist $allowlist,
         private MarketplaceListingSellableCalculator $sellable,
@@ -182,6 +184,22 @@ class MarketplaceListingStockPusher
             $item,
             $target,
             self::TRIGGER_FLEXI_ON_ORDER_RESERVE,
+            $orderRef,
+        );
+    }
+
+    /**
+     * Domestic Shopee / TikTok on_order reserve — one pre-filtered target.
+     *
+     * @param  array{channel: string, shop_ref: string, shop_cipher: string, platform_location_id: string, platform_warehouse_id: string, warehouse_id: int, commerce_platform: string}  $target
+     * @return array{pushed: int, skipped: int, errors: list<string>}
+     */
+    public function pushOnOrderCrossChannelTarget(Item $item, array $target, ?string $orderRef): array
+    {
+        return $this->pushOne(
+            $item,
+            $target,
+            self::TRIGGER_ON_ORDER_CROSS_CHANNEL_RESERVE,
             $orderRef,
         );
     }
@@ -426,6 +444,7 @@ class MarketplaceListingStockPusher
             self::TRIGGER_RETURN_MANUAL_SHOPEE,
             self::TRIGGER_SETTINGS_PILOT,
             self::TRIGGER_FLEXI_ON_ORDER_RESERVE,
+            self::TRIGGER_ON_ORDER_CROSS_CHANNEL_RESERVE,
         ], true);
     }
 

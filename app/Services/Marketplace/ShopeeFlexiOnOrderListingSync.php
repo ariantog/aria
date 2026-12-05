@@ -19,11 +19,12 @@ class ShopeeFlexiOnOrderListingSync
         private MarketplaceListingPushTargetResolver $targets,
         private MarketplaceListingStockPusher $pusher,
         private ShopeeSyncInvoicePrefix $invoicePrefix,
+        private OmnichannelOnOrderListingSyncSettings $listingSyncSettings,
     ) {}
 
     public function enabled(): bool
     {
-        return (bool) config('marketplace.flexi.on_order_listing_sync', true);
+        return $this->listingSyncSettings->flexiEnabled();
     }
 
     /**
