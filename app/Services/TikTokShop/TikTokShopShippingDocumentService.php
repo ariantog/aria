@@ -199,7 +199,8 @@ class TikTokShopShippingDocumentService
         ], $pickLines);
 
         if (
-            $this->awbPdfInspector->looksLikeIntegratedSellerCenterLabel($labelPdf)
+            $tableLines !== []
+            && $this->awbPdfInspector->looksLikeIntegratedSellerCenterLabel($labelPdf)
             && $this->awbPdfInspector->labelContainsPickLineContent($labelPdf, $tableLines)
         ) {
             return $labelPdf;

@@ -36,7 +36,19 @@ class MarketplaceAwbPickListLineResolver
         }
 
         $raw = [];
-        if (Schema::hasTable('marketplace_channel_orders')) {
+        if ($orderDetailApi !== null) {
+            $raw = array_map(static fn (array $row) => [
+                'sku' => $row['sku'],
+                'qty' => $row['qty'],
+                'amount' => $row['amount'] ?? null,
+                'product_name' => $row['product_name'] ?? null,
+                'variant_sku' => $row['variant_sku'] ?? null,
+                'tiktok_shop_product_id' => $row['tiktok_shop_product_id'] ?? null,
+                'tiktok_shop_sku_id' => $row['tiktok_shop_sku_id'] ?? null,
+            ], $this->tikTokLineSummary->fromOrderDetailResponse($orderDetailApi));
+        }
+
+        if ($raw === [] && Schema::hasTable('marketplace_channel_orders')) {
             $channelOrder = MarketplaceChannelOrder::query()
                 ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
                 ->where('order_ref', $orderId)
@@ -45,18 +57,6 @@ class MarketplaceAwbPickListLineResolver
             if ($channelOrder !== null) {
                 $raw = $this->lineResolver->linesForOrder($channelOrder);
             }
-        }
-
-        if ($raw === [] && $orderDetailApi !== null) {
-            $raw = array_map(static fn (array $row) => [
-                'sku' => $row['sku'],
-                'qty' => $row['qty'],
-                'amount' => null,
-                'product_name' => $row['product_name'] ?? null,
-                'variant_sku' => $row['variant_sku'] ?? null,
-                'tiktok_shop_product_id' => $row['tiktok_shop_product_id'] ?? null,
-                'tiktok_shop_sku_id' => $row['tiktok_shop_sku_id'] ?? null,
-            ], $this->tikTokLineSummary->fromOrderDetailResponse($orderDetailApi));
         }
 
         $detailBySku = $this->indexDetailLineItems($orderDetailApi);

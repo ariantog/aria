@@ -43,6 +43,14 @@ it('detects when pick line product or sku is missing from label bytes', function
         ))->toBeTrue();
 });
 
+it('does not treat empty pick lines as present in label bytes', function () {
+    $inspector = app(TikTokAwbPdfInspector::class);
+
+    $integratedShell = "%PDF-1.4\nKode Pengambilan\nSeller SKU\nProduct Name\nQty Total\n%%EOF";
+
+    expect($inspector->labelContainsPickLineContent($integratedShell, []))->toBeFalse();
+});
+
 it('builds integrated awb pdf with item table columns', function () {
     $pdf = app(TikTokIntegratedAwbPdfBuilder::class)->build(
         [
