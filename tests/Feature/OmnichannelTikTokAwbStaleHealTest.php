@@ -443,3 +443,30 @@ it('persists in transit status from tiktok detail enrich', function () {
     $order->refresh();
     expect(strtoupper((string) $order->order_status))->toBe('IN_TRANSIT');
 });
+
+it('does not sync lagging awaiting_shipment from api detail when awb already printed', function () {
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => 'TT-AWB-NO-DOWNGRADE',
+        'shop_ref' => 'shop-cipher-1',
+        'order_status' => 'AWAITING_COLLECTION',
+        'awb_document_requested_at' => now()->subHour(),
+        'awb_printed_at' => now(),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    $synced = app(OmnichannelTikTokAwbStaleHeal::class)->syncOrderStatusFromApiDetail($order, [
+        'data' => [
+            'orders' => [
+                [
+                    'id' => 'TT-AWB-NO-DOWNGRADE',
+                    'order_status' => 'AWAITING_SHIPMENT',
+                ],
+            ],
+        ],
+    ]);
+
+    expect($synced)->toBeFalse();
+    expect($order->fresh()->order_status)->toBe('AWAITING_COLLECTION');
+});

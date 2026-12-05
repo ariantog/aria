@@ -569,3 +569,86 @@ it('calls get_order_detail when shadow has warehouse but no shipping carrier', f
     $order->refresh();
     expect($order->shipping_agent)->toBe('JNT');
 });
+
+it('keeps ready_to_ship on shopee enrich when api lags processed but still fills kurir', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'shipping_agent')) {
+        $this->markTestSkipped('shipping_agent column required');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Online - Status Guard']);
+    $shopRef = '76610113';
+    // User order 2612054BY5NJSV — lagging get_order_detail must not revert Siap kirim.
+    $orderRef = '2612054BY5NJSV';
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDZ',
+        'platform_warehouse_name' => 'Sambisari',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'READY_TO_SHIP',
+        'tracking_number' => '11004777015931',
+        'awb_document_requested_at' => now()->subHour(),
+        'awb_printed_at' => now(),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+        'aria_warehouse_id' => $warehouse->id,
+        'platform_location_id' => 'IDZ',
+    ]);
+
+    config([
+        'marketplace.on_order.enabled' => false,
+        'services.shopee_admin.partner_id' => '2053195',
+        'services.shopee_admin.partner_key' => 'test-admin-partner-key',
+        'services.shopee_admin.base_url' => 'https://partner.shopeemobile.com',
+    ]);
+
+    Setting::query()->updateOrCreate(
+        ['slug' => ShopeeAdminOpenApiService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'shopee_admin',
+            'name' => 'Shopee Admin OAuth',
+            'value' => [
+                'shop_id' => (int) $shopRef,
+                'access_token' => 'access-main',
+                'refresh_token' => 'refresh-main',
+                'expires_at' => now()->addHours(2)->toIso8601String(),
+            ],
+        ]
+    );
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'order_status' => 'PROCESSED',
+                        'shipping_carrier' => 'SPX Express',
+                        'item_list' => [
+                            [
+                                'product_location_id' => ['IDZ'],
+                                'model_sku' => 'SKU-GUARD',
+                                'model_quantity_purchased' => 1,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]),
+    ]);
+
+    app(\App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher::class)->enrichOrder($order);
+
+    $order->refresh();
+    expect($order->order_status)->toBe('READY_TO_SHIP')
+        ->and($order->shipping_agent)->toBe('SPX Express');
+});

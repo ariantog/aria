@@ -52,11 +52,7 @@ class OmnichannelShopeeAwbStaleHeal
         );
 
         if ($summaryStatus === null
-            || ! $this->statusPresenter->shouldReplaceChannelOrderStatus(
-                MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-                $order->order_status,
-                $summaryStatus,
-            )) {
+            || ! $this->statusPresenter->shouldReplaceChannelOrderStatusFromEnrich($order, $summaryStatus)) {
             return false;
         }
 

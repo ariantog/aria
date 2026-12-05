@@ -168,6 +168,50 @@ it('does not downgrade shopee shipped summary to in_cancel', function () {
         ->and($presenter->shouldReplaceChannelOrderStatus('shopee', 'PROCESSED', 'IN_CANCEL'))->toBeTrue();
 });
 
+it('does not treat lagging shopee processed as replacing ready_to_ship', function () {
+    $presenter = app(MarketplaceWebhookStatusPresenter::class);
+
+    expect($presenter->shouldReplaceChannelOrderStatus('shopee', 'READY_TO_SHIP', 'PROCESSED'))->toBeFalse()
+        ->and($presenter->shouldReplaceChannelOrderStatus('shopee', 'PROCESSED', 'READY_TO_SHIP'))->toBeTrue();
+});
+
+it('does not treat lagging tiktok awaiting_shipment as replacing awaiting_collection', function () {
+    $presenter = app(MarketplaceWebhookStatusPresenter::class);
+
+    expect($presenter->shouldReplaceChannelOrderStatus('tiktok', 'AWAITING_COLLECTION', 'AWAITING_SHIPMENT'))->toBeFalse()
+        ->and($presenter->shouldReplaceChannelOrderStatus('tiktok', 'AWAITING_SHIPMENT', 'AWAITING_COLLECTION'))->toBeTrue();
+});
+
+it('blocks enrich status downgrade when awb already printed', function () {
+    $presenter = app(MarketplaceWebhookStatusPresenter::class);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'ENRICH-BLOCK-S',
+        'order_status' => 'READY_TO_SHIP',
+        'awb_document_requested_at' => now()->subHour(),
+        'awb_printed_at' => now(),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    expect($presenter->shouldReplaceChannelOrderStatusFromEnrich($order, 'PROCESSED'))->toBeFalse()
+        ->and($presenter->shouldReplaceChannelOrderStatusFromEnrich($order, 'SHIPPED'))->toBeTrue();
+
+    $tiktok = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => 'ENRICH-BLOCK-T',
+        'order_status' => 'AWAITING_COLLECTION',
+        'awb_document_requested_at' => now()->subHour(),
+        'awb_printed_at' => now(),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    expect($presenter->shouldReplaceChannelOrderStatusFromEnrich($tiktok, 'AWAITING_SHIPMENT'))->toBeFalse()
+        ->and($presenter->shouldReplaceChannelOrderStatusFromEnrich($tiktok, 'IN_TRANSIT'))->toBeTrue();
+});
+
 it('maps tiktok unpaid and awaiting shipment buckets', function () {
     $presenter = app(MarketplaceWebhookStatusPresenter::class);
 

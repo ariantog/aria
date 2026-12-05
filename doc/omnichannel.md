@@ -292,6 +292,7 @@ Ops list **Current orders** shows one summary row per `(channel, order_ref)`. We
 |--------|-------------------------|--------|
 | Shopee push **3** `data.status` | Yes | Lifecycle rank; newer/advanced status wins (e.g. `READY_TO_SHIP` not clobbered by later `UNPAID` replay). |
 | TikTok type **1** `data.order_status` | Yes | Same rank rules (e.g. `AWAITING_SHIPMENT` over `UNPAID`). |
+| **Ambil data** / detail enrich (Shopee, TikTok, Tokopedia rows) | Yes, **monotonic** | `get_order_detail` only advances summary status (`PROCESSED` &lt; `READY_TO_SHIP`; `AWAITING_SHIPMENT` &lt; `AWAITING_COLLECTION`); lagging API payloads never downgrade when Minta AWB or `awb_printed_at` already set. |
 | Shopee push **4** tracking | **No** | Stored on `marketplace_webhook_events` only (`tracking:{no}`). |
 | Shopee push **30** fulfillment | **No** | Stored on events as `FULFILLMENT:{logistics_status}`; does not replace order status. |
 | Push **0** verify / non-order | No `order_ref` | No channel order row. |
