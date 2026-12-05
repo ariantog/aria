@@ -545,7 +545,6 @@ class MarketplaceSellPostGuard
      */
     public function reconcileNativeChannelOrdersWithExistingTransactions(
         OmnichannelPostSellEligibility $eligibility,
-        OmnichannelPostSellStatsScope $scope,
         int $limit = 500,
     ): int {
         if ($limit <= 0 || ! Schema::hasTable('marketplace_channel_orders')) {
@@ -561,16 +560,10 @@ class MarketplaceSellPostGuard
                     ->orWhere('posted_transaction_id', '<=', 0);
             });
 
-        $scope->constrainRollingWindow($query);
-
         $query->orderBy('id')
             ->limit($limit)
             ->get()
-            ->each(function (MarketplaceChannelOrder $order) use ($scope, &$updated): void {
-                if (! $scope->orderInScope($order)) {
-                    return;
-                }
-
+            ->each(function (MarketplaceChannelOrder $order) use (&$updated): void {
                 $existingInvoice = $this->resolveExistingSellInvoice($order);
                 if ($existingInvoice === null) {
                     return;

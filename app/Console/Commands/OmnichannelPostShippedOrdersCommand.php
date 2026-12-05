@@ -6,7 +6,6 @@ use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostShippedCronRunService;
-use App\Services\Marketplace\OmnichannelPostSellStatsScope;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use App\Services\Marketplace\OmnichannelReturnOrderPoster;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
@@ -119,7 +118,6 @@ class OmnichannelPostShippedOrdersCommand extends Command
 
         $reconciled = $sellPostGuard->reconcileNativeChannelOrdersWithExistingTransactions(
             $sellEligibility,
-            app(OmnichannelPostSellStatsScope::class),
             500,
         );
         if ($reconciled > 0) {

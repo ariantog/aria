@@ -57,6 +57,22 @@ class OmnichannelOrderSellPostListState
             $txnId = $txn?->id ?? $postedId;
         }
 
+        $linkedInvoice = null;
+        if ($txn === null && $postedId <= 0) {
+            $linkedInvoice = $this->sellPostGuard->resolveExistingSellInvoice($order);
+            if ($linkedInvoice !== null && $linkedInvoice !== '') {
+                if (isset($txnsByInvoice[$linkedInvoice])) {
+                    $txn = $txnsByInvoice[$linkedInvoice];
+                } else {
+                    $txnId = $this->sellPostGuard->existingSellTransactionId($linkedInvoice);
+                    if ($txnId !== null) {
+                        $txn = Transaction::query()->find($txnId);
+                    }
+                }
+                $txnId = $txn?->id ?? $txnId;
+            }
+        }
+
         if ($invoice !== '' && array_key_exists($invoice, $jubelioBlocksByInvoice)) {
             $jubelioBlocks = $jubelioBlocksByInvoice[$invoice];
         } else {
@@ -95,11 +111,16 @@ class OmnichannelOrderSellPostListState
             }
         }
 
+        $displayInvoice = $invoice;
+        if ($linkedInvoice !== null && $linkedInvoice !== '' && $txn !== null) {
+            $displayInvoice = $linkedInvoice;
+        }
+
         return [
             'state' => $state,
             'posted' => in_array($state, [self::STATE_POSTED, self::STATE_LINKED], true),
             'posted_transaction_id' => $txnId > 0 ? $txnId : null,
-            'invoice' => $invoice,
+            'invoice' => $displayInvoice,
             'submit_type_label' => $txn !== null
                 ? Transaction::submitTypeLabel((int) $txn->submit_type)
                 : null,

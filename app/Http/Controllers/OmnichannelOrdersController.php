@@ -167,9 +167,16 @@ class OmnichannelOrdersController extends Controller
 
             $invoices = [];
             foreach ($rows as $row) {
-                $invoice = $postSellEligibility->resolveInvoice($row);
-                if ($invoice !== '') {
-                    $invoices[] = $invoice;
+                foreach ($sellPostGuard->sellInvoiceCandidates($row) as $candidate) {
+                    if ($candidate !== '') {
+                        $invoices[] = $candidate;
+                    }
+                }
+                if ((int) ($row->posted_transaction_id ?? 0) <= 0) {
+                    $existingInvoice = $sellPostGuard->resolveExistingSellInvoice($row);
+                    if ($existingInvoice !== null && $existingInvoice !== '') {
+                        $invoices[] = $existingInvoice;
+                    }
                 }
             }
             $invoices = array_values(array_unique($invoices));
