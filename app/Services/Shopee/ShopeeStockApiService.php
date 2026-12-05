@@ -10,6 +10,12 @@ class ShopeeStockApiService
     /** Max `search_item` calls when resolving one keyword (name fragments only). */
     private const MAX_NAME_SEARCH_QUERIES = 4;
 
+    /** Max `search_item` calls by parent `item_sku` for one Kode Variasi lookup. */
+    private const MAX_ITEM_SKU_SEARCH_QUERIES = 4;
+
+    /** Catalog pages to scan when resolving exact `model_sku` (manual link UI). */
+    private const MAX_CATALOG_PAGES_FOR_EXACT_SKU = 6;
+
     /** Concurrent Shopee get_model_list requests per pool wave. */
     private const MODEL_LIST_POOL_SIZE = 20;
 
@@ -186,6 +192,18 @@ class ShopeeStockApiService
         $statusFilter = ['NORMAL', 'UNLIST'];
         $itemIds = [];
 
+        if ($this->looksLikeVariationCode($keyword)) {
+            foreach ($this->itemSkuSearchQueries($keyword) as $parentSku) {
+                foreach ($this->searchItemIdsByItemSku($parentSku, $pageSize, $statusFilter) as $id) {
+                    $itemIds[$id] = true;
+                }
+
+                if (count($itemIds) >= $pageSize) {
+                    break;
+                }
+            }
+        }
+
         foreach ($this->itemNameSearchQueries($keyword) as $query) {
             foreach ($this->searchItemIdsByName($query, $pageSize, $statusFilter) as $id) {
                 $itemIds[$id] = true;
@@ -214,13 +232,35 @@ class ShopeeStockApiService
      */
     public function searchRowsForExactModelSku(string $modelSku, int $catalogOffset = 0): array
     {
-        $scan = $this->findExactModelSkuOnCatalogPage($modelSku, $catalogOffset, 40, 15);
-        if ($scan['matches'] === []) {
+        $needle = strtoupper(trim($modelSku));
+        if ($needle === '') {
+            return [];
+        }
+
+        $matches = [];
+        $offset = max(0, $catalogOffset);
+        $pageSize = 40;
+
+        for ($page = 0; $page < self::MAX_CATALOG_PAGES_FOR_EXACT_SKU; $page++) {
+            $scan = $this->findExactModelSkuOnCatalogPage($modelSku, $offset, $pageSize, $pageSize);
+            if ($scan['matches'] !== []) {
+                $matches = $scan['matches'];
+                break;
+            }
+
+            if ($scan['next_offset'] === null) {
+                break;
+            }
+
+            $offset = $scan['next_offset'];
+        }
+
+        if ($matches === []) {
             return [];
         }
 
         $rows = [];
-        foreach ($scan['matches'] as $match) {
+        foreach ($matches as $match) {
             $itemId = (int) ($match['item_id'] ?? 0);
             $modelId = (int) ($match['model_id'] ?? 0);
             if ($itemId <= 0) {
@@ -247,6 +287,8 @@ class ShopeeStockApiService
                 'item_name' => $name,
                 'item_sku' => $modelSkuLabel,
                 'parent_item_sku' => $parentSku,
+                'model_sku' => $modelSkuLabel,
+                'exact_match' => strtoupper(trim($modelSkuLabel)) === $needle,
             ];
         }
 
@@ -361,6 +403,48 @@ class ShopeeStockApiService
     }
 
     /**
+     * Parent SKU candidates for v2.product.search_item `item_sku` (not model_sku).
+     *
+     * @return list<string>
+     */
+    public function itemSkuSearchQueries(string $keyword): array
+    {
+        $keyword = trim($keyword);
+        if ($keyword === '') {
+            return [];
+        }
+
+        $queries = [$keyword];
+        $parts = array_values(array_filter(explode('-', $keyword), fn (string $p) => $p !== ''));
+
+        if (count($parts) >= 3) {
+            $queries[] = implode('-', array_slice($parts, 0, -1));
+        }
+
+        if (count($parts) >= 4) {
+            $queries[] = implode('-', array_slice($parts, 0, -2));
+        }
+
+        if (count($parts) >= 2) {
+            $queries[] = $parts[0].'-'.$parts[1];
+        }
+
+        $unique = [];
+        foreach ($queries as $query) {
+            $query = trim($query);
+            if ($query === '' || strlen($query) < 3) {
+                continue;
+            }
+            $key = strtoupper($query);
+            if (! isset($unique[$key])) {
+                $unique[$key] = $query;
+            }
+        }
+
+        return array_slice(array_values($unique), 0, self::MAX_ITEM_SKU_SEARCH_QUERIES);
+    }
+
+    /**
      * Shopee v2.product.search_item is GET (query params), not POST JSON.
      *
      * @param  list<string>  $itemStatus
@@ -381,6 +465,41 @@ class ShopeeStockApiService
                 'item_status' => array_values($itemStatus),
             ]),
             'Shopee product search',
+        );
+
+        if ($data === null) {
+            return [];
+        }
+
+        $response = $data['response'] ?? $data;
+        $ids = $response['item_id_list'] ?? [];
+
+        if (! is_array($ids)) {
+            return [];
+        }
+
+        return array_values(array_filter(array_map('intval', $ids), fn (int $id) => $id > 0));
+    }
+
+    /**
+     * @param  list<string>  $itemStatus
+     * @return list<int>
+     */
+    private function searchItemIdsByItemSku(string $itemSku, int $pageSize, array $itemStatus): array
+    {
+        $itemSku = trim($itemSku);
+        if ($itemSku === '') {
+            return [];
+        }
+
+        $data = $this->openApi->decodeShopResponse(
+            $this->openApi->shopApiGet('/api/v2/product/search_item', [
+                'page_size' => min(50, max(1, $pageSize)),
+                'item_sku' => $itemSku,
+            ], [
+                'item_status' => array_values($itemStatus),
+            ]),
+            'Shopee product search by SKU',
         );
 
         if ($data === null) {

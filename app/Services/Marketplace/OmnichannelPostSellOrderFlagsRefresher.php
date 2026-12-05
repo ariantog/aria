@@ -175,11 +175,28 @@ class OmnichannelPostSellOrderFlagsRefresher
 
         $earliest = $this->statsScope->earliestRollingAnchor();
 
+        $itemIdNeedles = [
+            '"shopee_item_id":'.$shopeeItemId,
+            '"shopee_item_id": '.$shopeeItemId,
+        ];
+        $modelIdNeedles = [
+            '"shopee_model_id":'.$shopeeModelId,
+            '"shopee_model_id": '.$shopeeModelId,
+        ];
+
         return MarketplaceOrderShadow::query()
             ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
             ->where('last_event_at', '>=', $earliest)
-            ->where('line_summary', 'like', '%"shopee_item_id":'.$shopeeItemId.'%')
-            ->where('line_summary', 'like', '%"shopee_model_id":'.$shopeeModelId.'%')
+            ->where(function ($query) use ($itemIdNeedles): void {
+                foreach ($itemIdNeedles as $needle) {
+                    $query->orWhere('line_summary', 'like', '%'.$needle.'%');
+                }
+            })
+            ->where(function ($query) use ($modelIdNeedles): void {
+                foreach ($modelIdNeedles as $needle) {
+                    $query->orWhere('line_summary', 'like', '%'.$needle.'%');
+                }
+            })
             ->pluck('external_order_sn')
             ->map(static fn ($v) => trim((string) $v))
             ->filter(static fn (string $v) => $v !== '')

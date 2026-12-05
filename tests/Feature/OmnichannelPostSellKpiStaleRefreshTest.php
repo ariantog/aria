@@ -38,6 +38,102 @@ beforeEach(function () {
     }
 });
 
+it('clears stale post_sell_block_reason when shopee link is saved on item', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $orderRef = 'STALE-BLOCK-LINK-FIX';
+    $shopeeItemId = 18512016157;
+    $shopeeModelId = 247796010528;
+
+    \App\Models\Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Shopee Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $item = Item::factory()->create([
+        'code' => 'BAG-16-08-BLACK',
+        'price' => 50000,
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 3,
+        'on_order' => 0,
+    ]);
+
+    $now = now();
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'expected_sell_invoice' => $orderRef,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => $orderRef,
+        'shop_id' => 9001,
+        'channel_status' => 'SHIPPED',
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'BAG-16-08-BLACK',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => $shopeeItemId,
+                    'shopee_model_id' => $shopeeModelId,
+                ],
+            ],
+        ],
+        'last_event_at' => $now,
+    ]);
+
+    $staleReason = 'SKU belum terhubung Shopee: model_id '.$shopeeModelId.' (item_id '.$shopeeItemId.').';
+    $order->forceFill([
+        'post_sell_shipped' => true,
+        'post_sell_kpi_eligible' => false,
+        'post_sell_kpi_error' => true,
+        'post_sell_block_reason' => $staleReason,
+        'has_sell_invoice' => false,
+    ])->saveQuietly();
+
+    app(\App\Services\Shopee\ShopeeItemLinkApplier::class)->apply(
+        $item,
+        $shopeeItemId,
+        $shopeeModelId,
+        prefetchedModels: [
+            ['model_id' => $shopeeModelId, 'model_sku' => 'BAG-16-08-BLACK'],
+        ],
+    );
+
+    $order->refresh();
+    $item->refresh();
+
+    expect((int) $item->shopee_item_id)->toBe($shopeeItemId)
+        ->and((int) $item->shopee_model_id)->toBe($shopeeModelId)
+        ->and($order->post_sell_block_reason)->toBeNull()
+        ->and((bool) $order->post_sell_kpi_error)->toBeFalse()
+        ->and((bool) $order->post_sell_kpi_eligible)->toBeTrue();
+
+    $presented = app(\App\Services\Marketplace\OmnichannelOrderStockPostPresenter::class)
+        ->forOrder($order->fresh(), 'shopee');
+    expect($presented['post_sell_block_reason'])->toBeNull();
+});
+
 it('clears stale eligible kpi when item marketplace links are saved', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $customer = Addrbook::factory()->customer()->create();

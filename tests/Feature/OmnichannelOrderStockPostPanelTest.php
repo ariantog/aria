@@ -10,9 +10,18 @@ use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelOrderStockPostPresenter;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
 
 beforeEach(function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'post_sell_block_reason')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_03_160000_add_post_sell_block_reason_to_marketplace_channel_orders.php',
+            '--force' => true,
+        ]);
+    }
+
     config([
         'marketplace.post_sell.enabled' => true,
         'marketplace.post_sell.dry_run' => false,
@@ -162,6 +171,77 @@ it('shows persisted post_sell_block_reason on panel when set', function () {
     $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'tiktok');
     expect($presented['show'])->toBeTrue()
         ->and($presented['post_sell_block_reason'])->toBe('Stok tidak cukup: DEMO-SKU');
+});
+
+it('hides stale shopee link block banner on panel when sku is linked now', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $item = Item::factory()->create([
+        'code' => 'BAG-16-08-BLACK',
+        'price' => 50000,
+        'shopee_item_id' => 18512016157,
+        'shopee_model_id' => 247796010528,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 3,
+        'on_order' => 0,
+    ]);
+
+    $orderRef = 'STALE-PANEL-LINK-BANNER';
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'COMPLETED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+    ]);
+
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 9001,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'COMPLETED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'BAG-16-08-BLACK',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 18512016157,
+                    'shopee_model_id' => 247796010528,
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $order->forceFill([
+        'post_sell_block_reason' => 'SKU belum terhubung Shopee: model_id 247796010528 (item_id 18512016157).',
+    ])->saveQuietly();
+
+    $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'shopee');
+
+    expect($presented['show'])->toBeTrue()
+        ->and($presented['post_sell_block_reason'])->toBeNull()
+        ->and($presented['lines'][0]['match_error'] ?? null)->toBeNull();
 });
 
 it('shows stock panel for shopee ready to ship when warehouse mapped and not posted', function () {

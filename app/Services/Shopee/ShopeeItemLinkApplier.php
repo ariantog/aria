@@ -3,6 +3,7 @@
 namespace App\Services\Shopee;
 
 use App\Models\Item;
+use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 
 /**
  * Persist Shopee marketplace IDs on an Aria item — link only.
@@ -14,6 +15,7 @@ class ShopeeItemLinkApplier
 {
     public function __construct(
         private ShopeeStockApiService $stockApi,
+        private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
     ) {}
 
     /**
@@ -59,24 +61,29 @@ class ShopeeItemLinkApplier
         $newModelId = (int) ($storedModelId ?? 0);
 
         if ($existingItemId === $shopeeItemId && $existingModelId === $newModelId) {
+            $this->refreshPostSellFlags($item);
+
             return ['ok' => true, 'unchanged' => true, 'shopee_model_id' => $storedModelId];
         }
 
         $this->persistLinkOnly($item, $shopeeItemId, $storedModelId);
+        $this->refreshPostSellFlags($item);
 
         return ['ok' => true, 'shopee_model_id' => $storedModelId];
     }
 
+    private function refreshPostSellFlags(Item $item): void
+    {
+        $this->postSellFlagsRefresher->refreshOrdersAffectedByItemLinkChange($item, [
+            'shopee_item_id',
+            'shopee_model_id',
+        ]);
+    }
+
     private function persistLinkOnly(Item $item, int $shopeeItemId, ?int $shopeeModelId): void
     {
-        Item::query()
-            ->whereKey($item->getKey())
-            ->update([
-                'shopee_item_id' => $shopeeItemId,
-                'shopee_model_id' => $shopeeModelId,
-            ]);
-
         $item->shopee_item_id = $shopeeItemId;
         $item->shopee_model_id = $shopeeModelId;
+        $item->save();
     }
 }
