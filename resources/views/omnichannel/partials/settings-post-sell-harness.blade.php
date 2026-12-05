@@ -87,35 +87,26 @@ $lastStats = is_array($postSellHarnessLastRun['stats'] ?? null) ? $postSellHarne
 
 <section class="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 dark:border-indigo-800 dark:bg-indigo-950/30"
          data-testid="omnichannel-post-sell-cutover-checklist">
-    <h2 class="text-sm font-semibold text-indigo-950 dark:text-indigo-100">Checklist cutover native SELL (§4 panduan)</h2>
+    <h2 class="text-sm font-semibold text-indigo-950 dark:text-indigo-100">Sebelum go-live native SELL</h2>
+    <p class="mt-2 text-sm text-indigo-950/90 dark:text-indigo-100/90">
+        Ringkas di UI; langkah lengkap (dry-run, cron, dan koordinasi cutover lama) ada di
+        <a href="{{ route('omnichannel.settings.cutover-checklist-pdf') }}" class="font-medium text-blue-800 underline">panduan cek cutover (PDF)</a>.
+    </p>
     <ul class="mt-3 list-inside list-disc space-y-2 text-sm text-indigo-950/90 dark:text-indigo-100/90">
         <li>
             Rapikan tautan SKU di
-            <a href="{{ route('omnichannel.item-links.index') }}" class="font-medium text-blue-800 underline">Omnichannel → Item links</a>
-            dan antrean <a href="{{ route('omnichannel.item-link-failures.index') }}" class="font-medium text-blue-800 underline">link failures</a>.
+            <a href="{{ route('omnichannel.item-links.index') }}" class="font-medium text-blue-800 underline">Item links</a>
+            dan <a href="{{ route('omnichannel.item-link-failures.index') }}" class="font-medium text-blue-800 underline">link failures</a>.
         </li>
         <li>
-            Gate fulfillment: <strong>Shipped (platform)</strong> — tab ready-to-ship / cetak AWB tidak memicu posting SELL.
+            Gate: <strong>Shipped (platform)</strong> — uji dengan dry-run di atas atau
+            <code class="text-xs">omnichannel:post-shipped-orders --dry-run</code>, lalu bandingkan
+            <a href="{{ route('omnichannel.orders.index') }}" class="font-medium text-blue-800 underline">Current orders</a>.
         </li>
         <li>
-            Saat <code class="text-xs">OMNICHANNEL_POST_SELLS=false</code>: boleh <code class="text-xs">OMNICHANNEL_POST_SELL_DRY_RUN=true</code> untuk cron shadow, atau tombol dry-run di atas / <code class="text-xs">omnichannel:post-shipped-orders --dry-run</code>; bandingkan dengan
-            <a href="{{ route('omnichannel.orders.index') }}" class="font-medium text-blue-800 underline">Current orders</a> dan log Jubelio.
-            Setelah <code class="text-xs">POST_SELLS=true</code>, env dry-run tidak dipakai — gunakan flag <code class="text-xs">--dry-run</code> untuk uji.
-        </li>
-        <li>Pastikan tidak ada error &quot;item tidak tertaut&quot; untuk SKU rutin.</li>
-        <li>Satu SELL per invoice <code class="text-xs">SP-…</code> (reconcile safety net aktif).</li>
-        <li>
-            Setelah yakin: <code class="text-xs">OMNICHANNEL_POST_SELLS=true</code>, aktifkan
+            Go-live: <code class="text-xs">OMNICHANNEL_POST_SELLS=true</code> dan aktifkan
             <a href="{{ route('scheduled-tasks.index') }}" class="font-medium text-blue-800 underline">Cron Manager</a>
-            — tugas <strong>Omnichannel post shipped marketplace sells</strong>.
-        </li>
-        <li class="font-medium text-red-900 dark:text-red-200">
-            <strong>Pause</strong> cron <code class="text-xs">jubelio:order-jubelio-to-aria</code> per channel di Cron Manager (hindari double post).
-            Lihat juga <a href="{{ route('jubelio.index') }}" class="underline">Jubelio orders</a>.
+            — <strong>Omnichannel post shipped marketplace sells</strong>.
         </li>
     </ul>
-    <p class="mt-3 text-[10px] text-indigo-800/80 dark:text-indigo-200/70">
-        PDF lengkap:
-        <a href="{{ route('omnichannel.settings.cutover-checklist-pdf') }}" class="underline">Unduh panduan cek cutover</a>.
-    </p>
 </section>

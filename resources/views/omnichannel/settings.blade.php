@@ -101,7 +101,7 @@ $tabs = [
         </div>
         <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800/50">
             <p class="text-xs font-semibold uppercase text-gray-500">Tokopedia storefront</p>
-            <p class="mt-2 text-sm text-gray-600">TikTok Partner webhooks (Orders). Mapping gudang di tab Warehouse; Jubelio tetap untuk hub terpusat.</p>
+            <p class="mt-2 text-sm text-gray-600">TikTok Partner webhooks (Orders). Petakan gudang Aria di tab <strong>Warehouse mapping</strong> (baris TikTok / Tokopedia — sama seperti Shopee warehouse map).</p>
             <a href="{{ route('omnichannel.settings.index', ['tab' => 'warehouse']) }}"
                class="mt-3 inline-flex rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">Buka warehouse mapping</a>
         </div>
