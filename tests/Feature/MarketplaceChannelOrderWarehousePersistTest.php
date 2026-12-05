@@ -7,8 +7,11 @@ use App\Models\MarketplaceWarehouseSync;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\Shopeesync;
 use App\Models\User;
+use App\Models\Setting;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
+use App\Services\Shopee\ShopeeAdminOpenApiService;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 
 beforeEach(function () {
@@ -348,6 +351,7 @@ it('enriches shopee warehouse from shadow without calling get_order_detail', fun
         'order_ref' => $orderRef,
         'shop_ref' => $shopRef,
         'order_status' => 'PROCESSED',
+        'tracking_number' => 'TRACK-SHADOW-01',
         'last_event_at' => now(),
         'first_received_at' => now(),
         'aria_warehouse_id' => 0,
@@ -365,6 +369,8 @@ it('enriches shopee warehouse from shadow without calling get_order_detail', fun
                 'order_list' => [
                     [
                         'order_sn' => $orderRef,
+                        'shipping_carrier' => 'JNE Express',
+                        'tracking_number' => 'TRACK-SHADOW-01',
                         'item_list' => [
                             [
                                 'product_location_id' => ['IDZ'],
@@ -388,5 +394,178 @@ it('enriches shopee warehouse from shadow without calling get_order_detail', fun
 
     $order->refresh();
     expect((int) $order->aria_warehouse_id)->toBe($warehouse->id)
-        ->and($order->platform_location_id)->toBe('IDZ');
+        ->and($order->platform_location_id)->toBe('IDZ')
+        ->and($order->shipping_agent)->toBe('JNE');
+});
+
+it('enriches shopee shipping_agent from shadow without get_order_detail when kurir is in stored detail', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'shipping_agent')) {
+        $this->markTestSkipped('shipping_agent column required');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Online - Kurir Shadow']);
+    $shopRef = '76610113';
+    $orderRef = '261205KURIRSH';
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDZ',
+        'platform_warehouse_name' => 'Sambisari',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'tracking_number' => '11004777015931',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'aria_warehouse_id' => $warehouse->id,
+        'platform_location_id' => 'IDZ',
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => (int) $shopRef,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_MATCHED,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'shipping_carrier' => 'SPX Express',
+                        'item_list' => [
+                            [
+                                'product_location_id' => ['IDZ'],
+                                'model_sku' => 'KURIR-SKU',
+                                'model_quantity_purchased' => 1,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    config(['marketplace.on_order.enabled' => false]);
+
+    $this->mock(\App\Services\Shopee\ShopeeAdminOpenApiService::class, function ($mock): void {
+        $mock->shouldNotReceive('getOrderDetail');
+    });
+
+    app(\App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher::class)->enrichOrder($order);
+
+    $order->refresh();
+    expect($order->shipping_agent)->toBe('SPX Express');
+});
+
+it('calls get_order_detail when shadow has warehouse but no shipping carrier', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'shipping_agent')) {
+        $this->markTestSkipped('shipping_agent column required');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Online - API Kurir']);
+    $shopRef = '76610113';
+    $orderRef = '261205APIKUR';
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDZ',
+        'platform_warehouse_name' => 'Sambisari',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'tracking_number' => '11004777015931',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'aria_warehouse_id' => $warehouse->id,
+        'platform_location_id' => 'IDZ',
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => (int) $shopRef,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_MATCHED,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'item_list' => [
+                            [
+                                'product_location_id' => ['IDZ'],
+                                'model_sku' => 'NO-KURIR-SKU',
+                                'model_quantity_purchased' => 1,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    config([
+        'marketplace.on_order.enabled' => false,
+        'services.shopee_admin.partner_id' => '2053195',
+        'services.shopee_admin.partner_key' => 'test-admin-partner-key',
+        'services.shopee_admin.base_url' => 'https://partner.shopeemobile.com',
+    ]);
+
+    Setting::query()->updateOrCreate(
+        ['slug' => ShopeeAdminOpenApiService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'shopee_admin',
+            'name' => 'Shopee Admin OAuth',
+            'value' => [
+                'shop_id' => (int) $shopRef,
+                'access_token' => 'access-main',
+                'refresh_token' => 'refresh-main',
+                'expires_at' => now()->addHours(2)->toIso8601String(),
+            ],
+        ]
+    );
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'order_status' => 'PROCESSED',
+                        'shipping_carrier' => 'J&T Express',
+                        'item_list' => [
+                            [
+                                'product_location_id' => ['IDZ'],
+                                'model_sku' => 'NO-KURIR-SKU',
+                                'model_quantity_purchased' => 1,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]),
+    ]);
+
+    app(\App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher::class)->enrichOrder($order);
+
+    $order->refresh();
+    expect($order->shipping_agent)->toBe('JNT');
 });

@@ -223,6 +223,99 @@ class MarketplaceChannelOrderWarehousePersist
     }
 
     /**
+     * Slice of Shopee get_order_detail order row used for warehouse + kurir persist (never store raw JSON on channel orders).
+     *
+     * @param  array<string, mixed>  $orderRow
+     * @return array<string, mixed>
+     */
+    public function shopeePersistPayloadFromOrderRow(array $orderRow): array
+    {
+        $payload = [
+            'item_list' => $orderRow['item_list'] ?? [],
+        ];
+        if (isset($orderRow['package_list'])) {
+            $payload['package_list'] = $orderRow['package_list'];
+        }
+        if (isset($orderRow['shipping_carrier'])) {
+            $payload['shipping_carrier'] = $orderRow['shipping_carrier'];
+        }
+        foreach (['shipping_carrier_name', 'checkout_shipping_carrier'] as $key) {
+            if (isset($orderRow[$key]) && ! isset($payload['shipping_carrier'])) {
+                $payload['shipping_carrier'] = $orderRow[$key];
+            }
+        }
+        if (isset($orderRow['tracking_number'])) {
+            $payload['tracking_number'] = $orderRow['tracking_number'];
+        }
+
+        return $payload;
+    }
+
+    /**
+     * Full Shopee order_list[0] from stored shadow compare payload, when detail was loaded.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function shopeeOrderRowFromShadow(MarketplaceChannelOrder $order): ?array
+    {
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return null;
+        }
+
+        if (! Schema::hasTable('marketplace_order_shadows')) {
+            return null;
+        }
+
+        $ref = trim((string) $order->order_ref);
+        if ($ref === '') {
+            return null;
+        }
+
+        $shadow = MarketplaceOrderShadow::query()
+            ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
+            ->where('external_order_sn', $ref)
+            ->first();
+
+        if ($shadow === null || ! is_array($shadow->channel_payload)) {
+            return null;
+        }
+
+        $orderRow = $shadow->channel_payload['response']['order_list'][0] ?? null;
+
+        return is_array($orderRow) ? $orderRow : null;
+    }
+
+    /**
+     * Whether stored shadow/webhook slice is enough without another get_order_detail call.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function shopeeLocalPayloadSatisfiesEnrich(MarketplaceChannelOrder $order, array $payload): bool
+    {
+        $channel = MarketplaceWebhookRecorder::CHANNEL_SHOPEE;
+
+        if ($this->orderNeedsWarehouseHydration($order)
+            && ! $this->payloadHasWarehouseHint($channel, $payload)) {
+            return false;
+        }
+
+        if ($this->hasShippingAgentColumn() && ! filled($order->shipping_agent ?? null)) {
+            $agent = $this->shippingAgentResolver->extractFromChannelPayload($channel, $payload);
+            if (! filled($agent)) {
+                return false;
+            }
+        }
+
+        if ($this->hasTrackingNumberColumn() && ! filled($order->tracking_number ?? null)) {
+            if ($this->extractTrackingFromChannelPayload($channel, $payload) === '') {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Warehouse hints from shadow snapshot or stored webhook — no Shopee/TikTok live API.
      *
      * @return array<string, mixed>|null
@@ -464,12 +557,7 @@ class MarketplaceChannelOrderWarehousePersist
                     return;
                 }
 
-                $payload = [
-                    'item_list' => $orderRow['item_list'] ?? [],
-                ];
-                if (isset($orderRow['package_list'])) {
-                    $payload['package_list'] = $orderRow['package_list'];
-                }
+                $payload = $this->shopeePersistPayloadFromOrderRow($orderRow);
 
                 if ($this->payloadHasWarehouseHint(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $payload)) {
                     $out[$sn] = $payload;

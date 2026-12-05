@@ -1,6 +1,8 @@
 <?php
 
+use App\Models\MarketplaceChannelOrder;
 use App\Models\Setting;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\Shopee\ShopeeShippingDocumentService;
 use App\Services\Shopee\Support\ShopeeAwbPortraitPdf;
@@ -1121,4 +1123,69 @@ it('does not recover with create on prepared download when should_print_first', 
         ->toThrow(\RuntimeException::class, 'Minta AWB');
 
     Http::assertNotSent(fn ($request) => str_contains($request->url(), '/api/v2/logistics/create_shipping_document'));
+});
+
+it('backfills marketplace shipping_agent when resolving AWB packages', function () {
+    if (! \Illuminate\Support\Facades\Schema::hasColumn('marketplace_channel_orders', 'shipping_agent')) {
+        $this->markTestSkipped('shipping_agent column required');
+    }
+
+    $orderSn = 'AWB-KURIR-BACKFILL';
+    $shopId = 100;
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderSn,
+        'shop_ref' => (string) $shopId,
+        'order_status' => 'READY_TO_SHIP',
+        'tracking_number' => '11004777015931',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderSn,
+                        'order_status' => 'READY_TO_SHIP',
+                        'shipping_carrier' => 'SPX Express',
+                        'tracking_number' => '11004777015931',
+                        'package_list' => [],
+                    ],
+                ],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
+            'error' => '',
+            'response' => ['result_list' => []],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_tracking_number*' => Http::response([
+            'error' => '',
+            'response' => ['tracking_number' => '11004777015931'],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
+            'error' => '',
+            'response' => [
+                'result_list' => [
+                    [
+                        'order_sn' => $orderSn,
+                        'status' => 'READY',
+                    ],
+                ],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/create_shipping_document*' => Http::response([
+            'error' => '',
+            'response' => ['result_list' => []],
+        ]),
+    ]);
+
+    app(ShopeeShippingDocumentService::class)->prepareShippingDocumentsForShop($shopId, [$orderSn]);
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', $orderSn)->first();
+    expect($order)->not->toBeNull()
+        ->and($order->shipping_agent)->toBe('SPX Express');
 });
