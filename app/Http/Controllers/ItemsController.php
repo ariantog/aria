@@ -215,6 +215,7 @@ class ItemsController extends Controller
         $item->load([
             'group',
             'tags',
+            'marketplaceLinks' => fn ($q) => $q->orderBy('id'),
             'warehouseItems' => fn ($q) => $q
                 ->forWarehouseAddrbooks(withTrashed: true)
                 ->with('warehouse')
@@ -742,6 +743,80 @@ class ItemsController extends Controller
         }
 
         return back()->with('success', 'Link '.$label.' dihapus untuk SKU '.$code.'.');
+    }
+
+    public function storeMarketplaceLink(
+        Item $item,
+        Request $request,
+        \App\Services\Marketplace\ItemMarketplaceLinkManageService $linkManage,
+    ) {
+        Gate::authorize(Item::getPermissions()['edit']);
+
+        abort_unless(Gate::any([
+            \App\Models\Omnichannel::getPermissions()['view'],
+            ShopeeStock::getPermissions()['sync'],
+            TikTokShop::getPermissions()['item_link'],
+        ]), 403);
+
+        $validated = $request->validate([
+            'channel' => 'required|string|in:shopee,tiktok',
+            'label' => 'nullable|string|max:128',
+            'shop_ref' => 'nullable|string|max:64',
+            'shopee_item_id' => 'required_if:channel,shopee|nullable|integer|min:1',
+            'shopee_model_id' => 'required_if:channel,shopee|nullable|integer|min:1',
+            'tiktok_shop_product_id' => 'required_if:channel,tiktok|nullable|string|max:64',
+            'tiktok_shop_sku_id' => 'required_if:channel,tiktok|nullable|string|max:64',
+        ]);
+
+        $channel = (string) $validated['channel'];
+        $label = array_key_exists('label', $validated) ? $validated['label'] : null;
+        $shopRef = array_key_exists('shop_ref', $validated) ? $validated['shop_ref'] : null;
+
+        if ($channel === 'shopee') {
+            $result = $linkManage->createShopeeLink(
+                $item,
+                (int) $validated['shopee_item_id'],
+                (int) $validated['shopee_model_id'],
+                $label,
+                $shopRef,
+            );
+        } else {
+            $result = $linkManage->createTikTokLink(
+                $item,
+                (string) $validated['tiktok_shop_product_id'],
+                (string) $validated['tiktok_shop_sku_id'],
+                $label,
+                $shopRef,
+            );
+        }
+
+        if (! ($result['ok'] ?? false)) {
+            return back()->withErrors(['marketplace_link' => (string) ($result['message'] ?? 'Gagal menambah link.')]);
+        }
+
+        return back()->with('success', 'Link marketplace ditambahkan untuk SKU '.$item->code.'.');
+    }
+
+    public function destroyMarketplaceLink(
+        Item $item,
+        int $link,
+        \App\Services\Marketplace\ItemMarketplaceLinkManageService $linkManage,
+    ) {
+        Gate::authorize(Item::getPermissions()['edit']);
+
+        abort_unless(Gate::any([
+            \App\Models\Omnichannel::getPermissions()['view'],
+            ShopeeStock::getPermissions()['sync'],
+            TikTokShop::getPermissions()['item_link'],
+        ]), 403);
+
+        $result = $linkManage->deleteLink($item, $link);
+
+        if (! ($result['ok'] ?? false)) {
+            return back()->with('error', (string) ($result['message'] ?? 'Gagal menghapus baris link.'));
+        }
+
+        return back()->with('success', 'Baris link dihapus untuk SKU '.$item->code.'.');
     }
 
     public function group(Request $request)

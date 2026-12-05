@@ -111,13 +111,27 @@ class ItemMarketplaceLinkResolver
         return array_values($pairs);
     }
 
-    public function upsertShopeeLink(Item $item, int $shopeeItemId, int $shopeeModelId, ?string $shopRef = null): void
-    {
+    public function upsertShopeeLink(
+        Item $item,
+        int $shopeeItemId,
+        int $shopeeModelId,
+        ?string $shopRef = null,
+        ?string $label = null,
+    ): void {
         if (! $this->tableReady() || $shopeeItemId <= 0 || $shopeeModelId <= 0) {
             return;
         }
 
         $shopRef = $this->normalizeShopRef($shopRef);
+
+        $values = [
+            'item_id' => (int) $item->id,
+            'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+        ];
+        if ($label !== null) {
+            $trimmed = trim($label);
+            $values['label'] = $trimmed === '' ? null : mb_substr($trimmed, 0, 128);
+        }
 
         ItemMarketplaceLink::query()->updateOrCreate(
             [
@@ -128,15 +142,17 @@ class ItemMarketplaceLinkResolver
                 'tiktok_shop_product_id' => '',
                 'tiktok_shop_sku_id' => '',
             ],
-            [
-                'item_id' => (int) $item->id,
-                'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
-            ],
+            $values,
         );
     }
 
-    public function upsertTikTokLink(Item $item, string $productId, string $skuId, ?string $shopRef = null): void
-    {
+    public function upsertTikTokLink(
+        Item $item,
+        string $productId,
+        string $skuId,
+        ?string $shopRef = null,
+        ?string $label = null,
+    ): void {
         $productId = trim($productId);
         $skuId = trim($skuId);
         if (! $this->tableReady() || $productId === '' || $skuId === '') {
@@ -144,6 +160,15 @@ class ItemMarketplaceLinkResolver
         }
 
         $shopRef = $this->normalizeShopRef($shopRef);
+
+        $values = [
+            'item_id' => (int) $item->id,
+            'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+        ];
+        if ($label !== null) {
+            $trimmed = trim($label);
+            $values['label'] = $trimmed === '' ? null : mb_substr($trimmed, 0, 128);
+        }
 
         ItemMarketplaceLink::query()->updateOrCreate(
             [
@@ -154,10 +179,7 @@ class ItemMarketplaceLinkResolver
                 'tiktok_shop_product_id' => $productId,
                 'tiktok_shop_sku_id' => $skuId,
             ],
-            [
-                'item_id' => (int) $item->id,
-                'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
-            ],
+            $values,
         );
     }
 
