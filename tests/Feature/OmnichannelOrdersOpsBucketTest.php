@@ -7,6 +7,7 @@ use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use App\Services\PermissionGenerator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
+use Spatie\Permission\Models\Permission;
 
 beforeEach(function () {
     app(PermissionGenerator::class)->generateForModule('Omnichannel');
@@ -43,19 +44,39 @@ function seedOpsBucketFixtureOrders(): void
     }
 }
 
-it('defaults current orders view to unprocessed ops bucket', function () {
+it('defaults current orders view to all ops buckets when no query params', function () {
     seedOpsBucketFixtureOrders();
+
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+    $filters = $inbox->parseFilters(Request::create('/', 'GET', ['view' => 'orders']));
+    expect($filters['ops_bucket'])->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_ALL);
+    expect($filters['list_status']['ops_buckets'] ?? [])->toBe([]);
 
     $this->actingAs($this->admin)
         ->get(route('omnichannel.orders.index', ['view' => 'orders']))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-ops-bucket-cards"', false)
-        ->assertSee('data-testid="omnichannel-ops-bucket-unprocessed"', false)
+        ->assertSee('data-testid="omnichannel-ops-bucket-all"', false)
         ->assertSee('OPS-UNPROC-S', false)
         ->assertSee('OPS-UNPROC-T', false)
-        ->assertDontSee('OPS-READY-NOAWB', false)
-        ->assertDontSee('OPS-READY-S', false)
-        ->assertDontSee('OPS-SHIP-S', false);
+        ->assertSee('OPS-SHIP-S', false)
+        ->assertSee('OPS-DONE-TK', false)
+        ->assertSee('OPS-READY-S', false);
+});
+
+it('shows in_transit and completed orders to permissioned users on default list url', function () {
+    seedOpsBucketFixtureOrders();
+
+    $viewer = User::factory()->create();
+    $viewer->givePermissionTo(Permission::findByName('omnichannel-orders', 'web'));
+
+    $this->actingAs($viewer)
+        ->get(route('omnichannel.orders.index', ['view' => 'orders']))
+        ->assertOk()
+        ->assertSee('OPS-SHIP-S', false)
+        ->assertSee('OPS-DONE-TK', false)
+        ->assertSee('OPS-UNPROC-S', false)
+        ->assertSee('OPS-UNPROC-T', false);
 });
 
 it('filters current orders by ops bucket query param', function () {

@@ -129,9 +129,6 @@ class OmnichannelOrdersListStatusFilter
                     $tokens[] = $normalized;
                 }
             }
-        } else {
-            $opsBuckets[] = MarketplaceChannelOrderOpsBucket::DEFAULT_ORDERS_VIEW;
-            $tokens[] = MarketplaceChannelOrderOpsBucket::DEFAULT_ORDERS_VIEW;
         }
 
         if (filled($legacySellPost)) {
@@ -169,12 +166,6 @@ class OmnichannelOrdersListStatusFilter
         if ($mode === 'union') {
             $tokens = $resolution['tokens'] ?? [];
             if ($tokens === []) {
-                $this->opsBucket->applyOpsBucketFilter(
-                    $query,
-                    MarketplaceChannelOrderOpsBucket::DEFAULT_ORDERS_VIEW,
-                    $channelFilter,
-                );
-
                 return;
             }
 
@@ -219,13 +210,6 @@ class OmnichannelOrdersListStatusFilter
             $this->sellPostOrderFilter->apply($query, $sellPost, $fastPath);
         }
 
-        if ($mode === 'default' && $opsBuckets === [] && $sellPosts === []) {
-            $this->opsBucket->applyOpsBucketFilter(
-                $query,
-                MarketplaceChannelOrderOpsBucket::DEFAULT_ORDERS_VIEW,
-                $channelFilter,
-            );
-        }
     }
 
     public function usesAllBucketSort(array $filters, bool $skipOpsBucket): bool
