@@ -62,6 +62,20 @@ Uses ops buckets from `MarketplaceChannelOrderOpsBucket` / webhook status map:
 - Invoice: `ShopeeSyncInvoicePrefix` (`SP-{ordersn}`, flexi prefixes); TikTok Shop `TT-{order_ref}` and Tokopedia (same channel row) `TP-{order_ref}`, each with optional `-{jubelio_store_id}` when `jubeliosyncs` maps the order's `aria_warehouse_id` — same rule as Jubelio inbound / mobile resi scan (`MarketplaceSellPostGuard::resolveCanonicalSellInvoice`, `config/jubelio_resi_scan`). Legacy bare prefixes still match for duplicate detection; new native posts use the suffixed form when store id is known.
 - `submit_type` = `Transaction::SUBMIT_TYPE_MARKETPLACE` (3).
 
+### Stock check before native SELL (`validateWarehouseStock`)
+
+`OmnichannelShippedOrderPoster::validateWarehouseStock` (mirrored in `OmnichannelPostSellBlockEvaluator` for KPI block reasons) compares each post line’s qty to **`warehouse_item.quantity`** in the order’s `aria_warehouse_id` only.
+
+| Checked | Not checked |
+|---------|-------------|
+| Physical on-hand (`quantity`) | `warehouse_item.on_order` (commitments on other marketplace orders) |
+| | Marketplace listing **sellable** (fisik − on_order − buffer) |
+| | Stock reserved “elsewhere” in Aria — on_order does **not** reduce the physical amount available for this gate |
+
+**Maintainer note (intentional product rule):** an order can show healthy sellable/listing qty or hold on_order on other invoices while native post still fails with *Stok tidak cukup* when **physical** qty is low. Fixing that is operational (buy, move, or adjust stock) — not by changing the post gate to net-of-on_order unless product explicitly requests it.
+
+Panel **Stock & post** on Current orders repeats this (column **Fisik**); full ops copy: `resources/views/omnichannel/pdf/stock-post-panel-panduan.blade.php`.
+
 ## Cutover runbook
 
 Maintainer checklist for production-like validation (dry-run → limited live → post-sell audits): Grok Build Project Context → `docs/native-post-reconcile-aria3-checklist.md`.

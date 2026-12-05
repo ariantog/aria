@@ -34,6 +34,7 @@ class ShopeeItemAutoLinkService
 
     public function __construct(
         protected ShopeeStockApiService $stockApi,
+        protected ShopeeItemLinkApplier $linkApplier,
     ) {}
 
     public function runner(): ShopeeItemLinkRunner
@@ -134,10 +135,25 @@ class ShopeeItemAutoLinkService
             $shopeeModelId = (int) ($match['model_id'] ?? 0);
 
             if ($shopeeItemId > 0 && ! $this->linkNeedsModelId($shopeeItemId, $shopeeModelId)) {
-                $item->update([
-                    'shopee_item_id' => $shopeeItemId,
-                    'shopee_model_id' => $shopeeModelId > 0 ? $shopeeModelId : null,
-                ]);
+                $applied = $this->linkApplier->apply(
+                    $item,
+                    $shopeeItemId,
+                    $shopeeModelId > 0 ? $shopeeModelId : null,
+                    [],
+                );
+                if (! ($applied['ok'] ?? false)) {
+                    return $this->recordAttempt(
+                        $item,
+                        ShopeeItemLinkAttempt::OUTCOME_NO_MATCH,
+                        $searchQ,
+                        null,
+                        null,
+                        $candidates,
+                        null,
+                        (string) ($applied['message'] ?? 'Link gagal'),
+                        $discovery['api_calls'],
+                    );
+                }
 
                 return $this->recordAttempt(
                     $item,

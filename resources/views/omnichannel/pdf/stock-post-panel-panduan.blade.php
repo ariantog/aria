@@ -80,7 +80,7 @@
             </tr>
         </tbody>
     </table>
-    <p class="box">Teks di panel: <em>Native post memeriksa stok fisik saja</em> — jadi sellable tinggi tetapi fisik 0 tetap diblokir.</p>
+    <p class="box warn"><strong>Native post — cek stok fisik saja.</strong> Poster memanggil <span class="mono">OmnichannelShippedOrderPoster::validateWarehouseStock</span>: hanya <span class="mono">warehouse_item.quantity</span> di gudang order. <strong>Tidak</strong> memakai <span class="mono">on_order</span>, tidak memakai sellable listing, dan <strong>komitmen &quot;reserved elsewhere&quot; (on_order order lain) tidak mengurangi</strong> angka fisik yang dicek — keputusan produk; lihat juga <span class="mono">doc/omnichannel-native-sell-post.md</span>. Sellable tinggi + fisik 0 tetap diblokir.</p>
 
     <h2>3. Banner kuning « Native post diblokir »</h2>
     <p>Muncul jika sistem mendeteksi order <strong>seharusnya</strong> bisa dipost, tetapi poster menolak (stok, baris kosong, SKU, duplikat invoice, dll.). Teks setelah titik dua adalah alasan teknis.</p>
