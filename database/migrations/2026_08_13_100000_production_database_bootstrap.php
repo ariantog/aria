@@ -124,6 +124,7 @@ return new class extends Migration
         (require __DIR__.'/2026_12_03_120000_add_post_sell_flags_to_marketplace_channel_orders.php')->up();
         (require __DIR__.'/2026_12_03_140000_add_ops_bucket_and_kpi_flags_to_marketplace_channel_orders.php')->up();
         (require __DIR__.'/2026_12_05_120000_install_marketplace_on_order_pending_lines_table.php')->up();
+        (require __DIR__.'/2026_12_05_220000_install_item_marketplace_links_table.php')->up();
         (require __DIR__.'/2026_12_05_180000_add_awb_scan_columns_to_marketplace_channel_orders.php')->up();
         (require __DIR__.'/2026_12_05_200000_add_ready_to_ship_cleared_columns_to_marketplace_channel_orders.php')->up();
     }

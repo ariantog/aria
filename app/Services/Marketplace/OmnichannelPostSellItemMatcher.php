@@ -10,6 +10,9 @@ use App\Models\Item;
  */
 class OmnichannelPostSellItemMatcher
 {
+    public function __construct(
+        private ItemMarketplaceLinkResolver $marketplaceLinkResolver,
+    ) {}
     /**
      * @param  list<array<string, mixed>>  $rawLines
      * @return array{error: ?string, items: list<array<string, mixed>>, adjustment: float}
@@ -102,11 +105,13 @@ class OmnichannelPostSellItemMatcher
         $shopeeItemId = isset($line['shopee_item_id']) ? (int) $line['shopee_item_id'] : 0;
         $shopeeModelId = isset($line['shopee_model_id']) ? (int) $line['shopee_model_id'] : 0;
         if ($shopeeItemId > 0 && $shopeeModelId > 0) {
-            return Item::query()
-                ->where('shopee_item_id', $shopeeItemId)
-                ->where('shopee_model_id', $shopeeModelId)
-                ->orderBy('id')
-                ->first();
+            return $this->marketplaceLinkResolver->resolveItemForLine(
+                MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                [
+                    'shopee_item_id' => $shopeeItemId,
+                    'shopee_model_id' => $shopeeModelId,
+                ],
+            );
         }
 
         return null;
@@ -125,11 +130,13 @@ class OmnichannelPostSellItemMatcher
         $productId = trim((string) ($line['tiktok_shop_product_id'] ?? ''));
         $skuId = trim((string) ($line['tiktok_shop_sku_id'] ?? ''));
         if ($productId !== '' && $skuId !== '') {
-            return Item::query()
-                ->where('tiktok_shop_product_id', $productId)
-                ->where('tiktok_shop_sku_id', $skuId)
-                ->orderBy('id')
-                ->first();
+            return $this->marketplaceLinkResolver->resolveItemForLine(
+                MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+                [
+                    'tiktok_shop_product_id' => $productId,
+                    'tiktok_shop_sku_id' => $skuId,
+                ],
+            );
         }
 
         return null;
@@ -159,11 +166,13 @@ class OmnichannelPostSellItemMatcher
         }
 
         if ($shopeeItemId > 0 && $shopeeModelId > 0) {
-            $item = Item::query()
-                ->where('shopee_item_id', $shopeeItemId)
-                ->where('shopee_model_id', $shopeeModelId)
-                ->orderBy('id')
-                ->first();
+            $item = $this->marketplaceLinkResolver->resolveItemForLine(
+                MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                [
+                    'shopee_item_id' => $shopeeItemId,
+                    'shopee_model_id' => $shopeeModelId,
+                ],
+            );
 
             if ($item === null) {
                 return ['error' => 'SKU belum terhubung Shopee: model_id '.$shopeeModelId.' (item_id '.$shopeeItemId.').', 'item' => null];
@@ -220,11 +229,13 @@ class OmnichannelPostSellItemMatcher
         }
 
         if ($productId !== '' && $skuId !== '') {
-            $item = Item::query()
-                ->where('tiktok_shop_product_id', $productId)
-                ->where('tiktok_shop_sku_id', $skuId)
-                ->orderBy('id')
-                ->first();
+            $item = $this->marketplaceLinkResolver->resolveItemForLine(
+                MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+                [
+                    'tiktok_shop_product_id' => $productId,
+                    'tiktok_shop_sku_id' => $skuId,
+                ],
+            );
 
             if ($item === null) {
                 return ['error' => 'Item tidak ditemukan untuk tiktok_shop_sku_id '.$skuId.' (product_id '.$productId.').', 'item' => null];

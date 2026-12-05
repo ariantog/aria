@@ -15,6 +15,7 @@ class OmnichannelOnOrderPendingLineService
 {
     public function __construct(
         private MarketplaceOnOrderReserveEligibility $reserveEligibility,
+        private ItemMarketplaceLinkResolver $marketplaceLinkResolver,
     ) {}
 
     public function tableReady(): bool
@@ -137,13 +138,11 @@ class OmnichannelOnOrderPendingLineService
 
         $shopeeKeys = array_intersect($changedKeys, ['shopee_item_id', 'shopee_model_id']);
         if ($shopeeKeys !== []) {
-            $shopeeItemId = (int) ($item->shopee_item_id ?? 0);
-            $shopeeModelId = (int) ($item->shopee_model_id ?? 0);
-            if ($shopeeItemId > 0 && $shopeeModelId > 0) {
+            foreach ($this->marketplaceLinkResolver->shopeePairsForItem($item) as $pair) {
                 $found = MarketplaceOnOrderPendingLine::query()
                     ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-                    ->where('shopee_item_id', $shopeeItemId)
-                    ->where('shopee_model_id', $shopeeModelId)
+                    ->where('shopee_item_id', $pair['shopee_item_id'])
+                    ->where('shopee_model_id', $pair['shopee_model_id'])
                     ->whereNull('resolved_at')
                     ->orderBy('id')
                     ->get();
@@ -155,13 +154,11 @@ class OmnichannelOnOrderPendingLineService
 
         $tiktokKeys = array_intersect($changedKeys, ['tiktok_shop_product_id', 'tiktok_shop_sku_id']);
         if ($tiktokKeys !== []) {
-            $productId = trim((string) ($item->tiktok_shop_product_id ?? ''));
-            $skuId = trim((string) ($item->tiktok_shop_sku_id ?? ''));
-            if ($productId !== '' && $skuId !== '') {
+            foreach ($this->marketplaceLinkResolver->tiktokPairsForItem($item) as $pair) {
                 $found = MarketplaceOnOrderPendingLine::query()
                     ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
-                    ->where('tiktok_shop_product_id', $productId)
-                    ->where('tiktok_shop_sku_id', $skuId)
+                    ->where('tiktok_shop_product_id', $pair['tiktok_shop_product_id'])
+                    ->where('tiktok_shop_sku_id', $pair['tiktok_shop_sku_id'])
                     ->whereNull('resolved_at')
                     ->orderBy('id')
                     ->get();
