@@ -28,6 +28,17 @@ $breadcrumbs = [
                 </button>
             </form>
             @endif
+            @if(!empty($readyToShipClear['show']) && !empty($readyToShipClear['post_url']))
+            <form method="POST" action="{{ $readyToShipClear['post_url'] }}"
+                  onsubmit="return confirm('Tandai sudah diserahkan kurir dan keluarkan dari tab Siap kirim?');">
+                @csrf
+                <button type="submit"
+                        class="inline-flex h-9 items-center rounded-lg border border-indigo-600 bg-white px-3 text-sm font-medium text-indigo-700 hover:bg-indigo-50"
+                        data-testid="omnichannel-order-clear-ready-to-ship">
+                    Sudah diserahkan kurir
+                </button>
+            </form>
+            @endif
             @if(!empty($liveUpdateUrl))
             <form method="POST" action="{{ $liveUpdateUrl }}">
                 @csrf

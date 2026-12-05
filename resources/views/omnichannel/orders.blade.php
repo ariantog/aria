@@ -52,6 +52,7 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
             'awb_scanned' => filled($orderRow->awb_scanned_at ?? null),
             'awb_requested' => filled($orderRow->awb_document_requested_at ?? null)
                 || filled($orderRow->awb_document_ready_at ?? null),
+            'ready_to_ship_cleared' => filled($orderRow->ready_to_ship_cleared_at ?? null),
         ];
     }
 }
@@ -94,12 +95,16 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
          awbPrinting: false,
          awbRequesting: false,
          awbMarkingReady: false,
+         awbClearingReadyToShip: false,
          selected: {},
          rowAwbSelectable(row) {
              return this.canReprintAwb || !row.awb_printed;
          },
          rowMarkReadyEligible(row) {
              return row.channel === 'shopee' && row.awb_requested && !row.awb_scanned;
+         },
+         rowClearReadyToShipEligible(row) {
+             return row.channel === 'shopee' && row.awb_requested && row.awb_scanned && !row.ready_to_ship_cleared;
          },
          rowKey(channel, orderRef) {
              return channel + ':' + orderRef;
@@ -206,6 +211,28 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                  return;
              }
              this.awbMarkingReady = true;
+             form.submit();
+         },
+         submitClearReadyToShip(e) {
+             e.preventDefault();
+             const form = this.$refs.awbClearReadyForm;
+             if (!form || !this.appendAwbRowsToForm(form)) {
+                 return;
+             }
+             const rows = Object.values(this.selected);
+             const notEligible = rows.filter((row) => !this.rowClearReadyToShipEligible(row));
+             if (notEligible.length > 0) {
+                 const ok = confirm(
+                     notEligible.length + ' order tidak di tab Siap kirim Shopee — akan dilewati. Lanjut?',
+                 );
+                 if (!ok) {
+                     return;
+                 }
+             }
+             if (!confirm('Tandai terpilih sudah diserahkan kurir dan keluarkan dari Siap kirim?')) {
+                 return;
+             }
+             this.awbClearingReadyToShip = true;
              form.submit();
          },
          async toggleDetail(channel, orderRef, url) {
@@ -544,6 +571,20 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             title="Shopee — sudah Minta AWB, belum discan">
                         <span x-show="awbMarkingReady" x-cloak>Memproses…</span>
                         <span x-show="!awbMarkingReady" x-cloak>Lewati scan → Siap kirim</span>
+                    </button>
+                </form>
+                <form method="post"
+                      action="{{ route('omnichannel.orders.bulk-clear-ready-to-ship') }}"
+                      x-ref="awbClearReadyForm">
+                    @csrf
+                    <button type="button"
+                            @click="submitClearReadyToShip($event)"
+                            class="{{ $formControlClassSm }} border-indigo-600 bg-white px-3 font-semibold text-indigo-700 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            data-testid="omnichannel-clear-ready-to-ship-button"
+                            :disabled="selectedCount() === 0 || awbClearingReadyToShip"
+                            title="Shopee — tab Siap kirim, sudah discan">
+                        <span x-show="awbClearingReadyToShip" x-cloak>Memproses…</span>
+                        <span x-show="!awbClearingReadyToShip" x-cloak>Sudah diserahkan kurir</span>
                     </button>
                 </form>
             </div>

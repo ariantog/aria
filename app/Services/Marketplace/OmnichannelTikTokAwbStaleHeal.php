@@ -1,0 +1,144 @@
+<?php
+
+namespace App\Services\Marketplace;
+
+use App\Models\MarketplaceChannelOrder;
+use App\Services\TikTokShop\TikTokShopOpenApiService;
+/**
+ * Heal Menunggu label when TikTok already has tracking on an arranged order (stale awb_document_*).
+ */
+class OmnichannelTikTokAwbStaleHeal
+{
+    /** @var list<string> */
+    public const HEAL_ORDER_STATUSES = [
+        'AWAITING_COLLECTION',
+        'PARTIALLY_SHIPPING',
+        'IN_TRANSIT',
+        'DELIVERED',
+    ];
+
+    public function __construct(
+        private MarketplaceChannelOrderAwbDocumentState $awbDocumentState,
+        private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
+        private TikTokShopOpenApiService $tikTokOpenApi,
+    ) {}
+
+    public function healOrder(MarketplaceChannelOrder $order): bool
+    {
+        if (! $this->orderQualifies($order)) {
+            return false;
+        }
+
+        return $this->applyReadyStamp($order);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $apiResponse  TikTok getOrderDetail body
+     */
+    public function healFromApiDetail(MarketplaceChannelOrder $order, ?array $apiResponse): bool
+    {
+        if (! $this->awbColumnsReady()) {
+            return false;
+        }
+
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            return false;
+        }
+
+        $order = $order->fresh() ?? $order;
+
+        if (filled($order->awb_document_ready_at ?? null)) {
+            return false;
+        }
+
+        $status = $this->resolveStatusFromDetail($order, $apiResponse);
+        if ($status === null || ! $this->statusEligibleForHeal($status)) {
+            return false;
+        }
+
+        if (! filled($order->tracking_number ?? null)) {
+            $tracking = app(OmnichannelMarketplaceOrderTrackingPersist::class)
+                ->trackingFromTikTokOrderDetail($apiResponse, (string) $order->order_ref);
+            if ($tracking !== '') {
+                app(OmnichannelMarketplaceOrderTrackingPersist::class)
+                    ->persistTikTokOrderTracking((string) $order->order_ref, $tracking);
+                $order->refresh();
+            }
+        }
+
+        if (! $this->orderQualifies($order)) {
+            return false;
+        }
+
+        return $this->applyReadyStamp($order);
+    }
+
+    public function orderQualifies(MarketplaceChannelOrder $order): bool
+    {
+        if (! $this->awbColumnsReady()) {
+            return false;
+        }
+
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            return false;
+        }
+
+        if (filled($order->awb_document_ready_at ?? null)) {
+            return false;
+        }
+
+        if (! filled($order->tracking_number ?? null)) {
+            return false;
+        }
+
+        return $this->statusEligibleForHeal((string) ($order->order_status ?? ''));
+    }
+
+    private function applyReadyStamp(MarketplaceChannelOrder $order): bool
+    {
+        $orderRef = trim((string) $order->order_ref);
+        if ($orderRef === '') {
+            return false;
+        }
+
+        $channel = MarketplaceWebhookRecorder::CHANNEL_TIKTOK;
+
+        if (! filled($order->awb_document_requested_at ?? null)) {
+            $this->awbDocumentState->markDocumentRequested($channel, [$orderRef]);
+        }
+
+        $this->awbDocumentState->markDocumentReady($channel, [$orderRef]);
+        $order->refresh();
+
+        $this->postSellFlagsRefresher->refreshOrder($order);
+
+        return true;
+    }
+
+  /**
+     * @param  array<string, mixed>|null  $apiResponse
+     */
+    private function resolveStatusFromDetail(MarketplaceChannelOrder $order, ?array $apiResponse): ?string
+    {
+        $orderRow = $this->tikTokOpenApi->extractFirstOrder($apiResponse);
+        if (is_array($orderRow) && isset($orderRow['order_status']) && $orderRow['order_status'] !== '') {
+            return strtoupper(trim((string) $orderRow['order_status']));
+        }
+
+        $stored = trim((string) ($order->order_status ?? ''));
+
+        return $stored !== '' ? strtoupper($stored) : null;
+    }
+
+    private function statusEligibleForHeal(string $status): bool
+    {
+        $upper = strtoupper(trim($status));
+
+        return in_array($upper, self::HEAL_ORDER_STATUSES, true);
+    }
+
+    private function awbColumnsReady(): bool
+    {
+        return $this->awbDocumentState->columnsEnabled();
+    }
+}
