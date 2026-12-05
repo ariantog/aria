@@ -18,6 +18,7 @@ class OmnichannelAwbScanService
         private OmnichannelPostSellOrderFlagsRefresher $flagsRefresher,
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private OmnichannelShopeeAwbScanLookup $shopeeScanLookup,
+        private OmnichannelTikTokAwbScanLookup $tikTokScanLookup,
     ) {}
 
     /**
@@ -295,25 +296,73 @@ class OmnichannelAwbScanService
                 MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
             ]);
 
-        $order = $query->where(function ($outer) use ($candidates, $barcode): void {
+        $order = $query->where(function ($outer) use ($candidates): void {
             foreach ($candidates as $candidate) {
                 $outer->orWhere('order_ref', $candidate);
             }
-
-            if (Schema::hasColumn('marketplace_channel_orders', 'tracking_number')) {
-                $trackingUpper = strtoupper(trim($barcode));
-                if ($trackingUpper !== '') {
-                    $outer->orWhereRaw('UPPER(tracking_number) = ?', [$trackingUpper]);
-                }
-            }
         })->orderByDesc('last_event_at')->first();
+
+        if ($order === null) {
+            $order = $this->findLocalOrderByTrackingCompare($warehouseId, $barcode);
+        }
 
         if ($order !== null) {
             return $order;
         }
 
-        if ($this->shouldAttemptShopeeTrackingFallback($barcode)) {
-            return $this->shopeeScanLookup->tryResolveOrderByTrackingBarcode($warehouseId, $barcode);
+        if ($this->shouldAttemptTrackingApiFallback($barcode)) {
+            $order = $this->shopeeScanLookup->tryResolveOrderByTrackingBarcode($warehouseId, $barcode);
+            if ($order !== null) {
+                return $order;
+            }
+
+            return $this->tikTokScanLookup->tryResolveOrderByTrackingBarcode($warehouseId, $barcode);
+        }
+
+        return null;
+    }
+
+    private function findLocalOrderByTrackingCompare(int $warehouseId, string $barcode): ?MarketplaceChannelOrder
+    {
+        if (! Schema::hasColumn('marketplace_channel_orders', 'tracking_number')
+            || OmnichannelTrackingCompare::normalize($barcode) === '') {
+            return null;
+        }
+
+        $trackingUpper = strtoupper(trim($barcode));
+        if ($trackingUpper !== '') {
+            $exact = MarketplaceChannelOrder::query()
+                ->where('aria_warehouse_id', $warehouseId)
+                ->whereIn('channel', [
+                    MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                    MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+                ])
+                ->whereNotNull('tracking_number')
+                ->whereRaw('UPPER(TRIM(tracking_number)) = ?', [$trackingUpper])
+                ->orderByDesc('last_event_at')
+                ->first();
+
+            if ($exact !== null && OmnichannelTrackingCompare::matches($barcode, (string) $exact->tracking_number)) {
+                return $exact;
+            }
+        }
+
+        $orders = MarketplaceChannelOrder::query()
+            ->where('aria_warehouse_id', $warehouseId)
+            ->whereIn('channel', [
+                MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            ])
+            ->whereNotNull('tracking_number')
+            ->where('tracking_number', '!=', '')
+            ->orderByDesc('last_event_at')
+            ->limit(80)
+            ->get();
+
+        foreach ($orders as $candidate) {
+            if (OmnichannelTrackingCompare::matches($barcode, (string) $candidate->tracking_number)) {
+                return $candidate;
+            }
         }
 
         return null;
@@ -345,7 +394,7 @@ class OmnichannelAwbScanService
         return array_values(array_unique($candidates));
     }
 
-    private function shouldAttemptShopeeTrackingFallback(string $barcode): bool
+    private function shouldAttemptTrackingApiFallback(string $barcode): bool
     {
         $barcode = trim($barcode);
         if ($barcode === '') {

@@ -4,6 +4,7 @@ namespace App\Services\TikTokShop;
 
 use App\Services\Marketplace\MarketplaceAwbPickListLineResolver;
 use App\Services\Marketplace\MarketplaceAwbPickListPdfAppender;
+use App\Services\Marketplace\OmnichannelMarketplaceOrderTrackingPersist;
 use App\Services\Marketplace\TikTokAwbLabelContextResolver;
 use App\Services\Marketplace\TikTokAwbPdfInspector;
 use App\Services\Marketplace\TikTokIntegratedAwbPdfBuilder;
@@ -32,6 +33,7 @@ class TikTokShopShippingDocumentService
         private TikTokAwbPdfInspector $awbPdfInspector,
         private TikTokIntegratedAwbPdfBuilder $integratedAwbPdfBuilder,
         private TikTokAwbLabelContextResolver $awbLabelContextResolver,
+        private OmnichannelMarketplaceOrderTrackingPersist $orderTrackingPersist,
     ) {}
 
     public function resolveShopCipher(?string $shopRef): ?string
@@ -106,14 +108,47 @@ class TikTokShopShippingDocumentService
             return;
         }
 
-        foreach ($this->resolvePackageIdsForOrder($shopCipher, $orderId) as $packageId) {
-            if ($this->fetchShippingDocument($shopCipher, $packageId) !== null) {
+        $orderDetail = $this->fetchOrderDetailResponse($shopCipher, $orderId);
+        $this->persistResolvedTrackingForOrderDetail($orderId, $orderDetail);
+
+        foreach ($this->extractPackageIdsFromOrder($orderDetail, $orderId) as $packageId) {
+            $doc = $this->fetchShippingDocument($shopCipher, $packageId);
+            if ($doc !== null) {
+                $this->persistTrackingFromShippingDocumentJson($orderId, $doc['json'] ?? null);
+
                 continue;
             }
 
             $this->shipPackageWithRetry($shopCipher, $packageId);
-            $this->pollShippingDocument($shopCipher, $packageId);
+            $polled = $this->pollShippingDocument($shopCipher, $packageId);
+            $this->persistTrackingFromShippingDocumentJson($orderId, $polled['json'] ?? null);
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $orderDetail
+     */
+    private function persistResolvedTrackingForOrderDetail(string $orderId, array $orderDetail): void
+    {
+        $tracking = $this->orderTrackingPersist->trackingFromTikTokOrderDetail($orderDetail, $orderId);
+        if ($tracking === '') {
+            return;
+        }
+
+        $this->orderTrackingPersist->persistTikTokOrderTracking($orderId, $tracking);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $shippingDocJson
+     */
+    private function persistTrackingFromShippingDocumentJson(string $orderId, ?array $shippingDocJson): void
+    {
+        $tracking = $this->orderTrackingPersist->trackingFromTikTokPackageShippingDocument($shippingDocJson);
+        if ($tracking === '') {
+            return;
+        }
+
+        $this->orderTrackingPersist->persistTikTokOrderTracking($orderId, $tracking);
     }
 
     private function downloadShippingDocumentPdfForOrder(string $shopCipher, string $orderId, bool $assumePrepared = false): string

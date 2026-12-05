@@ -6,9 +6,11 @@ use App\Models\Setting;
 use App\Models\Shopeesync;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
+use App\Services\Marketplace\OmnichannelMarketplaceOrderTrackingPersist;
 use App\Services\Marketplace\OmnichannelShopeeOrderTrackingPersist;
 use App\Services\PermissionGenerator;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
+use App\Services\TikTokShop\TikTokShopOAuthService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 
@@ -343,6 +345,172 @@ it('resolves shopee scan via bounded tracking fallback when db tracking empty', 
         ->where('order_ref', $orderSn)
         ->first();
 
+    expect($order)->not->toBeNull()
+        ->and($order->tracking_number)->toBe($tracking)
+        ->and($order->awb_scanned_at)->not->toBeNull();
+});
+
+it('scans tiktok by tracking when persisted from minta mock', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::query()->create([
+        'shop_id' => 90200,
+        'warehouse_id' => $warehouse->id,
+        'shopee_location_id' => 'LOC-TT-PERSIST',
+        'shopee_warehouse_id' => 90200,
+        'shopee_warehouse_name' => 'Map TikTok WH',
+    ]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => '579111222333',
+        'shop_ref' => 'cipher-persist',
+        'order_status' => 'AWAITING_COLLECTION',
+        'aria_warehouse_id' => $warehouse->id,
+        'awb_document_requested_at' => now()->subHour(),
+        'tracking_number' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    app(OmnichannelMarketplaceOrderTrackingPersist::class)->persistForShopChannel('tiktok', [
+        '579111222333' => '004696767175',
+    ]);
+
+    $this->actingAs($user, 'sanctum')->postJson('/api/mobile/v1/omnichannel/awb-scan', [
+        'warehouse_id' => $warehouse->id,
+        'barcodes' => ['004696767175'],
+    ])
+        ->assertCreated()
+        ->assertJsonPath('created.0.order_ref', '579111222333');
+
+    $order->refresh();
+    expect($order->awb_scanned_at)->not->toBeNull()
+        ->and($order->tracking_number)->toBe('004696767175');
+});
+
+it('matches tracking with spaces and dashes normalized', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::query()->create([
+        'shop_id' => 90201,
+        'warehouse_id' => $warehouse->id,
+        'shopee_location_id' => 'LOC-NORM',
+        'shopee_warehouse_id' => 90201,
+        'shopee_warehouse_name' => 'Shopee Norm',
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'NORM-TRACK-1',
+        'shop_ref' => '90201',
+        'order_status' => 'READY_TO_SHIP',
+        'aria_warehouse_id' => $warehouse->id,
+        'awb_document_requested_at' => now(),
+        'awb_printed_at' => now(),
+        'tracking_number' => 'TG 3599-572608',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $this->actingAs($user, 'sanctum')->postJson('/api/mobile/v1/omnichannel/awb-scan', [
+        'warehouse_id' => $warehouse->id,
+        'barcodes' => ['TG3599572608'],
+    ])
+        ->assertCreated()
+        ->assertJsonPath('created.0.order_ref', 'NORM-TRACK-1');
+});
+
+it('resolves tiktok scan via bounded tracking fallback when db tracking empty', function () {
+    config([
+        'tiktok_shop.driver' => 'live',
+        'tiktok_shop.app_key' => 'test-app-key',
+        'tiktok_shop.app_secret' => 'test-app-secret',
+        'tiktok_shop.api_base_url' => 'https://open-api.tiktokglobalshop.com',
+        'tiktok_shop.order_api_version' => '202507',
+        'tiktok_shop.fulfillment_api_version' => '202309',
+    ]);
+
+    Setting::query()->updateOrCreate(
+        ['slug' => TikTokShopOAuthService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'tiktok_shop',
+            'name' => 'TikTok Shop OAuth',
+            'value' => [
+                'access_token' => 'access-scan-fallback',
+                'refresh_token' => 'refresh-scan-fallback',
+                'expires_at' => now()->addHours(2)->toIso8601String(),
+            ],
+        ]
+    );
+
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::query()->create([
+        'shop_id' => 90202,
+        'warehouse_id' => $warehouse->id,
+        'shopee_location_id' => 'LOC-TT-FB',
+        'shopee_warehouse_id' => 90202,
+        'shopee_warehouse_name' => 'Map TikTok Fallback',
+    ]);
+
+    $orderId = '579222333444';
+    $shopCipher = 'cipher-fallback-scan';
+    $tracking = '004699991111';
+    $packageId = 'PKG-SCAN-FB';
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => $orderId,
+        'shop_ref' => $shopCipher,
+        'order_status' => 'AWAITING_COLLECTION',
+        'aria_warehouse_id' => $warehouse->id,
+        'awb_document_requested_at' => now(),
+        'tracking_number' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderId, $shopCipher, $packageId, $tracking) {
+        $url = (string) $request->url();
+
+        if (str_contains($url, '/order/202507/orders') && str_contains($url, $orderId)) {
+            return Http::response([
+                'code' => 0,
+                'data' => [
+                    'orders' => [[
+                        'id' => $orderId,
+                        'tracking_number' => '',
+                        'packages' => [['id' => $packageId, 'tracking_number' => $tracking]],
+                    ]],
+                ],
+            ]);
+        }
+
+        if (str_contains($url, '/packages/'.$packageId.'/shipping_documents')) {
+            return Http::response([
+                'code' => 0,
+                'data' => ['doc_url' => '', 'tracking_number' => $tracking],
+            ]);
+        }
+
+        return Http::response(['code' => 999, 'message' => 'unexpected '.$url], 400);
+    });
+
+    $this->actingAs($user, 'sanctum')->postJson('/api/mobile/v1/omnichannel/awb-scan', [
+        'warehouse_id' => $warehouse->id,
+        'barcodes' => [$tracking],
+    ])
+        ->assertCreated()
+        ->assertJsonPath('created.0.order_ref', $orderId);
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', $orderId)->first();
     expect($order)->not->toBeNull()
         ->and($order->tracking_number)->toBe($tracking)
         ->and($order->awb_scanned_at)->not->toBeNull();
