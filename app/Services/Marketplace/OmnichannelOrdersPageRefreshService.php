@@ -127,11 +127,6 @@ class OmnichannelOrdersPageRefreshService
             return;
         }
 
-        if (Schema::hasColumn('marketplace_channel_orders', 'detail_enriched_at')) {
-            $order->detail_enriched_at = null;
-            $order->save();
-        }
-
         $connection = (string) config('queue.default', 'sync');
         if ($connection === 'sync') {
             return;
