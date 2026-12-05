@@ -554,6 +554,21 @@ class TikTokShopItemAutoLinkService
     }
 
     /**
+     * Recent non-linked attempts for failures / debug.
+     *
+     * @return Collection<int, TikTokShopItemLinkAttempt>
+     */
+    public function recentDebugAttempts(int $limit = 30): Collection
+    {
+        return TikTokShopItemLinkAttempt::query()
+            ->with(['item:id,code,name'])
+            ->where('outcome', '!=', TikTokShopItemLinkAttempt::OUTCOME_LINKED)
+            ->latest('id')
+            ->limit($limit)
+            ->get();
+    }
+
+    /**
      * @return Collection<int, TikTokShopItemLinkAttempt>
      */
     public function recentAttempts(int $limit = 50): Collection

@@ -273,3 +273,14 @@ it('renders shopee auto link dashboard', function () {
         ->assertSee('Shopee Auto Link', false)
         ->assertSee('data-testid="shopee-auto-link-dashboard"', false);
 });
+
+it('links to marketplace linked history from shopee auto link page', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('shopee-stock-sync');
+
+    $this->actingAs($user)
+        ->get(route('shopee.auto-link.index'))
+        ->assertSuccessful()
+        ->assertSee(route('omnichannel.auto-link-linked-history.index', ['channel' => 'shopee']), false)
+        ->assertSee('data-testid="shopee-auto-link-view-linked-history"', false);
+});

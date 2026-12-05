@@ -78,6 +78,7 @@ $breadcrumbs = [
         </div>
 
         <div class="mt-4 flex flex-wrap gap-2 border-t border-gray-100 pt-4">
+            <a href="{{ route('omnichannel.auto-link-linked-history.index', ['channel' => 'tiktok']) }}" class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-100" data-testid="tiktok-shop-auto-link-view-linked-history">View linked history</a>
             <a href="{{ route('omnichannel.item-link-failures.index', ['channel' => 'tiktok']) }}" class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-800 hover:bg-amber-100" data-testid="tiktok-shop-auto-link-view-failures">View auto-link failures</a>
             @if($runner->paused)
             <form method="POST" action="{{ route('tiktok-shop.auto-link.resume') }}">@csrf
@@ -95,9 +96,10 @@ $breadcrumbs = [
         </div>
     </div>
 
-    <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+    <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm" data-testid="tiktok-shop-auto-link-recent-debug">
         <div class="border-b border-gray-100 bg-gray-50 px-6 py-3">
-            <h2 class="font-semibold text-gray-900">Recent attempts</h2>
+            <h2 class="font-semibold text-gray-900">Recent attempts (failures &amp; debug)</h2>
+            <p class="mt-0.5 text-xs text-gray-500">Last 30 non-linked outcomes. Successful links are on <a href="{{ route('omnichannel.auto-link-linked-history.index', ['channel' => 'tiktok']) }}" class="font-medium text-violet-700 hover:underline">linked history</a>.</p>
         </div>
         <div class="overflow-x-auto">
             <table class="w-full text-left text-sm">
@@ -117,7 +119,7 @@ $breadcrumbs = [
                         <td class="px-4 py-2 text-gray-500">{{ $attempt->created_at?->format('Y-m-d H:i') }}</td>
                         <td class="px-4 py-2 font-mono">
                             @if($attempt->item)
-                                <a href="{{ route('items.tiktok-shop', $attempt->item_id) }}" class="text-violet-600 hover:underline">{{ $attempt->item->code }}</a>
+                                <a href="{{ $attempt->item->showUrl() }}" class="text-violet-600 hover:underline">{{ $attempt->item->code }}</a>
                             @else
                                 #{{ $attempt->item_id }}
                             @endif

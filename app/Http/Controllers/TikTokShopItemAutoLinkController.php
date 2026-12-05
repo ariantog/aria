@@ -20,7 +20,7 @@ class TikTokShopItemAutoLinkController extends Controller
         return view('tiktok-shop.item-auto-link.index', [
             'runner' => $service->runner(),
             'stats' => $service->dashboardStats(),
-            'attempts' => $service->recentAttempts(50),
+            'attempts' => $service->recentDebugAttempts(),
             'searchReady' => app(TikTokShopItemSearchService::class)->isReady(),
             'flash' => ['success' => session('success'), 'error' => session('error')],
         ]);

@@ -117,6 +117,17 @@ it('renders tiktok auto link dashboard', function () {
         ->assertSee('data-testid="tiktok-shop-auto-link-dashboard"', false);
 });
 
+it('links to marketplace linked history from tiktok auto link page', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('tiktok-shop-item-link');
+
+    $this->actingAs($user)
+        ->get(route('tiktok-shop.auto-link.index'))
+        ->assertSuccessful()
+        ->assertSee(route('omnichannel.auto-link-linked-history.index', ['channel' => 'tiktok']), false)
+        ->assertSee('data-testid="tiktok-shop-auto-link-view-linked-history"', false);
+});
+
 it('processes batch via artisan command', function () {
     $warehouse = seedTikTokMappedWarehouse();
     $item = Item::factory()->create([
