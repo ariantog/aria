@@ -135,6 +135,64 @@ it('records ambiguous when multiple exact matches exist', function () {
         ->and($item->fresh()->jubelio_item_id)->toBeNull();
 });
 
+it('skips discover and preserves jubelio_item_id when already linked', function () {
+    $warehouse = seedJubelioMappedWarehouse();
+
+    $item = Item::factory()->create([
+        'code' => 'JUBELIO-LINKED-SKU',
+        'jubelio_item_id' => 77001,
+        'created_at' => now()->subDays(2),
+    ]);
+
+    seedAutoLinkStock($item, $warehouse);
+
+    $this->mock(JubelioService::class, function (MockInterface $mock) {
+        $mock->shouldNotReceive('get');
+    });
+
+    $result = app(JubelioItemAutoLinkService::class)->discoverForItem($item->fresh());
+
+    expect($result['outcome'])->toBe(JubelioItemLinkAttempt::OUTCOME_SKIPPED)
+        ->and($result['message'])->toBe('Already linked')
+        ->and($item->fresh()->jubelio_item_id)->toBe(77001);
+});
+
+it('does not pick already-linked skus in jubelio processBatch when another sku is unlinked', function () {
+    $warehouse = seedJubelioMappedWarehouse();
+
+    $linked = Item::factory()->create([
+        'code' => 'JUB-BATCH-LINKED',
+        'jubelio_item_id' => 88088,
+        'created_at' => now()->subDays(2),
+    ]);
+    seedAutoLinkStock($linked, $warehouse);
+
+    $unlinked = Item::factory()->create([
+        'code' => 'JUB-BATCH-NEW',
+        'jubelio_item_id' => null,
+        'created_at' => now()->subDays(2),
+    ]);
+    seedAutoLinkStock($unlinked, $warehouse);
+
+    $this->mock(JubelioService::class, function (MockInterface $mock) {
+        $mock->shouldReceive('get')
+            ->once()
+            ->with(JubelioItemAutoLinkService::TO_STOCK_URL, ['q' => 'JUB-BATCH-NEW'])
+            ->andReturn(new \Illuminate\Http\Client\Response(
+                new \GuzzleHttp\Psr7\Response(200, [], json_encode([
+                    'data' => [
+                        ['item_id' => 88100, 'item_code' => 'JUB-BATCH-NEW', 'item_name' => 'New'],
+                    ],
+                ])),
+            ));
+    });
+
+    app(JubelioItemAutoLinkService::class)->processBatch(5);
+
+    expect($linked->fresh()->jubelio_item_id)->toBe(88088)
+        ->and($unlinked->fresh()->jubelio_item_id)->toBe(88100);
+});
+
 it('renders auto link dashboard for jubelio viewers', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('jubelio-view');
