@@ -61,7 +61,7 @@
     <div class="border-b border-gray-100 bg-gray-50 px-6 py-4">
         <h3 class="text-sm font-semibold uppercase tracking-wider text-gray-900">Marketplace links</h3>
         <p class="mt-0.5 text-xs text-gray-500">
-            Kolom SKU menampilkan link utama (baris ID terkecil). Tambah listing lain di bawah, atau buka tab <strong>Shopee</strong> / <strong>TikTok Shop</strong> pada item yang sama.
+            Kolom SKU menampilkan link utama (baris ID terkecil). Tambah etalase lain di bawah, atau buka tab <strong>Shopee</strong> / <strong>TikTok Shop</strong> pada item yang sama.
         </p>
     </div>
     <div class="divide-y divide-gray-100">
@@ -176,7 +176,7 @@
                         </div>
                         <div>
                             <label class="text-[10px] font-medium uppercase text-gray-500" for="shopee_add_label">Label</label>
-                            <input type="text" name="label" id="shopee_add_label" maxlength="128" placeholder="listing lain, utama…" class="{{ $formControlClassSm }} w-40" data-testid="item-marketplace-shopee-add-label">
+                            <input type="text" name="label" id="shopee_add_label" maxlength="128" placeholder="etalase lain, utama…" class="{{ $formControlClassSm }} w-40" data-testid="item-marketplace-shopee-add-label">
                         </div>
                         <button type="submit" class="h-9 rounded-lg bg-orange-700 px-4 text-sm font-medium text-white hover:bg-orange-800" data-testid="item-marketplace-shopee-add-submit">Tambah</button>
                     </div>
@@ -270,7 +270,7 @@
                         </div>
                         <div>
                             <label class="text-[10px] font-medium uppercase text-gray-500" for="tiktok_add_label">Label</label>
-                            <input type="text" name="label" id="tiktok_add_label" maxlength="128" placeholder="listing lain, utama…" class="{{ $formControlClassSm }} w-40" data-testid="item-marketplace-tiktok-add-label">
+                            <input type="text" name="label" id="tiktok_add_label" maxlength="128" placeholder="etalase lain, utama…" class="{{ $formControlClassSm }} w-40" data-testid="item-marketplace-tiktok-add-label">
                         </div>
                         <button type="submit" class="h-9 rounded-lg bg-violet-700 px-4 text-sm font-medium text-white hover:bg-violet-800" data-testid="item-marketplace-tiktok-add-submit">Tambah</button>
                     </div>
