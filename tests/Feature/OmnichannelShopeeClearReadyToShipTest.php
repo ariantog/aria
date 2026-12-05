@@ -1,0 +1,95 @@
+<?php
+
+use App\Models\Addrbook;
+use App\Models\MarketplaceChannelOrder;
+use App\Models\Shopeesync;
+use App\Models\User;
+use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
+use App\Services\PermissionGenerator;
+use Illuminate\Support\Facades\Schema;
+
+beforeEach(function () {
+    app(PermissionGenerator::class)->generateForModule('Omnichannel');
+
+    $paths = [
+        'database/migrations/2026_11_24_220000_add_awb_document_ready_columns_to_marketplace_channel_orders.php',
+        'database/migrations/2026_12_05_180000_add_awb_scan_columns_to_marketplace_channel_orders.php',
+        'database/migrations/2026_12_05_200000_add_ready_to_ship_cleared_columns_to_marketplace_channel_orders.php',
+        'database/migrations/2026_12_03_140000_add_ops_bucket_and_kpi_flags_to_marketplace_channel_orders.php',
+    ];
+    foreach ($paths as $path) {
+        $this->artisan('migrate', ['--path' => $path]);
+    }
+});
+
+it('removes shopee order from ready_to_ship ops bucket after clear', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::query()->create([
+        'shop_id' => 88001,
+        'warehouse_id' => $warehouse->id,
+        'shopee_location_id' => 'LOC-CLR',
+        'shopee_warehouse_id' => 88001,
+        'shopee_warehouse_name' => 'CLR WH',
+    ]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'RTS-CLEAR-1',
+        'shop_ref' => '88001',
+        'order_status' => 'READY_TO_SHIP',
+        'aria_warehouse_id' => $warehouse->id,
+        'awb_document_requested_at' => now()->subHour(),
+        'awb_document_ready_at' => now(),
+        'awb_scanned_at' => now(),
+        'awb_scanned_by' => $user->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    expect($ops->resolveOpsBucketCodeForOrder($order->fresh()))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.clear-ready-to-ship', ['channel' => 'shopee', 'orderRef' => 'RTS-CLEAR-1']))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    $order->refresh();
+    expect($order->ready_to_ship_cleared_at)->not->toBeNull()
+        ->and($order->ready_to_ship_cleared_by)->toBe($user->id)
+        ->and($ops->resolveOpsBucketCodeForOrder($order))->not->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+
+    expect($order->ops_bucket_code)->not->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+        ]))
+        ->assertSuccessful()
+        ->assertDontSee('RTS-CLEAR-1', false);
+});
+
+it('rejects clear when order not in siap kirim bucket', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'RTS-NO-SCAN',
+        'shop_ref' => '88001',
+        'order_status' => 'READY_TO_SHIP',
+        'awb_document_requested_at' => now(),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.clear-ready-to-ship', ['channel' => 'shopee', 'orderRef' => 'RTS-NO-SCAN']))
+        ->assertRedirect()
+        ->assertSessionHas('error');
+});

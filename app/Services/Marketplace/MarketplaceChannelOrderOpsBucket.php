@@ -256,6 +256,7 @@ class MarketplaceChannelOrderOpsBucket
                 } else {
                     $sql .= ' AND awb_printed_at IS NOT NULL';
                 }
+                $sql .= $this->readyToShipClearSqlSuffix();
 
                 return $sql;
             }
@@ -373,6 +374,7 @@ class MarketplaceChannelOrderOpsBucket
                 : null,
             $this->awbScannedFlagForOrder($order),
             $this->awbMintaDoneForOrder($order),
+            $this->orderReadyToShipCleared($order),
         );
     }
 
@@ -384,6 +386,7 @@ class MarketplaceChannelOrderOpsBucket
         ?int $postedTransactionId = null,
         ?bool $awbScanned = null,
         ?bool $awbMintaDone = null,
+        ?bool $readyToShipCleared = false,
     ): ?string {
         if ($orderStatus === null || trim($orderStatus) === '') {
             return null;
@@ -414,6 +417,10 @@ class MarketplaceChannelOrderOpsBucket
             $statuses = array_map('strtoupper', $this->statusesForBucket($statusKey, $bucket));
             if (in_array($upper, $statuses, true)) {
                 if ($this->shopeeReadyTabRequiresAwbScan($statusKey, $upper)) {
+                    if ($readyToShipCleared === true && $bucket === self::BUCKET_READY_TO_SHIP) {
+                        continue;
+                    }
+
                     if ($awbMintaDone === true && $awbScanned === true) {
                         return $bucket;
                     }
@@ -547,6 +554,9 @@ class MarketplaceChannelOrderOpsBucket
                 }
             } else {
                 $inner->whereNotNull('awb_printed_at');
+            }
+            if ($this->readyToShipClearColumnAvailable()) {
+                $inner->whereNull('ready_to_ship_cleared_at');
             }
 
             return;
@@ -859,5 +869,24 @@ class MarketplaceChannelOrderOpsBucket
     private function awbMintaDonePredicateSql(): string
     {
         return 'awb_document_requested_at IS NOT NULL OR awb_document_ready_at IS NOT NULL';
+    }
+
+    public function orderReadyToShipCleared(MarketplaceChannelOrder $order): bool
+    {
+        return $this->readyToShipClearColumnAvailable()
+            && filled($order->ready_to_ship_cleared_at ?? null);
+    }
+
+    private function readyToShipClearColumnAvailable(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'ready_to_ship_cleared_at');
+    }
+
+    private function readyToShipClearSqlSuffix(): string
+    {
+        return $this->readyToShipClearColumnAvailable()
+            ? ' AND ready_to_ship_cleared_at IS NULL'
+            : '';
     }
 }

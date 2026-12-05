@@ -27,6 +27,10 @@ class MarketplaceChannelOrderDetailEnricher
         protected MarketplaceTikTokCommercePlatformEnricher $commercePlatformEnricher,
         protected ShopeePushWebhookOnOrderApplicator $shopeeOnOrderApplicator,
         protected TikTokShopWebhookOnOrderApplicator $tikTokOnOrderApplicator,
+        protected MarketplaceWebhookStatusPresenter $statusPresenter,
+        protected OmnichannelTikTokAwbStaleHeal $tikTokAwbStaleHeal,
+        protected OmnichannelShopeeAwbStaleHeal $shopeeAwbStaleHeal,
+        protected OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
     ) {}
 
     public function shouldAttemptEnrichment(string $channel): bool
@@ -102,6 +106,15 @@ class MarketplaceChannelOrderDetailEnricher
 
         $this->warehousePersist->persistFromDetail($order, $payload, $commercePlatform);
         $this->warehousePersist->markDetailEnrichAttempt($order, success: true, error: null);
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            $this->persistTikTokOrderStatusFromDetail($order, $payload);
+            $this->tikTokAwbStaleHeal->healFromApiDetail($order->fresh() ?? $order, $payload);
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $this->shopeeAwbStaleHeal->attemptHeal($order->fresh() ?? $order);
+        }
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK
             && filled($commercePlatform)
@@ -309,5 +322,44 @@ class MarketplaceChannelOrderDetailEnricher
     {
         $this->lastShopeeOrderDetailRow = null;
         $this->lastTikTokOrderDetailResponse = null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $apiResponse
+     */
+    private function persistTikTokOrderStatusFromDetail(MarketplaceChannelOrder $order, array $apiResponse): void
+    {
+        if (! Schema::hasColumn('marketplace_channel_orders', 'order_status')) {
+            return;
+        }
+
+        $orderRow = $this->tikTokOpenApi->extractFirstOrder($apiResponse);
+        if (! is_array($orderRow)) {
+            return;
+        }
+
+        $ingestStatus = isset($orderRow['order_status']) ? trim((string) $orderRow['order_status']) : '';
+        if ($ingestStatus === '') {
+            return;
+        }
+
+        $summaryStatus = $this->statusPresenter->resolveSummaryStatusForChannelOrder(
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            $ingestStatus,
+            $apiResponse,
+        );
+
+        if ($summaryStatus === null
+            || ! $this->statusPresenter->shouldReplaceChannelOrderStatus(
+                MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+                $order->order_status,
+                $summaryStatus,
+            )) {
+            return;
+        }
+
+        $order->order_status = $summaryStatus;
+        $order->save();
+        $this->postSellFlagsRefresher->refreshOrder($order);
     }
 }

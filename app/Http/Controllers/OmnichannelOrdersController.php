@@ -27,6 +27,7 @@ use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelAwbScanService;
+use App\Services\Marketplace\OmnichannelShopeeReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\OmnichannelSiapProsesOrdersExport;
@@ -519,6 +520,7 @@ class OmnichannelOrdersController extends Controller
         $stockPost = $this->stockPostPanelForDetail($storageChannel, $orderRef, $channel);
 
         $awbScanSkip = $this->awbScanSkipViewState($storageChannel, $orderRef, $channel);
+        $readyToShipClear = $this->shopeeReadyToShipClearViewState($storageChannel, $orderRef, strtolower($channel));
 
         return view('omnichannel.channel-order-show', [
             'channelLabel' => $channel === 'tokopedia' ? 'Tokopedia' : ucfirst($storageChannel),
@@ -530,6 +532,7 @@ class OmnichannelOrdersController extends Controller
             'stockPost' => $stockPost,
             'liveUpdateUrl' => $this->channelOrderLiveUpdateRoute(strtolower($channel), $orderRef),
             'awbScanSkip' => $awbScanSkip,
+            'readyToShipClear' => $readyToShipClear,
         ]);
     }
 
@@ -570,6 +573,122 @@ class OmnichannelOrdersController extends Controller
 
         return $this->redirectToOrderShow($urlChannel, $orderRef)
             ->with('success', 'Pesanan dipindah ke Siap kirim tanpa scan barcode.');
+    }
+
+    public function clearShopeeReadyToShip(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        OmnichannelShopeeReadyToShipClearService $clearService,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        $urlChannel = strtolower($channel);
+        if ($urlChannel !== 'shopee') {
+            abort(404);
+        }
+
+        if (! $clearService->columnsReady()) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Kolom siap kirim belum tersedia — jalankan migrasi.');
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order tidak ditemukan.');
+        }
+
+        try {
+            $clearService->clear($request->user(), $order);
+        } catch (\InvalidArgumentException $e) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', $e->getMessage());
+        }
+
+        return $this->redirectToOrderShow($urlChannel, $orderRef)
+            ->with('success', 'Order dikeluarkan dari Siap kirim (diserahkan kurir).');
+    }
+
+    public function bulkClearShopeeReadyToShip(
+        Request $request,
+        OmnichannelShopeeReadyToShipClearService $clearService,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        if (! $clearService->columnsReady()) {
+            return redirect()->back()->with('error', 'Kolom siap kirim belum tersedia — jalankan migrasi.');
+        }
+
+        $validated = $request->validate([
+            'rows' => ['required', 'array', 'min:1'],
+            'rows.*.channel' => ['required', 'string', 'max:32'],
+            'rows.*.order_ref' => ['required', 'string', 'max:64'],
+            'rows.*.shop_ref' => ['nullable', 'string', 'max:64'],
+        ]);
+
+        $successRefs = [];
+        $skippedLines = [];
+        $notFoundRefs = [];
+
+        foreach ($validated['rows'] as $row) {
+            $channel = strtolower(trim((string) $row['channel']));
+            $orderRef = trim((string) $row['order_ref']);
+            if ($orderRef === '') {
+                continue;
+            }
+
+            if ($channel !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+                $skippedLines[] = "{$orderRef} (bukan Shopee)";
+
+                continue;
+            }
+
+            $order = MarketplaceChannelOrder::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                ->where('order_ref', $orderRef)
+                ->first();
+
+            if ($order === null) {
+                $notFoundRefs[] = $orderRef;
+
+                continue;
+            }
+
+            try {
+                $clearService->clear($request->user(), $order);
+                $successRefs[] = $orderRef;
+            } catch (\InvalidArgumentException $e) {
+                $skippedLines[] = "{$orderRef}: {$e->getMessage()}";
+            }
+        }
+
+        if ($successRefs === [] && $skippedLines === [] && $notFoundRefs === []) {
+            return redirect()->back()->with('error', 'Tidak ada baris order yang valid dipilih.');
+        }
+
+        $response = redirect()->back();
+
+        if ($successRefs !== []) {
+            $response->with(
+                'success',
+                count($successRefs).' order Shopee dikeluarkan dari Siap kirim: '.implode(', ', $successRefs),
+            );
+        }
+
+        if ($skippedLines !== []) {
+            $response->with('warning', implode(' · ', $skippedLines));
+        }
+
+        if ($notFoundRefs !== []) {
+            $response->with('warning', 'Tidak ditemukan: '.implode(', ', $notFoundRefs));
+        }
+
+        return $response;
     }
 
     public function bulkMarkAwbReadyWithoutScan(
@@ -889,6 +1008,40 @@ class OmnichannelOrdersController extends Controller
     /**
      * @return array{show: bool, post_url: ?string}
      */
+    /**
+     * @return array{show: bool, post_url: ?string}
+     */
+    private function shopeeReadyToShipClearViewState(string $storageChannel, string $orderRef, string $urlChannel): array
+    {
+        $empty = ['show' => false, 'post_url' => null];
+
+        if (strtolower($urlChannel) !== 'shopee') {
+            return $empty;
+        }
+
+        $clearService = app(OmnichannelShopeeReadyToShipClearService::class);
+        if (! $clearService->columnsReady()) {
+            return $empty;
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null || ! $clearService->qualifiesForClear($order)) {
+            return $empty;
+        }
+
+        return [
+            'show' => true,
+            'post_url' => route('omnichannel.orders.clear-ready-to-ship', [
+                'channel' => 'shopee',
+                'orderRef' => $orderRef,
+            ]),
+        ];
+    }
+
     private function awbScanSkipViewState(string $storageChannel, string $orderRef, string $urlChannel): array
     {
         $empty = ['show' => false, 'post_url' => null];
@@ -1033,37 +1186,60 @@ class OmnichannelOrdersController extends Controller
             );
         }
 
-        if ($shopeeFiltered['order_refs'] !== []) {
-            $awbDocumentState->markDocumentRequested($shopeeChannel, $shopeeFiltered['order_refs']);
-        }
-        if ($tiktokFiltered['order_refs'] !== []) {
-            $awbDocumentState->markDocumentRequested($tiktokChannel, $tiktokFiltered['order_refs']);
+        $lastError = null;
+        $shopeePrepared = [];
+        $tiktokPrepared = [];
+
+        foreach ($shopeeFiltered['by_shop'] as $shopId => $orderSns) {
+            $batchRefs = array_values(array_unique($orderSns));
+            if ($batchRefs === []) {
+                continue;
+            }
+            try {
+                $shopeeAwb->prepareShippingDocumentsForShop((int) $shopId, $batchRefs);
+                $awbDocumentState->markDocumentReady($shopeeChannel, $batchRefs);
+                array_push($shopeePrepared, ...$batchRefs);
+            } catch (\Throwable $e) {
+                $awbDocumentState->clearDocumentRequested($shopeeChannel, $batchRefs);
+                $lastError = $e;
+            }
         }
 
-        try {
-            foreach ($shopeeFiltered['by_shop'] as $shopId => $orderSns) {
-                $shopeeAwb->prepareShippingDocumentsForShop((int) $shopId, array_values(array_unique($orderSns)));
+        foreach ($tiktokFiltered['by_cipher'] as $shopCipher => $orderIds) {
+            $batchRefs = array_values(array_unique($orderIds));
+            if ($batchRefs === []) {
+                continue;
             }
-            foreach ($tiktokFiltered['by_cipher'] as $shopCipher => $orderIds) {
-                $tiktokAwb->prepareShippingDocumentsForShop((string) $shopCipher, array_values(array_unique($orderIds)));
+            try {
+                $tiktokAwb->prepareShippingDocumentsForShop((string) $shopCipher, $batchRefs);
+                $awbDocumentState->markDocumentReady($tiktokChannel, $batchRefs);
+                array_push($tiktokPrepared, ...$batchRefs);
+            } catch (\Throwable $e) {
+                $awbDocumentState->clearDocumentRequested($tiktokChannel, $batchRefs);
+                $lastError = $e;
             }
-        } catch (\Throwable $e) {
-            return redirect()->back()->with('error', $e->getMessage());
         }
 
-        if ($shopeeFiltered['order_refs'] !== []) {
-            $awbDocumentState->markDocumentReady($shopeeChannel, $shopeeFiltered['order_refs']);
+        $shopeePrepared = array_values(array_unique($shopeePrepared));
+        $tiktokPrepared = array_values(array_unique($tiktokPrepared));
+
+        if ($shopeePrepared === [] && $tiktokPrepared === []) {
+            return redirect()->back()->with(
+                'error',
+                $lastError !== null ? $lastError->getMessage() : 'Tidak ada order yang bisa diminta AWB-nya.',
+            );
         }
-        if ($tiktokFiltered['order_refs'] !== []) {
-            $awbDocumentState->markDocumentReady($tiktokChannel, $tiktokFiltered['order_refs']);
+
+        if ($lastError !== null) {
+            session()->flash('warning', $lastError->getMessage());
         }
 
         $parts = [];
-        if ($shopeeFiltered['order_refs'] !== []) {
-            $parts[] = count($shopeeFiltered['order_refs']).' order Shopee';
+        if ($shopeePrepared !== []) {
+            $parts[] = count($shopeePrepared).' order Shopee';
         }
-        if ($tiktokFiltered['order_refs'] !== []) {
-            $parts[] = count($tiktokFiltered['order_refs']).' order TikTok/Tokopedia';
+        if ($tiktokPrepared !== []) {
+            $parts[] = count($tiktokPrepared).' order TikTok/Tokopedia';
         }
 
         if ($shopeePartition['blocked'] !== []) {

@@ -131,6 +131,29 @@ class ShopeeShippingDocumentService
     }
 
     /**
+     * Read-only: every package AWB task is READY (get_shipping_document_result). No arrange, create, or poll.
+     */
+    public function orderShippingDocumentsReady(int $shopId, string $orderSn): bool
+    {
+        $orderSn = trim($orderSn);
+        if ($orderSn === '') {
+            return false;
+        }
+
+        $this->assertShopAuthorized($shopId);
+
+        $orderList = $this->buildOrderListForOrderSns($shopId, [$orderSn]);
+        if ($orderList === []) {
+            return false;
+        }
+
+        $orderList = $this->enrichOrderListWithDocumentTypes($shopId, $orderList);
+        $statuses = $this->fetchShippingDocumentStatuses($shopId, $orderList);
+
+        return $this->allReady($statuses);
+    }
+
+    /**
      * @param  list<string>  $orderSns
      * @return list<string> One PDF binary string per API batch (≤50 orders each)
      */

@@ -55,11 +55,44 @@ class MarketplaceChannelOrderAwbDocumentState
 
         $now = now();
         foreach ($this->normalizeOrderRefs($orderRefs) as $orderRef) {
-            MarketplaceChannelOrder::query()
+            $query = MarketplaceChannelOrder::query()
                 ->where('channel', $channel)
-                ->where('order_ref', $orderRef)
-                ->update(['awb_document_ready_at' => $now]);
+                ->where('order_ref', $orderRef);
+
+            $query->clone()->update(['awb_document_ready_at' => $now]);
+
+            if ($this->requestColumnEnabled()) {
+                $query->clone()
+                    ->whereNull('awb_document_requested_at')
+                    ->update(['awb_document_requested_at' => $now]);
+            }
         }
+    }
+
+    /**
+     * @param  list<string>  $orderRefs
+     */
+    public function clearDocumentRequested(string $channel, array $orderRefs): void
+    {
+        if (! $this->requestColumnEnabled()) {
+            return;
+        }
+
+        $channel = strtolower(trim($channel));
+        if ($channel === '') {
+            return;
+        }
+
+        $refs = $this->normalizeOrderRefs($orderRefs);
+        if ($refs === []) {
+            return;
+        }
+
+        MarketplaceChannelOrder::query()
+            ->where('channel', $channel)
+            ->whereIn('order_ref', $refs)
+            ->whereNull('awb_document_ready_at')
+            ->update(['awb_document_requested_at' => null]);
     }
 
     /**
