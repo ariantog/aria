@@ -32,7 +32,11 @@ it('increases on_order not physical qty on tiktok awaiting shipment webhook', fu
         'warehouse_id' => $warehouse->id,
     ]);
 
-    $item = Item::factory()->create(['code' => 'SKU-TTS-ON-1']);
+    $item = Item::factory()->create([
+        'code' => 'SKU-TTS-ON-1',
+        'tiktok_shop_product_id' => 'PROD-ONORDER-MOCK',
+        'tiktok_shop_sku_id' => 'SKU-ONORDER-MOCK',
+    ]);
 
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
@@ -144,7 +148,11 @@ it('skips on_order when feature flag is off', function () {
         'warehouse_id' => $warehouse->id,
     ]);
 
-    $item = Item::factory()->create(['code' => 'SKU-TTS-ON-1']);
+    $item = Item::factory()->create([
+        'code' => 'SKU-TTS-ON-1',
+        'tiktok_shop_product_id' => 'PROD-ONORDER-MOCK',
+        'tiktok_shop_sku_id' => 'SKU-ONORDER-MOCK',
+    ]);
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
         'item_id' => $item->id,

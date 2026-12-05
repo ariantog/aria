@@ -28,7 +28,13 @@ it('increases on_order not physical qty on shopee push when item_list present wi
         'shopee_warehouse_name' => 'Test WH',
     ]);
 
-    $item = Item::factory()->create(['code' => 'SKU-ON-ORDER-1']);
+    $shopeeItemId = 77040001;
+    $shopeeModelId = 77040002;
+    $item = Item::factory()->create([
+        'code' => 'SKU-ON-ORDER-1',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $shopeeModelId,
+    ]);
 
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
@@ -42,7 +48,13 @@ it('increases on_order not physical qty on shopee push when item_list present wi
             'ordersn' => 'ONORDER_1',
             'status' => 'PROCESSED',
             'item_list' => [
-                ['model_sku' => 'SKU-ON-ORDER-1', 'model_quantity_purchased' => 3, 'product_location_id' => ['IDZ']],
+                [
+                    'model_sku' => 'SKU-ON-ORDER-1',
+                    'item_id' => $shopeeItemId,
+                    'model_id' => $shopeeModelId,
+                    'model_quantity_purchased' => 3,
+                    'product_location_id' => ['IDZ'],
+                ],
             ],
         ],
         'shop_id' => 9,
@@ -111,7 +123,13 @@ it('does not double on_order when shopee push on_order is idempotent', function 
         'shopee_warehouse_name' => 'Test WH',
     ]);
 
-    $item = Item::factory()->create(['code' => 'SKU-IDEM']);
+    $shopeeItemId = 77050001;
+    $shopeeModelId = 77050002;
+    $item = Item::factory()->create([
+        'code' => 'SKU-IDEM',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $shopeeModelId,
+    ]);
 
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
@@ -120,7 +138,22 @@ it('does not double on_order when shopee push on_order is idempotent', function 
         'on_order' => 0,
     ]);
 
-    $body = '{"data":{"ordersn":"IDEM_SN","status":"PROCESSED","item_list":[{"model_sku":"SKU-IDEM","model_quantity_purchased":2,"product_location_id":["IDZ"]}]},"shop_id":9,"code":3,"timestamp":1}';
+    $body = json_encode([
+        'data' => [
+            'ordersn' => 'IDEM_SN',
+            'status' => 'PROCESSED',
+            'item_list' => [[
+                'model_sku' => 'SKU-IDEM',
+                'item_id' => $shopeeItemId,
+                'model_id' => $shopeeModelId,
+                'model_quantity_purchased' => 2,
+                'product_location_id' => ['IDZ'],
+            ]],
+        ],
+        'shop_id' => 9,
+        'code' => 3,
+        'timestamp' => 1,
+    ], JSON_THROW_ON_ERROR);
     $callbackUrl = url(route('shopee.push', [], false));
     $authorization = app(ShopeePushSignatureVerifier::class)->sign($callbackUrl, $body);
     $headers = [
