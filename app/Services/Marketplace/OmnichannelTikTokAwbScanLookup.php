@@ -179,7 +179,7 @@ class OmnichannelTikTokAwbScanLookup
         return array_values(array_unique($ids));
     }
 
-  /**
+    /**
      * @param  \Illuminate\Database\Eloquent\Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
     private function applyTikTokCandidateScope($query): void
