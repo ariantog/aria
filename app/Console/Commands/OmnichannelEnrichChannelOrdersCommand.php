@@ -14,7 +14,7 @@ class OmnichannelEnrichChannelOrdersCommand extends Command
 {
     protected $signature = 'omnichannel:enrich-channel-orders
                             {--channel= : shopee|tiktok — default both}
-                            {--limit=30 : Max rows scanned per run (incomplete only)}
+                            {--limit=60 : Max incomplete rows per run (serial Shopee/TikTok API; see Cron Manager description for rate limits)}
                             {--order-ref= : Single order_ref}
                             {--dispatch : Queue EnrichMarketplaceChannelOrderJob per row instead of inline API}
                             {--sync : Run enrich inline in this process (default when --dispatch omitted)}';

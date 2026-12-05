@@ -10,7 +10,6 @@ use App\Services\Marketplace\ShopeeOrderShadowRecorder;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
-
 beforeEach(function () {
     config([
         'marketplace.on_order.enabled' => false,
@@ -32,6 +31,12 @@ beforeEach(function () {
             ],
         ]
     );
+});
+
+it('cron enrich command defaults scan limit to 60', function () {
+    $command = $this->app->make(\App\Console\Commands\OmnichannelEnrichChannelOrdersCommand::class);
+
+    expect((int) $command->getDefinition()->getOption('limit')->getDefault())->toBe(60);
 });
 
 it('cron enrich command persists shopee warehouse from get_order_detail fixture', function () {
