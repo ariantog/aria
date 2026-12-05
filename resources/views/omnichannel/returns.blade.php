@@ -186,6 +186,17 @@ $cards = [
                                 </button>
                             </form>
                             @endif
+                            @if(($canPushAllChannelsListingByOrderId[$row->id] ?? false))
+                            <form method="POST" action="{{ route('omnichannel.returns.push-all-channels-listing', $row) }}" class="inline"
+                                  title="Push Aria sellable to every mapped marketplace for line SKUs — does not post RETURN or change warehouse stock">
+                                @csrf
+                                <button type="submit"
+                                        class="rounded border border-teal-300 bg-teal-50 px-2 py-1 text-xs font-medium text-teal-900 hover:bg-teal-100"
+                                        data-testid="omnichannel-returns-push-all-channels-listing-{{ $row->id }}">
+                                    Push semua channel listing
+                                </button>
+                            </form>
+                            @endif
                             @if(($canPushShopeeListingByOrderId[$row->id] ?? false))
                             @php
                                 $shopeeStatus = $shopeeListingStatusByOrderId[$row->id] ?? [];
