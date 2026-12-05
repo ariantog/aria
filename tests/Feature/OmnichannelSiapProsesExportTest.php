@@ -92,6 +92,7 @@ it('exports orders csv matching default unprocessed list filters', function () {
     $response = $this->actingAs($this->admin)
         ->get(route('omnichannel.orders.export-siap-proses', [
             'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
             'date_from' => '2026-11-20',
             'date_to' => $dateTo,
         ]));
