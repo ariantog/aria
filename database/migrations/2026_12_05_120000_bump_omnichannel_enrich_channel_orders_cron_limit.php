@@ -19,14 +19,18 @@ return new class extends Migration
             return;
         }
 
-        $updated = DB::table('scheduled_tasks')
-            ->where('command', self::OLD_COMMAND)
-            ->update([
-                'command' => self::NEW_COMMAND,
-                'description' => self::DESCRIPTION,
-            ]);
+        if (ScheduledTask::query()->where('command', self::NEW_COMMAND)->exists()) {
+            DB::table('scheduled_tasks')->where('command', self::OLD_COMMAND)->delete();
+        } else {
+            DB::table('scheduled_tasks')
+                ->where('command', self::OLD_COMMAND)
+                ->update([
+                    'command' => self::NEW_COMMAND,
+                    'description' => self::DESCRIPTION,
+                ]);
+        }
 
-        if ($updated === 0 && ! ScheduledTask::query()->where('command', self::NEW_COMMAND)->exists()) {
+        if (! ScheduledTask::query()->where('command', self::NEW_COMMAND)->exists()) {
             ScheduledTask::query()->updateOrCreate(
                 ['command' => self::NEW_COMMAND],
                 [
