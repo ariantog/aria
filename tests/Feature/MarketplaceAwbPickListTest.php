@@ -67,6 +67,55 @@ it('resolves tiktok pick lines with aria sku and tt invoice ref', function () {
         ->and($lines[0]['name'])->toBe('Test Jersey');
 });
 
+it('prefers order detail api over webhook history for awb pick lines', function () {
+    $orderId = '5790888111222';
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => 'tiktok',
+        'order_ref' => $orderId,
+        'shop_ref' => 'cipher-y',
+        'order_status' => 'AWAITING_SHIPMENT',
+        'commerce_platform' => 'TOKOPEDIA',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => 'tiktok',
+        'idempotency_key' => 'tiktok:status:'.$orderId,
+        'order_ref' => $orderId,
+        'shop_ref' => 'cipher-y',
+        'event_type' => 'ORDER_STATUS_CHANGE',
+        'payload' => [
+            'data' => [
+                'order_id' => $orderId,
+                'order_status' => 'AWAITING_SHIPMENT',
+            ],
+        ],
+        'received_at' => now(),
+    ]);
+
+    $resolver = app(MarketplaceAwbPickListLineResolver::class);
+
+    $lines = $resolver->pickLinesForTikTokOrder($orderId, [
+        'code' => 0,
+        'data' => [
+            'orders' => [[
+                'id' => $orderId,
+                'line_items' => [[
+                    'quantity' => 1,
+                    'seller_sku' => 'DETAIL-SKU-ONLY',
+                    'product_name' => 'From API Detail',
+                ]],
+            ]],
+        ],
+    ]);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['seller_sku'])->toBe('DETAIL-SKU-ONLY')
+        ->and($lines[0]['product_name'])->toBe('From API Detail');
+});
+
 it('resolves tiktok pick lines when seller sku empty but product and variant present', function () {
     $orderId = '587559814349752251';
 

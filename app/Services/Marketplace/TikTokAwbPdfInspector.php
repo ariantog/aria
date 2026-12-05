@@ -43,7 +43,7 @@ class TikTokAwbPdfInspector
     public function labelContainsPickLineContent(string $pdfBinary, array $tableLines): bool
     {
         if ($tableLines === []) {
-            return true;
+            return false;
         }
 
         if (! str_starts_with($pdfBinary, '%PDF')) {

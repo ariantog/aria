@@ -28,6 +28,7 @@ class OmnichannelOrderDetailReader
         protected MarketplaceWebhookShopWarehouseResolver $shopWarehouseResolver,
         protected OmnichannelPostSellEligibility $postSellEligibility,
         protected OmnichannelOnOrderPendingLineService $onOrderPendingLines,
+        protected OmnichannelPostSellLineResolver $postSellLineResolver,
     ) {}
 
     /**
@@ -95,6 +96,10 @@ class OmnichannelOrderDetailReader
                     $commercePlatform,
                     $channelOrder,
                 );
+            }
+
+            if ($lineSummary === [] && $channelOrder !== null) {
+                $lineSummary = $this->postSellLineResolver->persistedLinesForOrder($channelOrder);
             }
         }
 
@@ -272,6 +277,9 @@ class OmnichannelOrderDetailReader
 
         $platform = $this->tikTokOpenApi->extractCommercePlatform($apiResponse);
         $lines = $this->tikTokLineSummary->fromOrderDetailResponse($apiResponse);
+        if ($lines === [] && $channelOrder !== null) {
+            $lines = $this->postSellLineResolver->persistedLinesForOrder($channelOrder);
+        }
         $snippet = $this->tikTokOpenApi->buildDisplaySnippet($apiResponse);
         if ($snippet === [] && $channelOrder !== null) {
             $snippet = array_filter([

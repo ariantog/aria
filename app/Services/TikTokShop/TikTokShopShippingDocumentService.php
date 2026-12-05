@@ -199,13 +199,14 @@ class TikTokShopShippingDocumentService
         ], $pickLines);
 
         if (
-            $this->awbPdfInspector->looksLikeIntegratedSellerCenterLabel($labelPdf)
+            $tableLines !== []
+            && $this->awbPdfInspector->looksLikeIntegratedSellerCenterLabel($labelPdf)
             && $this->awbPdfInspector->labelContainsPickLineContent($labelPdf, $tableLines)
         ) {
             return $labelPdf;
         }
 
-        if ($this->fallbackIntegratedLabelEnabled()) {
+        if ($this->fallbackIntegratedLabelEnabled() && $tableLines !== []) {
             try {
                 $context = $this->awbLabelContextResolver->resolve(
                     $shopCipher,

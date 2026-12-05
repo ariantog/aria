@@ -14,6 +14,79 @@ function tiktokAwbPdfPageCount(string $binary): int
     return $reader->setSourceFile(StreamReader::createByString($binary));
 }
 
+it('defaults shipping document candidates to combined label and packing slip', function (): void {
+    expect(config('tiktok_shop.shipping_document_type_candidates'))->toBe([
+        'SHIPPING_LABEL_AND_PACKING_SLIP',
+        'SHIPPING_LABEL',
+    ]);
+});
+
+it('tries shipping label and packing slip document type before label only', function (): void {
+    config([
+        'tiktok_shop.driver' => 'live',
+        'tiktok_shop.shipping_document_type_candidates' => [
+            'SHIPPING_LABEL_AND_PACKING_SLIP',
+            'SHIPPING_LABEL',
+        ],
+    ]);
+
+    Setting::query()->updateOrCreate(
+        ['slug' => TikTokShopOAuthService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'tiktok_shop',
+            'name' => 'TikTok Shop OAuth',
+            'value' => [
+                'access_token' => 'live-access-token',
+                'refresh_token' => 'refresh-token',
+                'expires_at' => now()->addHours(2)->toIso8601String(),
+            ],
+        ]
+    );
+
+    $orderId = '5790001112222';
+    $packageId = 'PKG-COMBINED-DOC';
+
+    $documentRequests = [];
+    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderId, $packageId, &$documentRequests) {
+        $url = (string) $request->url();
+
+        if (str_contains($url, '/order/202507/orders')) {
+            return Http::response([
+                'code' => 0,
+                'data' => ['orders' => [['id' => $orderId, 'packages' => [['id' => $packageId]]]]],
+            ]);
+        }
+
+        if (str_contains($url, '/packages/'.$packageId.'/shipping_documents')) {
+            $documentRequests[] = $url;
+
+            if (str_contains($url, 'document_type=SHIPPING_LABEL_AND_PACKING_SLIP')) {
+                return Http::response(['code' => 0, 'data' => ['doc_url' => '']]);
+            }
+
+            if (str_contains($url, 'document_type=SHIPPING_LABEL')) {
+                return Http::response([
+                    'code' => 0,
+                    'data' => ['doc_url' => 'https://label.tiktok.test/'.$packageId.'.pdf'],
+                ]);
+            }
+        }
+
+        if (str_contains($url, 'label.tiktok.test')) {
+            return Http::response('%PDF-1.4 combined-fallback', 200, ['Content-Type' => 'application/pdf']);
+        }
+
+        return Http::response(['code' => 999, 'message' => 'unexpected '.$url], 400);
+    });
+
+    $service = app(TikTokShopShippingDocumentService::class);
+    $pdfs = $service->downloadPdfBatchesForShop('test-shop-cipher', [$orderId], assumeDocumentsPrepared: true);
+
+    expect($pdfs[0])->toContain('%PDF')
+        ->and($documentRequests)->not->toBeEmpty()
+        ->and($documentRequests[0])->toContain('document_type=SHIPPING_LABEL_AND_PACKING_SLIP');
+});
+
 beforeEach(function (): void {
     config([
         'tiktok_shop.driver' => 'live',
@@ -192,7 +265,8 @@ it('uses integrated fallback pdf when downloaded label lacks item table', functi
 
     expect(tiktokAwbPdfPageCount($pdfs[0]))->toBe(1)
         ->and(str_contains($pdfs[0], 'Seller SKU'))->toBeTrue()
-        ->and(str_contains($pdfs[0], 'SKU-FROM-API'))->toBeTrue();
+        ->and(str_contains($pdfs[0], 'SKU-FROM-API'))->toBeTrue()
+        ->and(str_contains($pdfs[0], 'Product Name'))->toBeTrue();
 });
 
 it('builds integrated fallback when carrier pdf lacks product names', function (): void {

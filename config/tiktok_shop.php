@@ -59,10 +59,15 @@ return [
      */
     'shipping_document_type' => env('TIKTOK_SHOP_SHIPPING_DOCUMENT_TYPE', 'SHIPPING_LABEL'),
 
-    /** Document types to try (in order) on Get Package Shipping Document — integrated label is usually SHIPPING_LABEL + A6 PDF. */
+    /**
+     * Document types to try (in order) on Get Package Shipping Document (A6 PDF).
+     * Seller Center "Cetak dokumen" default = Label pengiriman + Daftar pengemasan on one PDF
+     * → Open API {@see https://partner.tiktokshop.com/docv2/page/get-package-shipping-document-202309}
+     *   `SHIPPING_LABEL_AND_PACKING_SLIP` (then `SHIPPING_LABEL` if marketplace rejects combined).
+     */
     'shipping_document_type_candidates' => array_values(array_filter(array_map(
         'trim',
-        explode(',', (string) env('TIKTOK_SHOP_SHIPPING_DOCUMENT_TYPE_CANDIDATES', 'SHIPPING_LABEL')),
+        explode(',', (string) env('TIKTOK_SHOP_SHIPPING_DOCUMENT_TYPE_CANDIDATES', 'SHIPPING_LABEL_AND_PACKING_SLIP,SHIPPING_LABEL')),
     ))),
     'shipping_document_size' => env('TIKTOK_SHOP_SHIPPING_DOCUMENT_SIZE', 'A6'),
     'shipping_document_format' => env('TIKTOK_SHOP_SHIPPING_DOCUMENT_FORMAT', 'PDF'),
