@@ -13,7 +13,6 @@ class OmnichannelAwbScanService
 {
     public function __construct(
         private MarketplaceUnlinkedItemsService $unlinkedItems,
-        private OmnichannelUserWarehouseScope $warehouseScope,
         private LocationAccessService $locationAccess,
         private OmnichannelPostSellOrderFlagsRefresher $flagsRefresher,
         private MarketplaceChannelOrderOpsBucket $opsBucket,
@@ -440,12 +439,6 @@ class OmnichannelAwbScanService
 
     private function userMayScanWarehouse(User $user, int $warehouseId): bool
     {
-        if ($this->warehouseScope->seesAllWarehousesIncludingUnmapped($user)) {
-            return true;
-        }
-
-        $allowed = $this->warehouseScope->allowedWarehouseIdsForUser($user);
-
-        return in_array($warehouseId, $allowed, true);
+        return true;
     }
 }
