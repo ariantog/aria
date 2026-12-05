@@ -866,27 +866,13 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                         <td class="{{ $td }}">
                             @php
                                 $orderDisplayStatus = $statusPresenter->displayStatus($row->channel, $row->order_status);
-                                $awbScannedChip = \Illuminate\Support\Facades\Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')
-                                    ? filled($row->awb_scanned_at ?? null)
-                                    : null;
-                                $orderOpsBucket = $opsBucketService?->opsBucketForOrderStatus(
-                                    (string) $row->channel,
-                                    $row->commerce_platform ?? null,
-                                    $row->order_status,
-                                    filled($row->awb_printed_at ?? null),
-                                    (int) ($row->posted_transaction_id ?? 0) > 0
-                                        ? (int) $row->posted_transaction_id
-                                        : null,
-                                    $awbScannedChip,
-                                );
-                                $orderOpsBucketLabel = $orderOpsBucket
-                                    ? $opsBucketService->cardTitle($orderOpsBucket)
-                                    : null;
+                                $orderOpsBucketLabel = $opsBucketService?->rowOpsBucketChipLabel($row);
                             @endphp
                             <span class="text-gray-800">{{ $orderDisplayStatus }}</span>
                             @if($orderOpsBucketLabel)
                             <span class="ml-1 inline-flex rounded-full bg-gray-100 px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wide text-gray-500"
-                                  title="Ops queue bucket">{{ $orderOpsBucketLabel }}</span>
+                                  title="Ops queue bucket"
+                                  data-testid="omnichannel-order-ops-chip-{{ $row->id }}">{{ $orderOpsBucketLabel }}</span>
                             @endif
                         </td>
                         <td class="{{ $td }} text-[11px] text-gray-600"

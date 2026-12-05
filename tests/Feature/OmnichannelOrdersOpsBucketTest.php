@@ -443,3 +443,62 @@ it('excludes shopee retry_ship without awb from unprocessed aggregate count', fu
     expect($counts['unprocessed'])->toBe(1)
         ->and($counts['need_awb_print'])->toBe(1);
 });
+
+it('shows perlu scan awb ops chip when shopee ready to ship awb printed but not scanned', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
+        $this->markTestSkipped('awb_scanned_at column missing');
+    }
+
+    $now = now();
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'CHIP-SCAN-AWB',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'READY_TO_SHIP',
+        'awb_document_requested_at' => $now->copy()->subHour(),
+        'awb_printed_at' => $now,
+        'awb_scanned_at' => null,
+        'last_event_at' => $now,
+        'first_received_at' => $now->subDay(),
+    ]);
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    expect($ops->rowOpsBucketChipLabel($order))->toBe('Perlu scan AWB');
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'order_ref' => 'CHIP-SCAN-AWB',
+        ]))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-order-ops-chip-'.$order->id.'"', false)
+        ->assertSee('Perlu scan AWB', false);
+});
+
+it('shows perlu cetak awb ops chip when shopee ready to ship without awb printed', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
+        $this->markTestSkipped('awb_scanned_at column missing');
+    }
+
+    $now = now();
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'CHIP-PRINT-AWB',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'READY_TO_SHIP',
+        'last_event_at' => $now,
+        'first_received_at' => $now->subDay(),
+    ]);
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    expect($ops->rowOpsBucketChipLabel($order))->toBe('Perlu cetak AWB');
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'order_ref' => 'CHIP-PRINT-AWB',
+        ]))
+        ->assertOk()
+        ->assertSee('Perlu cetak AWB', false)
+        ->assertDontSee('Perlu scan AWB', false);
+});
