@@ -37,9 +37,9 @@
     @endphp
     <div class="mt-6 overflow-hidden rounded-2xl border border-orange-200 bg-white shadow-sm" data-testid="item-marketplace-shopee-extra-panel">
         <div class="border-b border-orange-100 bg-orange-50/60 px-6 py-4">
-            <h3 class="text-sm font-semibold text-gray-900">Additional Shopee listings</h3>
+            <h3 class="text-sm font-semibold text-gray-900">Etalase Shopee lain</h3>
             <p class="mt-0.5 text-xs text-gray-600">
-                Listing lain untuk SKU yang sama. Pasangan di atas tetap link utama; baris tambahan tidak menimpa yang lain.
+                Etalase lain untuk SKU yang sama. Pasangan di atas tetap link utama; baris tambahan tidak menimpa yang lain.
             </p>
         </div>
         <div class="px-6 py-4">
@@ -77,7 +77,7 @@
                     </table>
                 </div>
             @else
-                <p class="text-sm text-gray-500" data-testid="item-marketplace-shopee-extra-empty">Belum ada baris di tabel link. Link utama lewat <strong>Link SKU</strong>; tambah listing lain di bawah.</p>
+                <p class="text-sm text-gray-500" data-testid="item-marketplace-shopee-extra-empty">Belum ada baris di tabel link. Link utama lewat <strong>Link SKU</strong>; tambah etalase lain di bawah.</p>
             @endif
 
             @if($canManageMultiLinks)
@@ -96,7 +96,7 @@
                         </div>
                         <div>
                             <label class="text-[10px] font-medium uppercase text-gray-500" for="shopee_add_label">Label</label>
-                            <input type="text" name="label" id="shopee_add_label" maxlength="128" placeholder="listing lain, utama…" class="{{ $formControlClassSm }} w-40" data-testid="item-marketplace-shopee-add-label">
+                            <input type="text" name="label" id="shopee_add_label" maxlength="128" placeholder="etalase lain, utama…" class="{{ $formControlClassSm }} w-40" data-testid="item-marketplace-shopee-add-label">
                         </div>
                         <button type="submit" class="h-9 rounded-lg bg-orange-700 px-4 text-sm font-medium text-white hover:bg-orange-800" data-testid="item-marketplace-shopee-add-submit">Tambah</button>
                     </div>
@@ -122,9 +122,9 @@
     @endphp
     <div class="mt-6 overflow-hidden rounded-2xl border border-violet-200 bg-white shadow-sm" data-testid="item-marketplace-tiktok-extra-panel">
         <div class="border-b border-violet-100 bg-violet-50/60 px-6 py-4">
-            <h3 class="text-sm font-semibold text-gray-900">Additional TikTok / Tokopedia listings</h3>
+            <h3 class="text-sm font-semibold text-gray-900">Etalase TikTok / Tokopedia lain</h3>
             <p class="mt-0.5 text-xs text-gray-600">
-                Listing lain atau kanal kedua dengan product/sku ID berbeda. Link utama tetap dari <strong>Link SKU</strong>.
+                Etalase lain atau kanal kedua dengan product/sku ID berbeda. Link utama tetap dari <strong>Link SKU</strong>.
             </p>
         </div>
         <div class="px-6 py-4">
@@ -181,7 +181,7 @@
                         </div>
                         <div>
                             <label class="text-[10px] font-medium uppercase text-gray-500" for="tiktok_add_label">Label</label>
-                            <input type="text" name="label" id="tiktok_add_label" maxlength="128" placeholder="listing lain, utama…" class="{{ $formControlClassSm }} w-40" data-testid="item-marketplace-tiktok-add-label">
+                            <input type="text" name="label" id="tiktok_add_label" maxlength="128" placeholder="etalase lain, utama…" class="{{ $formControlClassSm }} w-40" data-testid="item-marketplace-tiktok-add-label">
                         </div>
                         <button type="submit" class="h-9 rounded-lg bg-violet-700 px-4 text-sm font-medium text-white hover:bg-violet-800" data-testid="item-marketplace-tiktok-add-submit">Tambah</button>
                     </div>
