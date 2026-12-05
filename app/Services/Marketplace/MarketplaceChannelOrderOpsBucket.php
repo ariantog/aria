@@ -268,6 +268,10 @@ class MarketplaceChannelOrderOpsBucket
             $clause .= $this->activeCancelRequestPredicateSql();
         }
 
+        if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
+            $clause .= $this->readyToShipClearSqlSuffix();
+        }
+
         return $clause;
     }
 
@@ -437,6 +441,10 @@ class MarketplaceChannelOrderOpsBucket
                     return null;
                 }
 
+                if ($readyToShipCleared === true && $bucket === self::BUCKET_READY_TO_SHIP) {
+                    continue;
+                }
+
                 return $bucket;
             }
         }
@@ -511,6 +519,10 @@ class MarketplaceChannelOrderOpsBucket
 
             if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
                 $this->applyActiveCancelRequestConstraints($inner);
+            }
+
+            if ($opsBucket === self::BUCKET_READY_TO_SHIP && $this->readyToShipClearColumnAvailable()) {
+                $inner->whereNull('ready_to_ship_cleared_at');
             }
 
             $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);

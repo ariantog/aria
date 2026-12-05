@@ -28,7 +28,7 @@ use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelAwbScanService;
-use App\Services\Marketplace\OmnichannelShopeeReadyToShipClearService;
+use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\ShopeeOrderShadowRecorder;
@@ -585,7 +585,7 @@ class OmnichannelOrdersController extends Controller
         $stockPost = $this->stockPostPanelForDetail($storageChannel, $orderRef, $channel);
 
         $awbScanSkip = $this->awbScanSkipViewState($storageChannel, $orderRef, $channel);
-        $readyToShipClear = $this->shopeeReadyToShipClearViewState($storageChannel, $orderRef, strtolower($channel));
+        $readyToShipClear = $this->readyToShipClearViewState($storageChannel, $orderRef, strtolower($channel));
 
         return view('omnichannel.channel-order-show', [
             'channelLabel' => $channel === 'tokopedia' ? 'Tokopedia' : ucfirst($storageChannel),
@@ -646,12 +646,12 @@ class OmnichannelOrdersController extends Controller
         Request $request,
         string $channel,
         string $orderRef,
-        OmnichannelShopeeReadyToShipClearService $clearService,
+        OmnichannelReadyToShipClearService $clearService,
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
         $urlChannel = strtolower($channel);
-        if ($urlChannel !== 'shopee') {
+        if (! in_array($urlChannel, $this->readyToShipClearUrlChannels(), true)) {
             abort(404);
         }
 
@@ -660,8 +660,10 @@ class OmnichannelOrdersController extends Controller
                 ->with('error', 'Kolom siap kirim belum tersedia — jalankan migrasi.');
         }
 
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
         $order = MarketplaceChannelOrder::query()
-            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('channel', $storageChannel)
             ->where('order_ref', $orderRef)
             ->first();
 
@@ -683,7 +685,7 @@ class OmnichannelOrdersController extends Controller
 
     public function bulkClearShopeeReadyToShip(
         Request $request,
-        OmnichannelShopeeReadyToShipClearService $clearService,
+        OmnichannelReadyToShipClearService $clearService,
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -709,14 +711,18 @@ class OmnichannelOrdersController extends Controller
                 continue;
             }
 
-            if ($channel !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-                $skippedLines[] = "{$orderRef} (bukan Shopee)";
+            $storageChannel = $this->resolveStorageChannel($channel);
+            if (! in_array($storageChannel, [
+                MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            ], true)) {
+                $skippedLines[] = "{$orderRef} (channel tidak didukung)";
 
                 continue;
             }
 
             $order = MarketplaceChannelOrder::query()
-                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                ->where('channel', $storageChannel)
                 ->where('order_ref', $orderRef)
                 ->first();
 
@@ -743,7 +749,7 @@ class OmnichannelOrdersController extends Controller
         if ($successRefs !== []) {
             $response->with(
                 'success',
-                count($successRefs).' order Shopee dikeluarkan dari Siap kirim: '.implode(', ', $successRefs),
+                count($successRefs).' order dikeluarkan dari Siap kirim: '.implode(', ', $successRefs),
             );
         }
 
@@ -1078,15 +1084,24 @@ class OmnichannelOrdersController extends Controller
     /**
      * @return array{show: bool, post_url: ?string}
      */
-    private function shopeeReadyToShipClearViewState(string $storageChannel, string $orderRef, string $urlChannel): array
+    /**
+     * @return list<string>
+     */
+    private function readyToShipClearUrlChannels(): array
+    {
+        return ['shopee', 'tiktok', 'tokopedia'];
+    }
+
+    private function readyToShipClearViewState(string $storageChannel, string $orderRef, string $urlChannel): array
     {
         $empty = ['show' => false, 'post_url' => null];
 
-        if (strtolower($urlChannel) !== 'shopee') {
+        $urlChannel = strtolower($urlChannel);
+        if (! in_array($urlChannel, $this->readyToShipClearUrlChannels(), true)) {
             return $empty;
         }
 
-        $clearService = app(OmnichannelShopeeReadyToShipClearService::class);
+        $clearService = app(OmnichannelReadyToShipClearService::class);
         if (! $clearService->columnsReady()) {
             return $empty;
         }
@@ -1103,7 +1118,7 @@ class OmnichannelOrdersController extends Controller
         return [
             'show' => true,
             'post_url' => route('omnichannel.orders.clear-ready-to-ship', [
-                'channel' => 'shopee',
+                'channel' => $urlChannel,
                 'orderRef' => $orderRef,
             ]),
         ];

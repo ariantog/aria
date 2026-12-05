@@ -74,6 +74,62 @@ it('removes shopee order from ready_to_ship ops bucket after clear', function ()
         ->assertDontSee('RTS-CLEAR-1', false);
 });
 
+it('removes tiktok order from ready_to_ship ops bucket after clear', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => 'TT-RTS-CLEAR-1',
+        'shop_ref' => 'shop-tt-1',
+        'order_status' => 'AWAITING_COLLECTION',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    expect($ops->resolveOpsBucketCodeForOrder($order->fresh()))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.clear-ready-to-ship', ['channel' => 'tiktok', 'orderRef' => 'TT-RTS-CLEAR-1']))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    $order->refresh();
+    expect($order->ready_to_ship_cleared_at)->not->toBeNull()
+        ->and($order->ready_to_ship_cleared_by)->toBe($user->id)
+        ->and($ops->resolveOpsBucketCodeForOrder($order))->not->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+        ]))
+        ->assertSuccessful()
+        ->assertDontSee('TT-RTS-CLEAR-1', false);
+});
+
+it('clears tokopedia URL channel for tiktok storage row', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'commerce_platform' => 'TOKOPEDIA',
+        'order_ref' => 'TP-RTS-CLEAR-1',
+        'shop_ref' => 'shop-tp-1',
+        'order_status' => 'AWAITING_COLLECTION',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.clear-ready-to-ship', ['channel' => 'tokopedia', 'orderRef' => 'TP-RTS-CLEAR-1']))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+});
+
 it('rejects clear when order not in siap kirim bucket', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('omnichannel-orders');

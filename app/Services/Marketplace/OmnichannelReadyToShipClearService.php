@@ -7,9 +7,9 @@ use App\Models\User;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Shopee ops: mark order left Siap kirim tab without waiting for SHIPPED webhook.
+ * Shopee / TikTok Shop / Tokopedia ops: mark order left Siap kirim tab without waiting for shipped webhook.
  */
-class OmnichannelShopeeReadyToShipClearService
+class OmnichannelReadyToShipClearService
 {
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
@@ -29,7 +29,11 @@ class OmnichannelShopeeReadyToShipClearService
             return false;
         }
 
-        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+        $channel = strtolower((string) $order->channel);
+        if (! in_array($channel, [
+            MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        ], true)) {
             return false;
         }
 
