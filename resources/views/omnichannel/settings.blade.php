@@ -266,10 +266,13 @@ $tabs = [
     </div>
     @elseif($tab === 'fulfillment')
     <div class="max-w-2xl space-y-4" data-testid="omnichannel-settings-fulfillment">
-        <div class="flex flex-wrap gap-2">
+        <div class="flex flex-wrap items-center gap-2">
             <a href="{{ route('omnichannel.settings.cutover-checklist-pdf') }}"
                class="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-900 hover:bg-blue-100"
                data-testid="omnichannel-settings-download-cutover-checklist-pdf">Unduh panduan cek cutover (PDF)</a>
+            <p class="text-xs text-gray-500" data-testid="omnichannel-settings-native-post-reconcile-hint">
+                Maintainer (aria3 volume): Grok Build Project Context → <code class="text-[11px]">docs/native-post-reconcile-aria3-checklist.md</code>
+            </p>
         </div>
         <section id="omnichannel-settings-post-sell-gate" class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800/50"
                  data-testid="omnichannel-post-sell-gate-shipped-only">
