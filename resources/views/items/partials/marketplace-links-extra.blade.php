@@ -39,7 +39,7 @@
         <div class="border-b border-orange-100 bg-orange-50/60 px-6 py-4">
             <h3 class="text-sm font-semibold text-gray-900">Additional Shopee listings</h3>
             <p class="mt-0.5 text-xs text-gray-600">
-                Promo atau listing alternatif untuk SKU yang sama. Pasangan di atas tetap link utama; baris tambahan tidak menimpa yang lain.
+                Listing lain untuk SKU yang sama. Pasangan di atas tetap link utama; baris tambahan tidak menimpa yang lain.
             </p>
         </div>
         <div class="px-6 py-4">
@@ -50,7 +50,6 @@
                             <tr>
                                 <th class="py-2 pr-3 font-medium">IDs</th>
                                 <th class="py-2 pr-3 font-medium">Label</th>
-                                <th class="py-2 pr-3 font-medium">Shop ref</th>
                                 <th class="py-2 pr-3 font-medium"></th>
                             </tr>
                         </thead>
@@ -64,7 +63,6 @@
                                         @endif
                                     </td>
                                     <td class="py-2 pr-3">{{ $link->label ?: '—' }}</td>
-                                    <td class="py-2 pr-3 font-mono">{{ filled($link->shop_ref) ? $link->shop_ref : '—' }}</td>
                                     <td class="py-2 pr-3 text-right">
                                         @if($canManageMultiLinks && $shopeeLinks->count() > 1 && (int) $link->id !== (int) $primaryShopeeLinkId)
                                             <form method="POST" action="{{ route('items.marketplace-links.destroy', [$item, $link->id]) }}" class="inline" data-testid="item-marketplace-shopee-link-delete-{{ $link->id }}" onsubmit="return confirm('Hapus baris link Shopee {{ $link->shopee_item_id }}/{{ $link->shopee_model_id }}?');">
@@ -79,7 +77,7 @@
                     </table>
                 </div>
             @else
-                <p class="text-sm text-gray-500" data-testid="item-marketplace-shopee-extra-empty">Belum ada baris di tabel link. Link utama lewat <strong>Link SKU</strong>; tambah listing promo di bawah.</p>
+                <p class="text-sm text-gray-500" data-testid="item-marketplace-shopee-extra-empty">Belum ada baris di tabel link. Link utama lewat <strong>Link SKU</strong>; tambah listing lain di bawah.</p>
             @endif
 
             @if($canManageMultiLinks)
@@ -98,11 +96,7 @@
                         </div>
                         <div>
                             <label class="text-[10px] font-medium uppercase text-gray-500" for="shopee_add_label">Label</label>
-                            <input type="text" name="label" id="shopee_add_label" maxlength="128" placeholder="promo, main…" class="{{ $formControlClassSm }} w-40" data-testid="item-marketplace-shopee-add-label">
-                        </div>
-                        <div>
-                            <label class="text-[10px] font-medium uppercase text-gray-500" for="shopee_add_shop_ref">shop_ref</label>
-                            <input type="text" name="shop_ref" id="shopee_add_shop_ref" maxlength="64" class="{{ $formControlClassSm }} w-32" data-testid="item-marketplace-shopee-add-shop-ref">
+                            <input type="text" name="label" id="shopee_add_label" maxlength="128" placeholder="listing lain, utama…" class="{{ $formControlClassSm }} w-40" data-testid="item-marketplace-shopee-add-label">
                         </div>
                         <button type="submit" class="h-9 rounded-lg bg-orange-700 px-4 text-sm font-medium text-white hover:bg-orange-800" data-testid="item-marketplace-shopee-add-submit">Tambah</button>
                     </div>
@@ -130,7 +124,7 @@
         <div class="border-b border-violet-100 bg-violet-50/60 px-6 py-4">
             <h3 class="text-sm font-semibold text-gray-900">Additional TikTok / Tokopedia listings</h3>
             <p class="mt-0.5 text-xs text-gray-600">
-                Listing promo atau kanal kedua dengan product/sku ID berbeda. Link utama tetap dari <strong>Link SKU</strong>.
+                Listing lain atau kanal kedua dengan product/sku ID berbeda. Link utama tetap dari <strong>Link SKU</strong>.
             </p>
         </div>
         <div class="px-6 py-4">
@@ -141,7 +135,6 @@
                             <tr>
                                 <th class="py-2 pr-3 font-medium">Product / SKU</th>
                                 <th class="py-2 pr-3 font-medium">Label</th>
-                                <th class="py-2 pr-3 font-medium">Shop ref</th>
                                 <th class="py-2 pr-3 font-medium"></th>
                             </tr>
                         </thead>
@@ -155,7 +148,6 @@
                                         @endif
                                     </td>
                                     <td class="py-2 pr-3">{{ $link->label ?: '—' }}</td>
-                                    <td class="py-2 pr-3 font-mono">{{ filled($link->shop_ref) ? $link->shop_ref : '—' }}</td>
                                     <td class="py-2 pr-3 text-right">
                                         @if($canManageMultiLinks && $tiktokLinks->count() > 1 && (int) $link->id !== (int) $primaryTiktokLinkId)
                                             <form method="POST" action="{{ route('items.marketplace-links.destroy', [$item, $link->id]) }}" class="inline" data-testid="item-marketplace-tiktok-link-delete-{{ $link->id }}" onsubmit="return confirm('Hapus baris link TikTok ini?');">
@@ -189,11 +181,7 @@
                         </div>
                         <div>
                             <label class="text-[10px] font-medium uppercase text-gray-500" for="tiktok_add_label">Label</label>
-                            <input type="text" name="label" id="tiktok_add_label" maxlength="128" placeholder="promo, main…" class="{{ $formControlClassSm }} w-40" data-testid="item-marketplace-tiktok-add-label">
-                        </div>
-                        <div>
-                            <label class="text-[10px] font-medium uppercase text-gray-500" for="tiktok_add_shop_ref">shop_ref</label>
-                            <input type="text" name="shop_ref" id="tiktok_add_shop_ref" maxlength="64" class="{{ $formControlClassSm }} w-32" data-testid="item-marketplace-tiktok-add-shop-ref">
+                            <input type="text" name="label" id="tiktok_add_label" maxlength="128" placeholder="listing lain, utama…" class="{{ $formControlClassSm }} w-40" data-testid="item-marketplace-tiktok-add-label">
                         </div>
                         <button type="submit" class="h-9 rounded-lg bg-violet-700 px-4 text-sm font-medium text-white hover:bg-violet-800" data-testid="item-marketplace-tiktok-add-submit">Tambah</button>
                     </div>
