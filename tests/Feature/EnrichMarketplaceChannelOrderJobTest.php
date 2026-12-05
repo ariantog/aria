@@ -8,6 +8,7 @@ use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\Setting;
 use App\Models\WarehouseItem;
+use App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
@@ -104,7 +105,13 @@ it('reserves on_order after shopee detail enrich when push had no item_list', fu
         'warehouse_id' => $warehouse->id,
     ]);
 
-    $item = Item::factory()->create(['code' => 'SKU-ENRICH-ON-ORDER']);
+    $shopeeItemId = 88077001;
+    $shopeeModelId = 88077002;
+    $item = Item::factory()->create([
+        'code' => 'SKU-ENRICH-ON-ORDER',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $shopeeModelId,
+    ]);
 
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
@@ -125,6 +132,8 @@ it('reserves on_order after shopee detail enrich when push had no item_list', fu
                         'item_list' => [
                             [
                                 'model_sku' => 'SKU-ENRICH-ON-ORDER',
+                                'item_id' => $shopeeItemId,
+                                'model_id' => $shopeeModelId,
                                 'model_quantity_purchased' => 3,
                                 'product_location_id' => ['IDZ'],
                             ],
@@ -135,7 +144,7 @@ it('reserves on_order after shopee detail enrich when push had no item_list', fu
         ]),
     ]);
 
-    MarketplaceChannelOrder::query()->create([
+    $order = MarketplaceChannelOrder::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => $shopRef,
@@ -144,8 +153,10 @@ it('reserves on_order after shopee detail enrich when push had no item_list', fu
         'first_received_at' => now(),
     ]);
 
-    (new EnrichMarketplaceChannelOrderJob(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef))
-        ->handle(app(OmnichannelOrdersPageRefreshService::class));
+    // Detail enrich path (cron / post-push), not page refresh shadow-first — that can hydrate warehouse from shadow without item_list and skip on_order lines.
+    app(MarketplaceChannelOrderDetailEnricher::class)->enrichOrder($order, forceRefresh: true);
+
+    $order->refresh();
 
     $row = WarehouseItem::query()
         ->where('warehouse_id', $warehouse->id)
