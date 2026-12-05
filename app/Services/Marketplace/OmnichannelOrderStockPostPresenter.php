@@ -111,16 +111,28 @@ class OmnichannelOrderStockPostPresenter
 
     private function resolvePostSellBlockReason(MarketplaceChannelOrder $order): ?string
     {
+        $diagnose = $this->poster->diagnosePrimarySkipReason($order);
+        $liveReason = $diagnose !== '(would post)' ? $diagnose : null;
+
         if (Schema::hasColumn('marketplace_channel_orders', 'post_sell_block_reason')) {
             $raw = trim((string) ($order->post_sell_block_reason ?? ''));
             if ($raw !== '') {
+                if ($liveReason === null && $this->persistedLinkBlockLooksStale($raw)) {
+                    return null;
+                }
+
                 return $raw;
             }
         }
 
-        $diagnose = $this->poster->diagnosePrimarySkipReason($order);
+        return $liveReason;
+    }
 
-        return $diagnose !== '(would post)' ? $diagnose : null;
+    private function persistedLinkBlockLooksStale(string $persistedReason): bool
+    {
+        return str_contains($persistedReason, 'SKU belum terhubung Shopee')
+            || str_contains($persistedReason, 'Item tidak ditemukan untuk tiktok_shop_sku_id')
+            || str_contains($persistedReason, 'belum terhubung TikTok');
     }
 
     /**

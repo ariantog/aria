@@ -110,14 +110,8 @@ class TikTokShopItemLinkApplier
 
     private function persistLinkOnly(Item $item, string $productId, string $skuId): void
     {
-        Item::query()
-            ->whereKey($item->getKey())
-            ->update([
-                'tiktok_shop_product_id' => $productId,
-                'tiktok_shop_sku_id' => $skuId,
-            ]);
-
         $item->tiktok_shop_product_id = $productId;
         $item->tiktok_shop_sku_id = $skuId;
+        $item->save();
     }
 }
