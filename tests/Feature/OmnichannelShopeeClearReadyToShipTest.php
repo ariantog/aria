@@ -85,6 +85,8 @@ it('removes tiktok order from ready_to_ship ops bucket after clear', function ()
         'order_ref' => 'TT-RTS-CLEAR-1',
         'shop_ref' => 'shop-tt-1',
         'order_status' => 'AWAITING_COLLECTION',
+        'awb_scanned_at' => now(),
+        'awb_scanned_by' => $user->id,
         'last_event_at' => now(),
         'first_received_at' => now()->subDay(),
     ]);
@@ -122,6 +124,8 @@ it('clears tokopedia URL channel for tiktok storage row', function () {
         'order_ref' => 'TP-RTS-CLEAR-1',
         'shop_ref' => 'shop-tp-1',
         'order_status' => 'AWAITING_COLLECTION',
+        'awb_scanned_at' => now(),
+        'awb_scanned_by' => $user->id,
         'last_event_at' => now(),
         'first_received_at' => now()->subDay(),
     ]);
@@ -220,7 +224,7 @@ it('clears tokopedia row stuck on ready_to_ship tab with in_transit status', fun
             'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
         ]))
         ->assertSuccessful()
-        ->assertSee('TP-STALE-RTS-1', false);
+        ->assertDontSee('TP-STALE-RTS-1', false);
 
     $this->actingAs($user)
         ->post(route('omnichannel.orders.clear-ready-to-ship', ['channel' => 'tokopedia', 'orderRef' => 'TP-STALE-RTS-1']))
