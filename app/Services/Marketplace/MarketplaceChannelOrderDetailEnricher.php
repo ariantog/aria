@@ -134,7 +134,20 @@ class MarketplaceChannelOrderDetailEnricher
             return false;
         }
 
+        if ($this->needsTrackingBackfill($order)) {
+            return false;
+        }
+
         return $order->detail_enriched_at !== null;
+    }
+
+    private function needsTrackingBackfill(MarketplaceChannelOrder $order): bool
+    {
+        if (! Schema::hasColumn('marketplace_channel_orders', 'tracking_number')) {
+            return false;
+        }
+
+        return ! filled($order->tracking_number ?? null);
     }
 
     /**
@@ -179,6 +192,9 @@ class MarketplaceChannelOrderDetailEnricher
         }
         if (isset($orderRow['shipping_carrier'])) {
             $payload['shipping_carrier'] = $orderRow['shipping_carrier'];
+        }
+        if (isset($orderRow['tracking_number'])) {
+            $payload['tracking_number'] = $orderRow['tracking_number'];
         }
 
         return $payload;

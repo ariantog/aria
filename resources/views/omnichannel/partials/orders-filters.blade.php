@@ -74,6 +74,14 @@
                 <input type="text" name="order_ref" id="order_ref" value="{{ $filters['order_ref'] ?? '' }}" placeholder="Cari nomor order…" autocomplete="off"
                        class="min-w-[10rem] {{ $formControlClassSm }} font-mono">
             </div>
+            @if($showTrackingFilter ?? false)
+            <div class="flex flex-col gap-1" data-testid="omnichannel-orders-tracking-filter">
+                <label for="tracking" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Resi / AWB</label>
+                <input type="text" name="tracking" id="tracking" value="{{ $filters['tracking'] ?? '' }}" placeholder="Cari nomor resi…" autocomplete="off"
+                       class="min-w-[10rem] {{ $formControlClassSm }} font-mono"
+                       data-testid="omnichannel-orders-tracking-input">
+            </div>
+            @endif
             <div class="flex flex-col gap-1">
                 <label for="order_status" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Platform status</label>
                 <input type="text" name="order_status" id="order_status" list="order-status-options" value="{{ $filters['order_status'] ?? '' }}" placeholder="Partial match…"
@@ -182,6 +190,9 @@
             Rentang tanggal memfilter waktu webhook diterima Aria.
             @endif
             Order ref: partial match; mengisi ini mengabaikan filter tanggal.
+            @if($showTrackingFilter ?? false)
+            <span class="block mt-1">Resi / AWB (<code>tracking</code>): partial match pada nomor resi (normalisasi huruf besar, spasi, dan strip).</span>
+            @endif
             @if($showListStatusFilter)
             <span class="block mt-1">Ops / post-sell: pilih lebih dari satu untuk gabungan baris (OR). Kosongkan semua lalu Filter → default <span class="font-medium">Belum diproses</span>. Kartu tab di atas tetap memilih satu bucket (<code>ops_bucket</code>); gunakan checkbox untuk kombinasi.</span>
             @endif
