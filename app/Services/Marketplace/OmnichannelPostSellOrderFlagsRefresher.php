@@ -26,6 +26,7 @@ class OmnichannelPostSellOrderFlagsRefresher
         private OmnichannelPostSellStatsStore $postSellStats,
         private OmnichannelPostSellStatsScope $statsScope,
         private OmnichannelPostSellEligibility $eligibility,
+        private OmnichannelOnOrderReserveAfterItemLinkService $onOrderReserveAfterItemLink,
     ) {}
 
     public function refreshOrder(MarketplaceChannelOrder $order): bool
@@ -54,10 +55,6 @@ class OmnichannelPostSellOrderFlagsRefresher
      */
     public function refreshOrdersAffectedByItemLinkChange(Item $item, array $changedKeys = []): int
     {
-        if (! $this->postSellFlags->columnsReady()) {
-            return 0;
-        }
-
         $keys = $changedKeys === []
             ? self::MARKETPLACE_LINK_KEYS
             : array_values(array_intersect($changedKeys, self::MARKETPLACE_LINK_KEYS));
@@ -68,6 +65,12 @@ class OmnichannelPostSellOrderFlagsRefresher
 
         $orderRefs = $this->orderRefsForItemMarketplaceLinks($item, $keys);
         if ($orderRefs === []) {
+            return 0;
+        }
+
+        $this->onOrderReserveAfterItemLink->reserveForOrderRefs($orderRefs);
+
+        if (! $this->postSellFlags->columnsReady()) {
             return 0;
         }
 
