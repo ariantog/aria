@@ -153,18 +153,6 @@ class OmnichannelPostSellItemMatcher
         $shopeeItemId = isset($line['shopee_item_id']) ? (int) $line['shopee_item_id'] : 0;
         $shopeeModelId = isset($line['shopee_model_id']) ? (int) $line['shopee_model_id'] : 0;
 
-        if ($itemId > 0) {
-            $item = Item::query()->find($itemId);
-            if ($item === null) {
-                return ['error' => 'Item tidak ditemukan (reservasi item_id '.$itemId.').', 'item' => null];
-            }
-            if (MarketplaceUnlinkedItemsService::isShopeeUnlinked($item)) {
-                return ['error' => $this->shopeeUnlinkedMessage($sku, $shopeeModelId > 0 ? $shopeeModelId : (int) ($item->shopee_model_id ?? 0)), 'item' => null];
-            }
-
-            return ['error' => null, 'item' => $item];
-        }
-
         if ($shopeeItemId > 0 && $shopeeModelId > 0) {
             $item = $this->marketplaceLinkResolver->resolveItemForLine(
                 MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
@@ -178,8 +166,24 @@ class OmnichannelPostSellItemMatcher
                 return ['error' => 'SKU belum terhubung Shopee: model_id '.$shopeeModelId.' (item_id '.$shopeeItemId.').', 'item' => null];
             }
 
+            if ($itemId > 0 && (int) $item->id !== $itemId) {
+                return ['error' => 'Shopee item/model tidak cocok dengan reservasi item_id '.$itemId.'.', 'item' => null];
+            }
+
             if ($sku !== '' && ! $this->sellerSkuMatchesItem($sku, $item)) {
                 return ['error' => 'SKU Shopee tidak cocok dengan item terhubung: '.$sku.' vs '.$item->code.'.', 'item' => null];
+            }
+
+            return ['error' => null, 'item' => $item];
+        }
+
+        if ($itemId > 0) {
+            $item = Item::query()->find($itemId);
+            if ($item === null) {
+                return ['error' => 'Item tidak ditemukan (reservasi item_id '.$itemId.').', 'item' => null];
+            }
+            if (! $this->marketplaceLinkResolver->itemHasShopeeCatalogLink($item)) {
+                return ['error' => $this->shopeeUnlinkedMessage($sku, $shopeeModelId > 0 ? $shopeeModelId : (int) ($item->shopee_model_id ?? 0)), 'item' => null];
             }
 
             return ['error' => null, 'item' => $item];
@@ -216,18 +220,6 @@ class OmnichannelPostSellItemMatcher
         $productId = trim((string) ($line['tiktok_shop_product_id'] ?? ''));
         $skuId = trim((string) ($line['tiktok_shop_sku_id'] ?? ''));
 
-        if ($itemId > 0) {
-            $item = Item::query()->find($itemId);
-            if ($item === null) {
-                return ['error' => 'Item tidak ditemukan (reservasi item_id '.$itemId.').', 'item' => null];
-            }
-            if (MarketplaceUnlinkedItemsService::isTikTokUnlinked($item)) {
-                return ['error' => $this->tikTokUnlinkedMessage($sku, $skuId !== '' ? $skuId : (string) $item->tiktok_shop_sku_id), 'item' => null];
-            }
-
-            return ['error' => null, 'item' => $item];
-        }
-
         if ($productId !== '' && $skuId !== '') {
             $item = $this->marketplaceLinkResolver->resolveItemForLine(
                 MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -241,8 +233,24 @@ class OmnichannelPostSellItemMatcher
                 return ['error' => 'Item tidak ditemukan untuk tiktok_shop_sku_id '.$skuId.' (product_id '.$productId.').', 'item' => null];
             }
 
+            if ($itemId > 0 && (int) $item->id !== $itemId) {
+                return ['error' => 'TikTok product/sku tidak cocok dengan reservasi item_id '.$itemId.'.', 'item' => null];
+            }
+
             if ($sku !== '' && ! $this->sellerSkuMatchesItem($sku, $item)) {
                 return ['error' => 'Seller SKU TikTok tidak cocok dengan item terhubung: '.$sku.' vs '.$item->code.'.', 'item' => null];
+            }
+
+            return ['error' => null, 'item' => $item];
+        }
+
+        if ($itemId > 0) {
+            $item = Item::query()->find($itemId);
+            if ($item === null) {
+                return ['error' => 'Item tidak ditemukan (reservasi item_id '.$itemId.').', 'item' => null];
+            }
+            if (! $this->marketplaceLinkResolver->itemHasTikTokCatalogLink($item)) {
+                return ['error' => $this->tikTokUnlinkedMessage($sku, $skuId !== '' ? $skuId : (string) $item->tiktok_shop_sku_id), 'item' => null];
             }
 
             return ['error' => null, 'item' => $item];

@@ -70,6 +70,17 @@ class ItemMarketplaceLinkResolver
         return array_values($pairs);
     }
 
+    public function itemHasShopeeCatalogLink(Item $item): bool
+    {
+        foreach ($this->shopeePairsForItem($item) as $pair) {
+            if ((int) $pair['shopee_item_id'] > 0 && (int) $pair['shopee_model_id'] > 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * @return list<array{tiktok_shop_product_id: string, tiktok_shop_sku_id: string}>
      */
@@ -109,6 +120,17 @@ class ItemMarketplaceLinkResolver
         }
 
         return array_values($pairs);
+    }
+
+    public function itemHasTikTokCatalogLink(Item $item): bool
+    {
+        foreach ($this->tiktokPairsForItem($item) as $pair) {
+            if (filled($pair['tiktok_shop_product_id'] ?? null) && filled($pair['tiktok_shop_sku_id'] ?? null)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function upsertShopeeLink(

@@ -54,6 +54,74 @@ it('resolves the correct aria sku when one item has two shopee link rows', funct
         ->and($promo['items'][0]['itemId'])->toBe((int) $item->id);
 });
 
+it('prefers order line shopee ids over reservation item_id when both are present', function () {
+    $item = Item::factory()->create([
+        'code' => 'PROMO-LINE-WINS',
+        'shopee_item_id' => 50001,
+        'shopee_model_id' => 60001,
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => 50001,
+        'shopee_model_id' => 60001,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $item->id,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => 50002,
+        'shopee_model_id' => 60002,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $item->id,
+        'label' => 'promo',
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    $result = app(OmnichannelPostSellItemMatcher::class)->match(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, [[
+        'item_id' => (int) $item->id,
+        'shopee_item_id' => 50002,
+        'shopee_model_id' => 60002,
+        'qty' => 1,
+    ]]);
+
+    expect($result['error'])->toBeNull()
+        ->and($result['items'][0]['itemId'])->toBe((int) $item->id);
+});
+
+it('accepts on_order reservation item_id when sku has any shopee link row', function () {
+    $item = Item::factory()->create([
+        'code' => 'RES-ANY-LINK',
+        'shopee_item_id' => 61001,
+        'shopee_model_id' => 62001,
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => 61001,
+        'shopee_model_id' => 62001,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $item->id,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    $result = app(OmnichannelPostSellItemMatcher::class)->match(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, [[
+        'item_id' => (int) $item->id,
+        'sku' => 'RES-ANY-LINK',
+        'qty' => 1,
+    ]]);
+
+    expect($result['error'])->toBeNull()
+        ->and($result['items'][0]['itemId'])->toBe((int) $item->id);
+});
+
 it('falls back to legacy items columns when link row is missing', function () {
     $item = Item::factory()->create([
         'code' => 'LEGACY-ONLY-LINK',

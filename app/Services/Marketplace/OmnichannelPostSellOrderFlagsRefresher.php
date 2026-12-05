@@ -28,6 +28,7 @@ class OmnichannelPostSellOrderFlagsRefresher
         private OmnichannelPostSellEligibility $eligibility,
         private OmnichannelOnOrderReserveAfterItemLinkService $onOrderReserveAfterItemLink,
         private OmnichannelOnOrderPendingLineService $onOrderPendingLines,
+        private ItemMarketplaceLinkResolver $marketplaceLinkResolver,
     ) {}
 
     public function refreshOrder(MarketplaceChannelOrder $order): bool
@@ -151,10 +152,12 @@ class OmnichannelPostSellOrderFlagsRefresher
         }
 
         if (in_array('shopee_item_id', $changedKeys, true) || in_array('shopee_model_id', $changedKeys, true)) {
-            $itemId = (int) $item->shopee_item_id;
-            $modelId = (int) $item->shopee_model_id;
-            if ($itemId > 0 && $modelId > 0) {
-                $refs = array_merge($refs, $this->shadowOrderRefsForShopeePair($itemId, $modelId));
+            foreach ($this->marketplaceLinkResolver->shopeePairsForItem($item) as $pair) {
+                $shopeeItemId = (int) ($pair['shopee_item_id'] ?? 0);
+                $shopeeModelId = (int) ($pair['shopee_model_id'] ?? 0);
+                if ($shopeeItemId > 0 && $shopeeModelId > 0) {
+                    $refs = array_merge($refs, $this->shadowOrderRefsForShopeePair($shopeeItemId, $shopeeModelId));
+                }
             }
         }
 
@@ -162,10 +165,12 @@ class OmnichannelPostSellOrderFlagsRefresher
             in_array('tiktok_shop_product_id', $changedKeys, true)
             || in_array('tiktok_shop_sku_id', $changedKeys, true)
         ) {
-            $productId = trim((string) ($item->tiktok_shop_product_id ?? ''));
-            $skuId = trim((string) ($item->tiktok_shop_sku_id ?? ''));
-            if ($productId !== '' && $skuId !== '') {
-                $refs = array_merge($refs, $this->shadowOrderRefsForTikTokPair($productId, $skuId));
+            foreach ($this->marketplaceLinkResolver->tiktokPairsForItem($item) as $pair) {
+                $productId = trim((string) ($pair['tiktok_shop_product_id'] ?? ''));
+                $skuId = trim((string) ($pair['tiktok_shop_sku_id'] ?? ''));
+                if ($productId !== '' && $skuId !== '') {
+                    $refs = array_merge($refs, $this->shadowOrderRefsForTikTokPair($productId, $skuId));
+                }
             }
         }
 
