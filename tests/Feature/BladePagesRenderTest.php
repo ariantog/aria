@@ -332,6 +332,40 @@ it('renders omnichannel channel order detail page', function () {
         ->get(route('omnichannel.tiktok.show', 'BLADE-SMOKE-ORDER'))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-channel-order-show-page"', false);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'BLADE-SHOPEE-DETAIL',
+        'shop_ref' => '76610113',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => 1,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    \App\Models\MarketplaceOrderShadow::query()->create([
+        'channel' => \App\Models\MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => 'BLADE-SHOPEE-DETAIL',
+        'channel_status' => 'SHIPPED',
+        'compare_status' => \App\Models\MarketplaceOrderShadow::COMPARE_NATIVE_ONLY,
+        'line_compare_status' => \App\Models\MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'shop_id' => 76610113,
+        'last_push_code' => 3,
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    ['order_sn' => 'BLADE-SHOPEE-DETAIL', 'order_status' => 'SHIPPED', 'item_list' => []],
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $this->actingAs($this->user)
+        ->get(route('omnichannel.shopee.show', 'BLADE-SHOPEE-DETAIL'))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-channel-order-show-page"', false)
+        ->assertSee('data-testid="omnichannel-order-detail-update"', false);
 });
 
 it('redirects the marketplace webhooks route to omnichannel orders preserving view', function () {

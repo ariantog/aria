@@ -14,7 +14,12 @@ $breadcrumbs = [
     <div class="flex flex-wrap items-end justify-between gap-3">
         <div>
             <h1 class="text-2xl font-bold text-gray-900 dark:text-gray-100">{{ $channelLabel }} {{ $detail['order_ref'] }}</h1>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">Riwayat webhook dan ringkasan order (read-only).</p>
+            <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">Order detail — riwayat webhook dan readout marketplace (read-only).</p>
+            @if($detailFetchedNow ?? false)
+            <p class="mt-1 text-xs text-gray-500" data-testid="omnichannel-detail-fetched-now">Detail marketplace dimuat sekarang dari API.</p>
+            @elseif($detailFromCache ?? false)
+            <p class="mt-1 text-xs text-gray-500" data-testid="omnichannel-detail-from-cache">Detail dari cache tersimpan — gunakan Ambil data terbaru untuk memuat ulang dari API.</p>
+            @endif
         </div>
         <div class="flex flex-wrap items-center gap-2">
             @if(!empty($awbScanSkip['show']) && !empty($awbScanSkip['post_url']))
@@ -45,7 +50,7 @@ $breadcrumbs = [
                 <button type="submit"
                         class="inline-flex h-9 items-center rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-800 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
                         data-testid="omnichannel-order-detail-update">
-                    Update
+                    Ambil data terbaru
                 </button>
             </form>
             @endif
@@ -76,6 +81,7 @@ $breadcrumbs = [
             'statusPresenter' => $statusPresenter,
             'stockPost' => $stockPost ?? null,
             'manualPost' => $manualPost ?? null,
+            'showDetailLink' => false,
         ])
     </div>
 </div>

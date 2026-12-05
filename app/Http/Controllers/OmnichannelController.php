@@ -2,14 +2,10 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Jubelioorder;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\Omnichannel;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
-use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
-use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
-use App\Services\Marketplace\OmnichannelOrderDetailReader;
 use App\Services\Marketplace\OmnichannelCompareDashboardStats;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\OmnichannelReceivedTimes;
@@ -97,50 +93,6 @@ class OmnichannelController extends Controller
         ]);
     }
 
-    public function showShopee(
-        Request $request,
-        string $ordersn,
-        ShopeeOrderShadowRecorder $shadowRecorder,
-        OmnichannelOrdersPageRefreshService $pageRefresh,
-        OmnichannelReceivedTimes $receivedTimes,
-        OmnichannelOrderDetailReader $detailReader,
-        MarketplaceWebhookStatusPresenter $statusPresenter,
-    ): View {
-        Gate::authorize(Omnichannel::getPermissions()['view']);
-
-        $shadow = MarketplaceOrderShadow::query()
-            ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
-            ->where('external_order_sn', $ordersn)
-            ->firstOrFail();
-
-        $detailFetchedNow = false;
-        if (! $shadow->detailFresh()) {
-            $shadow = $shadowRecorder->recordFromPush(
-                $shadow->shop_id,
-                $ordersn,
-                $shadow->channel_status,
-                (int) ($shadow->last_push_code ?? 3),
-            );
-            $detailFetchedNow = true;
-        }
-
-        if ($detailFetchedNow) {
-            $pageRefresh->syncChannelOrderAfterShopeeShadow($ordersn);
-        }
-
-        $orderDetail = $detailReader->build(MarketplaceOrderShadow::CHANNEL_SHOPEE, $ordersn);
-
-        return view('omnichannel.shopee-show', array_merge(
-            $this->shopeeShowViewData($shadow, $ordersn, $receivedTimes),
-            [
-                'detailFetchedNow' => $detailFetchedNow,
-                'detailFromCache' => ! $detailFetchedNow && $shadow->detailLoaded(),
-                'orderDetail' => $orderDetail,
-                'statusPresenter' => $statusPresenter,
-            ],
-        ));
-    }
-
     public function refreshShopee(
         string $ordersn,
         ShopeeOrderShadowRecorder $shadowRecorder,
@@ -173,64 +125,6 @@ class OmnichannelController extends Controller
 
         return redirect()
             ->route('omnichannel.shopee.show', $ordersn)
-            ->with('success', 'Order detail updated from live Shopee API.');
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function shopeeShowViewData(
-        MarketplaceOrderShadow $shadow,
-        string $ordersn,
-        OmnichannelReceivedTimes $receivedTimes,
-        ?MarketplaceWebhookShopWarehouseResolver $shopResolver = null,
-    ): array {
-        $jubelioOrder = null;
-        if ($shadow->jubelio_order_id) {
-            $jubelioOrder = Jubelioorder::query()->find($shadow->jubelio_order_id);
-        }
-
-        $payloadSnippet = null;
-        if (is_array($shadow->channel_payload)) {
-            $orderRow = $shadow->channel_payload['response']['order_list'][0] ?? null;
-            if (is_array($orderRow)) {
-                $payloadSnippet = [
-                    'order_sn' => $orderRow['order_sn'] ?? $ordersn,
-                    'order_status' => $orderRow['order_status'] ?? null,
-                    'total_amount' => $orderRow['total_amount'] ?? null,
-                    'item_list' => $orderRow['item_list'] ?? [],
-                ];
-            }
-        }
-
-        $warehouse = [];
-        $shopResolver ??= app(MarketplaceWebhookShopWarehouseResolver::class);
-        if (is_array($shadow->channel_payload)) {
-            $orderRow = $shadow->channel_payload['response']['order_list'][0] ?? null;
-            $pushPayload = is_array($orderRow)
-                ? ['item_list' => $orderRow['item_list'] ?? [], 'package_list' => $orderRow['package_list'] ?? []]
-                : null;
-            $row = (object) [
-                'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
-                'shop_ref' => $shadow->shop_id !== null && (int) $shadow->shop_id > 0
-                    ? (string) $shadow->shop_id
-                    : null,
-                'payload' => $pushPayload,
-            ];
-            $warehouse = $shopResolver->warehouseDisplayForRow(
-                $row,
-                $shopResolver->shopRefToWarehouseMap(),
-                $shopResolver->warehouseOptions(),
-            );
-        }
-
-        return [
-            'shadow' => $shadow,
-            'jubelioOrder' => $jubelioOrder,
-            'payloadSnippet' => $payloadSnippet,
-            'ingress' => $receivedTimes->forSingle($shadow, $jubelioOrder),
-            'warehouse' => $warehouse,
-            'canJubelio' => Gate::check(\App\Models\Jubelio::getPermissions()['view']),
-        ];
+            ->with('success', 'Detail order diperbarui dari API Shopee.');
     }
 }

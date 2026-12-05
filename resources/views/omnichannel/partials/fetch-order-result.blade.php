@@ -1,4 +1,6 @@
 @php
+    use App\Support\OmnichannelChannelOrderDetailUrl;
+
     $result = is_array($fetchResult ?? null) ? $fetchResult : [];
     if ($result === [] || ! ($result['ok'] ?? false)) {
         return;
@@ -15,9 +17,7 @@
         default => ucfirst($channel ?: '—'),
     };
     $ordersListChannel = $channel === 'tiktok' && $platform === 'TOKOPEDIA' ? 'tokopedia' : $channel;
-    $detailUrl = $orderRef !== '' && $channel !== ''
-        ? route('omnichannel.orders.show', ['channel' => $channel, 'orderRef' => $orderRef])
-        : null;
+    $detailUrl = OmnichannelChannelOrderDetailUrl::pageUrl($channel, $orderRef, $platform);
     $currentOrdersUrl = $orderRef !== ''
         ? route('omnichannel.orders.index', array_filter([
             'view' => 'orders',

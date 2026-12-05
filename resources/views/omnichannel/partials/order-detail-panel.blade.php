@@ -125,17 +125,19 @@ $apiDetail = $detail['api_detail'] ?? null;
     </div>
     @endif
 
+    @if($showDetailLink ?? true)
     <div class="flex flex-wrap items-center gap-2">
-        @if(!empty($links['shadow_compare']))
-        <a href="{{ $links['shadow_compare'] }}" class="rounded-md border border-gray-300 bg-white px-2 py-1 text-[11px] font-medium text-gray-700 hover:bg-gray-50" data-testid="omnichannel-order-detail-link">Detail</a>
+        @if(!empty($links['detail_url']))
+        <a href="{{ $links['detail_url'] }}" class="rounded-md border border-gray-300 bg-white px-2 py-1 text-[11px] font-medium text-gray-700 hover:bg-gray-50" data-testid="omnichannel-order-detail-link">Detail</a>
         @endif
         @if(!empty($links['jubelio']))
         <a href="{{ $links['jubelio'] }}" class="rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-medium text-blue-800 hover:bg-blue-100">Jubelio #{{ $jubelio['id'] ?? '' }}</a>
         @endif
-        @if(empty($links['shadow_compare']) && empty($links['jubelio']))
+        @if(empty($links['detail_url']) && empty($links['jubelio']))
         <span class="text-gray-500">Tidak ada tautan detail tambahan.</span>
         @endif
     </div>
+    @endif
 
     @if($isTiktok)
     <div class="rounded-lg border border-gray-200 bg-white p-3" data-testid="omnichannel-tiktok-api-detail">
@@ -208,12 +210,12 @@ $apiDetail = $detail['api_detail'] ?? null;
     @endif
 
     @if($shadow)
-    <div class="rounded-lg border border-gray-200 bg-white p-3">
-        <p class="text-[10px] font-semibold uppercase text-gray-500">Shadow (stored)</p>
+    <div class="rounded-lg border border-gray-200 bg-white p-3" data-testid="omnichannel-shopee-stored-detail">
+        <p class="text-[10px] font-semibold uppercase text-gray-500">Detail Shopee (tersimpan)</p>
         <p class="mt-1">Compare: <strong>{{ $shadow['compare_status'] ?? '—' }}</strong>
             · Baris: <strong>{{ $shadow['line_compare_status'] ?? '—' }}</strong>
             @if(!($shadow['detail_loaded'] ?? false))
-            <span class="text-gray-400">— detail API belum dimuat (buka Detail lalu Update).</span>
+            <span class="text-gray-400">— detail API belum dimuat (gunakan Ambil data terbaru).</span>
             @endif
         </p>
         @if(!empty($shadow['line_summary']) && is_array($shadow['line_summary']))

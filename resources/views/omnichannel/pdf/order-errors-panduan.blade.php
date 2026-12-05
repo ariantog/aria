@@ -88,7 +88,7 @@
             </ul>
         </li>
         <li>Alternatif shortcut: <strong>Edit SKU (Shopee ids)</strong> / <strong>Edit SKU (TikTok ids)</strong> di baris tabel → tab <strong>Shopee</strong> atau <strong>TikTok Shop</strong> pada form edit item → isi ID dan simpan.</li>
-        <li>Shopee khusus — jika baris kosong: tombol <strong>Shadow compare / refresh line</strong> → halaman shadow compare order → refresh detail API agar baris post terisi.</li>
+        <li>Shopee khusus — jika baris kosong: tombol <strong>Detail / refresh line</strong> → halaman order detail → <strong>Ambil data terbaru</strong> agar baris post terisi.</li>
         <li><strong>Tutup drawer</strong> lalu buka lagi order untuk refresh diagnose; pastikan banner kuning hilang dan <strong>Buat Transaksi Manual</strong> aktif (jika ops mempost manual).</li>
     </ol>
 
@@ -101,7 +101,7 @@
             <tr><td><strong>Hubungkan di Item links</strong></td><td>Menuju hub penautan dengan filter order.</td></tr>
             <tr><td><strong>Edit SKU (Shopee ids)</strong></td><td>Edit item — tab Shopee, isi item_id + model_id.</td></tr>
             <tr><td><strong>Edit SKU (TikTok ids)</strong></td><td>Edit item — tab TikTok Shop, isi product/sku id.</td></tr>
-            <tr><td><strong>Shadow compare / refresh line</strong></td><td>Shopee: muat line dari API untuk posting.</td></tr>
+            <tr><td><strong>Detail / refresh line</strong></td><td>Shopee: buka order detail, Ambil data terbaru, muat line dari API untuk posting.</td></tr>
             <tr><td><strong>Prefetch baris post (CLI)</strong></td><td>Maintainer: batch enrich; halaman Settings + <span class="mono">omnichannel:prefetch-post-sell-lines</span>.</td></tr>
         </tbody>
     </table>

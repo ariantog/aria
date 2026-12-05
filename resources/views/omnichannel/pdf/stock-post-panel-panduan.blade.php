@@ -124,8 +124,8 @@
         </thead>
         <tbody>
             <tr>
-                <td><strong>Shadow compare / refresh line</strong></td>
-                <td>Membuka halaman Shopee shadow compare untuk order ini; memuat detail API Shopee agar baris post terisi.</td>
+                <td><strong>Detail / refresh line</strong></td>
+                <td>Membuka halaman order detail Shopee; gunakan Ambil data terbaru untuk memuat detail API agar baris post terisi.</td>
                 <td>Blokir « baris tidak ditemukan », channel Shopee.</td>
             </tr>
             <tr>

@@ -349,12 +349,16 @@ class OmnichannelOrderDetailReader
     private function resolveLinks(string $channel, string $orderRef, ?Jubelioorder $jubelioOrder): array
     {
         $links = [
-            'shadow_compare' => null,
+            'detail_url' => null,
             'jubelio' => null,
         ];
 
         if ($channel === MarketplaceOrderShadow::CHANNEL_SHOPEE) {
-            $links['shadow_compare'] = route('omnichannel.shopee.show', $orderRef);
+            $links['detail_url'] = route('omnichannel.shopee.show', $orderRef);
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            $links['detail_url'] = route('omnichannel.tiktok.show', ['orderRef' => $orderRef]);
         }
 
         if ($jubelioOrder !== null && Gate::check(\App\Models\Jubelio::getPermissions()['view'])) {
