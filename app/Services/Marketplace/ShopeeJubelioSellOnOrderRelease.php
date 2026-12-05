@@ -97,15 +97,73 @@ class ShopeeJubelioSellOnOrderRelease
             return false;
         }
 
-        $orderRef = $this->orderRefFromShopeeInvoice($invoice);
-        if ($orderRef === null) {
+        $invoice = trim($invoice);
+        if ($invoice === '') {
+            return false;
+        }
+
+        $parsed = $this->parseMarketplaceSellInvoice($invoice);
+        if ($parsed === null) {
             return false;
         }
 
         return MarketplaceOnOrderReservation::query()
-            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-            ->where('order_ref', $orderRef)
+            ->where('channel', $parsed['channel'])
+            ->where('order_ref', $parsed['order_ref'])
             ->exists();
+    }
+
+    /**
+     * @return array{channel: string, order_ref: string}|null
+     */
+    private function parseMarketplaceSellInvoice(string $invoice): ?array
+    {
+        $orderRef = $this->orderRefFromShopeeInvoice($invoice);
+        if ($orderRef !== null) {
+            return [
+                'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                'order_ref' => $orderRef,
+            ];
+        }
+
+        $tikTokOrderRef = $this->orderRefFromTikTokInvoice($invoice);
+        if ($tikTokOrderRef !== null) {
+            return [
+                'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+                'order_ref' => $tikTokOrderRef,
+            ];
+        }
+
+        return null;
+    }
+
+    private function orderRefFromTikTokInvoice(string $invoice): ?string
+    {
+        $invoice = trim($invoice);
+        if ($invoice === '') {
+            return null;
+        }
+
+        foreach (['TT', 'TP'] as $prefix) {
+            $quoted = preg_quote($prefix, '/');
+            if (preg_match('/^'.$quoted.'-(.+)$/i', $invoice, $matches) !== 1) {
+                continue;
+            }
+
+            $rest = trim($matches[1]);
+            if ($rest === '') {
+                continue;
+            }
+
+            // Jubelio-style suffix: TT-{order_ref}-{jubelio_store_id}
+            if (preg_match('/^(.+)-(\d+)$/', $rest, $suffix) === 1 && trim($suffix[1]) !== '') {
+                return trim($suffix[1]);
+            }
+
+            return $rest;
+        }
+
+        return null;
     }
 
     private function orderRefFromShopeeInvoice(string $invoice): ?string

@@ -76,10 +76,23 @@ class OmnichannelPostSellItemMatcher
     public function resolveItemForOnOrderReservation(string $channel, array $line): ?Item
     {
         $channel = strtolower(trim($channel));
-        if ($channel !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-            return null;
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return $this->resolveItemForOnOrderReservationShopee($line);
         }
 
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            return $this->resolveItemForOnOrderReservationTikTok($line);
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $line
+     */
+    private function resolveItemForOnOrderReservationShopee(array $line): ?Item
+    {
         $itemId = isset($line['item_id']) ? (int) $line['item_id'] : 0;
         if ($itemId > 0) {
             return Item::query()->find($itemId);
@@ -91,6 +104,39 @@ class OmnichannelPostSellItemMatcher
             return Item::query()
                 ->where('shopee_item_id', $shopeeItemId)
                 ->where('shopee_model_id', $shopeeModelId)
+                ->orderBy('id')
+                ->first();
+        }
+
+        $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
+        if ($sku === '') {
+            return null;
+        }
+
+        return Item::query()
+            ->where(function ($q) use ($sku) {
+                $q->where('code', $sku)->orWhere('legacy_code', $sku);
+            })
+            ->orderBy('id')
+            ->first();
+    }
+
+    /**
+     * @param  array<string, mixed>  $line
+     */
+    private function resolveItemForOnOrderReservationTikTok(array $line): ?Item
+    {
+        $itemId = isset($line['item_id']) ? (int) $line['item_id'] : 0;
+        if ($itemId > 0) {
+            return Item::query()->find($itemId);
+        }
+
+        $productId = trim((string) ($line['tiktok_shop_product_id'] ?? ''));
+        $skuId = trim((string) ($line['tiktok_shop_sku_id'] ?? ''));
+        if ($productId !== '' && $skuId !== '') {
+            return Item::query()
+                ->where('tiktok_shop_product_id', $productId)
+                ->where('tiktok_shop_sku_id', $skuId)
                 ->orderBy('id')
                 ->first();
         }
