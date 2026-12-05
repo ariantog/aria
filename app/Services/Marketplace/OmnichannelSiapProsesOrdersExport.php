@@ -9,7 +9,7 @@ use Generator;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * CSV export for Current orders → Siap proses (unprocessed) warehouse picking.
+ * CSV export for Current orders list (same filters as visible table, all matching rows).
  */
 class OmnichannelSiapProsesOrdersExport
 {
@@ -27,8 +27,6 @@ class OmnichannelSiapProsesOrdersExport
      */
     public function rows(array $filters, ?User $viewer = null): Generator
     {
-        $filters = $this->filtersScopedToUnprocessed($filters);
-
         $query = $this->inboxQuery->ordersQuery($filters, $viewer);
         $this->stripPaginationFromQuery($query);
 
@@ -80,7 +78,7 @@ class OmnichannelSiapProsesOrdersExport
      */
     public function downloadFilename(array $filters): string
     {
-        return 'laporan siap proses '.$this->filenameDateSuffix($filters).'.csv';
+        return 'laporan pesanan '.$this->filenameDateSuffix($filters).'.csv';
     }
 
     /**
@@ -118,27 +116,4 @@ class OmnichannelSiapProsesOrdersExport
         $query->getQuery()->offset = null;
     }
 
-    /**
-     * Siap proses export always lists unprocessed ops rows; ignore list URL ops/sell_post/status params.
-     *
-     * @param  array<string, mixed>  $filters
-     * @return array<string, mixed>
-     */
-    private function filtersScopedToUnprocessed(array $filters): array
-    {
-        $bucket = MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED;
-
-        $filters['view'] = 'orders';
-        $filters['ops_bucket'] = $bucket;
-        $filters['sell_post'] = null;
-        $filters['list_status_tokens'] = [$bucket];
-        $filters['list_status'] = [
-            'mode' => 'legacy_and',
-            'tokens' => [$bucket],
-            'ops_buckets' => [$bucket],
-            'sell_posts' => [],
-        ];
-
-        return $filters;
-    }
 }

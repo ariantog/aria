@@ -404,9 +404,9 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
             <a href="{{ route('omnichannel.orders.export-siap-proses', $siapProsesExportQuery) }}"
                class="inline-flex h-9 items-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800/50 dark:text-gray-200"
                data-testid="omnichannel-siap-proses-export">
-                Export Siap proses (CSV)
+                Export (CSV)
             </a>
-            <p class="hidden max-w-xs text-[10px] text-gray-500 sm:block dark:text-gray-400">Ambil data: hanya baris belum lengkap (centang untuk paksa semua baris halaman) · Export: semua filter Siap proses.</p>
+            <p class="hidden max-w-xs text-[10px] text-gray-500 sm:block dark:text-gray-400">Ambil data: hanya baris belum lengkap (centang untuk paksa semua baris halaman) · Export: semua baris yang cocok filter halaman ini (bukan hanya halaman saat ini).</p>
         </div>
     </div>
     @endif
