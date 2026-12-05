@@ -478,6 +478,47 @@ class Item extends Model
         };
     }
 
+    /**
+     * Item list index for this SKU type with the global search box pre-filled.
+     */
+    public function catalogIndexSearchUrl(?string $code = null): string
+    {
+        return self::catalogIndexSearchUrlForCode(
+            trim((string) ($code ?? $this->code)),
+            $this->type,
+        );
+    }
+
+    /**
+     * @param  ItemType|int|string|null  $type
+     */
+    public static function catalogIndexSearchUrlForCode(string $code, mixed $type = null): string
+    {
+        $search = trim($code);
+        if ($search === '') {
+            return route('items.index');
+        }
+
+        $routeName = self::catalogIndexSearchRouteNameForType($type);
+
+        return route($routeName, ['search' => $search]);
+    }
+
+    /**
+     * @param  ItemType|int|string|null  $type
+     */
+    private static function catalogIndexSearchRouteNameForType(mixed $type): string
+    {
+        $itemType = $type instanceof ItemType ? $type : ItemType::coerce($type);
+
+        return match ($itemType) {
+            ItemType::SERVICE => 'services.index',
+            ItemType::ASSET_LANCAR => 'assetlancar.index',
+            ItemType::ASSET_TETAP => 'assettetap.index',
+            default => 'items.index',
+        };
+    }
+
     public function groupParentUrl(): ?string
     {
         if ((int) $this->group_id <= 0) {
