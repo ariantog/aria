@@ -295,12 +295,12 @@ class ScheduledTaskSeeder extends Seeder
         );
 
         \App\Models\ScheduledTask::updateOrCreate(
-            ['command' => 'omnichannel:enrich-channel-orders --limit=30'],
+            ['command' => 'omnichannel:enrich-channel-orders --limit=60'],
             [
                 'name' => 'Omnichannel enrich channel orders',
                 'frequency' => 'everyFiveMinutes',
                 'active' => true,
-                'description' => 'Loads Shopee/TikTok order detail for incomplete marketplace_channel_orders (same APIs as shadow refresh and Ambil data). Bounded batch; no sole-shop warehouse fallback.',
+                'description' => 'Loads Shopee/TikTok order detail for incomplete marketplace_channel_orders (same APIs as shadow refresh and Ambil data). Serial inline API (~1–2 min/order); default --limit=60 per 5 min tick — raise only if Shopee/TikTok rate limits stay healthy; optional --dispatch to queue jobs when app:process-queue workers are active.',
             ]
         );
 
