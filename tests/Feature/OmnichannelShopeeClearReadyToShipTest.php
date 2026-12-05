@@ -214,13 +214,14 @@ it('clears tokopedia row stuck on ready_to_ship tab with in_transit status', fun
         'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
     ]);
 
+    // Live ops_bucket filter uses platform status (IN_TRANSIT), not stale cached tab code.
     $this->actingAs($user)
         ->get(route('omnichannel.orders.index', [
             'view' => 'orders',
             'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
         ]))
         ->assertSuccessful()
-        ->assertSee('TP-STALE-RTS-1', false);
+        ->assertDontSee('TP-STALE-RTS-1', false);
 
     $this->actingAs($user)
         ->post(route('omnichannel.orders.clear-ready-to-ship', ['channel' => 'tokopedia', 'orderRef' => 'TP-STALE-RTS-1']))
