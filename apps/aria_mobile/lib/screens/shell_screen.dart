@@ -4,6 +4,7 @@ import '../api/aria_api.dart';
 import 'create_transaction_sheet.dart';
 import 'dashboard_screen.dart';
 import 'pos_sell_screen.dart';
+import 'omnichannel_awb_scan_screen.dart';
 import 'resi_scan_screen.dart';
 import 'printer_settings_screen.dart';
 import 'transactions_list_screen.dart';
@@ -95,11 +96,13 @@ class _ShellScreenState extends State<ShellScreen> {
     final actions = _mobileActions();
     final canPos = actions.contains('pos');
     final canCreate = _canCreateTransactions(actions);
-    final canScan = actions.contains('scan_resi');
+    final canScanResi = actions.contains('scan_resi');
+    final canScanOmnichannel = actions.contains('scan_omnichannel_awb');
 
     final actionKinds = <String>[
       if (canPos) 'pos',
-      if (canScan) 'scan',
+      if (canScanResi) 'scan_resi',
+      if (canScanOmnichannel) 'scan_omnichannel_awb',
       if (canCreate) 'create',
     ];
 
@@ -123,11 +126,19 @@ class _ShellScreenState extends State<ShellScreen> {
       );
     }
 
-    if (canScan) {
+    if (canScanResi) {
       return FloatingActionButton.extended(
         onPressed: _openResiScan,
         icon: const Icon(Icons.qr_code_scanner),
         label: const Text('Scan resi'),
+      );
+    }
+
+    if (canScanOmnichannel) {
+      return FloatingActionButton.extended(
+        onPressed: _openOmnichannelAwbScan,
+        icon: const Icon(Icons.qr_code_scanner),
+        label: const Text('Scan AWB Omnichannel'),
       );
     }
 
@@ -156,10 +167,20 @@ class _ShellScreenState extends State<ShellScreen> {
     );
   }
 
+  void _openOmnichannelAwbScan() {
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (c) => OmnichannelAwbScanScreen(api: _api),
+      ),
+    );
+  }
+
   void _openActionsMenu() {
     final actions = _mobileActions();
     final canPos = actions.contains('pos');
-    final canScan = actions.contains('scan_resi');
+    final canScanResi = actions.contains('scan_resi');
+    final canScanOmnichannel = actions.contains('scan_omnichannel_awb');
     final canCreate = _canCreateTransactions(actions);
 
     showModalBottomSheet<void>(
@@ -178,13 +199,22 @@ class _ShellScreenState extends State<ShellScreen> {
                   _openPosSell();
                 },
               ),
-            if (canScan)
+            if (canScanResi)
               ListTile(
                 leading: const Icon(Icons.qr_code_scanner),
                 title: const Text('Scan resi'),
                 onTap: () {
                   Navigator.pop(ctx);
                   _openResiScan();
+                },
+              ),
+            if (canScanOmnichannel)
+              ListTile(
+                leading: const Icon(Icons.local_shipping_outlined),
+                title: const Text('Scan AWB Omnichannel'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openOmnichannelAwbScan();
                 },
               ),
             if (canCreate)
