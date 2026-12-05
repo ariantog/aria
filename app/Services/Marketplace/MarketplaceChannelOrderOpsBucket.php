@@ -277,14 +277,19 @@ class MarketplaceChannelOrderOpsBucket
 
     /**
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     * @param  bool  $useCachedOpsBucketColumn  When false, membership uses live order_status/AWB predicates (list filters).
      */
-    public function applyOpsBucketFilter(Builder $query, string $opsBucket, string $channelFilter = 'all'): void
-    {
+    public function applyOpsBucketFilter(
+        Builder $query,
+        string $opsBucket,
+        string $channelFilter = 'all',
+        bool $useCachedOpsBucketColumn = true,
+    ): void {
         if ($opsBucket === self::BUCKET_ALL) {
             return;
         }
 
-        if ($this->opsBucketCodeColumnAvailable()) {
+        if ($useCachedOpsBucketColumn && $this->opsBucketCodeColumnAvailable()) {
             $query->where('ops_bucket_code', $opsBucket);
 
             return;

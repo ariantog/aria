@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Jubelioorder;
+use App\Models\MarketplaceChannelOrder;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
@@ -168,6 +169,66 @@ it('applies multi status ops buckets when filtering by order ref', function () {
     $refs = $inbox->ordersQuery($filters)->pluck('order_ref')->all();
 
     expect($refs)->toBe(['587580447102895997']);
+});
+
+it('excludes in transit and completed when stale ops_bucket_code disagrees with live bucket', function () {
+    $now = now();
+    $inTransit = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'STALE-LIST-INTRANSIT',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'SHIPPED',
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+    $completed = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'STALE-LIST-COMPLETED',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'COMPLETED',
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+    $ready = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'STALE-LIST-READY',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'READY_TO_SHIP',
+        'awb_document_requested_at' => $now,
+        'awb_printed_at' => $now,
+        'awb_scanned_at' => $now,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    MarketplaceChannelOrder::query()->whereKey($inTransit->id)->update([
+        'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+    ]);
+    MarketplaceChannelOrder::query()->whereKey($completed->id)->update([
+        'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+    ]);
+
+    $statuses = [
+        MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+        MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT,
+        MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+    ];
+
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+    $filters = $inbox->parseFilters(Request::create('/', 'GET', [
+        'view' => 'orders',
+        'status' => $statuses,
+        'date_from' => $now->copy()->subDays(30)->format('Y-m-d'),
+        'date_to' => $now->format('Y-m-d'),
+    ]));
+
+    $refs = $inbox->ordersQuery($filters)->pluck('order_ref')->all();
+
+    expect($refs)->toContain('STALE-LIST-READY')
+        ->and($refs)->not->toContain('STALE-LIST-INTRANSIT', 'STALE-LIST-COMPLETED');
 });
 
 it('unions three ops buckets when status is set without legacy ops_bucket', function () {
