@@ -35,9 +35,11 @@ it('hydrates search_item item_id_list via get_item_base_info', function () {
         $method = $request->method();
 
         if ($method === 'GET' && str_contains($url, '/api/v2/product/search_item')) {
-            expect($url)->toContain('item_name=')
-                ->and($url)->toContain('page_size=')
-                ->and($url)->toContain('item_status=NORMAL');
+            expect($url)->toContain('page_size=')
+                ->and($url)->toContain('item_status=NORMAL')
+                ->and(
+                    str_contains($url, 'item_name=') || str_contains($url, 'item_sku=')
+                )->toBeTrue();
 
             return Http::response([
                 'error' => '',
@@ -94,6 +96,63 @@ it('does not call get_item_list for plain name queries like knee', function () {
 
     expect($rows)->toBe([]);
     Http::assertNotSent(fn ($req) => str_contains($req->url(), 'get_item_list'));
+});
+
+it('finds variation via parent item_sku search and model list', function () {
+    Http::fake(function (\Illuminate\Http\Client\Request $request) {
+        $url = $request->url();
+
+        if ($request->method() === 'GET' && str_contains($url, 'search_item')) {
+            parse_str(parse_url($url, PHP_URL_QUERY) ?: '', $query);
+
+            if (($query['item_sku'] ?? '') === 'BAG-16-08') {
+                return Http::response([
+                    'error' => '',
+                    'response' => [
+                        'item_id_list' => [40623293040],
+                        'total_count' => 1,
+                    ],
+                ]);
+            }
+
+            return Http::response([
+                'error' => '',
+                'response' => ['item_id_list' => [], 'total_count' => 0],
+            ]);
+        }
+
+        if (str_contains($url, 'get_item_base_info')) {
+            return Http::response([
+                'error' => '',
+                'response' => [
+                    'item_list' => [
+                        [
+                            'item_id' => 40623293040,
+                            'item_name' => 'Marathon 2.0, Black',
+                            'item_sku' => 'BAG-16-08',
+                        ],
+                    ],
+                ],
+            ]);
+        }
+
+        return Http::response(['error' => 'unexpected', 'message' => $url], 500);
+    });
+
+    $rows = app(ShopeeStockApiService::class)->searchItems('BAG-16-08-BLACK', 10);
+
+    expect($rows)->toHaveCount(1)
+        ->and($rows[0]['item_id'])->toBe(40623293040)
+        ->and($rows[0]['item_sku'])->toBe('BAG-16-08')
+        ->and($rows[0]['item_name'])->toBe('Marathon 2.0, Black');
+});
+
+it('builds item_sku search candidates from kode variasi shapes', function () {
+    $queries = app(ShopeeStockApiService::class)->itemSkuSearchQueries('BAG-16-08-BLACK');
+
+    expect($queries)->toContain('BAG-16-08-BLACK')
+        ->and($queries)->toContain('BAG-16-08')
+        ->and($queries)->toContain('BAG-16');
 });
 
 it('does not call unpackaged model search when name search is empty', function () {

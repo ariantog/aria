@@ -555,8 +555,13 @@ class ItemsController extends Controller
             $summaries = $stockApi->discoverCandidatesForSku($ariaSku);
         }
 
+        $exactSkuRows = $stockApi->searchRowsForExactModelSku($ariaSku);
+        if (strcasecmp($query, $ariaSku) !== 0 && $stockApi->looksLikeVariationCode($query)) {
+            $exactSkuRows = array_merge($exactSkuRows, $stockApi->searchRowsForExactModelSku($query));
+        }
+
         $results = $stockApi->mergeSearchResultRows(array_merge(
-            $stockApi->searchRowsForExactModelSku($ariaSku),
+            $exactSkuRows,
             $stockApi->expandSearchResultsWithModels($summaries, $ariaSku),
         ));
 
