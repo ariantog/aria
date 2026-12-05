@@ -32,6 +32,7 @@ it('does not regress shopee ready_to_ship from stale shadow processed on finish 
         'order_status' => 'READY_TO_SHIP',
         'awb_document_requested_at' => now()->subHour(),
         'awb_printed_at' => now(),
+        'awb_scanned_at' => now(),
         'last_event_at' => now(),
         'first_received_at' => now()->subDay(),
     ]);
@@ -41,7 +42,7 @@ it('does not regress shopee ready_to_ship from stale shadow processed on finish 
     $order->refresh();
     expect($order->order_status)->toBe('READY_TO_SHIP')
         ->and(app(MarketplaceChannelOrderOpsBucket::class)->resolveOpsBucketCodeForOrder($order))
-        ->not->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 });
 
 it('promotes shopee processed to ready_to_ship after pipeline when awb printed', function () {
