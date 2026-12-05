@@ -161,7 +161,7 @@ class MarketplaceWebhookInboxQuery
         $this->applyOrderRef($query, $filters);
         $this->applyTracking($query, $filters);
 
-        $skipOpsBucket = filled($filters['order_ref'] ?? null) || filled($filters['tracking'] ?? null);
+        $skipOpsBucket = filled($filters['tracking'] ?? null);
         if (! $skipOpsBucket) {
             $this->listStatusFilter->applyToOrdersQuery($query, $filters, $filters['channel'], false);
         }
