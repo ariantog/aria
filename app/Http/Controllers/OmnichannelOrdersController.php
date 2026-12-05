@@ -21,6 +21,7 @@ use App\Services\Marketplace\OmnichannelUserWarehouseScope;
 use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use App\Services\Marketplace\OmnichannelOpsBucketStatsCache;
+use App\Services\Marketplace\OmnichannelMarketplaceApiJsonService;
 use App\Services\Marketplace\OmnichannelOrderDetailReader;
 use App\Services\Marketplace\OmnichannelOrderStockPostPresenter;
 use App\Services\Marketplace\OmnichannelOrderSellPostListState;
@@ -558,6 +559,40 @@ class OmnichannelOrdersController extends Controller
         return $this->showChannelPage($request, 'tokopedia', $orderRef, $detailReader, $statusPresenter);
     }
 
+    public function shopeeApiJson(
+        Request $request,
+        string $ordersn,
+        OmnichannelMarketplaceApiJsonService $apiJson,
+    ): JsonResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        if (! $this->shopeeOrderExistsForApiJson($ordersn)) {
+            abort(404);
+        }
+
+        $forceRefresh = $request->isMethod('POST') || $request->boolean('refresh');
+        $payload = $apiJson->shopeeOrderDetailJson($ordersn, $forceRefresh);
+
+        return response()->json($this->filterApiJsonResponse($payload));
+    }
+
+    public function tikTokApiJson(
+        Request $request,
+        string $orderRef,
+        OmnichannelMarketplaceApiJsonService $apiJson,
+    ): JsonResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        if (! $this->tikTokOrderExistsForApiJson($orderRef)) {
+            abort(404);
+        }
+
+        $forceRefresh = $request->isMethod('POST') || $request->boolean('refresh');
+        $payload = $apiJson->tikTokOrderDetailJson($orderRef, $forceRefresh);
+
+        return response()->json($this->filterApiJsonResponse($payload));
+    }
+
     public function showChannelPage(
         Request $request,
         string $channel,
@@ -589,19 +624,22 @@ class OmnichannelOrdersController extends Controller
         $awbScanSkip = $this->awbScanSkipViewState($storageChannel, $orderRef, $channel);
         $readyToShipClear = $this->readyToShipClearViewState($storageChannel, $orderRef, strtolower($channel));
 
+        $urlChannel = strtolower($channel);
+
         return view('omnichannel.channel-order-show', [
             'channelLabel' => $channel === 'tokopedia' ? 'Tokopedia' : ucfirst($storageChannel),
             'storageChannel' => $storageChannel,
-            'urlChannel' => strtolower($channel),
+            'urlChannel' => $urlChannel,
             'detail' => $detail,
             'statusPresenter' => $statusPresenter,
             'manualPost' => $manualPost,
             'stockPost' => $stockPost,
-            'liveUpdateUrl' => $this->channelOrderLiveUpdateRoute(strtolower($channel), $orderRef),
+            'liveUpdateUrl' => $this->channelOrderLiveUpdateRoute($urlChannel, $orderRef),
             'awbScanSkip' => $awbScanSkip,
             'readyToShipClear' => $readyToShipClear,
             'detailFetchedNow' => (bool) ($detailFetchHints['detailFetchedNow'] ?? false),
             'detailFromCache' => (bool) ($detailFetchHints['detailFromCache'] ?? false),
+            'marketplaceApiJsonUrl' => $this->marketplaceApiJsonRoute($urlChannel, $orderRef),
         ]);
     }
 
@@ -1371,6 +1409,64 @@ class OmnichannelOrdersController extends Controller
             'tokopedia' => 'tiktok',
             default => $channel,
         };
+    }
+
+    private function marketplaceApiJsonRoute(string $urlChannel, string $orderRef): ?string
+    {
+        return match ($urlChannel) {
+            'shopee' => route('omnichannel.shopee.api-json', ['ordersn' => $orderRef]),
+            'tiktok', 'tokopedia' => route('omnichannel.tiktok.api-json', ['orderRef' => $orderRef]),
+            default => null,
+        };
+    }
+
+    private function shopeeOrderExistsForApiJson(string $ordersn): bool
+    {
+        $hasShadow = Schema::hasTable('marketplace_order_shadows')
+            && MarketplaceOrderShadow::query()
+                ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
+                ->where('external_order_sn', $ordersn)
+                ->exists();
+
+        $hasChannelOrder = Schema::hasTable('marketplace_channel_orders')
+            && MarketplaceChannelOrder::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                ->where('order_ref', $ordersn)
+                ->exists();
+
+        return $hasShadow || $hasChannelOrder;
+    }
+
+    private function tikTokOrderExistsForApiJson(string $orderRef): bool
+    {
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return false;
+        }
+
+        return MarketplaceChannelOrder::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('order_ref', $orderRef)
+            ->exists();
+    }
+
+    /**
+     * @param  array{ok: bool, fetched_at: string|null, source: string, body: mixed, error?: string|null}  $payload
+     * @return array{ok: bool, fetched_at: string|null, source: string, body: mixed, error?: string}
+     */
+    private function filterApiJsonResponse(array $payload): array
+    {
+        $out = [
+            'ok' => (bool) ($payload['ok'] ?? false),
+            'fetched_at' => $payload['fetched_at'] ?? null,
+            'source' => (string) ($payload['source'] ?? 'unknown'),
+            'body' => $payload['body'] ?? null,
+        ];
+
+        if (filled($payload['error'] ?? null)) {
+            $out['error'] = (string) $payload['error'];
+        }
+
+        return $out;
     }
 
     public function requestShippingDocuments(
