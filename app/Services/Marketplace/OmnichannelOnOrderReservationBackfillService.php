@@ -115,6 +115,12 @@ class OmnichannelOnOrderReservationBackfillService
                 if (isset($line['shopee_model_id']) && (int) $line['shopee_model_id'] > 0) {
                     $row['shopee_model_id'] = (int) $line['shopee_model_id'];
                 }
+                if (filled($line['tiktok_shop_product_id'] ?? null)) {
+                    $row['tiktok_shop_product_id'] = (string) $line['tiktok_shop_product_id'];
+                }
+                if (filled($line['tiktok_shop_sku_id'] ?? null)) {
+                    $row['tiktok_shop_sku_id'] = (string) $line['tiktok_shop_sku_id'];
+                }
 
                 return $row;
             }, $lines);

@@ -175,6 +175,57 @@ it('does not release on_order for legacy shopee-push placeholder without reserva
         ->and(app(ShopeeJubelioSellOnOrderRelease::class)->shouldReleaseForTransaction($transaction))->toBeFalse();
 });
 
+it('releases on_order when native tiktok marketplace sell posts with tt invoice', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create();
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 12,
+        'on_order' => 4,
+    ]);
+
+    MarketplaceOnOrderReservation::create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => '5790999',
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 4,
+    ]);
+
+    $transaction = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'invoice' => 'TT-5790999',
+        'sender_id' => $warehouse->id,
+        'sender_type' => $warehouse->type,
+        'receiver_id' => $customer->id,
+        'receiver_type' => $customer->type,
+        'status' => Transaction::STATUS_COMPLETED,
+    ]);
+
+    TransactionDetail::factory()->create([
+        'transaction_id' => $transaction->id,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+        'item_id' => $item->id,
+        'quantity' => 3,
+        'transaction_type' => Transaction::TYPE_SELL,
+    ]);
+
+    app(TransactionService::class)->handleTransaction($transaction->fresh('details'));
+
+    $row = WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->first();
+
+    expect((float) $row->quantity)->toBe(9.0)
+        ->and((float) $row->on_order)->toBe(1.0);
+});
+
 it('does not release on_order for non-shopee jubelio invoice', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $customer = Addrbook::factory()->customer()->create();

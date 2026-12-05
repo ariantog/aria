@@ -2,9 +2,9 @@
 
 namespace App\Services\Marketplace;
 
-use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
+use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use App\Services\WarehouseOnOrderService;
@@ -21,6 +21,7 @@ class TikTokShopWebhookOnOrderApplicator
         private TikTokOrderLineSummary $lineSummary,
         private WarehouseOnOrderService $warehouseOnOrder,
         private TikTokShopOpenApiService $openApi,
+        private OmnichannelPostSellItemMatcher $itemMatcher,
     ) {}
 
     public function enabled(): bool
@@ -185,18 +186,12 @@ class TikTokShopWebhookOnOrderApplicator
         }
 
         foreach ($lines as $line) {
-            $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
             $qty = (float) ($line['qty'] ?? 0);
-            if ($sku === '' || $qty <= 0) {
+            if ($qty <= 0) {
                 continue;
             }
 
-            $item = Item::query()
-                ->where('code', $sku)
-                ->orWhere('legacy_code', $sku)
-                ->orderBy('id')
-                ->first();
-
+            $item = $this->itemMatcher->resolveItemForOnOrderReservation($channel, $line);
             if ($item === null) {
                 continue;
             }
@@ -222,7 +217,9 @@ class TikTokShopWebhookOnOrderApplicator
                 'qty' => $qty,
             ]);
 
-            $this->warehouseOnOrder->reserveSkuLines($warehouseId, [['sku' => $sku, 'qty' => $qty]]);
+            if ($this->warehouseOnOrder->columnAvailable()) {
+                WarehouseItem::applyOnOrderDelta($warehouseId, $itemId, $qty);
+            }
         }
     }
 }

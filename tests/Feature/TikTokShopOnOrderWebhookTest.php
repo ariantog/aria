@@ -5,6 +5,8 @@ use App\Models\Item;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\TiktokShopSync;
 use App\Models\WarehouseItem;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\TikTokShopWebhookOnOrderApplicator;
 use App\Services\TikTokShop\TikTokShopWebhookSignatureVerifier;
 
 beforeEach(function () {
@@ -91,6 +93,42 @@ it('increases on_order not physical qty on tiktok awaiting shipment webhook', fu
     )->assertOk();
 
     $row->refresh();
+    expect((float) $row->on_order)->toBe(2.0)
+        ->and(MarketplaceOnOrderReservation::count())->toBe(1);
+});
+
+it('reserves on_order from tiktok product sku link when seller sku is empty', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create([
+        'code' => 'TT-LINKED-RESERVE',
+        'tiktok_shop_product_id' => 'PROD-LINK-RES',
+        'tiktok_shop_sku_id' => 'SKU-LINK-RES',
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 12,
+        'on_order' => 0,
+    ]);
+
+    app(TikTokShopWebhookOnOrderApplicator::class)->applyLines(
+        MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'TTS-LINK-RES-1',
+        $warehouse->id,
+        [[
+            'qty' => 2,
+            'sku' => '',
+            'tiktok_shop_product_id' => 'PROD-LINK-RES',
+            'tiktok_shop_sku_id' => 'SKU-LINK-RES',
+        ]],
+    );
+
+    $row = WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->first();
+
     expect((float) $row->on_order)->toBe(2.0)
         ->and(MarketplaceOnOrderReservation::count())->toBe(1);
 });
