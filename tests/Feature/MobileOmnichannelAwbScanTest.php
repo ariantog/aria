@@ -2,10 +2,14 @@
 
 use App\Models\Addrbook;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\Setting;
 use App\Models\Shopeesync;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
+use App\Services\Marketplace\OmnichannelShopeeOrderTrackingPersist;
 use App\Services\PermissionGenerator;
+use App\Services\Shopee\ShopeeAdminOpenApiService;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 
 beforeEach(function () {
@@ -180,6 +184,168 @@ it('resolves order by order_ref barcode', function () {
     ])
         ->assertCreated()
         ->assertJsonPath('created.0.order_ref', 'ORDERSN-55');
+});
+
+it('scans shopee by tracking after minta persist simulation', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::query()->create([
+        'shop_id' => 90100,
+        'warehouse_id' => $warehouse->id,
+        'shopee_location_id' => 'LOC-PERSIST',
+        'shopee_warehouse_id' => 90100,
+        'shopee_warehouse_name' => 'Shopee Persist',
+    ]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => '241205PERSIST',
+        'shop_ref' => '90100',
+        'order_status' => 'READY_TO_SHIP',
+        'aria_warehouse_id' => $warehouse->id,
+        'awb_document_requested_at' => now()->subHour(),
+        'awb_printed_at' => now(),
+        'tracking_number' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    app(OmnichannelShopeeOrderTrackingPersist::class)->persistForShopChannel('shopee', [
+        '241205PERSIST' => 'SPX-MINTA-PERSIST',
+    ]);
+
+    $this->actingAs($user, 'sanctum')->postJson('/api/mobile/v1/omnichannel/awb-scan', [
+        'warehouse_id' => $warehouse->id,
+        'barcodes' => ['SPX-MINTA-PERSIST'],
+    ])
+        ->assertCreated()
+        ->assertJsonPath('created.0.order_ref', '241205PERSIST');
+
+    $order->refresh();
+    expect($order->awb_scanned_at)->not->toBeNull()
+        ->and($order->tracking_number)->toBe('SPX-MINTA-PERSIST');
+});
+
+it('matches tracking_number case insensitively', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::query()->create([
+        'shop_id' => 90101,
+        'warehouse_id' => $warehouse->id,
+        'shopee_location_id' => 'LOC-CI',
+        'shopee_warehouse_id' => 90101,
+        'shopee_warehouse_name' => 'Shopee CI',
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'CASE-INS-1',
+        'shop_ref' => '90101',
+        'order_status' => 'READY_TO_SHIP',
+        'aria_warehouse_id' => $warehouse->id,
+        'awb_document_requested_at' => now(),
+        'awb_printed_at' => now(),
+        'tracking_number' => 'spx-mixed-case',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $this->actingAs($user, 'sanctum')->postJson('/api/mobile/v1/omnichannel/awb-scan', [
+        'warehouse_id' => $warehouse->id,
+        'barcodes' => ['SPX-MIXED-CASE'],
+    ])
+        ->assertCreated()
+        ->assertJsonPath('created.0.order_ref', 'CASE-INS-1');
+});
+
+it('resolves shopee scan via bounded tracking fallback when db tracking empty', function () {
+    config([
+        'services.shopee_admin.partner_id' => '2053195',
+        'services.shopee_admin.partner_key' => 'test-admin-partner-key',
+        'services.shopee_admin.base_url' => 'https://partner.shopeemobile.com',
+        'services.shopee_admin.primary_shop_id' => 90102,
+    ]);
+
+    Setting::query()->updateOrCreate(
+        ['slug' => ShopeeAdminOpenApiService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'shopee_admin',
+            'name' => 'Shopee Admin OAuth',
+            'value' => [
+                'shop_id' => 90102,
+                'access_token' => 'access-scan-fallback',
+                'refresh_token' => 'refresh-scan-fallback',
+                'expires_at' => now()->addHours(2)->toIso8601String(),
+            ],
+        ]
+    );
+
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::query()->create([
+        'shop_id' => 90102,
+        'warehouse_id' => $warehouse->id,
+        'shopee_location_id' => 'LOC-FB',
+        'shopee_warehouse_id' => 90102,
+        'shopee_warehouse_name' => 'Shopee Fallback',
+    ]);
+
+    $orderSn = '241205FALLBACK';
+    $tracking = 'SPX-FALLBACK-99';
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $orderSn,
+        'shop_ref' => '90102',
+        'order_status' => 'READY_TO_SHIP',
+        'aria_warehouse_id' => $warehouse->id,
+        'awb_document_requested_at' => now(),
+        'awb_printed_at' => now(),
+        'tracking_number' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderSn,
+                        'order_status' => 'READY_TO_SHIP',
+                        'tracking_number' => '',
+                        'package_list' => [],
+                    ],
+                ],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_tracking_number*' => Http::response([
+            'error' => '',
+            'response' => ['tracking_number' => $tracking],
+        ]),
+    ]);
+
+    $this->actingAs($user, 'sanctum')->postJson('/api/mobile/v1/omnichannel/awb-scan', [
+        'warehouse_id' => $warehouse->id,
+        'barcodes' => [$tracking],
+    ])
+        ->assertCreated()
+        ->assertJsonPath('created.0.order_ref', $orderSn);
+
+    $order = MarketplaceChannelOrder::query()
+        ->where('order_ref', $orderSn)
+        ->first();
+
+    expect($order)->not->toBeNull()
+        ->and($order->tracking_number)->toBe($tracking)
+        ->and($order->awb_scanned_at)->not->toBeNull();
 });
 
 it('exposes scan_omnichannel_awb in mobile actions when omnichannel-orders is granted', function () {
