@@ -4,6 +4,8 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
+use Illuminate\Support\Facades\Schema;
+
 /**
  * Heal Menunggu label when TikTok already has tracking on an arranged order (stale awb_document_*).
  */
@@ -21,6 +23,7 @@ class OmnichannelTikTokAwbStaleHeal
         private MarketplaceChannelOrderAwbDocumentState $awbDocumentState,
         private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
         private TikTokShopOpenApiService $tikTokOpenApi,
+        private MarketplaceWebhookStatusPresenter $statusPresenter,
     ) {}
 
     public function healOrder(MarketplaceChannelOrder $order): bool
@@ -29,7 +32,7 @@ class OmnichannelTikTokAwbStaleHeal
             return false;
         }
 
-        return $this->applyReadyStamp($order);
+        return $this->applyReadyStamp($order, null);
     }
 
     /**
@@ -47,8 +50,11 @@ class OmnichannelTikTokAwbStaleHeal
 
         $order = $order->fresh() ?? $order;
 
+        $statusSynced = $this->syncOrderStatusFromApiDetail($order, $apiResponse);
+        $order = $order->fresh() ?? $order;
+
         if (filled($order->awb_document_ready_at ?? null)) {
-            return false;
+            return $statusSynced;
         }
 
         $status = $this->resolveStatusFromDetail($order, $apiResponse);
@@ -70,7 +76,55 @@ class OmnichannelTikTokAwbStaleHeal
             return false;
         }
 
-        return $this->applyReadyStamp($order);
+        return $this->applyReadyStamp($order, $apiResponse);
+    }
+
+    /**
+     * Persist TikTok get_order_detail status on the channel row (ops bucket + Siap kirim tabs).
+     *
+     * @param  array<string, mixed>|null  $apiResponse
+     */
+    public function syncOrderStatusFromApiDetail(MarketplaceChannelOrder $order, ?array $apiResponse): bool
+    {
+        if (! Schema::hasColumn('marketplace_channel_orders', 'order_status')) {
+            return false;
+        }
+
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            return false;
+        }
+
+        $orderRow = $this->tikTokOpenApi->extractFirstOrder($apiResponse);
+        if (! is_array($orderRow)) {
+            return false;
+        }
+
+        $ingestStatus = isset($orderRow['order_status']) ? trim((string) $orderRow['order_status']) : '';
+        if ($ingestStatus === '') {
+            return false;
+        }
+
+        $payload = is_array($apiResponse) ? $apiResponse : [];
+        $summaryStatus = $this->statusPresenter->resolveSummaryStatusForChannelOrder(
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            $ingestStatus,
+            $payload,
+        );
+
+        if ($summaryStatus === null
+            || ! $this->statusPresenter->shouldReplaceChannelOrderStatus(
+                MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+                $order->order_status,
+                $summaryStatus,
+            )) {
+            return false;
+        }
+
+        $order->order_status = $summaryStatus;
+        $order->save();
+        $this->postSellFlagsRefresher->refreshOrder($order);
+
+        return true;
     }
 
     public function orderQualifies(MarketplaceChannelOrder $order): bool
@@ -94,12 +148,18 @@ class OmnichannelTikTokAwbStaleHeal
         return $this->statusEligibleForHeal((string) ($order->order_status ?? ''));
     }
 
-    private function applyReadyStamp(MarketplaceChannelOrder $order): bool
+    /**
+     * @param  array<string, mixed>|null  $apiResponse
+     */
+    private function applyReadyStamp(MarketplaceChannelOrder $order, ?array $apiResponse): bool
     {
         $orderRef = trim((string) $order->order_ref);
         if ($orderRef === '') {
             return false;
         }
+
+        $this->syncOrderStatusFromApiDetail($order, $apiResponse);
+        $order = $order->fresh() ?? $order;
 
         $channel = MarketplaceWebhookRecorder::CHANNEL_TIKTOK;
 

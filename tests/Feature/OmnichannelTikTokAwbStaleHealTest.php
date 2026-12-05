@@ -18,6 +18,12 @@ beforeEach(function () {
             '--path' => 'database/migrations/2026_11_24_220000_add_awb_document_ready_columns_to_marketplace_channel_orders.php',
         ]);
     }
+
+    if (! Schema::hasColumn('marketplace_channel_orders', 'ops_bucket_code')) {
+        $this->artisan('migrate', [
+            '--path' => 'database/migrations/2026_12_03_140000_add_ops_bucket_and_kpi_flags_to_marketplace_channel_orders.php',
+        ]);
+    }
 });
 
 it('clears awb requested when tiktok minta awb prepare fails', function () {
@@ -130,7 +136,7 @@ it('heals awaiting collection with tracking into awb ready', function () {
 });
 
 it('heal artisan command marks ready for stale menunggu rows', function () {
-    $order = createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder([
         'channel' => 'tiktok',
         'order_ref' => 'HEAL-CMD-1',
         'order_status' => 'AWAITING_COLLECTION',
@@ -141,10 +147,239 @@ it('heal artisan command marks ready for stale menunggu rows', function () {
         'first_received_at' => now()->subDays(2),
     ]);
 
-    $this->artisan('omnichannel:heal-tiktok-awb-stale', ['--order-ref' => 'HEAL-CMD-1'])
+    $this->artisan('omnichannel:heal-tiktok-awb-stale', [
+        '--order-ref' => 'HEAL-CMD-1',
+        '--no-enrich' => true,
+    ])->assertSuccessful();
+
+    expect(MarketplaceChannelOrder::query()->where('order_ref', 'HEAL-CMD-1')->value('awb_document_ready_at'))
+        ->not->toBeNull();
+});
+
+it('heal artisan command by order ref heals in transit without requested at', function () {
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => 'HEAL-IN-TRANSIT-1',
+        'order_status' => 'IN_TRANSIT',
+        'tracking_number' => 'JY999',
+        'awb_document_requested_at' => null,
+        'awb_document_ready_at' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(2),
+    ]);
+
+    $this->artisan('omnichannel:heal-tiktok-awb-stale', [
+        '--order-ref' => 'HEAL-IN-TRANSIT-1',
+        '--no-enrich' => true,
+    ])
+        ->assertSuccessful()
+        ->expectsOutputToContain('disembuhkan: 1');
+
+    $order->refresh();
+    expect($order->awb_document_ready_at)->not->toBeNull()
+        ->and($order->awb_document_requested_at)->not->toBeNull();
+});
+
+it('heal artisan command enriches awaiting collection to in transit then marks awb ready', function () {
+    config([
+        'tiktok_shop.driver' => 'live',
+        'tiktok_shop.app_key' => 'test-app-key',
+        'tiktok_shop.app_secret' => 'test-app-secret',
+        'tiktok_shop.shop_cipher' => 'test-shop-cipher',
+        'tiktok_shop.api_base_url' => 'https://open-api.tiktokglobalshop.com',
+        'tiktok_shop.order_api_version' => '202507',
+    ]);
+
+    Setting::query()->updateOrCreate(
+        ['slug' => TikTokShopOAuthService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'tiktok_shop',
+            'name' => 'TikTok Shop OAuth',
+            'value' => [
+                'access_token' => 'live-access-token',
+                'refresh_token' => 'refresh-token',
+                'expires_at' => now()->addHours(2)->toIso8601String(),
+            ],
+        ]
+    );
+
+    $orderRef = '587448129058866288';
+
+    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderRef) {
+        if (str_contains((string) $request->url(), '/order/202507/orders')) {
+            return Http::response([
+                'code' => 0,
+                'data' => [
+                    'orders' => [
+                        [
+                            'id' => $orderRef,
+                            'order_status' => 'IN_TRANSIT',
+                            'tracking_number' => 'JY2442768540',
+                        ],
+                    ],
+                ],
+            ]);
+        }
+
+        return Http::response(['code' => 0, 'data' => []]);
+    });
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => $orderRef,
+        'shop_ref' => 'test-shop-cipher',
+        'order_status' => 'AWAITING_COLLECTION',
+        'tracking_number' => 'JY2442768540',
+        'awb_document_requested_at' => now()->subDays(3),
+        'awb_document_ready_at' => null,
+        'last_event_at' => now()->subDays(3),
+        'first_received_at' => now()->subDays(4),
+    ]);
+
+    $this->artisan('omnichannel:heal-tiktok-awb-stale', ['--order-ref' => $orderRef])
+        ->assertSuccessful()
+        ->expectsOutputToContain('disembuhkan: 1');
+
+    $order->refresh();
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+
+    expect(strtoupper((string) $order->order_status))->toBe('IN_TRANSIT')
+        ->and($order->awb_document_ready_at)->not->toBeNull()
+        ->and($order->ops_bucket_code)->not->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP)
+        ->and($ops->resolveOpsBucketCodeForOrder($order))->not->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+});
+
+it('sync command persists in transit when awb already ready', function () {
+    config([
+        'tiktok_shop.driver' => 'live',
+        'tiktok_shop.app_key' => 'test-app-key',
+        'tiktok_shop.app_secret' => 'test-app-secret',
+        'tiktok_shop.shop_cipher' => 'test-shop-cipher',
+        'tiktok_shop.api_base_url' => 'https://open-api.tiktokglobalshop.com',
+        'tiktok_shop.order_api_version' => '202507',
+    ]);
+
+    Setting::query()->updateOrCreate(
+        ['slug' => TikTokShopOAuthService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'tiktok_shop',
+            'name' => 'TikTok Shop OAuth',
+            'value' => [
+                'access_token' => 'live-access-token',
+                'refresh_token' => 'refresh-token',
+                'expires_at' => now()->addHours(2)->toIso8601String(),
+            ],
+        ]
+    );
+
+    $orderRef = '587448129058866288';
+
+    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderRef) {
+        if (str_contains((string) $request->url(), '/order/202507/orders')) {
+            return Http::response([
+                'code' => 0,
+                'data' => [
+                    'orders' => [
+                        [
+                            'id' => $orderRef,
+                            'order_status' => 'IN_TRANSIT',
+                            'tracking_number' => 'JY2442768540',
+                        ],
+                    ],
+                ],
+            ]);
+        }
+
+        return Http::response(['code' => 0, 'data' => []]);
+    });
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => $orderRef,
+        'shop_ref' => 'test-shop-cipher',
+        'order_status' => 'AWAITING_COLLECTION',
+        'tracking_number' => 'JY2442768540',
+        'awb_document_requested_at' => now()->subDays(2),
+        'awb_document_ready_at' => now()->subDay(),
+        'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+        'last_event_at' => now()->subDays(2),
+        'first_received_at' => now()->subDays(3),
+    ]);
+
+    $this->artisan('omnichannel:sync-channel-order-status', [
+        '--channel' => 'tiktok',
+        '--order-ref' => $orderRef,
+    ])
+        ->assertSuccessful()
+        ->expectsOutputToContain('IN_TRANSIT');
+
+    $order->refresh();
+    expect(strtoupper((string) $order->order_status))->toBe('IN_TRANSIT')
+        ->and($order->ops_bucket_code)->not->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+});
+
+it('heal by order ref syncs status when awb already ready', function () {
+    config([
+        'tiktok_shop.driver' => 'live',
+        'tiktok_shop.app_key' => 'test-app-key',
+        'tiktok_shop.app_secret' => 'test-app-secret',
+        'tiktok_shop.shop_cipher' => 'test-shop-cipher',
+        'tiktok_shop.api_base_url' => 'https://open-api.tiktokglobalshop.com',
+        'tiktok_shop.order_api_version' => '202507',
+    ]);
+
+    Setting::query()->updateOrCreate(
+        ['slug' => TikTokShopOAuthService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'tiktok_shop',
+            'name' => 'TikTok Shop OAuth',
+            'value' => [
+                'access_token' => 'live-access-token',
+                'refresh_token' => 'refresh-token',
+                'expires_at' => now()->addHours(2)->toIso8601String(),
+            ],
+        ]
+    );
+
+    $orderRef = 'STUCK-AWB-READY-1';
+
+    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderRef) {
+        if (str_contains((string) $request->url(), '/order/202507/orders')) {
+            return Http::response([
+                'code' => 0,
+                'data' => [
+                    'orders' => [
+                        [
+                            'id' => $orderRef,
+                            'order_status' => 'IN_TRANSIT',
+                            'tracking_number' => 'JY1',
+                        ],
+                    ],
+                ],
+            ]);
+        }
+
+        return Http::response(['code' => 0, 'data' => []]);
+    });
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => $orderRef,
+        'shop_ref' => 'test-shop-cipher',
+        'order_status' => 'AWAITING_COLLECTION',
+        'tracking_number' => 'JY1',
+        'awb_document_ready_at' => now(),
+        'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    $this->artisan('omnichannel:heal-tiktok-awb-stale', ['--order-ref' => $orderRef])
         ->assertSuccessful();
 
-    expect($order->fresh()->awb_document_ready_at)->not->toBeNull();
+    $order = MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->first();
+    expect(strtoupper((string) $order->order_status))->toBe('IN_TRANSIT')
+        ->and($order->ops_bucket_code)->not->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 });
 
 it('persists in transit status from tiktok detail enrich', function () {
