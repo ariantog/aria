@@ -2,6 +2,9 @@
 
 namespace App\Services\Marketplace;
 
+use App\Models\MarketplaceChannelOrder;
+use Illuminate\Support\Facades\Schema;
+
 /**
  * Normalizes raw marketplace webhook statuses for storage display and coarse ops buckets.
  *
@@ -22,9 +25,9 @@ class MarketplaceWebhookStatusPresenter
     private const SUMMARY_STATUS_RANK = [
         'shopee' => [
             'UNPAID' => 10,
-            'READY_TO_SHIP' => 50,
-            'PROCESSED' => 50,
-            'RETRY_SHIP' => 50,
+            'PROCESSED' => 48,
+            'READY_TO_SHIP' => 52,
+            'RETRY_SHIP' => 52,
             'SHIPPED' => 70,
             'TO_CONFIRM_RECEIVE' => 70,
             'COMPLETED' => 90,
@@ -35,8 +38,8 @@ class MarketplaceWebhookStatusPresenter
         'tiktok' => [
             'UNPAID' => 10,
             'ON_HOLD' => 10,
-            'AWAITING_SHIPMENT' => 50,
-            'AWAITING_COLLECTION' => 50,
+            'AWAITING_SHIPMENT' => 48,
+            'AWAITING_COLLECTION' => 52,
             'PARTIALLY_SHIPPING' => 70,
             'IN_TRANSIT' => 70,
             'DELIVERED' => 70,
@@ -48,8 +51,8 @@ class MarketplaceWebhookStatusPresenter
         'tokopedia' => [
             'UNPAID' => 10,
             'ON_HOLD' => 10,
-            'AWAITING_SHIPMENT' => 50,
-            'AWAITING_COLLECTION' => 50,
+            'AWAITING_SHIPMENT' => 48,
+            'AWAITING_COLLECTION' => 52,
             'PARTIALLY_SHIPPING' => 70,
             'IN_TRANSIT' => 70,
             'DELIVERED' => 70,
@@ -259,7 +262,69 @@ class MarketplaceWebhookStatusPresenter
             return true;
         }
 
-        return $incomingRank >= $currentRank;
+        return $incomingRank > $currentRank;
+    }
+
+    /**
+     * Detail enrich / AWB heal status persist — rank rules plus block regression when AWB work already advanced.
+     */
+    public function shouldReplaceChannelOrderStatusFromEnrich(
+        MarketplaceChannelOrder $order,
+        ?string $incoming,
+    ): bool {
+        if ($incoming === null || trim($incoming) === '') {
+            return false;
+        }
+
+        $channel = strtolower((string) $order->channel);
+        if (! in_array($channel, [self::CHANNEL_SHOPEE, self::CHANNEL_TIKTOK], true)) {
+            return false;
+        }
+
+        if (! $this->shouldReplaceChannelOrderStatus($channel, $order->order_status, $incoming)) {
+            return false;
+        }
+
+        return ! $this->shouldBlockEnrichFulfillmentDowngrade($order, $channel, $incoming);
+    }
+
+    public function shouldBlockEnrichFulfillmentDowngrade(
+        MarketplaceChannelOrder $order,
+        string $channel,
+        ?string $incoming,
+    ): bool {
+        if (! $this->orderHasAwbFulfillmentProgress($order)) {
+            return false;
+        }
+
+        $currentRank = $this->summaryStatusRank($channel, $order->order_status);
+        $incomingRank = $this->summaryStatusRank($channel, $incoming);
+
+        if ($currentRank === null || $incomingRank === null) {
+            return false;
+        }
+
+        return $incomingRank < $currentRank;
+    }
+
+    private function orderHasAwbFulfillmentProgress(MarketplaceChannelOrder $order): bool
+    {
+        if (Schema::hasColumn('marketplace_channel_orders', 'awb_printed_at')
+            && $order->awb_printed_at !== null) {
+            return true;
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'awb_document_requested_at')
+            && $order->awb_document_requested_at !== null) {
+            return true;
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'awb_document_ready_at')
+            && $order->awb_document_ready_at !== null) {
+            return true;
+        }
+
+        return false;
     }
 
     public function shouldPromoteShopeeStatusAfterAwb(?string $currentStatus): bool
@@ -292,7 +357,15 @@ class MarketplaceWebhookStatusPresenter
             return false;
         }
 
-        return $rank <= 50;
+        $readyRank = $this->summaryStatusRank($channel, $channel === self::CHANNEL_SHOPEE
+            ? 'READY_TO_SHIP'
+            : 'AWAITING_COLLECTION');
+
+        if ($readyRank === null) {
+            return $rank <= 50;
+        }
+
+        return $rank < $readyRank;
     }
 
     /**

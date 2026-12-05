@@ -112,11 +112,7 @@ class OmnichannelTikTokAwbStaleHeal
         );
 
         if ($summaryStatus === null
-            || ! $this->statusPresenter->shouldReplaceChannelOrderStatus(
-                MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
-                $order->order_status,
-                $summaryStatus,
-            )) {
+            || ! $this->statusPresenter->shouldReplaceChannelOrderStatusFromEnrich($order, $summaryStatus)) {
             return false;
         }
 

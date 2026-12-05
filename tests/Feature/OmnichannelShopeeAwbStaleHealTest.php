@@ -267,3 +267,26 @@ it('syncs channel order status forward from get_order_detail row', function () {
     expect($synced)->toBeTrue();
     expect($order->fresh()->order_status)->toBe('READY_TO_SHIP');
 });
+
+it('does not sync lagging processed from get_order_detail when awb already printed', function () {
+    // Regression: 2612054BY5NJSV — Siap kirim must not revert to Siap proses on Ambil data.
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => '2612054BY5NJSV-SYNC',
+        'shop_ref' => '100',
+        'order_status' => 'READY_TO_SHIP',
+        'awb_document_requested_at' => now()->subHour(),
+        'awb_printed_at' => now(),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    $synced = app(OmnichannelShopeeAwbStaleHeal::class)->syncOrderStatusFromOrderRow($order, [
+        'order_sn' => '2612054BY5NJSV-SYNC',
+        'order_status' => 'PROCESSED',
+        'shipping_carrier' => 'SPX Express',
+    ]);
+
+    expect($synced)->toBeFalse();
+    expect($order->fresh()->order_status)->toBe('READY_TO_SHIP');
+});
