@@ -164,7 +164,13 @@ it('reserves ready to ship shopee push when awb not printed', function () {
         'shopee_warehouse_name' => 'Test WH',
     ]);
 
-    $item = Item::factory()->create(['code' => 'SKU-RTS']);
+    $shopeeItemId = 77070001;
+    $shopeeModelId = 77070002;
+    $item = Item::factory()->create([
+        'code' => 'SKU-RTS',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $shopeeModelId,
+    ]);
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
         'item_id' => $item->id,
@@ -177,7 +183,13 @@ it('reserves ready to ship shopee push when awb not printed', function () {
             'ordersn' => 'RTS-PUSH-1',
             'status' => 'READY_TO_SHIP',
             'item_list' => [
-                ['model_sku' => 'SKU-RTS', 'model_quantity_purchased' => 1, 'product_location_id' => ['IDZ']],
+                [
+                    'model_sku' => 'SKU-RTS',
+                    'item_id' => $shopeeItemId,
+                    'model_id' => $shopeeModelId,
+                    'model_quantity_purchased' => 1,
+                    'product_location_id' => ['IDZ'],
+                ],
             ],
         ],
         'shop_id' => 9,

@@ -13,7 +13,9 @@ use Illuminate\Support\Facades\Schema;
  */
 class OmnichannelOnOrderPendingLineService
 {
-    public function __construct() {}
+    public function __construct(
+        private MarketplaceOnOrderReserveEligibility $reserveEligibility,
+    ) {}
 
     public function tableReady(): bool
     {
@@ -197,6 +199,16 @@ class OmnichannelOnOrderPendingLineService
         }
 
         if ($this->reservationAlreadyExists($channel, $orderRef, $warehouseId, (int) $item->id)) {
+            $this->markResolved($pending, (int) $item->id);
+
+            return true;
+        }
+
+        if ($channelOrder === null) {
+            return false;
+        }
+
+        if (! $this->reserveEligibility->shouldReserve($channelOrder)) {
             $this->markResolved($pending, (int) $item->id);
 
             return true;

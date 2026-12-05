@@ -3,6 +3,7 @@
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderPendingLine;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
@@ -422,7 +423,13 @@ it('backfills reservations from shopee shadow line summary', function () {
     }
 
     $warehouse = Addrbook::factory()->warehouse()->create();
-    $item = Item::factory()->create(['code' => 'BFILL-SKU']);
+    $shopeeItemId = 88001001;
+    $shopeeModelId = 88001002;
+    $item = Item::factory()->create([
+        'code' => 'BFILL-SKU',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $shopeeModelId,
+    ]);
 
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
@@ -447,7 +454,13 @@ it('backfills reservations from shopee shadow line summary', function () {
         'compare_status' => \App\Models\MarketplaceOrderShadow::COMPARE_PENDING,
         'line_summary' => [
             'lines' => [
-                ['sku' => 'BFILL-SKU', 'qty' => 2, 'amount' => 0],
+                [
+                    'sku' => 'BFILL-SKU',
+                    'qty' => 2,
+                    'amount' => 0,
+                    'shopee_item_id' => $shopeeItemId,
+                    'shopee_model_id' => $shopeeModelId,
+                ],
             ],
         ],
         'last_event_at' => now(),
@@ -460,6 +473,86 @@ it('backfills reservations from shopee shadow line summary', function () {
 
     expect(MarketplaceOnOrderReservation::count())->toBe(1)
         ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(2.0);
+});
+
+it('backfills remaining lines when order already has partial reservations', function () {
+    if (! Schema::hasTable('marketplace_channel_orders') || ! Schema::hasTable('marketplace_order_shadows')) {
+        $this->markTestSkipped('channel order / shadow tables missing');
+    }
+    if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
+        $this->markTestSkipped('marketplace_on_order_pending_lines missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $linkedA = Item::factory()->create([
+        'code' => 'BFILL-PART-A',
+        'shopee_item_id' => 88002001,
+        'shopee_model_id' => 88002002,
+    ]);
+    $unlinkedShopeeItemId = 88002003;
+    $unlinkedShopeeModelId = 88002004;
+
+    foreach ([$linkedA] as $linkedItem) {
+        WarehouseItem::create([
+            'warehouse_id' => $warehouse->id,
+            'item_id' => $linkedItem->id,
+            'quantity' => 10,
+            'on_order' => 0,
+        ]);
+    }
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'BFILL-PARTIAL',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'BFILL-PARTIAL',
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $linkedA->id,
+        'qty' => 1,
+    ]);
+    WarehouseItem::applyOnOrderDelta($warehouse->id, $linkedA->id, 1);
+
+    \App\Models\MarketplaceOrderShadow::query()->create([
+        'channel' => \App\Models\MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => 'BFILL-PARTIAL',
+        'channel_status' => 'PROCESSED',
+        'compare_status' => \App\Models\MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'BFILL-PART-A',
+                    'qty' => 1,
+                    'amount' => 0,
+                    'shopee_item_id' => 88002001,
+                    'shopee_model_id' => 88002002,
+                ],
+                [
+                    'sku' => 'BFILL-PART-B',
+                    'qty' => 3,
+                    'amount' => 0,
+                    'shopee_item_id' => $unlinkedShopeeItemId,
+                    'shopee_model_id' => $unlinkedShopeeModelId,
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $this->artisan('omnichannel:reconcile-on-order', [
+        '--backfill-reservations' => true,
+        '--execute' => true,
+    ])->assertSuccessful();
+
+    expect(MarketplaceOnOrderReservation::query()->where('order_ref', 'BFILL-PARTIAL')->count())->toBe(1)
+        ->and((float) WarehouseItem::query()->where('item_id', $linkedA->id)->value('on_order'))->toBe(1.0)
+        ->and(MarketplaceOnOrderPendingLine::query()->where('order_ref', 'BFILL-PARTIAL')->count())->toBe(1);
 });
 
 it('excludes cancelled channel order reservations from active target', function () {

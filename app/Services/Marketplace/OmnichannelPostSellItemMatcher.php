@@ -69,7 +69,8 @@ class OmnichannelPostSellItemMatcher
     }
 
     /**
-     * Best-effort match for on_order reservation (skip line when null — no Jubelio/native post required).
+     * Match for on_order reservation — marketplace IDs only (same fail-closed shape as native post).
+     * Unlinked lines with IDs queue pending; SKU-only lines are skipped.
      *
      * @param  array<string, mixed>  $line
      */
@@ -108,17 +109,7 @@ class OmnichannelPostSellItemMatcher
                 ->first();
         }
 
-        $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
-        if ($sku === '') {
-            return null;
-        }
-
-        return Item::query()
-            ->where(function ($q) use ($sku) {
-                $q->where('code', $sku)->orWhere('legacy_code', $sku);
-            })
-            ->orderBy('id')
-            ->first();
+        return null;
     }
 
     /**
@@ -141,17 +132,7 @@ class OmnichannelPostSellItemMatcher
                 ->first();
         }
 
-        $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
-        if ($sku === '') {
-            return null;
-        }
-
-        return Item::query()
-            ->where(function ($q) use ($sku) {
-                $q->where('code', $sku)->orWhere('legacy_code', $sku);
-            })
-            ->orderBy('id')
-            ->first();
+        return null;
     }
 
     /**

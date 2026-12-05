@@ -15,6 +15,7 @@ class OmnichannelOnOrderReservationBackfillService
     public function __construct(
         private MarketplaceOnOrderReserveEligibility $reserveEligibility,
         private OmnichannelPostSellLineResolver $lineResolver,
+        private OmnichannelPostSellItemMatcher $itemMatcher,
         private ShopeePushWebhookOnOrderApplicator $shopeeOnOrder,
         private TikTokShopWebhookOnOrderApplicator $tiktokOnOrder,
     ) {}
@@ -83,12 +84,6 @@ class OmnichannelOnOrderReservationBackfillService
 
             $stats['orders_eligible']++;
 
-            if ($this->orderHasReservations($order)) {
-                $stats['skipped_has_reservations']++;
-
-                continue;
-            }
-
             $lines = $this->lineResolver->linesForOrder($order, $fetchOrderLines);
             if ($lines === []) {
                 $stats['skipped_no_lines']++;
@@ -96,49 +91,52 @@ class OmnichannelOnOrderReservationBackfillService
                 continue;
             }
 
+            $whId = (int) $order->aria_warehouse_id;
+            $channel = strtolower((string) $order->channel);
+            $orderRef = (string) $order->order_ref;
+
+            $linesToApply = [];
+            foreach ($lines as $line) {
+                $normalized = $this->normalizeLine($line);
+                if ((float) ($normalized['qty'] ?? 0) <= 0) {
+                    continue;
+                }
+
+                $item = $this->itemMatcher->resolveItemForOnOrderReservation($channel, $normalized);
+                if ($item !== null
+                    && $this->lineHasReservation($channel, $orderRef, $whId, (int) $item->id)) {
+                    $stats['skipped_has_reservations']++;
+
+                    continue;
+                }
+
+                $linesToApply[] = $normalized;
+            }
+
+            if ($linesToApply === []) {
+                continue;
+            }
+
             $stats['orders_with_lines']++;
-            $stats['reservation_lines'] += count($lines);
+            $stats['reservation_lines'] += count($linesToApply);
 
             if (! $execute) {
                 continue;
             }
 
-            $whId = (int) $order->aria_warehouse_id;
-            $normalized = array_map(function ($line) {
-                $row = [
-                    'sku' => (string) ($line['sku'] ?? ''),
-                    'qty' => (float) ($line['qty'] ?? 0),
-                ];
-                if (isset($line['shopee_item_id']) && (int) $line['shopee_item_id'] > 0) {
-                    $row['shopee_item_id'] = (int) $line['shopee_item_id'];
-                }
-                if (isset($line['shopee_model_id']) && (int) $line['shopee_model_id'] > 0) {
-                    $row['shopee_model_id'] = (int) $line['shopee_model_id'];
-                }
-                if (filled($line['tiktok_shop_product_id'] ?? null)) {
-                    $row['tiktok_shop_product_id'] = (string) $line['tiktok_shop_product_id'];
-                }
-                if (filled($line['tiktok_shop_sku_id'] ?? null)) {
-                    $row['tiktok_shop_sku_id'] = (string) $line['tiktok_shop_sku_id'];
-                }
-
-                return $row;
-            }, $lines);
-
-            $channel = strtolower((string) $order->channel);
             if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
                 $this->shopeeOnOrder->applyLines(
                     MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-                    (string) $order->order_ref,
+                    $orderRef,
                     $whId,
-                    $normalized,
+                    $linesToApply,
                 );
             } elseif ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
                 $this->tiktokOnOrder->applyLines(
                     MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
-                    (string) $order->order_ref,
+                    $orderRef,
                     $whId,
-                    $normalized,
+                    $linesToApply,
                 );
             }
         }
@@ -146,11 +144,43 @@ class OmnichannelOnOrderReservationBackfillService
         return $stats;
     }
 
-    private function orderHasReservations(MarketplaceChannelOrder $order): bool
+    /**
+     * @param  array<string, mixed>  $line
+     * @return array<string, mixed>
+     */
+    private function normalizeLine(array $line): array
     {
+        $row = [
+            'sku' => (string) ($line['sku'] ?? ''),
+            'qty' => (float) ($line['qty'] ?? 0),
+        ];
+        if (isset($line['shopee_item_id']) && (int) $line['shopee_item_id'] > 0) {
+            $row['shopee_item_id'] = (int) $line['shopee_item_id'];
+        }
+        if (isset($line['shopee_model_id']) && (int) $line['shopee_model_id'] > 0) {
+            $row['shopee_model_id'] = (int) $line['shopee_model_id'];
+        }
+        if (filled($line['tiktok_shop_product_id'] ?? null)) {
+            $row['tiktok_shop_product_id'] = (string) $line['tiktok_shop_product_id'];
+        }
+        if (filled($line['tiktok_shop_sku_id'] ?? null)) {
+            $row['tiktok_shop_sku_id'] = (string) $line['tiktok_shop_sku_id'];
+        }
+
+        return $row;
+    }
+
+    private function lineHasReservation(string $channel, string $orderRef, int $warehouseId, int $itemId): bool
+    {
+        if ($itemId <= 0) {
+            return false;
+        }
+
         return MarketplaceOnOrderReservation::query()
-            ->where('channel', $order->channel)
-            ->where('order_ref', $order->order_ref)
+            ->where('channel', $channel)
+            ->where('order_ref', $orderRef)
+            ->where('warehouse_id', $warehouseId)
+            ->where('item_id', $itemId)
             ->exists();
     }
 }

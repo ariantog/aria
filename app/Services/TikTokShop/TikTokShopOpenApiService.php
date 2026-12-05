@@ -631,6 +631,8 @@ class TikTokShopOpenApiService
             $order['line_items'] = [
                 [
                     'seller_sku' => 'SKU-TTS-ON-1',
+                    'product_id' => 'PROD-ONORDER-MOCK',
+                    'sku_id' => 'SKU-ONORDER-MOCK',
                     'quantity' => 2,
                 ],
             ];

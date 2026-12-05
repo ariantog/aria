@@ -182,6 +182,113 @@ it('pending queue upsert is idempotent on duplicate ingest', function () {
     expect(MarketplaceOnOrderPendingLine::query()->where('order_ref', 'PEND-IDEM-1')->count())->toBe(1);
 });
 
+it('does not bump on_order when late link resolves pending on shipped shopee order', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $orderRef = 'PEND-SHIPPED-SHOPEE-1';
+    $shopeeItemId = 99006001;
+    $shopeeModelId = 99006002;
+
+    $item = Item::factory()->create([
+        'code' => 'SKU-PEND-SHIPPED',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 8,
+        'on_order' => 0,
+    ]);
+
+    $now = now();
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    MarketplaceOnOrderPendingLine::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'aria_warehouse_id' => $warehouse->id,
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $shopeeModelId,
+        'seller_sku' => 'SKU-PEND-SHIPPED',
+        'qty' => 2,
+    ]);
+
+    app(\App\Services\Shopee\ShopeeItemLinkApplier::class)->apply(
+        $item,
+        $shopeeItemId,
+        $shopeeModelId,
+        prefetchedModels: [
+            ['model_id' => $shopeeModelId, 'model_sku' => 'SKU-PEND-SHIPPED'],
+        ],
+    );
+
+    expect(MarketplaceOnOrderReservation::query()->where('order_ref', $orderRef)->count())->toBe(0)
+        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(0.0)
+        ->and(MarketplaceOnOrderPendingLine::query()->where('order_ref', $orderRef)->whereNotNull('resolved_at')->count())->toBe(1);
+});
+
+it('does not bump on_order when late link resolves pending on tiktok in transit order', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $orderRef = 'PEND-INTRANSIT-TTS-1';
+    $productId = 'PROD-PEND-INTRANSIT';
+    $skuId = 'SKU-PEND-INTRANSIT';
+
+    $item = Item::factory()->create([
+        'code' => 'SKU-PEND-TTS-TRANSIT',
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 6,
+        'on_order' => 0,
+    ]);
+
+    $now = now();
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'order_status' => 'IN_TRANSIT',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    MarketplaceOnOrderPendingLine::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'aria_warehouse_id' => $warehouse->id,
+        'tiktok_shop_product_id' => $productId,
+        'tiktok_shop_sku_id' => $skuId,
+        'seller_sku' => 'SKU-PEND-TTS-TRANSIT',
+        'qty' => 2,
+    ]);
+
+    app(\App\Services\TikTokShop\TikTokShopItemLinkApplier::class)->apply(
+        $item,
+        $productId,
+        $skuId,
+    );
+
+    expect(MarketplaceOnOrderReservation::query()->where('order_ref', $orderRef)->count())->toBe(0)
+        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(0.0)
+        ->and(MarketplaceOnOrderPendingLine::query()->where('order_ref', $orderRef)->whereNotNull('resolved_at')->count())->toBe(1);
+});
+
 it('reserve after item link service stays idempotent alongside pending resolve', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $orderRef = 'PEND-IDEM-LINK-1';

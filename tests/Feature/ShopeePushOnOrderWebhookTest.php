@@ -32,7 +32,13 @@ it('increases on_order without jubelio placeholder when push includes item_list'
         'shopee_warehouse_name' => 'Test WH',
     ]);
 
-    $item = Item::factory()->create(['code' => 'SKU-SHP-ON-1']);
+    $shopeeItemId = 77010001;
+    $shopeeModelId = 77010002;
+    $item = Item::factory()->create([
+        'code' => 'SKU-SHP-ON-1',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $shopeeModelId,
+    ]);
 
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
@@ -46,7 +52,13 @@ it('increases on_order without jubelio placeholder when push includes item_list'
             'ordersn' => 'SHPONORDER1',
             'status' => 'PROCESSED',
             'item_list' => [
-                ['model_sku' => 'SKU-SHP-ON-1', 'model_quantity_purchased' => 3, 'product_location_id' => ['IDZ']],
+                [
+                    'model_sku' => 'SKU-SHP-ON-1',
+                    'item_id' => $shopeeItemId,
+                    'model_id' => $shopeeModelId,
+                    'model_quantity_purchased' => 3,
+                    'product_location_id' => ['IDZ'],
+                ],
             ],
         ],
         'shop_id' => 9,
@@ -85,7 +97,13 @@ it('does not double on_order on duplicate shopee push when reservations exist', 
         'shopee_warehouse_name' => 'Test WH',
     ]);
 
-    $item = Item::factory()->create(['code' => 'SKU-SHP-IDEM']);
+    $shopeeItemId = 77020001;
+    $shopeeModelId = 77020002;
+    $item = Item::factory()->create([
+        'code' => 'SKU-SHP-IDEM',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $shopeeModelId,
+    ]);
 
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
@@ -94,7 +112,22 @@ it('does not double on_order on duplicate shopee push when reservations exist', 
         'on_order' => 0,
     ]);
 
-    $body = '{"data":{"ordersn":"SHP_IDEM","status":"PROCESSED","item_list":[{"model_sku":"SKU-SHP-IDEM","model_quantity_purchased":2,"product_location_id":["IDZ"]}]},"shop_id":9,"code":3,"timestamp":1}';
+    $body = json_encode([
+        'data' => [
+            'ordersn' => 'SHP_IDEM',
+            'status' => 'PROCESSED',
+            'item_list' => [[
+                'model_sku' => 'SKU-SHP-IDEM',
+                'item_id' => $shopeeItemId,
+                'model_id' => $shopeeModelId,
+                'model_quantity_purchased' => 2,
+                'product_location_id' => ['IDZ'],
+            ]],
+        ],
+        'shop_id' => 9,
+        'code' => 3,
+        'timestamp' => 1,
+    ], JSON_THROW_ON_ERROR);
     $callbackUrl = url(route('shopee.push', [], false));
     $authorization = app(ShopeePushSignatureVerifier::class)->sign($callbackUrl, $body);
     $headers = [
@@ -144,7 +177,13 @@ it('fetches get_order_detail when shopee push omits item_list', function () {
         'shopee_warehouse_name' => 'Test WH',
     ]);
 
-    $item = Item::factory()->create(['code' => 'SKU-SHP-API-ON']);
+    $shopeeItemId = 77030001;
+    $shopeeModelId = 77030002;
+    $item = Item::factory()->create([
+        'code' => 'SKU-SHP-API-ON',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $shopeeModelId,
+    ]);
 
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
@@ -163,7 +202,13 @@ it('fetches get_order_detail when shopee push omits item_list', function () {
                         'order_sn' => 'SHP-API-ON-1',
                         'order_status' => 'PROCESSED',
                         'item_list' => [
-                            ['model_sku' => 'SKU-SHP-API-ON', 'model_quantity_purchased' => 2, 'product_location_id' => ['IDZ']],
+                            [
+                                'model_sku' => 'SKU-SHP-API-ON',
+                                'item_id' => $shopeeItemId,
+                                'model_id' => $shopeeModelId,
+                                'model_quantity_purchased' => 2,
+                                'product_location_id' => ['IDZ'],
+                            ],
                         ],
                     ],
                 ],

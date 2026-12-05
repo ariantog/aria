@@ -28,7 +28,11 @@ function flexiOnOrderSetup(): array
 
     $pickup = Addrbook::factory()->warehouse()->create(['name' => 'MY Pickup']);
     $staging = Addrbook::factory()->warehouse()->create(['name' => 'FLEXI Staging', 'arrangement_enabled' => true]);
-    $item = Item::factory()->create(['code' => 'SKU-FLEXI-ON-S']);
+    $item = Item::factory()->create([
+        'code' => 'SKU-FLEXI-ON-S',
+        'shopee_item_id' => 77060001,
+        'shopee_model_id' => 77060002,
+    ]);
 
     app(OmnichannelSettingStore::class)->set(
         OmnichannelSettingStore::KEY_FLEXI_STAGING_WAREHOUSE_ID,
@@ -65,7 +69,12 @@ it('reserves on_order for flexi shop and auto posts move to staging', function (
         'PROCESSED',
         [
             'item_list' => [
-                ['model_sku' => 'SKU-FLEXI-ON-S', 'model_quantity_purchased' => 2],
+                [
+                    'model_sku' => 'SKU-FLEXI-ON-S',
+                    'item_id' => 77060001,
+                    'model_id' => 77060002,
+                    'model_quantity_purchased' => 2,
+                ],
             ],
         ],
         null,
@@ -143,7 +152,12 @@ it('does not auto move when SHOPEE_FLEXI_AUTO_STAGING_MOVE is false', function (
         'PROCESSED',
         [
             'item_list' => [
-                ['model_sku' => 'SKU-FLEXI-ON-S', 'model_quantity_purchased' => 1],
+                [
+                    'model_sku' => 'SKU-FLEXI-ON-S',
+                    'item_id' => 77060001,
+                    'model_id' => 77060002,
+                    'model_quantity_purchased' => 1,
+                ],
             ],
         ],
         null,
