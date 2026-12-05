@@ -1,0 +1,331 @@
+<?php
+
+namespace App\Services\Marketplace;
+
+use App\Models\Item;
+use App\Models\ItemMarketplaceLink;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * Resolve Aria SKU from marketplace line identity — link table first, legacy columns fallback.
+ */
+class ItemMarketplaceLinkResolver
+{
+    public function tableReady(): bool
+    {
+        return Schema::hasTable('item_marketplace_links');
+    }
+
+    /**
+     * @param  array<string, mixed>  $ids  shopee_item_id, shopee_model_id and/or tiktok_shop_product_id, tiktok_shop_sku_id
+     */
+    public function resolveItemForLine(string $channel, array $ids, ?string $shopRef = null): ?Item
+    {
+        $channel = strtolower(trim($channel));
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return $this->resolveShopee($ids, $shopRef);
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            return $this->resolveTikTok($ids, $shopRef);
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<array{shopee_item_id: int, shopee_model_id: int}>
+     */
+    public function shopeePairsForItem(Item $item): array
+    {
+        $pairs = [];
+        if ($this->tableReady()) {
+            $rows = ItemMarketplaceLink::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                ->where('item_id', (int) $item->id)
+                ->where('shopee_item_id', '>', 0)
+                ->where('shopee_model_id', '>', 0)
+                ->orderBy('id')
+                ->get(['shopee_item_id', 'shopee_model_id']);
+            foreach ($rows as $row) {
+                $key = (int) $row->shopee_item_id.'-'.(int) $row->shopee_model_id;
+                $pairs[$key] = [
+                    'shopee_item_id' => (int) $row->shopee_item_id,
+                    'shopee_model_id' => (int) $row->shopee_model_id,
+                ];
+            }
+        }
+
+        $legacyItemId = (int) ($item->shopee_item_id ?? 0);
+        $legacyModelId = (int) ($item->shopee_model_id ?? 0);
+        if ($legacyItemId > 0 && $legacyModelId > 0) {
+            $key = $legacyItemId.'-'.$legacyModelId;
+            $pairs[$key] = [
+                'shopee_item_id' => $legacyItemId,
+                'shopee_model_id' => $legacyModelId,
+            ];
+        }
+
+        return array_values($pairs);
+    }
+
+    /**
+     * @return list<array{tiktok_shop_product_id: string, tiktok_shop_sku_id: string}>
+     */
+    public function tiktokPairsForItem(Item $item): array
+    {
+        $pairs = [];
+        if ($this->tableReady()) {
+            $rows = ItemMarketplaceLink::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+                ->where('item_id', (int) $item->id)
+                ->where('tiktok_shop_product_id', '!=', '')
+                ->where('tiktok_shop_sku_id', '!=', '')
+                ->orderBy('id')
+                ->get(['tiktok_shop_product_id', 'tiktok_shop_sku_id']);
+            foreach ($rows as $row) {
+                $productId = trim((string) $row->tiktok_shop_product_id);
+                $skuId = trim((string) $row->tiktok_shop_sku_id);
+                if ($productId === '' || $skuId === '') {
+                    continue;
+                }
+                $key = $productId.'|'.$skuId;
+                $pairs[$key] = [
+                    'tiktok_shop_product_id' => $productId,
+                    'tiktok_shop_sku_id' => $skuId,
+                ];
+            }
+        }
+
+        $legacyProduct = trim((string) ($item->tiktok_shop_product_id ?? ''));
+        $legacySku = trim((string) ($item->tiktok_shop_sku_id ?? ''));
+        if ($legacyProduct !== '' && $legacySku !== '') {
+            $key = $legacyProduct.'|'.$legacySku;
+            $pairs[$key] = [
+                'tiktok_shop_product_id' => $legacyProduct,
+                'tiktok_shop_sku_id' => $legacySku,
+            ];
+        }
+
+        return array_values($pairs);
+    }
+
+    public function upsertShopeeLink(Item $item, int $shopeeItemId, int $shopeeModelId, ?string $shopRef = null): void
+    {
+        if (! $this->tableReady() || $shopeeItemId <= 0 || $shopeeModelId <= 0) {
+            return;
+        }
+
+        $shopRef = $this->normalizeShopRef($shopRef);
+
+        ItemMarketplaceLink::query()->updateOrCreate(
+            [
+                'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                'shop_ref' => $shopRef,
+                'shopee_item_id' => $shopeeItemId,
+                'shopee_model_id' => $shopeeModelId,
+                'tiktok_shop_product_id' => '',
+                'tiktok_shop_sku_id' => '',
+            ],
+            [
+                'item_id' => (int) $item->id,
+                'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+            ],
+        );
+    }
+
+    public function upsertTikTokLink(Item $item, string $productId, string $skuId, ?string $shopRef = null): void
+    {
+        $productId = trim($productId);
+        $skuId = trim($skuId);
+        if (! $this->tableReady() || $productId === '' || $skuId === '') {
+            return;
+        }
+
+        $shopRef = $this->normalizeShopRef($shopRef);
+
+        ItemMarketplaceLink::query()->updateOrCreate(
+            [
+                'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+                'shop_ref' => $shopRef,
+                'shopee_item_id' => 0,
+                'shopee_model_id' => 0,
+                'tiktok_shop_product_id' => $productId,
+                'tiktok_shop_sku_id' => $skuId,
+            ],
+            [
+                'item_id' => (int) $item->id,
+                'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+            ],
+        );
+    }
+
+    public function shopeePairOwnedByOtherItemId(int $excludeItemId, int $shopeeItemId, int $shopeeModelId, ?string $shopRef = null): ?int
+    {
+        if (! $this->tableReady() || $shopeeItemId <= 0) {
+            return null;
+        }
+
+        $modelId = (int) $shopeeModelId;
+        $shopRef = $this->normalizeShopRef($shopRef);
+
+        $query = ItemMarketplaceLink::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('shop_ref', $shopRef)
+            ->where('shopee_item_id', $shopeeItemId)
+            ->where('item_id', '!=', $excludeItemId);
+
+        if ($modelId > 0) {
+            $row = (clone $query)->where('shopee_model_id', $modelId)->orderBy('id')->first();
+        } else {
+            $row = (clone $query)
+                ->where(function ($q) {
+                    $q->where('shopee_model_id', '<=', 0);
+                })
+                ->orderBy('id')
+                ->first();
+        }
+
+        return $row !== null ? (int) $row->item_id : null;
+    }
+
+    public function tiktokPairOwnedByOtherItemId(int $excludeItemId, string $productId, string $skuId, ?string $shopRef = null): ?int
+    {
+        $productId = trim($productId);
+        $skuId = trim($skuId);
+        if (! $this->tableReady() || $productId === '' || $skuId === '') {
+            return null;
+        }
+
+        $shopRef = $this->normalizeShopRef($shopRef);
+
+        $row = ItemMarketplaceLink::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('shop_ref', $shopRef)
+            ->where('tiktok_shop_product_id', $productId)
+            ->where('tiktok_shop_sku_id', $skuId)
+            ->where('item_id', '!=', $excludeItemId)
+            ->orderBy('id')
+            ->first();
+
+        return $row !== null ? (int) $row->item_id : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $ids
+     */
+    private function resolveShopee(array $ids, ?string $shopRef): ?Item
+    {
+        $shopeeItemId = isset($ids['shopee_item_id']) ? (int) $ids['shopee_item_id'] : 0;
+        $shopeeModelId = isset($ids['shopee_model_id']) ? (int) $ids['shopee_model_id'] : 0;
+        if ($shopeeItemId <= 0 || $shopeeModelId <= 0) {
+            return null;
+        }
+
+        $item = $this->resolveShopeeFromLinkTable($shopeeItemId, $shopeeModelId, $shopRef);
+        if ($item !== null) {
+            return $item;
+        }
+
+        return Item::query()
+            ->where('shopee_item_id', $shopeeItemId)
+            ->where('shopee_model_id', $shopeeModelId)
+            ->orderBy('id')
+            ->first();
+    }
+
+    /**
+     * @param  array<string, mixed>  $ids
+     */
+    private function resolveTikTok(array $ids, ?string $shopRef): ?Item
+    {
+        $productId = trim((string) ($ids['tiktok_shop_product_id'] ?? ''));
+        $skuId = trim((string) ($ids['tiktok_shop_sku_id'] ?? ''));
+        if ($productId === '' || $skuId === '') {
+            return null;
+        }
+
+        $item = $this->resolveTikTokFromLinkTable($productId, $skuId, $shopRef);
+        if ($item !== null) {
+            return $item;
+        }
+
+        return Item::query()
+            ->where('tiktok_shop_product_id', $productId)
+            ->where('tiktok_shop_sku_id', $skuId)
+            ->orderBy('id')
+            ->first();
+    }
+
+    private function resolveShopeeFromLinkTable(int $shopeeItemId, int $shopeeModelId, ?string $shopRef): ?Item
+    {
+        if (! $this->tableReady()) {
+            return null;
+        }
+
+        $shopRef = $this->normalizeShopRef($shopRef);
+
+        $row = ItemMarketplaceLink::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('shopee_item_id', $shopeeItemId)
+            ->where('shopee_model_id', $shopeeModelId)
+            ->when($shopRef !== '', fn ($q) => $q->where('shop_ref', $shopRef))
+            ->orderBy('id')
+            ->first();
+
+        if ($row === null && $shopRef !== '') {
+            $row = ItemMarketplaceLink::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                ->where('shop_ref', '')
+                ->where('shopee_item_id', $shopeeItemId)
+                ->where('shopee_model_id', $shopeeModelId)
+                ->orderBy('id')
+                ->first();
+        }
+
+        if ($row === null) {
+            return null;
+        }
+
+        return Item::query()->find((int) $row->item_id);
+    }
+
+    private function resolveTikTokFromLinkTable(string $productId, string $skuId, ?string $shopRef): ?Item
+    {
+        if (! $this->tableReady()) {
+            return null;
+        }
+
+        $shopRef = $this->normalizeShopRef($shopRef);
+
+        $row = ItemMarketplaceLink::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('tiktok_shop_product_id', $productId)
+            ->where('tiktok_shop_sku_id', $skuId)
+            ->when($shopRef !== '', fn ($q) => $q->where('shop_ref', $shopRef))
+            ->orderBy('id')
+            ->first();
+
+        if ($row === null && $shopRef !== '') {
+            $row = ItemMarketplaceLink::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+                ->where('shop_ref', '')
+                ->where('tiktok_shop_product_id', $productId)
+                ->where('tiktok_shop_sku_id', $skuId)
+                ->orderBy('id')
+                ->first();
+        }
+
+        if ($row === null) {
+            return null;
+        }
+
+        return Item::query()->find((int) $row->item_id);
+    }
+
+    private function normalizeShopRef(?string $shopRef): string
+    {
+        return trim((string) ($shopRef ?? ''));
+    }
+}

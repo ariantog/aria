@@ -3,6 +3,7 @@
 namespace App\Services\Shopee;
 
 use App\Models\Item;
+use App\Services\Marketplace\ItemMarketplaceLinkResolver;
 use App\Services\Marketplace\MarketplaceItemLinkCollisionGuard;
 use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 
@@ -18,6 +19,7 @@ class ShopeeItemLinkApplier
         private ShopeeStockApiService $stockApi,
         private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
         private MarketplaceItemLinkCollisionGuard $linkCollisionGuard,
+        private ItemMarketplaceLinkResolver $marketplaceLinkResolver,
     ) {}
 
     /**
@@ -92,5 +94,10 @@ class ShopeeItemLinkApplier
         $item->shopee_item_id = $shopeeItemId;
         $item->shopee_model_id = $shopeeModelId;
         $item->save();
+
+        $modelId = (int) ($shopeeModelId ?? 0);
+        if ($modelId > 0) {
+            $this->marketplaceLinkResolver->upsertShopeeLink($item, $shopeeItemId, $modelId);
+        }
     }
 }

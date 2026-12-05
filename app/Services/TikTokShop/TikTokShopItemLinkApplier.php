@@ -3,6 +3,7 @@
 namespace App\Services\TikTokShop;
 
 use App\Models\Item;
+use App\Services\Marketplace\ItemMarketplaceLinkResolver;
 use App\Services\Marketplace\MarketplaceItemLinkCollisionGuard;
 use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 
@@ -14,6 +15,7 @@ class TikTokShopItemLinkApplier
     public function __construct(
         private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
         private MarketplaceItemLinkCollisionGuard $linkCollisionGuard,
+        private ItemMarketplaceLinkResolver $marketplaceLinkResolver,
     ) {}
 
     /**
@@ -136,5 +138,7 @@ class TikTokShopItemLinkApplier
         $item->tiktok_shop_product_id = $productId;
         $item->tiktok_shop_sku_id = $skuId;
         $item->save();
+
+        $this->marketplaceLinkResolver->upsertTikTokLink($item, $productId, $skuId);
     }
 }
