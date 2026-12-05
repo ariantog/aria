@@ -18,7 +18,7 @@ function seedOpsBucketFixtureOrders(): void
   $now = now();
     $rows = [
         ['channel' => 'shopee', 'order_ref' => 'OPS-UNPROC-S', 'order_status' => 'PROCESSED', 'last' => $now->copy()->subMinutes(1)],
-        ['channel' => 'shopee', 'order_ref' => 'OPS-READY-S', 'order_status' => 'READY_TO_SHIP', 'last' => $now, 'awb_printed_at' => $now, 'awb_scanned_at' => $now],
+        ['channel' => 'shopee', 'order_ref' => 'OPS-READY-S', 'order_status' => 'READY_TO_SHIP', 'last' => $now, 'awb_document_requested_at' => $now, 'awb_printed_at' => $now, 'awb_scanned_at' => $now],
         ['channel' => 'shopee', 'order_ref' => 'OPS-READY-NOAWB', 'order_status' => 'READY_TO_SHIP', 'last' => $now->copy()->subMinutes(3)],
         ['channel' => 'shopee', 'order_ref' => 'OPS-SHIP-S', 'order_status' => 'SHIPPED', 'last' => $now],
         ['channel' => 'tiktok', 'order_ref' => 'OPS-UNPROC-T', 'order_status' => 'AWAITING_SHIPMENT', 'last' => $now->copy()->subMinutes(2)],
@@ -36,6 +36,7 @@ function seedOpsBucketFixtureOrders(): void
             'order_status' => $row['order_status'],
             'last_event_at' => $row['last'],
             'first_received_at' => $now->subDay(),
+            'awb_document_requested_at' => $row['awb_document_requested_at'] ?? null,
             'awb_printed_at' => $row['awb_printed_at'] ?? null,
             'awb_scanned_at' => $row['awb_scanned_at'] ?? null,
         ]);
@@ -258,6 +259,7 @@ it('places shopee ready_to_ship with awb in ready_to_ship bucket', function () {
         'order_ref' => 'AWB-READY',
         'shop_ref' => 'shop-1',
         'order_status' => 'READY_TO_SHIP',
+        'awb_document_requested_at' => now()->subHour(),
         'awb_printed_at' => now(),
         'awb_scanned_at' => Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at') ? now() : null,
         'last_event_at' => now(),
@@ -280,6 +282,7 @@ it('keeps shopee printed awb out of ready_to_ship until scan when scan column ex
         'order_ref' => 'PRINTED-NO-SCAN',
         'shop_ref' => 'shop-1',
         'order_status' => 'READY_TO_SHIP',
+        'awb_document_requested_at' => now()->subHour(),
         'awb_printed_at' => now(),
         'awb_scanned_at' => null,
         'last_event_at' => now(),
@@ -307,17 +310,19 @@ it('reverse-maps platform status to ops bucket for list chips', function () {
     $service = app(MarketplaceChannelOrderOpsBucket::class);
     expect($service->opsBucketForOrderStatus('shopee', null, 'PROCESSED'))
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
-    expect($service->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', false))
+    expect($service->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', false, null, false, false))
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT);
-    expect($service->opsBucketForOrderStatus('shopee', null, 'RETRY_SHIP', false))
+    expect($service->opsBucketForOrderStatus('shopee', null, 'RETRY_SHIP', false, null, false, false))
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT);
-    $readyExpectation = Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')
-        ? MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT
-        : MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP;
-    expect($service->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', true))
-        ->toBe($readyExpectation);
     if (Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
-        expect($service->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', true, null, true))
+        expect($service->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', true, null, false, true))
+            ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT);
+        expect($service->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', false, null, true, true))
+            ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+        expect($service->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', true, null, true, true))
+            ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+    } else {
+        expect($service->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', true, null, null, true))
             ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
     }
     expect($service->opsBucketForOrderStatus('tiktok', null, 'AWAITING_SHIPMENT'))

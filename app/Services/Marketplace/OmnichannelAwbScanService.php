@@ -181,8 +181,8 @@ class OmnichannelAwbScanService
             throw new InvalidArgumentException('Lewati scan hanya untuk pesanan Shopee.');
         }
 
-        if ($order->awb_printed_at === null) {
-            throw new InvalidArgumentException('AWB belum dicetak — cetak dulu di Current orders.');
+        if (! $this->opsBucket->awbMintaDoneForOrder($order)) {
+            throw new InvalidArgumentException('Minta AWB dulu di Current orders.');
         }
 
         if ($order->awb_scanned_at !== null) {
@@ -237,10 +237,10 @@ class OmnichannelAwbScanService
         $channel = strtolower((string) $order->channel);
         $requiresAwbPrint = $channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE;
 
-        if ($requiresAwbPrint && $order->awb_printed_at === null) {
+        if ($requiresAwbPrint && ! $this->opsBucket->awbMintaDoneForOrder($order)) {
             return [
                 'status' => 'skipped',
-                'reason' => 'AWB belum dicetak — cetak dulu di Current orders.',
+                'reason' => 'Minta AWB dulu di Current orders.',
             ];
         }
 
