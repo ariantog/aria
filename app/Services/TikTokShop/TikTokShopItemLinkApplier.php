@@ -3,12 +3,17 @@
 namespace App\Services\TikTokShop;
 
 use App\Models\Item;
+use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 
 /**
  * Persist TikTok Shop / Tokopedia (Partner) product + SKU IDs on an Aria item — link only.
  */
 class TikTokShopItemLinkApplier
 {
+    public function __construct(
+        private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
+    ) {}
+
     /**
      * @param  list<array<string, mixed>>|null  $prefetchedSkuRows  Rows with product_id, sku_id, seller_sku
      * @return array{ok: bool, unchanged?: bool, message?: string, tiktok_shop_sku_id?: ?string}
@@ -53,10 +58,13 @@ class TikTokShopItemLinkApplier
         $existingSku = trim((string) ($item->tiktok_shop_sku_id ?? ''));
 
         if ($existingProduct === $productId && $existingSku === $skuId) {
+            $this->refreshPostSellFlags($item);
+
             return ['ok' => true, 'unchanged' => true, 'tiktok_shop_sku_id' => $skuId];
         }
 
         $this->persistLinkOnly($item, $productId, $skuId);
+        $this->refreshPostSellFlags($item);
 
         return ['ok' => true, 'tiktok_shop_sku_id' => $skuId];
     }
@@ -106,6 +114,14 @@ class TikTokShopItemLinkApplier
         }
 
         return null;
+    }
+
+    private function refreshPostSellFlags(Item $item): void
+    {
+        $this->postSellFlagsRefresher->refreshOrdersAffectedByItemLinkChange($item, [
+            'tiktok_shop_product_id',
+            'tiktok_shop_sku_id',
+        ]);
     }
 
     private function persistLinkOnly(Item $item, string $productId, string $skuId): void
