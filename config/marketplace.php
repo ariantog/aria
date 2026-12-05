@@ -127,6 +127,15 @@ return [
     /**
      * Native marketplace RETURN posting (cancelled / buyer-return statuses; requires linked SELL).
      */
+    /**
+     * Manual ops "Tandai selesai" on Current orders (no native RETURN post).
+     */
+    'ops_manual_finish' => [
+        'shopee_statuses' => ['TO_RETURN'],
+        'tiktok_statuses' => [],
+        'tokopedia_statuses' => [],
+    ],
+
     'post_return' => [
         'enabled' => filter_var(
             env('OMNICHANNEL_POST_RETURNS', false),

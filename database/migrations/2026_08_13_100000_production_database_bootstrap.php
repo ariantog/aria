@@ -127,6 +127,7 @@ return new class extends Migration
         (require __DIR__.'/2026_12_05_220000_install_item_marketplace_links_table.php')->up();
         (require __DIR__.'/2026_12_05_180000_add_awb_scan_columns_to_marketplace_channel_orders.php')->up();
         (require __DIR__.'/2026_12_05_200000_add_ready_to_ship_cleared_columns_to_marketplace_channel_orders.php')->up();
+        (require __DIR__.'/2026_12_05_210000_add_ops_manually_finished_columns_to_marketplace_channel_orders.php')->up();
     }
 
     public function down(): void

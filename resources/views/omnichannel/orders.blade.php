@@ -39,6 +39,7 @@ $omnichannelChannelLabel = static function (object $row) use ($channelLabels): s
 };
 $resetQuery = ['view' => $filters['view'] ?? 'events'];
 $currentOrdersUrl = route('omnichannel.orders.index', array_merge(request()->query(), ['view' => 'orders']));
+$markFinishedService = app(\App\Services\Marketplace\OmnichannelMarkOrderFinishedService::class);
 $pageOrderRows = [];
 if (! $isEventsView && isset($rows) && $rows !== null) {
     foreach ($rows as $orderRow) {
@@ -55,6 +56,8 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
                 || filled($orderRow->awb_document_ready_at ?? null),
             'ready_to_ship_cleared' => filled($orderRow->ready_to_ship_cleared_at ?? null),
             'ops_bucket_code' => (string) ($orderRow->ops_bucket_code ?? ''),
+            'mark_finished_eligible' => $markFinishedService->qualifiesForMarkFinished($orderRow),
+            'ops_manually_finished' => filled($orderRow->ops_manually_finished_at ?? null),
         ];
     }
 }
@@ -94,10 +97,12 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
          warehouseLabelsFetchInFlight: false,
          pageRows: @js($pageOrderRows),
          canReprintAwb: @js($canReprintAwb ?? false),
+         canMarkFinished: @js($canMarkFinished ?? false),
          awbPrinting: false,
          awbRequesting: false,
          awbMarkingReady: false,
          awbClearingReadyToShip: false,
+         markingOrderFinished: false,
          selected: {},
          rowAwbSelectable(row) {
              return this.canReprintAwb || !row.awb_printed;
@@ -107,6 +112,9 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
          },
          rowClearReadyToShipEligible(row) {
              return row.ops_bucket_code === 'ready_to_ship' && !row.ready_to_ship_cleared;
+         },
+         rowMarkFinishedEligible(row) {
+             return this.canMarkFinished && row.mark_finished_eligible && !row.ops_manually_finished;
          },
          rowKey(channel, orderRef) {
              return channel + ':' + orderRef;
@@ -235,6 +243,28 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                  return;
              }
              this.awbClearingReadyToShip = true;
+             form.submit();
+         },
+         submitMarkOrderFinished(e) {
+             e.preventDefault();
+             const form = this.$refs.markOrderFinishedForm;
+             if (!form || !this.appendAwbRowsToForm(form)) {
+                 return;
+             }
+             const rows = Object.values(this.selected);
+             const notEligible = rows.filter((row) => !this.rowMarkFinishedEligible(row));
+             if (notEligible.length > 0) {
+                 const ok = confirm(
+                     notEligible.length + ' order tidak memenuhi syarat tandai selesai — akan dilewati. Lanjut?',
+                 );
+                 if (!ok) {
+                     return;
+                 }
+             }
+             if (!confirm('Tandai terpilih selesai tanpa posting retur dan keluarkan dari antrian aktif?')) {
+                 return;
+             }
+             this.markingOrderFinished = true;
              form.submit();
          },
          async toggleDetail(channel, orderRef, url) {
@@ -590,6 +620,28 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                     </button>
                 </form>
             </div>
+            @if($canMarkFinished ?? false)
+            <div class="border-t border-gray-200 pt-2" data-testid="omnichannel-mark-finished-toolbar">
+                <p class="mb-2 text-xs text-gray-600">
+                    <span class="font-medium text-gray-800">Tutup manual</span>
+                    — retur/batal tanpa alur native (mis. Shopee TO_RETURN); tidak memposting stok.
+                </p>
+                <form method="post"
+                      action="{{ route('omnichannel.orders.bulk-mark-finished') }}"
+                      x-ref="markOrderFinishedForm">
+                    @csrf
+                    <button type="button"
+                            @click="submitMarkOrderFinished($event)"
+                            class="{{ $formControlClassSm }} border-gray-600 bg-gray-700 px-3 font-semibold text-white hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-50"
+                            data-testid="omnichannel-mark-finished-button"
+                            :disabled="selectedCount() === 0 || markingOrderFinished"
+                            title="Status retur yang memblokir antrian — tanpa posting RETURN">
+                        <span x-show="markingOrderFinished" x-cloak>Memproses…</span>
+                        <span x-show="!markingOrderFinished" x-cloak>Tandai selesai</span>
+                    </button>
+                </form>
+            </div>
+            @endif
         </div>
         @endif
         <div class="border-b border-gray-100 px-3 py-2 text-xs text-gray-500">

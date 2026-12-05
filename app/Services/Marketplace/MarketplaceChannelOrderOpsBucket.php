@@ -241,7 +241,8 @@ class MarketplaceChannelOrderOpsBucket
                     $this->statusesForBucket('shopee', self::BUCKET_UNPROCESSED),
                 );
 
-                return "channel = '{$channelEsc}' AND {$statusExpr} IN (".implode(',', $unprocessed).')';
+                return "channel = '{$channelEsc}' AND {$statusExpr} IN (".implode(',', $unprocessed).')'
+                    .$this->opsManualFinishExcludeSqlSuffix();
             }
 
             if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
@@ -258,7 +259,7 @@ class MarketplaceChannelOrderOpsBucket
                 }
                 $sql .= $this->readyToShipClearSqlSuffix();
 
-                return $sql;
+                return $sql.$this->opsManualFinishExcludeSqlSuffix();
             }
         }
 
@@ -272,7 +273,11 @@ class MarketplaceChannelOrderOpsBucket
             $clause .= $this->readyToShipClearSqlSuffix();
         }
 
-        return $clause;
+        if ($opsBucket === self::BUCKET_COMPLETED && $this->opsManualFinishColumnAvailable()) {
+            return '('.$clause.') OR ('.$this->opsManualFinishIncludedPredicateSql().')';
+        }
+
+        return $clause.$this->opsManualFinishExcludeSqlSuffix();
     }
 
     /**
@@ -317,7 +322,17 @@ class MarketplaceChannelOrderOpsBucket
             if ($first) {
                 $outer->whereRaw('1 = 0');
             }
+
+            if ($opsBucket === self::BUCKET_COMPLETED && $this->opsManualFinishColumnAvailable()) {
+                $outer->orWhereNotNull('ops_manually_finished_at');
+            }
         });
+
+        if ($opsBucket !== self::BUCKET_COMPLETED
+            && $opsBucket !== self::BUCKET_NEED_AWB_PRINT
+            && $this->opsManualFinishColumnAvailable()) {
+            $query->whereNull('ops_manually_finished_at');
+        }
     }
 
     /**
@@ -369,6 +384,10 @@ class MarketplaceChannelOrderOpsBucket
      */
     public function resolveOpsBucketCodeForOrder(MarketplaceChannelOrder $order): ?string
     {
+        if ($this->orderOpsManuallyFinished($order)) {
+            return self::BUCKET_COMPLETED;
+        }
+
         if ($this->qualifiesForNeedAwbPrintBucket($order)) {
             return self::BUCKET_NEED_AWB_PRINT;
         }
@@ -780,7 +799,9 @@ class MarketplaceChannelOrderOpsBucket
             return '0';
         }
 
-        return implode(' OR ', $clauses);
+        $predicate = implode(' OR ', $clauses);
+
+        return '('.$predicate.')'.$this->opsManualFinishExcludeSqlSuffix();
     }
 
     private function needAwbPrintShopeeClauseSql(): string
@@ -957,5 +978,29 @@ class MarketplaceChannelOrderOpsBucket
         return $this->readyToShipClearColumnAvailable()
             ? ' AND ready_to_ship_cleared_at IS NULL'
             : '';
+    }
+
+    public function orderOpsManuallyFinished(MarketplaceChannelOrder $order): bool
+    {
+        return $this->opsManualFinishColumnAvailable()
+            && filled($order->ops_manually_finished_at ?? null);
+    }
+
+    private function opsManualFinishColumnAvailable(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'ops_manually_finished_at');
+    }
+
+    private function opsManualFinishExcludeSqlSuffix(): string
+    {
+        return $this->opsManualFinishColumnAvailable()
+            ? ' AND ops_manually_finished_at IS NULL'
+            : '';
+    }
+
+    private function opsManualFinishIncludedPredicateSql(): string
+    {
+        return 'ops_manually_finished_at IS NOT NULL';
     }
 }
