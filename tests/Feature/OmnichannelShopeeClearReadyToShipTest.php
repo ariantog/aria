@@ -5,6 +5,7 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\Shopeesync;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
+use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\PermissionGenerator;
 use Illuminate\Support\Facades\Schema;
 
@@ -126,6 +127,100 @@ it('clears tokopedia URL channel for tiktok storage row', function () {
 
     $this->actingAs($user)
         ->post(route('omnichannel.orders.clear-ready-to-ship', ['channel' => 'tokopedia', 'orderRef' => 'TP-RTS-CLEAR-1']))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+});
+
+it('qualifies for clear when stored ops bucket is ready_to_ship but live status is in transit', function () {
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'commerce_platform' => 'TOKOPEDIA',
+        'order_ref' => '587580447102895996',
+        'shop_ref' => 'shop-tp-stale',
+        'order_status' => 'IN_TRANSIT',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update([
+        'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+    ]);
+    $order->refresh();
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    expect($ops->resolveOpsBucketCodeForOrder($order))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
+
+    expect(app(OmnichannelReadyToShipClearService::class)->qualifiesForClear($order))->toBeTrue();
+});
+
+it('clears tokopedia row stuck on ready_to_ship tab with in_transit status', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'commerce_platform' => 'TOKOPEDIA',
+        'order_ref' => 'TP-STALE-RTS-1',
+        'shop_ref' => 'shop-tp-stale-2',
+        'order_status' => 'IN_TRANSIT',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update([
+        'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+        ]))
+        ->assertSuccessful()
+        ->assertSee('TP-STALE-RTS-1', false);
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.clear-ready-to-ship', ['channel' => 'tokopedia', 'orderRef' => 'TP-STALE-RTS-1']))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    $order->refresh();
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+
+    expect($order->ready_to_ship_cleared_at)->not->toBeNull()
+        ->and($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT)
+        ->and($ops->resolveOpsBucketCodeForOrder($order))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+        ]))
+        ->assertSuccessful()
+        ->assertDontSee('TP-STALE-RTS-1', false);
+});
+
+it('clears tiktok row with stale ready_to_ship ops bucket and in_transit status', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => 'TT-STALE-RTS-1',
+        'shop_ref' => 'shop-tt-stale',
+        'order_status' => 'IN_TRANSIT',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    MarketplaceChannelOrder::query()
+        ->where('order_ref', 'TT-STALE-RTS-1')
+        ->update(['ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP]);
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.clear-ready-to-ship', ['channel' => 'tiktok', 'orderRef' => 'TT-STALE-RTS-1']))
         ->assertRedirect()
         ->assertSessionHas('success');
 });

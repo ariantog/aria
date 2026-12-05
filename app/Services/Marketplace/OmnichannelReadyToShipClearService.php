@@ -41,8 +41,24 @@ class OmnichannelReadyToShipClearService
             return false;
         }
 
-        return $this->opsBucket->resolveOpsBucketCodeForOrder($order)
-            === MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP;
+        if ($this->opsBucket->resolveOpsBucketCodeForOrder($order)
+            === MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP) {
+            return true;
+        }
+
+        return $this->storedOpsBucketCode($order) === MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP;
+    }
+
+    private function storedOpsBucketCode(MarketplaceChannelOrder $order): ?string
+    {
+        if (! Schema::hasTable('marketplace_channel_orders')
+            || ! Schema::hasColumn('marketplace_channel_orders', 'ops_bucket_code')) {
+            return null;
+        }
+
+        $code = trim((string) ($order->ops_bucket_code ?? ''));
+
+        return $code !== '' ? $code : null;
     }
 
     public function clear(User $user, MarketplaceChannelOrder $order): void
