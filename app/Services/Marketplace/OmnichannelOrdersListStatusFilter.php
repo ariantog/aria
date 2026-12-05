@@ -180,7 +180,7 @@ class OmnichannelOrdersListStatusFilter
                         $method = $first ? 'where' : 'orWhere';
                         $first = false;
                         $outer->{$method}(function (Builder $sub) use ($token, $channelFilter): void {
-                            $this->opsBucket->applyOpsBucketFilter($sub, $token, $channelFilter);
+                            $this->opsBucket->applyOpsBucketFilter($sub, $token, $channelFilter, false);
                         });
 
                         continue;
@@ -202,7 +202,7 @@ class OmnichannelOrdersListStatusFilter
         }
 
         foreach ($opsBuckets as $bucket) {
-            $this->opsBucket->applyOpsBucketFilter($query, $bucket, $channelFilter);
+            $this->opsBucket->applyOpsBucketFilter($query, $bucket, $channelFilter, false);
         }
 
         $fastPath = $this->sellPostOrderFilter->usesExpectedSellInvoiceFastPath();
