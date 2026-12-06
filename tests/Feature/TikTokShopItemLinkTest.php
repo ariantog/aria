@@ -83,6 +83,7 @@ it('wraps tiktok search bulk link controls and row checkboxes in alpine scope', 
 
     expect($html)->toMatch('/data-testid="tiktok-shop-search-bulk-wrapper"[^>]*x-data=/');
     expect(preg_match('/id="tiktok-bulk-link-form"[^>]*x-data=/', $html))->toBe(0);
+    expect($html)->toContain('this.$el.querySelectorAll(\'input[data-bulk-link]:checked\')');
 });
 
 it('renders tiktok shop link UI and saves link from search', function () {
