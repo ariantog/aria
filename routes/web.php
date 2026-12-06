@@ -172,6 +172,9 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/orders/{channel}/{orderRef}/defer-jubelio-for-native', [App\Http\Controllers\OmnichannelOrdersController::class, 'deferJubelioForNative'])
         ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
         ->name('omnichannel.orders.defer-jubelio-for-native');
+    Route::post('omnichannel/orders/{channel}/{orderRef}/reset-jubelio-ghost-queue', [App\Http\Controllers\OmnichannelOrdersController::class, 'resetJubelioGhostQueue'])
+        ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
+        ->name('omnichannel.orders.reset-jubelio-ghost-queue');
     Route::post('omnichannel/orders/{channel}/{orderRef}/mark-awb-ready', [App\Http\Controllers\OmnichannelOrdersController::class, 'markAwbReadyWithoutScan'])
         ->where(['channel' => 'shopee', 'orderRef' => '.+'])
         ->name('omnichannel.orders.mark-awb-ready');
