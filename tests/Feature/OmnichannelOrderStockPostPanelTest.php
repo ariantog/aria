@@ -4,6 +4,7 @@ use App\Enums\ItemType;
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubeliosync;
+use App\Models\MarketplaceOnOrderPendingLine;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\User;
@@ -386,6 +387,78 @@ it('maps unlinked Shopee line to primary item-links fix action with warehouse an
         ->get(route('omnichannel.orders.show', ['channel' => 'shopee', 'orderRef' => $orderRef]))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-line-fix-item-links-shopee"', false)
+        ->assertSee('Hubungkan di Item links', false);
+});
+
+it('shows stock post table row from open on order pending line without reservation', function () {
+    if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
+        $this->markTestSkipped('marketplace_on_order_pending_lines missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'TOKO-PENDING-SKU',
+        'price' => 50000,
+        'tiktok_shop_product_id' => null,
+        'tiktok_shop_sku_id' => null,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 5,
+        'on_order' => 0,
+    ]);
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $orderRef = '587597445129077976';
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'IN_TRANSIT',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+    ]);
+
+    MarketplaceOnOrderPendingLine::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'aria_warehouse_id' => $warehouse->id,
+        'tiktok_shop_product_id' => '1740418928349284220',
+        'tiktok_shop_sku_id' => '1740418928349284221',
+        'seller_sku' => 'TOKO-PENDING-SKU',
+        'qty' => 1,
+    ]);
+
+    $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'tiktok');
+
+    expect($presented['show'])->toBeTrue()
+        ->and($presented['lines'])->toHaveCount(1)
+        ->and($presented['lines'][0]['marketplace_sku'])->toBe('TOKO-PENDING-SKU')
+        ->and($presented['lines'][0]['match_error'])->toContain('tiktok_shop_sku_id');
+
+    $primary = collect($presented['lines'][0]['fix_actions'] ?? [])->firstWhere('style', 'primary');
+    expect($primary)->not->toBeNull()
+        ->and($primary['url'])->toBe(route('items.tiktok-shop', $item));
+
+    $this->actingAs(stockPanelUser())
+        ->get(route('omnichannel.tiktok.show', $order->order_ref))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-order-stock-post-table"', false)
+        ->assertSee('TOKO-PENDING-SKU', false)
         ->assertSee('Hubungkan di Item links', false);
 });
 

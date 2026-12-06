@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderPendingLine;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWebhookEvent;
@@ -74,7 +75,12 @@ class OmnichannelPostSellLineResolver
             }
         }
 
-        return $this->linesFromReservations(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef);
+        $fromReservations = $this->linesFromReservations(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef);
+        if ($fromReservations !== []) {
+            return $fromReservations;
+        }
+
+        return $this->linesFromOnOrderPendingLines(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef);
     }
 
     /**
@@ -93,6 +99,14 @@ class OmnichannelPostSellLineResolver
         );
         if ($fromReservations !== []) {
             return $fromReservations;
+        }
+
+        $fromPending = $this->linesFromOnOrderPendingLines(
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            (string) $order->order_ref,
+        );
+        if ($fromPending !== []) {
+            return $fromPending;
         }
 
         if ($allowLiveMarketplaceApi && (bool) config('marketplace.post_sell.fetch_tiktok_lines_on_post', true)) {
@@ -293,5 +307,85 @@ class OmnichannelPostSellLineResolver
         }
 
         return [$shopeeItemId, $shopeeModelId];
+    }
+
+    /**
+     * Open on_order pending rows (unlinked marketplace ids queued for reserve after item link).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function linesFromOnOrderPendingLines(string $channel, string $orderRef): array
+    {
+        if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
+            return [];
+        }
+
+        $channel = strtolower(trim($channel));
+        $orderRef = trim($orderRef);
+        if ($orderRef === '') {
+            return [];
+        }
+
+        $rows = MarketplaceOnOrderPendingLine::query()
+            ->where('channel', $channel)
+            ->where('order_ref', $orderRef)
+            ->whereNull('resolved_at')
+            ->orderBy('id')
+            ->get();
+
+        if ($rows->isEmpty()) {
+            return [];
+        }
+
+        $out = [];
+        foreach ($rows as $row) {
+            $qty = (float) $row->qty;
+            if ($qty <= 0) {
+                continue;
+            }
+
+            if (! $this->pendingLineHasResolvableIdentity($channel, $row)) {
+                continue;
+            }
+
+            $line = [
+                'sku' => strtoupper(trim((string) $row->seller_sku)),
+                'qty' => $qty,
+                'amount' => null,
+            ];
+
+            if ((int) $row->shopee_item_id > 0) {
+                $line['shopee_item_id'] = (int) $row->shopee_item_id;
+            }
+            if ((int) $row->shopee_model_id > 0) {
+                $line['shopee_model_id'] = (int) $row->shopee_model_id;
+            }
+            if (trim((string) $row->tiktok_shop_product_id) !== '') {
+                $line['tiktok_shop_product_id'] = (string) $row->tiktok_shop_product_id;
+            }
+            if (trim((string) $row->tiktok_shop_sku_id) !== '') {
+                $line['tiktok_shop_sku_id'] = (string) $row->tiktok_shop_sku_id;
+            }
+
+            $out[] = $line;
+        }
+
+        return $out;
+    }
+
+    private function pendingLineHasResolvableIdentity(string $channel, MarketplaceOnOrderPendingLine $row): bool
+    {
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return (int) $row->shopee_item_id > 0 && (int) $row->shopee_model_id > 0;
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            $productId = trim((string) $row->tiktok_shop_product_id);
+            $skuId = trim((string) $row->tiktok_shop_sku_id);
+
+            return $productId !== '' && $skuId !== '';
+        }
+
+        return false;
     }
 }

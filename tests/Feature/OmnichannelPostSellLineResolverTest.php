@@ -2,7 +2,9 @@
 
 use App\Models\Addrbook;
 use App\Models\Item;
+use App\Models\Jubeliosync;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderPendingLine;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\WarehouseItem;
@@ -351,4 +353,73 @@ it('resolves tiktok lines from on order reservations', function () {
 
     expect($lines)->toHaveCount(1)
         ->and($lines[0]['sku'])->toBe('TT-NATIVE-SKU');
+});
+
+it('resolves tiktok lines from open on order pending rows when reservasi has no sku row', function () {
+    if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
+        $this->markTestSkipped('marketplace_on_order_pending_lines missing');
+    }
+
+    $order = seedTikTokPostOrder(['order_ref' => '587597445129077976']);
+
+    MarketplaceOnOrderPendingLine::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => '587597445129077976',
+        'aria_warehouse_id' => $order->aria_warehouse_id,
+        'tiktok_shop_product_id' => '1740418928349284220',
+        'tiktok_shop_sku_id' => '1740418928349284221',
+        'seller_sku' => '',
+        'qty' => 1,
+    ]);
+
+    $lines = app(OmnichannelPostSellLineResolver::class)->persistedLinesForOrder($order->fresh());
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['tiktok_shop_sku_id'])->toBe('1740418928349284221')
+        ->and($lines[0]['qty'])->toBe(1.0);
+});
+
+it('resolves shopee lines from open on order pending rows', function () {
+    if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
+        $this->markTestSkipped('marketplace_on_order_pending_lines missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Shopee Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'PEND-RESOLVER-SHOPEE',
+        'order_status' => 'COMPLETED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    MarketplaceOnOrderPendingLine::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'PEND-RESOLVER-SHOPEE',
+        'aria_warehouse_id' => $warehouse->id,
+        'shopee_item_id' => 88009901,
+        'shopee_model_id' => 99009902,
+        'seller_sku' => 'PEND-SHOPEE-SKU',
+        'qty' => 2,
+    ]);
+
+    $lines = app(OmnichannelPostSellLineResolver::class)->linesForOrder($order->fresh());
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['sku'])->toBe('PEND-SHOPEE-SKU')
+        ->and($lines[0]['shopee_model_id'])->toBe(99009902);
 });
