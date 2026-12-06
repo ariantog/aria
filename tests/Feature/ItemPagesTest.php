@@ -120,6 +120,28 @@ test('items index group column shows parent title and colorway column shows pcod
         ->assertSee('CI00098-06', false);
 });
 
+test('items index search_catalog lists manufactured items and asset lancar together', function () {
+    $manufactured = Item::factory()->create([
+        'type' => ItemType::ITEM,
+        'code' => 'CROSS-CAT-MFG-ONLY',
+        'name' => 'Cross cat manufactured',
+    ]);
+    $asset = Item::factory()->create([
+        'type' => ItemType::ASSET_LANCAR,
+        'code' => 'CROSS-CAT-AL-ONLY',
+        'name' => 'Cross cat asset',
+    ]);
+
+    $this->actingAs($this->user)
+        ->get(route('items.index', [
+            'search' => 'CROSS-CAT',
+            'search_catalog' => 'items_and_asset_lancar',
+        ]))
+        ->assertOk()
+        ->assertSee('data-testid="item-list-group-'.$manufactured->id.'"', false)
+        ->assertSee('data-testid="item-list-group-'.$asset->id.'"', false);
+});
+
 test('items index exposes column toggles with persisted storage keys', function () {
     $this->actingAs($this->user)
         ->get(route('items.index'))

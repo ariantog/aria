@@ -59,11 +59,20 @@ class ItemsController extends Controller
             Gate::authorize($permission);
         }
 
+        $searchCatalog = strtolower(trim((string) $request->query('search_catalog', '')));
+        $crossManufacturedAndAssetLancar = $searchCatalog === 'items_and_asset_lancar';
+
+        if ($crossManufacturedAndAssetLancar && ! $canViewItems && ! Gate::check($p['asset-lancar-view'])) {
+            Gate::authorize($permission);
+        }
+
         $q = Item::with('group');
         if ($this->isJson($request)) {
             if ($request->filled('type')) {
                 $q->whereIn('type', array_map('intval', explode(',', $request->input('type'))));
             }
+        } elseif ($crossManufacturedAndAssetLancar) {
+            $q->whereIn('type', [ItemType::ITEM->value, ItemType::ASSET_LANCAR->value]);
         } else {
             $q->where('type', $type);
         }
@@ -139,7 +148,7 @@ class ItemsController extends Controller
 
         return view('items.index', [
             'items' => $items,
-            'filters' => $request->only(array_merge($this->itemListFilter->filterKeys(), ['search', 'brand', 'type'])),
+            'filters' => $request->only(array_merge($this->itemListFilter->filterKeys(), ['search', 'brand', 'type', 'search_catalog'])),
             'brands' => $this->brandOptions(),
             'types' => $this->typeOptions(),
             'tags' => $this->tagGroupsForList($type),

@@ -181,11 +181,12 @@ class OmnichannelOrderStockPostPresenter
             $physicalShort = $qtyNeeded > $physical;
         } elseif ($matchError !== null) {
             $sku = strtoupper(trim((string) ($rawLine['sku'] ?? '')));
-            $itemLinksUrl = route('omnichannel.item-links.index', array_filter([
-                'warehouse_id' => $warehouseId > 0 ? $warehouseId : null,
-                'channel' => $channel,
-                'q' => $sku !== '' ? $sku : null,
-            ]));
+            $itemLinksUrl = $this->fixActions->marketplaceItemLinkUrl(
+                $channel,
+                $warehouseId,
+                null,
+                $sku !== '' ? $sku : null,
+            );
         }
 
         $lineFixActions = $this->fixActions->forLine(
@@ -204,7 +205,7 @@ class OmnichannelOrderStockPostPresenter
                 ? $item->catalogIndexSearchUrl()
                 : Item::catalogIndexSearchUrlForCode($itemCode);
         } elseif ($marketplaceSku !== '') {
-            $itemCodeUrl = Item::catalogIndexSearchUrlForCode($marketplaceSku);
+            $itemCodeUrl = Item::catalogIndexSearchUrlForCode($marketplaceSku, null, true);
         }
 
         return [

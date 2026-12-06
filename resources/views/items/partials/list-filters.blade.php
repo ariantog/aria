@@ -69,6 +69,12 @@ $testId = $testId ?? 'items-list-filters';
         @isset($additionalFieldsView)
             @include($additionalFieldsView, $additionalFieldsData ?? [])
         @endisset
+        @if(!empty($filters['search'] ?? ''))
+            <input type="hidden" name="search" value="{{ $filters['search'] }}">
+        @endif
+        @if(!empty($filters['search_catalog'] ?? ''))
+            <input type="hidden" name="search_catalog" value="{{ $filters['search_catalog'] }}">
+        @endif
         <div class="flex gap-2">
             <button type="submit" class="rounded-lg bg-blue-700 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-800">Filter</button>
             <a href="{{ $resetUrl }}" class="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-50">Reset</a>
