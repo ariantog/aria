@@ -198,7 +198,7 @@ class MarketplaceChannelOrderPostSellFlags
             return $flags;
         }
 
-        if ((int) ($order->posted_transaction_id ?? 0) > 0) {
+        if ($this->sellPostGuard->verifiedPostedSellTransactionId($order) !== null) {
             return $this->kpiNeutral();
         }
 

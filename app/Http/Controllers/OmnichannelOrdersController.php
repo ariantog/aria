@@ -1288,6 +1288,9 @@ class OmnichannelOrdersController extends Controller
                 ->with('error', 'Order tidak ditemukan.');
         }
 
+        $sellPostGuard->clearStalePostedTransactionId($order);
+        $order->refresh();
+
         $refresher->refreshOrder($order->fresh());
         $order->refresh();
 

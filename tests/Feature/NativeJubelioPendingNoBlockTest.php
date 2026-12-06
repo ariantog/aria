@@ -101,7 +101,7 @@ it('deferred native jubelio row does not block post sell eligibility', function 
     ]);
 
     $evaluator = app(OmnichannelPostSellBlockEvaluator::class);
-    $reason = $evaluator->primaryBlockReason($channelOrder->fresh(), $invoice);
+    $reason = $evaluator->primaryBlockReason($channelOrder->fresh());
 
     expect($reason)->not->toContain('Jubelio');
 });
