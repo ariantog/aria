@@ -44,12 +44,12 @@ class OmnichannelPostSellBlockEvaluator
         }
 
         $invoice = $this->eligibility->resolveInvoice($order);
-        if ($this->sellPostGuard->shouldSkipNativePost($order, $invoice)) {
-            return 'Transaction sudah ada.';
-        }
-
         if ($this->sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref)) {
             return OmnichannelPostSellEligibility::REJECT_JUBELIO_QUEUE;
+        }
+
+        if ($this->sellPostGuard->invoiceTaken($invoice)) {
+            return 'Transaction sudah ada.';
         }
 
         $warehouseId = (int) $order->aria_warehouse_id;

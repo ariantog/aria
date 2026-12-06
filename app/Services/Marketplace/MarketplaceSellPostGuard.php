@@ -35,24 +35,94 @@ class MarketplaceSellPostGuard
             return true;
         }
 
-        return Jubelioorder::query()
-            ->where('type', 'SELL')
-            ->where('invoice', $invoice)
-            ->when($exceptJubelioOrderId !== null, fn ($q) => $q->where('id', '!=', $exceptJubelioOrderId))
-            ->where('status', 2)
-            ->where('error_type', JubelioOrderSyncStatus::SUCCESS)
-            ->get()
-            ->contains(fn (Jubelioorder $row): bool => ! $this->isGhostJubelioSellSuccess($row));
+        // Jubelio SUCCESS without a matching SELL transaction does not reserve the invoice.
+        return false;
     }
 
     public function nativeAlreadyPosted(MarketplaceChannelOrder $order): bool
     {
-        if (Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')
-            && (int) ($order->posted_transaction_id ?? 0) > 0) {
+        if ($this->verifiedPostedSellTransactionId($order) !== null) {
             return true;
         }
 
         return $this->resolveExistingSellInvoice($order) !== null;
+    }
+
+    /**
+     * posted_transaction_id is only authoritative when it points at an existing SELL row for this order.
+     */
+    public function verifiedPostedSellTransactionId(MarketplaceChannelOrder $order): ?int
+    {
+        if (! Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
+            return null;
+        }
+
+        $postedId = (int) ($order->posted_transaction_id ?? 0);
+        if ($postedId <= 0) {
+            return null;
+        }
+
+        $transaction = Transaction::query()
+            ->whereKey($postedId)
+            ->where('type', Transaction::TYPE_SELL)
+            ->first();
+
+        if ($transaction === null) {
+            return null;
+        }
+
+        $candidates = $this->sellInvoiceCandidates($order);
+        if ($candidates === []) {
+            return $postedId;
+        }
+
+        $txnInvoice = trim((string) ($transaction->invoice ?? ''));
+        if ($txnInvoice === '') {
+            return $postedId;
+        }
+
+        foreach ($candidates as $candidate) {
+            $matched = $this->sellInvoiceGuard->matchingSellInvoiceInTransactions($candidate);
+            if ($matched !== null && $matched === $txnInvoice) {
+                return $postedId;
+            }
+            if ($candidate === $txnInvoice) {
+                return $postedId;
+            }
+        }
+
+        $bareOrderRef = trim((string) $order->order_ref);
+        if ($bareOrderRef !== '' && $txnInvoice === $bareOrderRef) {
+            return $postedId;
+        }
+
+        return null;
+    }
+
+    /**
+     * Clear posted_transaction_id when it no longer resolves to a SELL transaction for this order.
+     */
+    public function clearStalePostedTransactionId(MarketplaceChannelOrder $order): bool
+    {
+        if (! Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
+            return false;
+        }
+
+        $postedId = (int) ($order->posted_transaction_id ?? 0);
+        if ($postedId <= 0) {
+            return false;
+        }
+
+        if ($this->verifiedPostedSellTransactionId($order) !== null) {
+            return false;
+        }
+
+        $order->forceFill([
+            'posted_transaction_id' => 0,
+            'posted_at' => null,
+        ])->save();
+
+        return true;
     }
 
     /**
@@ -679,6 +749,11 @@ class MarketplaceSellPostGuard
             ->limit($limit)
             ->get()
             ->each(function (MarketplaceChannelOrder $order) use (&$updated): void {
+                if ($this->clearStalePostedTransactionId($order)) {
+                    $order->refresh();
+                    $updated++;
+                }
+
                 $existingInvoice = $this->resolveExistingSellInvoice($order);
                 if ($existingInvoice === null) {
                     return;
@@ -686,6 +761,19 @@ class MarketplaceSellPostGuard
 
                 $this->reconcileNativeSkipBecauseInvoiceExists($order, $existingInvoice);
                 $updated++;
+            });
+
+        $stalePostedQuery = MarketplaceChannelOrder::query()
+            ->whereIn('channel', $eligibility->allowedChannels())
+            ->where('posted_transaction_id', '>', 0);
+
+        $stalePostedQuery->orderBy('id')
+            ->limit($limit)
+            ->get()
+            ->each(function (MarketplaceChannelOrder $order) use (&$updated): void {
+                if ($this->clearStalePostedTransactionId($order)) {
+                    $updated++;
+                }
             });
 
         return $updated;

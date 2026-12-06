@@ -26,6 +26,7 @@ class OmnichannelPostSellOrderFlagsRefresher
         private OmnichannelPostSellStatsStore $postSellStats,
         private OmnichannelPostSellStatsScope $statsScope,
         private OmnichannelPostSellEligibility $eligibility,
+        private MarketplaceSellPostGuard $sellPostGuard,
         private OmnichannelOnOrderReserveAfterItemLinkService $onOrderReserveAfterItemLink,
         private OmnichannelOnOrderPendingLineService $onOrderPendingLines,
         private ItemMarketplaceLinkResolver $marketplaceLinkResolver,
@@ -35,6 +36,10 @@ class OmnichannelPostSellOrderFlagsRefresher
     {
         if (! $this->postSellFlags->columnsReady()) {
             return false;
+        }
+
+        if ($this->sellPostGuard->clearStalePostedTransactionId($order)) {
+            $order->refresh();
         }
 
         $before = $order->getAttributes();

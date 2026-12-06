@@ -37,7 +37,7 @@ class OmnichannelPostSellStatsClassifier
             return self::BUCKET_POSTED;
         }
 
-        if ((int) ($order->posted_transaction_id ?? 0) > 0) {
+        if ($this->sellPostGuard->verifiedPostedSellTransactionId($order) !== null) {
             return null;
         }
 
