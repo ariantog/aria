@@ -22,11 +22,6 @@ class OmnichannelOrderPostFixActions
      */
     public function forOrder(MarketplaceChannelOrder $order, ?string $blockReason, array $lines, ?User $viewer = null): array
     {
-        if ($blockReason === null || trim($blockReason) === '') {
-            return [];
-        }
-
-        $reason = trim($blockReason);
         $channel = strtolower((string) $order->channel);
         $warehouseId = (int) ($order->aria_warehouse_id ?? 0);
         $orderRef = trim((string) $order->order_ref);
@@ -35,6 +30,11 @@ class OmnichannelOrderPostFixActions
             $invoice = app(OmnichannelPostSellEligibility::class)->resolveInvoice($order);
         }
 
+        if ($blockReason === null || trim($blockReason) === '') {
+            return $this->dedupe($this->actionsForJubelioGhostQueue($order, $channel, $invoice, $viewer));
+        }
+
+        $reason = trim($blockReason);
         $actions = [];
 
         if (str_contains($reason, 'Transaction sudah ada')) {
@@ -127,7 +127,48 @@ class OmnichannelOrderPostFixActions
             );
         }
 
+        $actions = array_merge($actions, $this->actionsForJubelioGhostQueue($order, $channel, $invoice, $viewer));
+
         return $this->dedupe($actions);
+    }
+
+    /**
+     * @return list<FixAction>
+     */
+    private function actionsForJubelioGhostQueue(
+        MarketplaceChannelOrder $order,
+        string $urlChannel,
+        string $invoice,
+        ?User $viewer,
+    ): array {
+        if ($invoice === '' || $viewer === null || ! Omnichannel::userCanTools($viewer)) {
+            return [];
+        }
+
+        $ghost = app(MarketplaceSellPostGuard::class)->findGhostJubelioSellForInvoice($invoice);
+        if ($ghost === null) {
+            return [];
+        }
+
+        return [
+            $this->action(
+                'reset-jubelio-ghost',
+                'Reset antrian Jubelio (ghost success)',
+                route('omnichannel.orders.reset-jubelio-ghost-queue', [
+                    'channel' => $urlChannel,
+                    'orderRef' => (string) $order->order_ref,
+                ]),
+                'primary',
+                'Antrian SUCCESS tanpa transaksi SELL di Aria — kembalikan ke pending lalu refresh status native.',
+                'post',
+            ),
+            $this->action(
+                'jubelio-ghost-detail',
+                'Detail antrian Jubelio',
+                route('jubelio.show', (int) $ghost->id),
+                'secondary',
+            ),
+        ];
     }
 
     /**

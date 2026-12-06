@@ -1395,6 +1395,49 @@ class OmnichannelOrdersController extends Controller
             );
     }
 
+    public function resetJubelioGhostQueue(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        MarketplaceSellPostGuard $sellPostGuard,
+        OmnichannelPostSellOrderFlagsRefresher $refresher,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanTools($request->user()), 403);
+
+        $urlChannel = strtolower($channel);
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order tidak ditemukan.');
+        }
+
+        $invoice = app(OmnichannelPostSellEligibility::class)->resolveInvoice($order);
+        $ghost = $sellPostGuard->findGhostJubelioSellForInvoice($invoice);
+        if ($ghost === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('warning', 'Tidak ada antrian Jubelio SUCCESS hantu untuk invoice '.$invoice.'.');
+        }
+
+        if (! $sellPostGuard->resetGhostJubelioSellSuccess($ghost)) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Gagal mereset antrian Jubelio #'.$ghost->id.'.');
+        }
+
+        $refresher->refreshOrder($order->fresh());
+
+        return $this->redirectToOrderShow($urlChannel, $orderRef)
+            ->with(
+                'success',
+                'Antrian Jubelio #'.$ghost->id.' dikembalikan ke pending (SUCCESS tanpa SELL). Status native post diperbarui untuk invoice '.$invoice.'.',
+            );
+    }
+
     /**
      * @return array{
      *     can_post: bool,
@@ -1582,9 +1625,15 @@ class OmnichannelOrdersController extends Controller
             return false;
         }
 
-        return str_contains($block, 'Transaction sudah ada')
+        if (str_contains($block, 'Transaction sudah ada')
             || str_contains($block, OmnichannelPostSellEligibility::REJECT_JUBELIO_QUEUE)
-            || str_contains($block, 'Jubelio queue');
+            || str_contains($block, 'Jubelio queue')) {
+            return true;
+        }
+
+        $invoice = app(OmnichannelPostSellEligibility::class)->resolveInvoice($order);
+
+        return app(MarketplaceSellPostGuard::class)->findGhostJubelioSellForInvoice($invoice) !== null;
     }
 
     private function channelOrderLiveUpdateRoute(string $urlChannel, string $orderRef): ?string
