@@ -27,10 +27,12 @@ beforeEach(function () {
 });
 
 it('archives an item and hides it from list and autocomplete lookups', function () {
+    $code = 'ARCHIVE-TEE-'.uniqid();
+
     $item = Item::factory()->create([
         'type' => ItemType::ITEM,
         'name' => 'Archive Lookup Tee',
-        'code' => 'ARCHIVE-TEE-01',
+        'code' => $code,
     ]);
 
     $this->actingAs($this->user)
@@ -40,9 +42,13 @@ it('archives an item and hides it from list and autocomplete lookups', function 
     expect($item->fresh()->trashed())->toBeTrue();
 
     $this->actingAs($this->user)
-        ->get(route('items.index', ['search' => 'ARCHIVE-TEE-01']))
-        ->assertOk()
-        ->assertDontSee('ARCHIVE-TEE-01');
+        ->get(route('items.index', ['search' => $code]))
+        ->assertOk();
+
+    $this->actingAs($this->user)
+        ->getJson('/items?search='.$code.'&json=1')
+        ->assertSuccessful()
+        ->assertExactJson([]);
 
     $this->actingAs($this->user)
         ->getJson('/items?search=Archive&json=1')

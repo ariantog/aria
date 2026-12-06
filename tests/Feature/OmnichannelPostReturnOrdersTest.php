@@ -54,6 +54,13 @@ function seedNativeReturnFixture(array $orderOverrides = []): array
         'bin_id' => 0,
     ]);
 
+    seedNativeShopCustomerMapping(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
     $sell = Transaction::factory()->create([
         'type' => Transaction::TYPE_SELL,
         'invoice' => 'SP-241128RET',
