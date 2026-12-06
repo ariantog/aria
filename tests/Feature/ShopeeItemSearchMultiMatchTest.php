@@ -4,6 +4,7 @@ use App\Models\Item;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\PermissionGenerator;
+use App\Services\Shopee\ShopeeItemSearchService;
 use App\Services\Shopee\ShopeeStockApiService;
 use App\Services\Shopee\ShopeeStockOpenApiService;
 use Illuminate\Support\Facades\Http;
@@ -164,7 +165,7 @@ it('returns all exact model_sku matches when discover only returned one row', fu
 
     $item = Item::factory()->create(['code' => 'DUO-SKU-01-RED']);
 
-    $discoverRows = [
+    $catalogRows = [
         [
             'item_id' => 6001,
             'model_id' => 7001,
@@ -173,10 +174,6 @@ it('returns all exact model_sku matches when discover only returned one row', fu
             'model_sku' => 'DUO-SKU-01-RED',
             'exact_match' => true,
         ],
-    ];
-
-    $catalogRows = [
-        $discoverRows[0],
         [
             'item_id' => 6002,
             'model_id' => 7002,
@@ -187,19 +184,13 @@ it('returns all exact model_sku matches when discover only returned one row', fu
         ],
     ];
 
-    $this->mock(ShopeeStockApiService::class, function ($mock) use ($discoverRows, $catalogRows) {
+    $this->mock(ShopeeItemSearchService::class, function ($mock) use ($item, $catalogRows) {
         $mock->shouldReceive('isReady')->andReturn(true);
-        $mock->shouldReceive('discoverCandidatesForKeywords')
+        $mock->shouldReceive('searchForItem')
             ->once()
-            ->with(['DUO-SKU-01-RED'], 20, false)
-            ->andReturn($discoverRows);
-        $mock->shouldReceive('looksLikeVariationCode')->andReturn(true);
-        $mock->shouldReceive('searchRowsForExactModelSkus')
-            ->once()
-            ->with(['DUO-SKU-01-RED'])
+            ->with(\Mockery::on(fn (Item $i) => (int) $i->id === (int) $item->id), 'DUO-SKU-01-RED')
             ->andReturn($catalogRows);
-        $mock->shouldReceive('expandSearchResultsWithModels')->once()->andReturn([]);
-        $mock->shouldReceive('mergeSearchResultRows')->once()->andReturnUsing(fn ($rows) => $rows);
+        $mock->shouldReceive('formatLastErrorForUser')->andReturn(null);
     });
 
     $response = $this->actingAs($user)
