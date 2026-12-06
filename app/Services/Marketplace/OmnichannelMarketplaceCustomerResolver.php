@@ -106,8 +106,17 @@ class OmnichannelMarketplaceCustomerResolver
             return $rows;
         }
 
-        return $rows->filter(
+        $filtered = $rows->filter(
             fn (Jubeliosync $sync) => $this->resiScanService->resolveMarketplaceKeyForStore((string) $sync->jubelio_store_name) === $marketplaceKey,
         )->values();
+
+        // Tokopedia ingress rows use channel=tiktok; Jubelio store names are usually TikTok-branded.
+        if ($filtered->isEmpty() && $marketplaceKey === 'tokopedia') {
+            return $rows->filter(
+                fn (Jubeliosync $sync) => $this->resiScanService->resolveMarketplaceKeyForStore((string) $sync->jubelio_store_name) === 'tiktok',
+            )->values();
+        }
+
+        return $filtered;
     }
 }
