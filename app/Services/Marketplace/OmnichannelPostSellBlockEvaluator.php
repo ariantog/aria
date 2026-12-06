@@ -67,7 +67,7 @@ class OmnichannelPostSellBlockEvaluator
             return 'Baris item tidak ditemukan (shadow/reservasi). Perkaya line (Shopee shadow/compare, TikTok webhook item_list, on_order reservasi, atau get_order_detail).';
         }
 
-        $matched = $this->itemMatcher->match((string) $order->channel, $rawLines);
+        $matched = $this->itemMatcher->match((string) $order->channel, $rawLines, (string) ($order->shop_ref ?? ''));
         if ($matched['error'] !== null) {
             return $matched['error'];
         }

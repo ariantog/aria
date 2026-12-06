@@ -214,8 +214,7 @@ class OmnichannelPostSellLineResolver
             }
             $amount = isset($line['amount']) ? (float) $line['amount'] : null;
             $row = ['sku' => $sku, 'qty' => $qty, 'amount' => $amount];
-            $shopeeItemId = isset($line['shopee_item_id']) ? (int) $line['shopee_item_id'] : 0;
-            $shopeeModelId = isset($line['shopee_model_id']) ? (int) $line['shopee_model_id'] : 0;
+            [$shopeeItemId, $shopeeModelId] = $this->shopeeCatalogIdsFromLine($line);
             if ($shopeeItemId > 0) {
                 $row['shopee_item_id'] = $shopeeItemId;
             }
@@ -259,29 +258,40 @@ class OmnichannelPostSellLineResolver
             if ($sku === '' || $qty <= 0) {
                 continue;
             }
-            $line = [
+            $out[] = [
                 'sku' => $sku,
                 'qty' => $qty,
                 'amount' => null,
                 'item_id' => (int) $row->item_id,
             ];
-            if ($item !== null) {
-                if ((int) ($item->shopee_item_id ?? 0) > 0) {
-                    $line['shopee_item_id'] = (int) $item->shopee_item_id;
-                }
-                if ((int) ($item->shopee_model_id ?? 0) > 0) {
-                    $line['shopee_model_id'] = (int) $item->shopee_model_id;
-                }
-                if (filled($item->tiktok_shop_product_id)) {
-                    $line['tiktok_shop_product_id'] = (string) $item->tiktok_shop_product_id;
-                }
-                if (filled($item->tiktok_shop_sku_id)) {
-                    $line['tiktok_shop_sku_id'] = (string) $item->tiktok_shop_sku_id;
-                }
-            }
-            $out[] = $line;
         }
 
         return $out;
+    }
+
+    /**
+     * @param  array<string, mixed>  $line
+     * @return array{0: int, 1: int}
+     */
+    private function shopeeCatalogIdsFromLine(array $line): array
+    {
+        $shopeeItemId = isset($line['shopee_item_id']) ? (int) $line['shopee_item_id'] : 0;
+        $shopeeModelId = isset($line['shopee_model_id']) ? (int) $line['shopee_model_id'] : 0;
+
+        if ($shopeeItemId <= 0 && isset($line['item_id'])) {
+            $candidate = (int) $line['item_id'];
+            if ($candidate >= 100_000_000) {
+                $shopeeItemId = $candidate;
+            }
+        }
+
+        if ($shopeeModelId <= 0 && isset($line['model_id'])) {
+            $candidate = (int) $line['model_id'];
+            if ($candidate > 0) {
+                $shopeeModelId = $candidate;
+            }
+        }
+
+        return [$shopeeItemId, $shopeeModelId];
     }
 }

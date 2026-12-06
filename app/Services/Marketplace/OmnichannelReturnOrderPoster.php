@@ -95,7 +95,7 @@ class OmnichannelReturnOrderPoster
             return ['posted' => false, 'skipped' => false, 'dry_run' => false, 'error' => 'Baris item tidak ditemukan (shadow/reservasi).'];
         }
 
-        $matched = $this->itemMatcher->match((string) $order->channel, $rawLines);
+        $matched = $this->itemMatcher->match((string) $order->channel, $rawLines, (string) ($order->shop_ref ?? ''));
         if ($matched['error'] !== null) {
             return ['posted' => false, 'skipped' => false, 'dry_run' => false, 'error' => $matched['error']];
         }
