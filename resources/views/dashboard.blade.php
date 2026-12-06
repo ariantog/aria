@@ -42,18 +42,18 @@
                 default => ['dot' => 'bg-red-500', 'text' => 'text-red-800', 'bg' => 'bg-red-50 border-red-200'],
             };
             $connectionLabel = match ($connectionState) {
-                'ok' => 'Jubelio connected',
-                'inactive' => 'Jubelio inactive',
-                'unconfigured' => 'Jubelio not configured',
-                'no_token' => 'Jubelio no token',
-                'expired' => 'Jubelio token expired',
-                'api_failed' => 'Jubelio API check failed',
-                default => 'Jubelio unknown',
+                'ok' => 'Omnichannel connected',
+                'inactive' => 'Omnichannel inactive',
+                'unconfigured' => 'Omnichannel not configured',
+                'no_token' => 'Omnichannel no token',
+                'expired' => 'Omnichannel token expired',
+                'api_failed' => 'Omnichannel API check failed',
+                default => 'Omnichannel unknown',
             };
         @endphp
-        <a href="{{ route('jubelio.token.index') }}"
+        <a href="{{ route('omnichannel.settings.index', ['tab' => 'connections']) }}"
            class="inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors hover:opacity-90 {{ $connectionStyles['bg'] }} {{ $connectionStyles['text'] }}"
-           data-testid="dashboard-jubelio-connection">
+           data-testid="dashboard-omnichannel-connection">
             <span class="h-2 w-2 rounded-full {{ $connectionStyles['dot'] }}"></span>
             {{ $connectionLabel }}
             @if($connectionState === 'ok' && ($connection['expires_in_minutes'] ?? null) !== null)
@@ -95,11 +95,11 @@
 
         @if(($can['jubelio'] ?? false) && $jubelio && $jubelio['running_import'])
         @php $import = $jubelio['running_import']; @endphp
-        <a href="{{ route('jubelio.get-orders.index') }}"
+        <a href="{{ route('omnichannel.fetch-order.index') }}"
            class="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-sm font-medium text-blue-800 transition-colors hover:opacity-90"
-           data-testid="dashboard-jubelio-import">
+           data-testid="dashboard-omnichannel-import">
             <span class="h-2 w-2 animate-pulse rounded-full bg-blue-500"></span>
-            Get Orders import running ({{ $import['progress_percent'] }}%)
+            Fetch order import running ({{ $import['progress_percent'] }}%)
         </a>
         @endif
 
@@ -156,17 +156,17 @@
     {{-- KPI cards --}}
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         @if(($can['jubelio'] ?? false) && $jubelio)
-        <a href="{{ route('jubelio.index', ['status' => 'pending']) }}"
+        <a href="{{ route('omnichannel.orders.index', ['view' => 'orders']) }}"
            class="rounded-xl border border-blue-200 bg-blue-50 p-5 shadow-sm transition-all hover:shadow-md"
-           data-testid="dashboard-kpi-jubelio-pending">
-            <p class="text-xs font-semibold uppercase tracking-wide text-blue-700/80">Pending Jubelio Orders</p>
+           data-testid="dashboard-kpi-omnichannel-pending">
+            <p class="text-xs font-semibold uppercase tracking-wide text-blue-700/80">Pending Omnichannel Orders</p>
             <p class="mt-2 text-3xl font-bold text-blue-900">{{ $fmtNum($jubelio['order_stats']['pending']) }}</p>
             <p class="mt-1 text-sm text-blue-700/80">Awaiting sync to Aria</p>
         </a>
 
-        <a href="{{ route('jubelio.index', ['status' => 'error']) }}"
+        <a href="{{ route('omnichannel.orders.index', ['view' => 'orders']) }}"
            class="rounded-xl border p-5 shadow-sm transition-all hover:shadow-md {{ $jubelio['order_stats']['error'] > 0 ? 'border-red-200 bg-red-50' : 'border-gray-200 bg-white' }}"
-           data-testid="dashboard-kpi-jubelio-error">
+           data-testid="dashboard-kpi-omnichannel-error">
             <p class="text-xs font-semibold uppercase tracking-wide {{ $jubelio['order_stats']['error'] > 0 ? 'text-red-700/80' : 'text-gray-500' }}">Error SKU</p>
             <p class="mt-2 text-3xl font-bold {{ $jubelio['order_stats']['error'] > 0 ? 'text-red-900' : 'text-gray-900' }}">{{ $fmtNum($jubelio['order_stats']['error']) }}</p>
             <p class="mt-1 text-sm {{ $jubelio['order_stats']['error'] > 0 ? 'text-red-700/80' : 'text-gray-500' }}">Orders needing attention</p>
@@ -204,12 +204,12 @@
         @endif
 
         @if(($can['jubelio'] ?? false) && $jubelio)
-        <a href="{{ route('jubelio.returns.index') }}"
+        <a href="{{ route('omnichannel.returns.index') }}"
            class="rounded-xl border p-5 shadow-sm transition-all hover:shadow-md {{ $jubelio['pending_cancellations'] > 0 ? 'border-orange-200 bg-orange-50' : 'border-gray-200 bg-white' }}"
            data-testid="dashboard-kpi-cancellations">
             <p class="text-xs font-semibold uppercase tracking-wide {{ $jubelio['pending_cancellations'] > 0 ? 'text-orange-800/80' : 'text-gray-500' }}">Pending Cancellations</p>
             <p class="mt-2 text-3xl font-bold {{ $jubelio['pending_cancellations'] > 0 ? 'text-orange-900' : 'text-gray-900' }}">{{ $fmtNum($jubelio['pending_cancellations']) }}</p>
-            <p class="mt-1 text-sm {{ $jubelio['pending_cancellations'] > 0 ? 'text-orange-800/80' : 'text-gray-500' }}">Jubelio returns to process</p>
+            <p class="mt-1 text-sm {{ $jubelio['pending_cancellations'] > 0 ? 'text-orange-800/80' : 'text-gray-500' }}">Marketplace returns to process</p>
         </a>
         @endif
 

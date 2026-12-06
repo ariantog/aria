@@ -4,6 +4,7 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\ItemStockNotification;
 use App\Models\Jubelio;
+use App\Models\Omnichannel;
 use App\Models\Jubelioorder;
 use App\Models\JubelioStockCheck;
 use App\Models\Jubelioreturn;
@@ -130,10 +131,12 @@ test('superadmin sees phase 1 dashboard widgets', function () {
         ->get(route('dashboard'))
         ->assertOk()
         ->assertSee('data-testid="dashboard-health-strip"', false)
-        ->assertSee('data-testid="dashboard-jubelio-connection"', false)
+        ->assertSee('data-testid="dashboard-omnichannel-connection"', false)
+        ->assertSee('Omnichannel', false)
+        ->assertDontSee('Jubelio connected', false)
         ->assertSee('data-testid="dashboard-queue-status"', false)
-        ->assertSee('data-testid="dashboard-kpi-jubelio-pending"', false)
-        ->assertSee('data-testid="dashboard-kpi-jubelio-error"', false)
+        ->assertSee('data-testid="dashboard-kpi-omnichannel-pending"', false)
+        ->assertSee('data-testid="dashboard-kpi-omnichannel-error"', false)
         ->assertSee('data-testid="dashboard-kpi-stock-alerts"', false)
         ->assertSee('data-testid="dashboard-kpi-queue"', false)
         ->assertSee('data-testid="dashboard-stock-alerts-list"', false)
@@ -183,8 +186,9 @@ test('dashboard jubelio error count matches jubelio index attention errors', fun
     $this->actingAs($user)
         ->get(route('dashboard'))
         ->assertOk()
-        ->assertSee('data-testid="dashboard-kpi-jubelio-error"', false)
-        ->assertSeeInOrder(['Error SKU', '2'], false);
+        ->assertSee('data-testid="dashboard-kpi-omnichannel-error"', false)
+        ->assertSeeInOrder(['Error SKU', '2'], false)
+        ->assertSee(route('omnichannel.orders.index', ['view' => 'orders']), false);
 
     $this->actingAs($user)
         ->get(route('jubelio.index', ['status' => 'error']))
@@ -391,7 +395,7 @@ test('users without ops permissions do not see the ops panel', function () {
         ->get(route('dashboard'))
         ->assertOk()
         ->assertDontSee('data-testid="dashboard-health-strip"', false)
-        ->assertDontSee('data-testid="dashboard-kpi-jubelio-pending"', false)
+        ->assertDontSee('data-testid="dashboard-kpi-omnichannel-pending"', false)
         ->assertDontSee('data-testid="dashboard-stock-alerts-list"', false);
 });
 
@@ -414,11 +418,35 @@ test('jubelio viewers see connection and order widgets without cron queue card',
     $this->actingAs($user)
         ->get(route('dashboard'))
         ->assertOk()
-        ->assertSee('data-testid="dashboard-jubelio-connection"', false)
-        ->assertSee('data-testid="dashboard-kpi-jubelio-pending"', false)
+        ->assertSee('data-testid="dashboard-omnichannel-connection"', false)
+        ->assertSee('data-testid="dashboard-kpi-omnichannel-pending"', false)
         ->assertSee('data-testid="dashboard-queue-status"', false)
         ->assertDontSee('data-testid="dashboard-kpi-queue"', false)
         ->assertDontSee('data-testid="dashboard-stock-alerts-list"', false);
+});
+
+test('omnichannel order viewers see marketplace ops widgets without jubelio-view permission', function () {
+    $user = User::factory()->create(['id' => 100]);
+    app(PermissionGenerator::class)->generateForModule('Omnichannel');
+    Permission::firstOrCreate(['name' => Omnichannel::getPermissions()['orders'], 'guard_name' => 'web']);
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    Jubelioorder::create([
+        'jubelio_order_id' => 'dash-omni-only',
+        'source' => 1,
+        'invoice' => 'INV-OMNI-ONLY',
+        'type' => 'SELL',
+        'order_status' => 'SHIPPED',
+        'run_count' => 0,
+        'status' => 0,
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('dashboard'))
+        ->assertOk()
+        ->assertSee('data-testid="dashboard-omnichannel-connection"', false)
+        ->assertSee('Pending Omnichannel Orders', false)
+        ->assertSee('data-testid="dashboard-kpi-omnichannel-pending"', false);
 });
 
 test('stock alert viewers see unread list without jubelio widgets', function () {
@@ -448,6 +476,6 @@ test('stock alert viewers see unread list without jubelio widgets', function () 
         ->assertSee(route('items.show', $item->id), false)
         ->assertSee(route('addrbook.type.transactions', ['type' => 'warehouse', 'addrbook' => $shop->id]), false)
         ->assertSee(route('addrbook.type.transactions', ['type' => 'warehouse', 'addrbook' => $source->id]), false)
-        ->assertDontSee('data-testid="dashboard-jubelio-connection"', false)
-        ->assertDontSee('data-testid="dashboard-kpi-jubelio-pending"', false);
+        ->assertDontSee('data-testid="dashboard-omnichannel-connection"', false)
+        ->assertDontSee('data-testid="dashboard-kpi-omnichannel-pending"', false);
 });
