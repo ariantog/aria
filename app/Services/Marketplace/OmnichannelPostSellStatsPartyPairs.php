@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\Jubeliosync;
+use App\Models\MarketplaceWarehouseSync;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -22,7 +23,27 @@ class OmnichannelPostSellStatsPartyPairs
     {
         $pairs = [];
 
-        if (Schema::hasTable('jubeliosyncs')) {
+        if (Schema::hasTable('marketplace_warehouse_syncs')
+            && Schema::hasColumn('marketplace_warehouse_syncs', 'customer_id')) {
+            $nativeQuery = MarketplaceWarehouseSync::query()
+                ->select('warehouse_id', 'customer_id')
+                ->where('warehouse_id', '>', 0)
+                ->where('customer_id', '>', 0);
+
+            if ($scopedWarehouseIds !== null && $scopedWarehouseIds !== []) {
+                $nativeQuery->whereIn('warehouse_id', $scopedWarehouseIds);
+            }
+
+            foreach ($nativeQuery->distinct()->get() as $row) {
+                $pairs[] = [
+                    'warehouse_id' => (int) $row->warehouse_id,
+                    'customer_id' => (int) $row->customer_id,
+                ];
+            }
+        }
+
+        if ((bool) config('marketplace.post_sell.fallback_jubelio_customer', false)
+            && Schema::hasTable('jubeliosyncs')) {
             $syncQuery = Jubeliosync::query()
                 ->select('warehouse_id', 'customer_id')
                 ->where('warehouse_id', '>', 0)

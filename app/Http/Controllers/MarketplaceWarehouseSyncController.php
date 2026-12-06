@@ -16,6 +16,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
 class MarketplaceWarehouseSyncController extends Controller
@@ -169,6 +170,13 @@ class MarketplaceWarehouseSyncController extends Controller
             ->orderBy('name')
             ->get(['id', 'name']);
 
+        $customers = Addrbook::query()
+            ->where('type', Addrbook::TYPE_CUSTOMER)
+            ->orderBy('name')
+            ->get(['id', 'name']);
+
+        $shopCustomerId = (int) $rows->firstWhere('customer_id', '>', 0)?->customer_id;
+
         return view('marketplace.warehouse-sync.matrix', [
             'channel' => $channel,
             'shopRef' => $shopRef,
@@ -176,6 +184,8 @@ class MarketplaceWarehouseSyncController extends Controller
             'shopName' => (string) ($rows->first()->shop_name ?? ''),
             'shopCipher' => (string) ($rows->first()->shop_cipher ?? ''),
             'warehouses' => $warehouses,
+            'customers' => $customers,
+            'shopCustomerId' => $shopCustomerId,
             'connectionReady' => $channel === MarketplaceWarehouseSync::CHANNEL_TIKTOK
                 ? $this->tiktokPartnerListReady()
                 : $this->shopeeStockApi->isReady(),
@@ -195,11 +205,14 @@ class MarketplaceWarehouseSyncController extends Controller
         $shopRef = trim($shopRef);
 
         $validated = $request->validate([
+            'customer_id' => ['nullable', 'integer', 'min:0'],
             'mappings' => ['required', 'array', 'min:1'],
             'mappings.*.id' => ['required', 'integer'],
             'mappings.*.warehouse_id' => ['nullable', 'integer', 'min:0'],
             'mappings.*.commerce_platform' => ['nullable', 'string', 'max:32'],
         ]);
+
+        $customerId = (int) ($validated['customer_id'] ?? 0);
 
         foreach ($validated['mappings'] as $row) {
             $syncRow = MarketplaceWarehouseSync::query()
@@ -223,6 +236,14 @@ class MarketplaceWarehouseSyncController extends Controller
                 (int) ($row['warehouse_id'] ?? 0),
                 $commercePlatform,
             );
+        }
+
+        if (Schema::hasColumn('marketplace_warehouse_syncs', 'customer_id')) {
+            MarketplaceWarehouseSync::query()
+                ->where('channel', $channel)
+                ->when($shopRef !== '_oauth', fn ($q) => $q->where('shop_ref', $shopRef))
+                ->when($shopRef === '_oauth', fn ($q) => $q->where('shop_ref', ''))
+                ->update(['customer_id' => $customerId]);
         }
 
         return redirect()

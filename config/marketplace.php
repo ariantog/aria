@@ -103,6 +103,11 @@ return [
         /** Maintainer drain: max rows processed per run (--drain or explicit --max-per-run). */
         'max_per_run' => (int) env('OMNICHANNEL_POST_SELL_MAX_PER_RUN', 500),
         'channels' => ['shopee', 'tiktok'],
+        /** When true, post-sell customer resolution may fall back to jubeliosyncs (legacy cutover). Default false. */
+        'fallback_jubelio_customer' => filter_var(
+            env('OMNICHANNEL_POST_SELL_FALLBACK_JUBELIO_CUSTOMER', false),
+            FILTER_VALIDATE_BOOLEAN
+        ),
         /** When webhook/reservation lines are empty, TikTok/Tokopedia post path may call get_order_detail once. */
         'fetch_tiktok_lines_on_post' => filter_var(
             env('OMNICHANNEL_POST_SELL_FETCH_TIKTOK_LINES', true),
