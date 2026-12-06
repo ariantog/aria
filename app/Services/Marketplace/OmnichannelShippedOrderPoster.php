@@ -34,6 +34,7 @@ class OmnichannelShippedOrderPoster
         private OmnichannelPostSellStatsScope $postSellStatsScope,
         private OmnichannelPostSellLinePrefetcher $linePrefetcher,
         private OmnichannelPostSellBlockEvaluator $blockEvaluator,
+        private OmnichannelPostSellPlatformTotalResolver $platformTotalResolver,
     ) {}
 
     /**
@@ -218,6 +219,12 @@ class OmnichannelShippedOrderPoster
             return ['posted' => false, 'skipped' => false, 'dry_run' => false, 'error' => $matched['error']];
         }
 
+        $platformTotal = $this->platformTotalResolver->totalAmountForOrder($order);
+        $headerAdjustment = OmnichannelPostSellPlatformTotalResolver::adjustmentForPlatformTotal(
+            $platformTotal,
+            $matched['items'],
+        );
+
         if ($dryRun) {
             Log::info('Omnichannel post-sell dry-run', [
                 'channel' => $order->channel,
@@ -238,7 +245,7 @@ class OmnichannelShippedOrderPoster
         $transactionDate = $order->marketplace_ordered_at ?? $order->last_event_at ?? now();
 
         try {
-            return DB::transaction(function () use ($order, $invoice, $warehouseId, $customerId, $transactionDate, $matched) {
+            return DB::transaction(function () use ($order, $invoice, $warehouseId, $customerId, $transactionDate, $matched, $headerAdjustment) {
                 $locked = MarketplaceChannelOrder::query()
                     ->whereKey($order->id)
                     ->lockForUpdate()
@@ -260,7 +267,7 @@ class OmnichannelShippedOrderPoster
                     $invoice,
                     Carbon::parse($transactionDate)->toDateString(),
                     $matched['items'],
-                    $matched['adjustment'],
+                    $headerAdjustment,
                 );
 
                 if (Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
