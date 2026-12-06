@@ -238,9 +238,22 @@ class OmnichannelMarketplaceCustomerResolver
             return $rows;
         }
 
-        return $rows->filter(
+        $filtered = $rows->filter(
             fn (Jubeliosync $sync) => $this->resiScanService->resolveMarketplaceKeyForStore((string) $sync->jubelio_store_name) === $marketplaceKey,
         )->values();
+
+        if ($filtered->isNotEmpty()) {
+            return $filtered;
+        }
+
+        // Tokopedia ingress uses TikTok channel rows; production Jubelio store names are TikTok-branded.
+        if ($marketplaceKey === 'tokopedia') {
+            return $rows->filter(
+                fn (Jubeliosync $sync) => $this->resiScanService->resolveMarketplaceKeyForStore((string) $sync->jubelio_store_name) === 'tiktok',
+            )->values();
+        }
+
+        return $filtered;
     }
 
     private function jubelioCustomerFallbackEnabled(): bool

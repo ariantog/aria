@@ -222,6 +222,38 @@ it('resolves distinct customers for two shops sharing one aria warehouse', funct
         ->and($resolver->customerIdForOrder($orderB))->toBe($customerB->id);
 });
 
+it('uses tiktok-branded jubeliosync row for tokopedia invoice suffix lookup', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 32327,
+        'jubelio_store_name' => 'TikTok Prod',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => 'tp-suffix-order',
+        'shop_ref' => 'cipher',
+        'commerce_platform' => 'TOKOPEDIA',
+        'aria_warehouse_id' => $warehouse->id,
+        'order_status' => 'IN_TRANSIT',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    $sync = app(OmnichannelMarketplaceCustomerResolver::class)->jubelioSyncForOrderInvoiceSuffix($order);
+
+    expect($sync)->not->toBeNull()
+        ->and((int) $sync->jubelio_store_id)->toBe(32327);
+});
+
 it('falls back to jubeliosync customer only when config flag is enabled', function () {
     config(['marketplace.post_sell.fallback_jubelio_customer' => true]);
 
