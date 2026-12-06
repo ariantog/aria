@@ -1,5 +1,5 @@
 @php
-    use App\Services\Marketplace\MarketplaceWebhookRecorder;
+    use App\Support\ItemMarketplaceLinkUi;
 
     $channel = strtolower((string) ($channel ?? ''));
     $allowed = ['shopee', 'tiktok'];
@@ -28,16 +28,16 @@
 
 @if($channel === 'shopee')
     @php
-        $shopeeLinks = $allLinks
-            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-            ->where('shopee_item_id', '>', 0)
-            ->sortBy('id')
-            ->values();
+        $shopeeLinks = ItemMarketplaceLinkUi::shopeeRows($allLinks);
+        $shopeeLinkCount = $shopeeLinks->count();
         $primaryShopeeLinkId = $shopeeLinks->first()?->id;
     @endphp
     <div class="mt-6 overflow-hidden rounded-2xl border border-orange-200 bg-white shadow-sm" data-testid="item-marketplace-shopee-extra-panel">
         <div class="border-b border-orange-100 bg-orange-50/60 px-6 py-4">
-            <h3 class="text-sm font-semibold text-gray-900">Etalase Shopee lain</h3>
+            <h3 class="text-sm font-semibold text-gray-900">
+                Etalase Shopee lain
+                <span class="font-normal text-gray-600" data-testid="item-marketplace-shopee-extra-link-count">({{ $shopeeLinkCount }})</span>
+            </h3>
             <p class="mt-0.5 text-xs text-gray-600">
                 Etalase lain untuk SKU yang sama. Pasangan di atas tetap link utama; baris tambahan tidak menimpa yang lain.
             </p>
@@ -113,16 +113,16 @@
 
 @if($channel === 'tiktok')
     @php
-        $tiktokLinks = $allLinks
-            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
-            ->filter(fn ($row) => filled($row->tiktok_shop_product_id) && filled($row->tiktok_shop_sku_id))
-            ->sortBy('id')
-            ->values();
+        $tiktokLinks = ItemMarketplaceLinkUi::tiktokRows($allLinks);
+        $tiktokLinkCount = $tiktokLinks->count();
         $primaryTiktokLinkId = $tiktokLinks->first()?->id;
     @endphp
     <div class="mt-6 overflow-hidden rounded-2xl border border-violet-200 bg-white shadow-sm" data-testid="item-marketplace-tiktok-extra-panel">
         <div class="border-b border-violet-100 bg-violet-50/60 px-6 py-4">
-            <h3 class="text-sm font-semibold text-gray-900">Etalase TikTok / Tokopedia lain</h3>
+            <h3 class="text-sm font-semibold text-gray-900">
+                Etalase TikTok / Tokopedia lain
+                <span class="font-normal text-gray-600" data-testid="item-marketplace-tiktok-extra-link-count">({{ $tiktokLinkCount }})</span>
+            </h3>
             <p class="mt-0.5 text-xs text-gray-600">
                 Etalase lain atau kanal kedua dengan product/sku ID berbeda. Link utama tetap dari <strong>Link SKU</strong>.
             </p>

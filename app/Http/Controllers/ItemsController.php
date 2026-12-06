@@ -569,17 +569,26 @@ class ItemsController extends Controller
             $summaries = $stockApi->discoverCandidatesForSku($ariaSku);
         }
 
-        $exactSkuRows = $stockApi->searchRowsForExactModelSku($ariaSku);
+        $discoverReturnedRows = $summaries !== []
+            && is_array($summaries[0] ?? null)
+            && array_key_exists('model_sku', $summaries[0]);
+
+        $exactSkuRows = [];
+        if (! $discoverReturnedRows && $stockApi->looksLikeVariationCode($ariaSku)) {
+            $exactSkuRows = $stockApi->searchRowsForExactModelSku($ariaSku);
+        }
         if (strcasecmp($query, $ariaSku) !== 0 && $stockApi->looksLikeVariationCode($query)) {
             $exactSkuRows = array_merge($exactSkuRows, $stockApi->searchRowsForExactModelSku($query));
         }
 
         $expandMax = ($stockApi->looksLikeVariationCode($query) || $stockApi->looksLikeVariationCode($ariaSku)) ? 50 : 12;
 
-        $results = $stockApi->mergeSearchResultRows(array_merge(
-            $exactSkuRows,
-            $stockApi->expandSearchResultsWithModels($summaries, $ariaSku, $expandMax, $query),
-        ));
+        $results = $discoverReturnedRows
+            ? $stockApi->mergeSearchResultRows($summaries)
+            : $stockApi->mergeSearchResultRows(array_merge(
+                $exactSkuRows,
+                $stockApi->expandSearchResultsWithModels($summaries, $ariaSku, $expandMax, $query),
+            ));
 
         $openApi = $stockApi->openApiClient();
 
@@ -846,9 +855,12 @@ class ItemsController extends Controller
                     return ['ok' => false, 'message' => 'Shopee item_id/model_id tidak valid.'];
                 }
 
-                return $linkManage->createShopeeLink($item, $itemId, $modelId);
+                return $linkManage->createShopeeLink($item, $itemId, $modelId, null, null, false);
             },
             route('items.shopee-search', $item->id).'?q='.urlencode((string) $request->input('q', $item->code)),
+            function () use ($linkManage, $item): void {
+                $linkManage->refreshShopeePostSellFlags($item);
+            },
         );
     }
 
@@ -895,17 +907,22 @@ class ItemsController extends Controller
                     $skuId,
                     null,
                     $shopRef !== '' ? $shopRef : null,
+                    false,
                 );
             },
             $redirect,
+            function () use ($linkManage, $item): void {
+                $linkManage->refreshTikTokPostSellFlags($item);
+            },
         );
     }
 
     /**
      * @param  list<string>  $encodedLinks
      * @param  callable(array<string, mixed>): array{ok: bool, message?: string}  $create
+     * @param  (callable(): void)|null  $afterAnyLinked
      */
-    private function finishBulkMarketplaceLink(Item $item, array $encodedLinks, callable $create, string $redirectTo): \Illuminate\Http\RedirectResponse
+    private function finishBulkMarketplaceLink(Item $item, array $encodedLinks, callable $create, string $redirectTo, ?callable $afterAnyLinked = null): \Illuminate\Http\RedirectResponse
     {
         $linked = 0;
         $failures = [];
@@ -930,6 +947,10 @@ class ItemsController extends Controller
 
         if ($linked === 0 && $failures !== []) {
             return redirect($redirectTo)->withErrors(['marketplace_link' => implode(' ', array_slice($failures, 0, 5))]);
+        }
+
+        if ($linked > 0 && $afterAnyLinked !== null) {
+            $afterAnyLinked();
         }
 
         $summary = $linked.' link ditambahkan untuk SKU '.$item->code.'.';
