@@ -253,7 +253,19 @@ class OmnichannelPostSellItemMatcher
             }
 
             if ($sku !== '' && ! $this->sellerSkuMatchesItem($sku, $item)) {
-                return ['error' => 'Seller SKU TikTok tidak cocok dengan item terhubung: '.$sku.' vs '.$item->code.'.', 'item' => null];
+                $disambiguated = $this->marketplaceLinkResolver->resolveTikTokItemForSellerSku(
+                    $productId,
+                    $skuId,
+                    $sku,
+                    $shopRef !== '' ? $shopRef : null,
+                );
+                if ($disambiguated === null) {
+                    return ['error' => 'Seller SKU TikTok tidak cocok dengan item terhubung: '.$sku.' vs '.$item->code.'.', 'item' => null];
+                }
+                if ($itemId > 0 && (int) $disambiguated->id !== $itemId) {
+                    return ['error' => 'TikTok product/sku tidak cocok dengan reservasi item_id '.$itemId.'.', 'item' => null];
+                }
+                $item = $disambiguated;
             }
 
             return ['error' => null, 'item' => $item];

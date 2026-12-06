@@ -429,37 +429,108 @@ class ItemMarketplaceLinkResolver
         return $sellerSku === $code || ($legacy !== '' && $sellerSku === $legacy);
     }
 
+    /**
+     * Prefer the link row for this order shop; when seller SKU disagrees with the first hit, pick the row whose item code matches.
+     */
+    public function resolveTikTokItemForSellerSku(
+        string $productId,
+        string $skuId,
+        string $sellerSku,
+        ?string $shopRef = null,
+    ): ?Item {
+        $productId = trim($productId);
+        $skuId = trim($skuId);
+        if ($productId === '' || $skuId === '') {
+            return null;
+        }
+
+        $sellerSku = strtoupper(trim($sellerSku));
+        if ($sellerSku === '') {
+            return null;
+        }
+
+        if ($this->tableReady()) {
+            foreach ($this->tiktokLinkRowsForPair($productId, $skuId, $shopRef) as $row) {
+                $item = Item::query()->find((int) $row->item_id);
+                if ($item !== null && $this->sellerSkuMatchesItemCode($sellerSku, $item)) {
+                    return $item;
+                }
+            }
+        }
+
+        foreach (
+            Item::query()
+                ->where('tiktok_shop_product_id', $productId)
+                ->where('tiktok_shop_sku_id', $skuId)
+                ->orderBy('id')
+                ->get() as $item
+        ) {
+            if ($this->sellerSkuMatchesItemCode($sellerSku, $item)) {
+                return $item;
+            }
+        }
+
+        return null;
+    }
+
     private function resolveTikTokFromLinkTable(string $productId, string $skuId, ?string $shopRef): ?Item
     {
         if (! $this->tableReady()) {
             return null;
         }
 
-        $shopRef = $this->normalizeShopRef($shopRef);
-
-        $row = ItemMarketplaceLink::query()
-            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
-            ->where('tiktok_shop_product_id', $productId)
-            ->where('tiktok_shop_sku_id', $skuId)
-            ->when($shopRef !== '', fn ($q) => $q->where('shop_ref', $shopRef))
-            ->orderBy('id')
-            ->first();
-
-        if ($row === null && $shopRef !== '') {
-            $row = ItemMarketplaceLink::query()
-                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
-                ->where('shop_ref', '')
-                ->where('tiktok_shop_product_id', $productId)
-                ->where('tiktok_shop_sku_id', $skuId)
-                ->orderBy('id')
-                ->first();
-        }
+        $row = $this->tiktokLinkRowForPair($productId, $skuId, $shopRef);
 
         if ($row === null) {
             return null;
         }
 
         return Item::query()->find((int) $row->item_id);
+    }
+
+    /**
+     * @return list<ItemMarketplaceLink>
+     */
+    private function tiktokLinkRowsForPair(string $productId, string $skuId, ?string $shopRef): array
+    {
+        if (! $this->tableReady()) {
+            return [];
+        }
+
+        $productId = trim($productId);
+        $skuId = trim($skuId);
+        if ($productId === '' || $skuId === '') {
+            return [];
+        }
+
+        $shopRef = $this->normalizeShopRef($shopRef);
+        $base = ItemMarketplaceLink::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('tiktok_shop_product_id', $productId)
+            ->where('tiktok_shop_sku_id', $skuId);
+
+        if ($shopRef === '') {
+            return $base->orderBy('id')->get()->all();
+        }
+
+        $shopRows = (clone $base)->where('shop_ref', $shopRef)->orderBy('id')->get();
+        if ($shopRows->isNotEmpty()) {
+            return $shopRows->all();
+        }
+
+        $emptyRows = (clone $base)->where('shop_ref', '')->orderBy('id')->get();
+        if ($emptyRows->isNotEmpty()) {
+            return $emptyRows->all();
+        }
+
+        return $base->orderBy('id')->get()->all();
+    }
+
+    private function tiktokLinkRowForPair(string $productId, string $skuId, ?string $shopRef): ?ItemMarketplaceLink
+    {
+        $rows = $this->tiktokLinkRowsForPair($productId, $skuId, $shopRef);
+
+        return $rows[0] ?? null;
     }
 
     private function normalizeShopRef(?string $shopRef): string
