@@ -327,6 +327,71 @@ it('resolves distinct colorways on the same shopee item_id via model_id and shop
         ->and($oceanMatch['items'][0]['itemId'])->toBe((int) $ocean->id);
 });
 
+it('resolves tiktok etalase link when link shop_ref differs from order shop_ref', function () {
+    $item = Item::factory()->create([
+        'code' => 'ANKLESTRAP-03-BLACK',
+        'tiktok_shop_product_id' => 'PRIMARY-PROD-1',
+        'tiktok_shop_sku_id' => 'PRIMARY-SKU-1',
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'shop_ref' => 'etalase-shop-cipher',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+        'tiktok_shop_product_id' => '1731162595051210247',
+        'tiktok_shop_sku_id' => '1731317803947230727',
+        'item_id' => (int) $item->id,
+        'label' => 'etalase',
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    $matcher = app(OmnichannelPostSellItemMatcher::class);
+
+    $result = $matcher->match(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, [[
+        'tiktok_shop_product_id' => '1731162595051210247',
+        'tiktok_shop_sku_id' => '1731317803947230727',
+        'sku' => 'ANKLESTRAP-03-BLACK',
+        'qty' => 1,
+    ]], 'order-tiktok-shop-cipher');
+
+    expect($result['error'])->toBeNull()
+        ->and($result['items'][0]['itemId'])->toBe((int) $item->id)
+        ->and($result['items'][0]['code'])->toBe('ANKLESTRAP-03-BLACK');
+});
+
+it('resolves tiktok link with empty shop_ref when order supplies shop_ref', function () {
+    $item = Item::factory()->create([
+        'code' => 'EMPTY-SHOPREF-LINK',
+        'tiktok_shop_product_id' => 'PROD-EMPTY-REF',
+        'tiktok_shop_sku_id' => 'SKU-EMPTY-REF',
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'shop_ref' => '',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+        'tiktok_shop_product_id' => 'PROD-EMPTY-REF',
+        'tiktok_shop_sku_id' => 'SKU-EMPTY-REF',
+        'item_id' => (int) $item->id,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    $result = app(OmnichannelPostSellItemMatcher::class)->match(
+        MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        [[
+            'tiktok_shop_product_id' => 'PROD-EMPTY-REF',
+            'tiktok_shop_sku_id' => 'SKU-EMPTY-REF',
+            'qty' => 1,
+        ]],
+        'some-order-shop-cipher',
+    );
+
+    expect($result['error'])->toBeNull()
+        ->and($result['items'][0]['itemId'])->toBe((int) $item->id);
+});
+
 it('resolves secondary tiktok etalase link when primary item columns use another pair', function () {
     $item = Item::factory()->create([
         'code' => 'ANKLESTRAP-03-BLACK',
