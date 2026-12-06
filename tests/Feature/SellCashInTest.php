@@ -399,6 +399,70 @@ it('does not show the cash in switch on the buy create form', function () {
         ->assertDontSee('data-testid="sell-cash-in-switch"', false);
 });
 
+it('creates shipping and fee adjust cash ins from the sell create form', function () {
+    $item = Item::factory()->create(['price' => 100_000, 'cost' => 20_000]);
+    WarehouseItem::create([
+        'warehouse_id' => $this->warehouse->id,
+        'item_id' => $item->id,
+        'warehouse_type' => Addrbook::TYPE_WAREHOUSE,
+        'quantity' => 20,
+    ]);
+    $expense = Addrbook::factory()->create([
+        'type' => Addrbook::TYPE_ACCOUNT,
+        'name' => 'Bank Fee',
+    ]);
+
+    $this->actingAs($this->user)
+        ->post(route('transactions.store'), [
+            'date' => now()->toDateString(),
+            'type' => 'sell',
+            'sender_id' => $this->warehouse->id,
+            'receiver_id' => $this->customer->id,
+            'invoice' => 'INV/SELL/CASH/SPLIT',
+            'items' => [[
+                'item_id' => $item->id,
+                'quantity' => 1,
+                'price' => 100_000,
+                'discount' => 0,
+            ]],
+            'create_cash_in' => true,
+            'cash_in_amount' => 98_000,
+            'cash_in_sell_remaining' => 100_000,
+            'cash_in_account_id' => $this->bank->id,
+            'create_shipping_cash_in' => true,
+            'shipping_amount' => 25_000,
+            'create_fee_adjust' => true,
+            'variance_expense_addrbook_id' => $expense->id,
+        ])
+        ->assertRedirect();
+
+    $cashIns = Transaction::query()
+        ->where('type', Transaction::TYPE_CASH_IN)
+        ->where('invoice', 'INV/SELL/CASH/SPLIT')
+        ->orderBy('id')
+        ->get();
+
+    $adjust = Transaction::query()
+        ->where('type', Transaction::TYPE_ADJUST)
+        ->where('invoice', 'INV/SELL/CASH/SPLIT')
+        ->first();
+
+    expect($cashIns)->toHaveCount(2)
+        ->and((float) $cashIns[0]->total)->toBe(98_000.0)
+        ->and((float) $cashIns[1]->total)->toBe(25_000.0)
+        ->and($adjust)->not->toBeNull()
+        ->and((float) $adjust->total)->toBe(2_000.0);
+});
+
+it('shows shipping and fee adjust toggles on sell create page', function () {
+    $this->actingAs($this->user)
+        ->get(route('transactions.create', ['type' => 'sell']))
+        ->assertOk()
+        ->assertSee('data-testid="sell-cash-in-shipping-switch"', false)
+        ->assertSee('data-testid="sell-cash-in-fee-adjust-switch"', false)
+        ->assertSee('Invoice amount (Rp)', false);
+});
+
 it('creates a matching cash in when the sell form switch is on', function () {
     $item = Item::factory()->create(['price' => 50_000, 'cost' => 20_000]);
     WarehouseItem::create([

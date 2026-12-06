@@ -42,7 +42,9 @@ class CreateItemTransaction
             }
 
             if ($type === Transaction::TYPE_SELL && $cashInPayload) {
-                app(CreateCashInFromSell::class)->execute($transaction->fresh(['receiver']) ?? $transaction, $cashInPayload);
+                $sell = $transaction->fresh(['receiver']) ?? $transaction;
+                $cashInPayload['sell_remaining'] = $sell->displayGrandTotal();
+                app(CreateCashInFromSell::class)->execute($sell, $cashInPayload);
             } elseif (in_array($type, [Transaction::TYPE_SELL, Transaction::TYPE_CASH_IN], true)) {
                 app(\App\Services\StandaloneInvoiceSettlement::class)
                     ->reconcileByNumber((string) $transaction->invoice, Auth::user());
