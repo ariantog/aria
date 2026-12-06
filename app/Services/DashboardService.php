@@ -7,6 +7,7 @@ use App\Models\ItemInsightRanking;
 use App\Models\ItemStockNotification;
 use App\Models\Report;
 use App\Models\Jubelio;
+use App\Models\Omnichannel;
 use App\Models\Jubelioorder;
 use App\Services\Jubelio\JubelioOrderSyncStatus;
 use App\Models\JubelioStockCheck;
@@ -60,6 +61,10 @@ class DashboardService
     public function forUser(User $user): array
     {
         $canJubelio = Gate::forUser($user)->allows(Jubelio::getPermissions()['view']);
+        $omniPerms = Omnichannel::getPermissions();
+        $canOmnichannelOps = Gate::forUser($user)->allows($omniPerms['orders'])
+            || Gate::forUser($user)->allows($omniPerms['view']);
+        $canMarketplaceOps = $canJubelio || $canOmnichannelOps;
         $canStockCheck = Gate::forUser($user)->allows(Jubelio::getPermissions()['stock-check']);
         $canStockAlerts = Gate::forUser($user)->allows(ItemStockNotification::getPermissions()['view']);
         $canCron = Gate::forUser($user)->allows(ScheduledTask::getPermissions()['view']);
@@ -71,10 +76,10 @@ class DashboardService
 
         $data = [
             'can' => [
-                'jubelio' => $canJubelio,
+                'jubelio' => $canMarketplaceOps,
                 'jubelio_stock_check' => $canStockCheck,
                 'stock_alerts' => $canStockAlerts,
-                'queue' => $canCron || $canJubelio,
+                'queue' => $canCron || $canMarketplaceOps,
                 'cron_manager' => $canCron,
                 'book_closing' => $canBookClosing,
                 'warehouse_arrangement' => $canWarehouseArrangement,
@@ -82,7 +87,7 @@ class DashboardService
                 'restock' => $canRestock,
                 'produksi_list' => $canProduksiList,
             ],
-            'has_ops_panel' => $canJubelio
+            'has_ops_panel' => $canMarketplaceOps
                 || $canStockCheck
                 || $canStockAlerts
                 || $canCron
@@ -93,7 +98,7 @@ class DashboardService
                 || $canProduksiList,
         ];
 
-        if ($canJubelio) {
+        if ($canMarketplaceOps) {
             $data['jubelio'] = $this->rememberSitewidePanel('jubelio', self::CACHE_TTL_DEFAULT, fn () => $this->jubelioPanel());
         }
 
@@ -108,7 +113,7 @@ class DashboardService
             $data['stock_alerts']['recent'] = $this->stockAlertsRecent();
         }
 
-        if ($canCron || $canJubelio) {
+        if ($canCron || $canMarketplaceOps) {
             $data['queue'] = $this->rememberSitewidePanel('queue', self::CACHE_TTL_QUEUE, fn () => $this->queuePanel());
         }
 
