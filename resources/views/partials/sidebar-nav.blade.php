@@ -173,6 +173,7 @@
     }
     if ($canOmnichannelItemLinks) {
         $omnichannelNavLabels[] = 'Item links';
+        $omnichannelNavLabels[] = 'SKU lookup';
     }
     if ($canOmnichannelListingPush) {
         $omnichannelNavLabels[] = 'Listing qty push';
@@ -635,6 +636,7 @@
 @php
     $omniActive = $isActive('/omnichannel') || $isActive('/marketplace/webhooks');
     $omniItemLinksActive = $isActive('/omnichannel/item-links');
+    $omniMarketplaceIdLookupActive = $isActive('/omnichannel/marketplace-id-sku-lookup');
     $omnichannelOrdersRouteActive = $isActive('/omnichannel/orders') || $isActive('/marketplace/webhooks');
     $omnichannelOrdersView = request()->query('view', 'events');
     $omniWebhooksNavActive = $omnichannelOrdersRouteActive && $omnichannelOrdersView !== 'orders';
@@ -658,6 +660,7 @@
     <div x-show="open && sidebarOpen" x-cloak class="ml-6 mt-1 space-y-0.5">
         @if($canOmnichannelItemLinks ?? false)
         <a href="{{ route('omnichannel.item-links.index') }}" x-show="navLinkVisible('Item links', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniItemLinksActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Item links</a>
+        <a href="{{ route('omnichannel.marketplace-id-sku-lookup.index') }}" x-show="navLinkVisible('SKU lookup', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniMarketplaceIdLookupActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">SKU lookup</a>
         @endif
         @if($canOmnichannelOrders)
         <a href="{{ route('omnichannel.orders.index', ['view' => 'orders']) }}" x-show="navLinkVisible('Current orders', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniCurrentOrdersNavActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Current orders</a>
