@@ -553,28 +553,27 @@ class ItemsController extends Controller
         ]);
     }
 
-    public function getShopeeItems(Item $item, \App\Services\Shopee\ShopeeStockApiService $stockApi, Request $request)
-    {
+    public function getShopeeItems(
+        Item $item,
+        \App\Services\Shopee\ShopeeItemSearchService $searchService,
+        Request $request,
+    ) {
         Gate::authorize(Item::getPermissions()['edit']);
 
-        if (! $stockApi->isReady()) {
+        if (! $searchService->isReady()) {
             return back()->withErrors(['message' => 'Shopee STOCK CHECKER belum ter-authorize. Buka Shopee → Warehouse mapping → Authorize.']);
         }
 
         $query = (string) $request->input('q', $item->code);
-        $ariaSku = (string) $item->code;
-
-        $results = $stockApi->searchForItem($item, $query);
-
-        $openApi = $stockApi->openApiClient();
+        $results = $searchService->searchForItem($item, $query);
 
         return view('items.shopee-search', [
             'item' => $item,
             'query' => $query,
-            'ariaSku' => $ariaSku,
+            'ariaSku' => (string) $item->code,
             'searchResults' => $results,
             'searchErrorHint' => $results === []
-                ? $openApi->formatOAuthErrorForUser($openApi->getLastOAuthError())
+                ? $searchService->formatLastErrorForUser()
                 : null,
         ]);
     }

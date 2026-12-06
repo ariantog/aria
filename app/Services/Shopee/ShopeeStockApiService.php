@@ -2,7 +2,6 @@
 
 namespace App\Services\Shopee;
 
-use App\Models\Item;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Support\Facades\Http;
 
@@ -70,62 +69,6 @@ class ShopeeStockApiService
     public function searchItems(string $keyword, int $pageSize = 20): array
     {
         return $this->discoverCandidatesForSku($keyword, $pageSize);
-    }
-
-    /**
-     * Item tab manual link search — discovery + exact catalog merge (parity with TikTok {@see TikTokShopItemSearchService::searchForItem}).
-     *
-     * @return list<array<string, mixed>>
-     */
-    public function searchForItem(Item $item, string $query): array
-    {
-        $ariaSku = (string) $item->code;
-        $query = trim($query);
-        $legacy = trim((string) ($item->legacy_code ?? ''));
-
-        $keywords = [];
-        foreach ([$query !== '' ? $query : null, $ariaSku, $legacy !== '' && strcasecmp($legacy, $ariaSku) !== 0 ? $legacy : null] as $candidate) {
-            $candidate = trim((string) $candidate);
-            if ($candidate === '') {
-                continue;
-            }
-            $upper = strtoupper($candidate);
-            if (! isset($keywords[$upper])) {
-                $keywords[$upper] = $candidate;
-            }
-        }
-
-        if ($keywords === []) {
-            return [];
-        }
-
-        $summaries = $this->discoverCandidatesForKeywords(array_values($keywords));
-
-        $discoverReturnedRows = $summaries !== []
-            && is_array($summaries[0] ?? null)
-            && array_key_exists('model_sku', $summaries[0]);
-
-        if ($discoverReturnedRows) {
-            return $this->mergeSearchResultRows($summaries);
-        }
-
-        $variationNeedles = [];
-        foreach ($keywords as $kw) {
-            if ($this->looksLikeVariationCode($kw)) {
-                $variationNeedles[strtoupper($kw)] = $kw;
-            }
-        }
-
-        $exactSkuRows = $variationNeedles !== []
-            ? $this->searchRowsForExactModelSkus(array_values($variationNeedles))
-            : [];
-
-        $expandMax = ($this->looksLikeVariationCode($query) || $this->looksLikeVariationCode($ariaSku)) ? 50 : 12;
-
-        return $this->mergeSearchResultRows(array_merge(
-            $exactSkuRows,
-            $this->expandSearchResultsWithModels($summaries, $ariaSku, $expandMax, $query !== '' ? $query : null),
-        ));
     }
 
     /**
@@ -248,7 +191,7 @@ class ShopeeStockApiService
      * @param  list<string>  $keywords
      * @return list<array<string, mixed>>
      */
-    public function discoverCandidatesForKeywords(array $keywords, int $pageSize = 20): array
+    public function discoverCandidatesForKeywords(array $keywords, int $pageSize = 20, bool $allowCatalogFallback = true): array
     {
         $pageSize = min(50, max(1, $pageSize));
         $keywords = array_values(array_unique(array_filter(array_map('trim', $keywords), fn (string $k) => $k !== '')));
@@ -300,7 +243,7 @@ class ShopeeStockApiService
             }
         }
 
-        if ($variationNeedles !== []) {
+        if ($allowCatalogFallback && $variationNeedles !== []) {
             return $this->searchRowsForExactModelSkus(array_values($variationNeedles));
         }
 

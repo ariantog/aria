@@ -155,7 +155,7 @@ it('bulk links multiple shopee rows from search', function () {
         ->count())->toBe(2);
 });
 
-it('skips redundant exact sku catalog scan when discover already returned rows', function () {
+it('returns all exact model_sku matches when discover only returned one row', function () {
     User::factory()->create();
     app(PermissionGenerator::class)->generateForModule('Item');
 
@@ -164,25 +164,129 @@ it('skips redundant exact sku catalog scan when discover already returned rows',
 
     $item = Item::factory()->create(['code' => 'DUO-SKU-01-RED']);
 
-    $exactRows = [
+    $discoverRows = [
         [
             'item_id' => 6001,
             'model_id' => 7001,
-            'item_name' => 'A',
+            'item_name' => 'Listing 6001',
+            'parent_item_sku' => 'DUO-SKU-01',
             'model_sku' => 'DUO-SKU-01-RED',
             'exact_match' => true,
         ],
     ];
 
-    $this->mock(ShopeeStockApiService::class, function ($mock) use ($exactRows, $item) {
+    $catalogRows = [
+        $discoverRows[0],
+        [
+            'item_id' => 6002,
+            'model_id' => 7002,
+            'item_name' => 'Listing 6002',
+            'parent_item_sku' => 'DUO-SKU-01',
+            'model_sku' => 'DUO-SKU-01-RED',
+            'exact_match' => true,
+        ],
+    ];
+
+    $this->mock(ShopeeStockApiService::class, function ($mock) use ($discoverRows, $catalogRows) {
         $mock->shouldReceive('isReady')->andReturn(true);
-        $mock->shouldReceive('openApiClient')->andReturn(app(ShopeeStockOpenApiService::class));
-        $mock->shouldReceive('searchForItem')->once()->with(\Mockery::on(fn ($i) => (int) $i->id === (int) $item->id), 'DUO-SKU-01-RED')->andReturn($exactRows);
-        $mock->shouldReceive('searchRowsForExactModelSku')->never();
-        $mock->shouldReceive('searchRowsForExactModelSkus')->never();
+        $mock->shouldReceive('discoverCandidatesForKeywords')
+            ->once()
+            ->with(['DUO-SKU-01-RED'], 20, false)
+            ->andReturn($discoverRows);
+        $mock->shouldReceive('looksLikeVariationCode')->andReturn(true);
+        $mock->shouldReceive('searchRowsForExactModelSkus')
+            ->once()
+            ->with(['DUO-SKU-01-RED'])
+            ->andReturn($catalogRows);
+        $mock->shouldReceive('expandSearchResultsWithModels')->once()->andReturn([]);
+        $mock->shouldReceive('mergeSearchResultRows')->once()->andReturnUsing(fn ($rows) => $rows);
     });
 
-    $this->actingAs($user)
+    $response = $this->actingAs($user)
         ->get(route('items.shopee-search', ['item' => $item, 'q' => 'DUO-SKU-01-RED']))
         ->assertOk();
+
+    expect($response->viewData('searchResults'))->toHaveCount(2);
+});
+
+it('item search service merges catalog scan and expanded discover hits', function () {
+    $catalogPage = 0;
+
+    Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$catalogPage) {
+        $url = $request->url();
+
+        if (str_contains($url, 'get_item_list')) {
+            $catalogPage++;
+            if ($catalogPage === 1) {
+                return Http::response([
+                    'error' => '',
+                    'response' => [
+                        'item' => [['item_id' => 6001]],
+                        'has_next_page' => true,
+                        'next_offset' => 100,
+                    ],
+                ]);
+            }
+
+            return Http::response([
+                'error' => '',
+                'response' => [
+                    'item' => [['item_id' => 6002]],
+                    'has_next_page' => false,
+                    'next_offset' => 0,
+                ],
+            ]);
+        }
+
+        if (str_contains($url, 'get_model_list')) {
+            parse_str(parse_url($url, PHP_URL_QUERY) ?: '', $query);
+            $itemId = (int) ($query['item_id'] ?? 0);
+
+            return Http::response([
+                'error' => '',
+                'response' => [
+                    'model' => [
+                        [
+                            'model_id' => $itemId === 6001 ? 7001 : 7002,
+                            'model_sku' => 'DUO-SKU-01-RED',
+                        ],
+                    ],
+                ],
+            ]);
+        }
+
+        if (str_contains($url, 'get_item_base_info')) {
+            parse_str(parse_url($url, PHP_URL_QUERY) ?: '', $query);
+            $raw = (string) ($query['item_id_list'] ?? '');
+            $itemId = (int) explode(',', $raw)[0];
+
+            return Http::response([
+                'error' => '',
+                'response' => [
+                    'item_list' => [
+                        [
+                            'item_id' => $itemId,
+                            'item_name' => 'Listing '.$itemId,
+                            'item_sku' => 'DUO-SKU-01',
+                        ],
+                    ],
+                ],
+            ]);
+        }
+
+        if (str_contains($url, 'search_item')) {
+            return Http::response([
+                'error' => '',
+                'response' => ['item_id_list' => [], 'total_count' => 0],
+            ]);
+        }
+
+        return Http::response(['error' => 'unexpected', 'message' => $url], 500);
+    });
+
+    $item = Item::factory()->create(['code' => 'DUO-SKU-01-RED']);
+    $rows = app(\App\Services\Shopee\ShopeeItemSearchService::class)->searchForItem($item, 'DUO-SKU-01-RED');
+
+    expect($rows)->toHaveCount(2)
+        ->and(collect($rows)->pluck('item_id')->sort()->values()->all())->toBe([6001, 6002]);
 });
