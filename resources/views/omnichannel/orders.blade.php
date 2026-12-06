@@ -56,7 +56,7 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
                 || filled($orderRow->awb_document_ready_at ?? null),
             'ready_to_ship_cleared' => filled($orderRow->ready_to_ship_cleared_at ?? null),
             'ops_bucket_code' => (string) ($orderRow->ops_bucket_code ?? ''),
-            'mark_finished_eligible' => $markFinishedService->qualifiesForMarkFinished($orderRow),
+            'mark_finished_eligible' => $markFinishedService->canMarkFinished($orderRow),
             'ops_manually_finished' => filled($orderRow->ops_manually_finished_at ?? null),
         ];
     }

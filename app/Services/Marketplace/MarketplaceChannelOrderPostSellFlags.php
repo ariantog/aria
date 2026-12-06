@@ -182,6 +182,11 @@ class MarketplaceChannelOrderPostSellFlags
         bool $nativeMarketplacePosted,
         bool $jubelioBlocksNative,
     ): array {
+        if (Schema::hasColumn('marketplace_channel_orders', 'ops_manually_finished_at')
+            && filled($order->ops_manually_finished_at ?? null)) {
+            return $this->kpiNeutral();
+        }
+
         if (! $postSellShipped) {
             return $this->kpiNeutral();
         }
