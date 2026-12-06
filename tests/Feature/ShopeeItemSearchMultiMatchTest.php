@@ -139,8 +139,18 @@ it('bulk links multiple shopee rows from search', function () {
         ->assertRedirect()
         ->assertSessionHas('success');
 
+    $rows = \App\Models\ItemMarketplaceLink::query()
+        ->where('item_id', (int) $item->id)
+        ->where('channel', \App\Services\Marketplace\MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+        ->get();
+
+    expect($rows)->toHaveCount(2);
+
+    app(\App\Services\Marketplace\ItemMarketplaceLinkManageService::class)
+        ->createShopeeLink($item, 88001, 77001, null, '999');
+
     expect(\App\Models\ItemMarketplaceLink::query()
         ->where('item_id', (int) $item->id)
         ->where('channel', \App\Services\Marketplace\MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-        ->count())->toBeGreaterThanOrEqual(2);
+        ->count())->toBe(2);
 });
