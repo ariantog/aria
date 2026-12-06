@@ -39,6 +39,9 @@ class OmnichannelOrderDetailReader
     public function build(string $channel, string $orderRef): array
     {
         $channel = strtolower($channel);
+        if ($channel === 'tokopedia') {
+            $channel = MarketplaceWebhookRecorder::CHANNEL_TIKTOK;
+        }
         $orderRef = trim($orderRef);
 
         $channelOrder = null;
@@ -265,7 +268,13 @@ class OmnichannelOrderDetailReader
         ];
 
         $shopRef = $this->resolveShopRefForTikTok($webhookEvents, $channelOrder);
-        $shopCipher = $this->resolveTikTokShopCipher($shopRef);
+        $ariaWarehouseId = (int) ($channelOrder?->aria_warehouse_id ?? 0);
+        $ariaWarehouseId = $ariaWarehouseId > 0 ? $ariaWarehouseId : null;
+        $shopCipher = $this->tikTokOpenApi->resolveShopCipherForOrderDetail(
+            $this->resolveTikTokShopCipher($shopRef),
+            $shopRef,
+            $ariaWarehouseId,
+        );
 
         if (! $this->tikTokOpenApi->isMock() && ! $this->tikTokOpenApi->liveCredentialsReady($shopCipher, $shopRef)) {
             return array_merge($empty, [
@@ -273,7 +282,7 @@ class OmnichannelOrderDetailReader
             ]);
         }
 
-        $apiResponse = $this->tikTokOpenApi->getOrderDetail($orderRef, $shopCipher, $shopRef);
+        $apiResponse = $this->tikTokOpenApi->getOrderDetail($orderRef, $shopCipher, $shopRef, $ariaWarehouseId);
         if ($apiResponse === null) {
             return array_merge($empty, [
                 'api_error' => 'Get Order Detail gagal atau tidak ada respons.',

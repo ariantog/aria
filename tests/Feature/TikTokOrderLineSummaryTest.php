@@ -297,6 +297,31 @@ it('aggregates summed amount when unit rows share sku', function (): void {
         ->and($lines[0]['amount'])->toBe(20000.0);
 });
 
+it('reads tokopedia order detail lines from data-level line_items when order object omits them', function (): void {
+    $summary = app(TikTokOrderLineSummary::class);
+
+    $lines = $summary->fromOrderDetailResponse([
+        'code' => 0,
+        'data' => [
+            'orders' => [[
+                'id' => '587597445129077976',
+                'commerce_platform' => 'TOKOPEDIA',
+                'order_status' => 'AWAITING_SHIPMENT',
+            ]],
+            'line_items' => [[
+                'seller_sku' => 'ANKLESTRAP-03-BLACK',
+                'sku_id' => '1731317803947230727',
+                'product_id' => '1731162595051210247',
+                'qty' => 1,
+            ]],
+        ],
+    ]);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['sku'])->toBe('ANKLESTRAP-03-BLACK')
+        ->and($lines[0]['qty'])->toBe(1.0);
+});
+
 it('webhook payload reads line_items from embedded data order', function (): void {
     $summary = app(TikTokOrderLineSummary::class);
 

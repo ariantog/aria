@@ -133,11 +133,34 @@ class TikTokOrderLineSummary
         }
 
         $first = $this->openApi->extractFirstOrder($apiResponse);
-        if (! is_array($first)) {
-            return [];
+        if (is_array($first)) {
+            $fromOrder = $this->collectRawLineRowsFromOrder($first);
+            if ($fromOrder !== []) {
+                return $fromOrder;
+            }
         }
 
-        return $this->collectRawLineRowsFromOrder($first);
+        $data = $apiResponse['data'] ?? null;
+
+        return is_array($data) ? $this->collectRawLineRowsFromDetailData($data) : [];
+    }
+
+    /**
+     * Some Tokopedia / cross-platform responses put SKU rows on data.line_items while orders[] omits them.
+     *
+     * @param  array<string, mixed>  $data
+     * @return list<array<string, mixed>>
+     */
+    protected function collectRawLineRowsFromDetailData(array $data): array
+    {
+        foreach (['line_items', 'sku_list', 'order_line_list', 'item_list'] as $key) {
+            $items = $data[$key] ?? null;
+            if (is_array($items) && $items !== []) {
+                return $this->flattenLineRowList($items);
+            }
+        }
+
+        return [];
     }
 
     /**
