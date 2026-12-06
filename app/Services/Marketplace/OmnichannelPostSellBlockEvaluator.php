@@ -58,7 +58,7 @@ class OmnichannelPostSellBlockEvaluator
             return 'Gudang belum dipetakan.';
         }
 
-        $customerId = $this->customerResolver->customerIdForWarehouse($warehouseId);
+        $customerId = $this->customerResolver->customerIdForOrder($order);
         if ($customerId <= 0) {
             return 'Customer channel tidak ditemukan untuk gudang.';
         }

@@ -22,6 +22,7 @@ class MarketplaceSellPostGuard
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
         private JubelioResiScanService $resiScanService,
         private OmnichannelJubelioCutoverGate $jubelioCutoverGate,
+        private OmnichannelMarketplaceCustomerResolver $marketplaceCustomerResolver,
     ) {}
 
     public function invoiceTaken(string $invoice, ?int $exceptJubelioOrderId = null): bool
@@ -326,7 +327,7 @@ class MarketplaceSellPostGuard
             $marketplaceKey = strtoupper((string) ($order->commerce_platform ?? '')) === 'TOKOPEDIA'
                 ? 'tokopedia'
                 : 'tiktok';
-            $jubelioStoreId = $this->resolveJubelioStoreIdForWarehouse((int) ($order->aria_warehouse_id ?? 0));
+            $jubelioStoreId = $this->resolveJubelioStoreIdForOrder($order);
 
             return $this->resiScanService->formatInvoice($marketplaceKey, $orderRef, $jubelioStoreId);
         }
@@ -334,21 +335,16 @@ class MarketplaceSellPostGuard
         return $orderRef;
     }
 
-    private function resolveJubelioStoreIdForWarehouse(int $warehouseId): ?int
+    private function resolveJubelioStoreIdForOrder(MarketplaceChannelOrder $order): ?int
     {
-        if ($warehouseId <= 0 || ! Schema::hasTable('jubeliosyncs')) {
+        $sync = $this->marketplaceCustomerResolver->jubelioSyncForOrder($order);
+        if ($sync === null) {
             return null;
         }
 
-        $storeId = Jubeliosync::query()
-            ->where('warehouse_id', $warehouseId)
-            ->value('jubelio_store_id');
+        $storeId = (int) ($sync->jubelio_store_id ?? 0);
 
-        if ($storeId === null || (int) $storeId <= 0) {
-            return null;
-        }
-
-        return (int) $storeId;
+        return $storeId > 0 ? $storeId : null;
     }
 
     public function existingSellTransactionId(string $invoice): ?int
