@@ -65,10 +65,10 @@ $showBulkLink = $canEdit && $resultCount > 0;
         x-data="{
             selectedCount: 0,
             refreshCount() {
-                this.selectedCount = document.querySelectorAll('#tiktok-bulk-link-form input[data-bulk-link]:checked').length;
+                this.selectedCount = this.$el.querySelectorAll('input[data-bulk-link]:checked').length;
             },
             toggleAll(checked) {
-                document.querySelectorAll('#tiktok-bulk-link-form input[data-bulk-link]').forEach(el => { el.checked = checked; });
+                this.$el.querySelectorAll('input[data-bulk-link]').forEach(el => { el.checked = checked; });
                 this.refreshCount();
             },
             canSubmit() { return this.selectedCount > 0; },
