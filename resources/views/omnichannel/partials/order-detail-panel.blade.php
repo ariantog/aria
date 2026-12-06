@@ -4,7 +4,8 @@ $shadow = $detail['shadow'] ?? null;
 $links = $detail['links'] ?? [];
 $events = $detail['webhook_events'] ?? [];
 $jubelio = $detail['jubelio'] ?? null;
-$isTiktok = ($detail['channel'] ?? '') === 'tiktok';
+$isTiktok = ($detail['channel'] ?? '') === 'tiktok'
+    || strtoupper((string) ($detail['commerce_platform'] ?? '')) === 'TOKOPEDIA';
 $tiktokLines = $detail['line_summary'] ?? [];
 $channelOrder = $detail['channel_order'] ?? null;
 $apiDetailLoaded = (bool) ($detail['api_detail_loaded'] ?? false);

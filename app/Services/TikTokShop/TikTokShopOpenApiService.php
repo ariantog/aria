@@ -638,6 +638,25 @@ class TikTokShopOpenApiService
             ];
         }
 
+        if (str_starts_with(strtoupper($orderId), 'TOKOPEDIA-DATA-LEVEL-')) {
+            return [
+                'code' => 0,
+                'data' => [
+                    'orders' => [array_merge($order, [
+                        'order_status' => 'AWAITING_SHIPMENT',
+                    ])],
+                    'line_items' => [
+                        [
+                            'seller_sku' => 'ANKLESTRAP-03-BLACK',
+                            'sku_id' => '1731317803947230727',
+                            'product_id' => '1731162595051210247',
+                            'qty' => 1,
+                        ],
+                    ],
+                ],
+            ];
+        }
+
         return [
             'code' => 0,
             'data' => [
