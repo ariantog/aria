@@ -62,6 +62,29 @@ it('marks typed seller_sku query as exact match when different from aria code', 
         ->and(collect($rows)->firstWhere('seller_sku', 'MOCK-TTS-SKU-01')['exact_match'] ?? false)->toBeTrue();
 });
 
+it('wraps tiktok search bulk link controls and row checkboxes in alpine scope', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo([
+        'items-list',
+        'items-edit',
+        'tiktok-shop-item-link',
+    ]);
+
+    $item = Item::factory()->create(['code' => 'MOCK-TTS-SKU-01']);
+
+    $html = $this->actingAs($user)
+        ->get(route('items.tiktok-shop-search', $item).'?q=MOCK-TTS-SKU-01')
+        ->assertOk()
+        ->assertSee('data-testid="tiktok-shop-search-bulk-wrapper"', false)
+        ->assertSee('data-testid="tiktok-shop-search-row-checkbox"', false)
+        ->assertSee('data-testid="tiktok-shop-search-bulk-submit"', false)
+        ->assertSee('@change="refreshCount()"', false)
+        ->getContent();
+
+    expect($html)->toMatch('/data-testid="tiktok-shop-search-bulk-wrapper"[^>]*x-data=/');
+    expect(preg_match('/id="tiktok-bulk-link-form"[^>]*x-data=/', $html))->toBe(0);
+});
+
 it('renders tiktok shop link UI and saves link from search', function () {
     $user = User::factory()->create();
     $user->givePermissionTo([

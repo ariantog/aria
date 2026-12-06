@@ -12,6 +12,7 @@ $breadcrumbs = [
 $ariaSku = $ariaSku ?? $item->code;
 $resultCount = count($searchResults ?? []);
 $canEdit = auth()->user()?->can(\App\Models\Item::getPermissions()['edit']) ?? false;
+$showBulkLink = $canEdit && $resultCount > 0;
 @endphp
 
 <div class="p-4 sm:p-6">
@@ -66,13 +67,9 @@ $canEdit = auth()->user()?->can(\App\Models\Item::getPermissions()['edit']) ?? f
 
     <p class="mb-2 text-sm text-gray-600" data-testid="shopee-search-result-count">{{ $resultCount }} hasil</p>
 
-    @can(\App\Models\Item::getPermissions()['edit'])
-    @if($resultCount > 0)
-    <form
-        id="shopee-bulk-link-form"
-        method="POST"
-        action="{{ route('items.shopee-links-bulk', $item->id) }}"
-        data-testid="shopee-search-bulk-form"
+    @if($showBulkLink)
+    <div
+        data-testid="shopee-search-bulk-wrapper"
         x-data="{
             selectedCount: 0,
             refreshCount() {
@@ -85,25 +82,31 @@ $canEdit = auth()->user()?->can(\App\Models\Item::getPermissions()['edit']) ?? f
             canSubmit() { return this.selectedCount > 0; },
         }"
         @change="refreshCount()"
+        x-init="refreshCount()"
     >
-        @csrf
-        <input type="hidden" name="q" value="{{ $query }}">
-        <div class="sticky bottom-2 z-10 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 shadow-sm" data-testid="shopee-search-bulk-bar">
-            <label class="flex items-center gap-2 text-sm text-gray-700">
-                <input type="checkbox" class="rounded border-gray-300" data-testid="shopee-search-select-all" @change="toggleAll($event.target.checked)">
-                Pilih semua
-            </label>
-            <button
-                type="submit"
-                class="rounded-lg bg-orange-700 px-4 py-2 text-sm font-medium text-white hover:bg-orange-800 disabled:cursor-not-allowed disabled:opacity-50"
-                data-testid="shopee-search-bulk-submit"
-                :disabled="!canSubmit()"
-                x-text="selectedCount > 0 ? 'Link selected (' + selectedCount + ')' : 'Link selected'"
-            >Link selected</button>
-        </div>
-    </form>
+        <form
+            id="shopee-bulk-link-form"
+            method="POST"
+            action="{{ route('items.shopee-links-bulk', $item->id) }}"
+            data-testid="shopee-search-bulk-form"
+        >
+            @csrf
+            <input type="hidden" name="q" value="{{ $query }}">
+            <div class="sticky bottom-2 z-10 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 shadow-sm" data-testid="shopee-search-bulk-bar">
+                <label class="flex items-center gap-2 text-sm text-gray-700">
+                    <input type="checkbox" class="rounded border-gray-300" data-testid="shopee-search-select-all" @change="toggleAll($event.target.checked)">
+                    Pilih semua
+                </label>
+                <button
+                    type="submit"
+                    class="rounded-lg bg-orange-700 px-4 py-2 text-sm font-medium text-white hover:bg-orange-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    data-testid="shopee-search-bulk-submit"
+                    :disabled="!canSubmit()"
+                    x-text="selectedCount > 0 ? 'Link selected (' + selectedCount + ')' : 'Link selected'"
+                >Link selected</button>
+            </div>
+        </form>
     @endif
-    @endcan
 
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white">
         <div class="overflow-x-auto" data-testid="shopee-search-results-scroll">
@@ -178,5 +181,9 @@ $canEdit = auth()->user()?->can(\App\Models\Item::getPermissions()['edit']) ?? f
         </table>
         </div>
     </div>
+
+    @if($showBulkLink)
+    </div>
+    @endif
 </div>
 @endsection
