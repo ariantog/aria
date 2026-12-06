@@ -77,9 +77,13 @@ class ShopeeStockApiService
      * @param  list<array<string, mixed>>  $itemSummaries
      * @return list<array<string, mixed>>
      */
-    public function expandSearchResultsWithModels(array $itemSummaries, string $ariaSku, int $maxItems = 12): array
-    {
-        $needle = strtoupper(trim($ariaSku));
+    public function expandSearchResultsWithModels(
+        array $itemSummaries,
+        string $ariaSku,
+        int $maxItems = 12,
+        ?string $searchQuery = null,
+    ): array {
+        $needles = $this->variationMatchNeedles($ariaSku, $searchQuery);
         $rows = [];
 
         $summariesToExpand = [];
@@ -116,7 +120,7 @@ class ShopeeStockApiService
                     'item_sku' => $parentSku,
                     'parent_item_sku' => $parentSku,
                     'model_sku' => '',
-                    'exact_match' => $needle !== '' && strtoupper(trim($parentSku)) === $needle,
+                    'exact_match' => $this->skuMatchesVariationNeedles($parentSku, $needles),
                 ];
 
                 continue;
@@ -131,7 +135,7 @@ class ShopeeStockApiService
                     'item_sku' => $modelSku !== '' ? $modelSku : $parentSku,
                     'parent_item_sku' => $parentSku,
                     'model_sku' => $modelSku,
-                    'exact_match' => $needle !== '' && strtoupper(trim($modelSku)) === $needle,
+                    'exact_match' => $this->skuMatchesVariationNeedles($modelSku, $needles),
                 ];
             }
         }
@@ -240,12 +244,16 @@ class ShopeeStockApiService
         $matches = [];
         $offset = max(0, $catalogOffset);
         $pageSize = 40;
+        $seen = [];
 
         for ($page = 0; $page < self::MAX_CATALOG_PAGES_FOR_EXACT_SKU; $page++) {
             $scan = $this->findExactModelSkuOnCatalogPage($modelSku, $offset, $pageSize, $pageSize);
-            if ($scan['matches'] !== []) {
-                $matches = $scan['matches'];
-                break;
+            foreach ($scan['matches'] as $match) {
+                $key = ($match['item_id'] ?? 0).'-'.($match['model_id'] ?? 0);
+                if (! isset($seen[$key])) {
+                    $seen[$key] = true;
+                    $matches[] = $match;
+                }
             }
 
             if ($scan['next_offset'] === null) {
@@ -304,6 +312,39 @@ class ShopeeStockApiService
 
         // Kode Variasi / Aria SKU shapes (TYPE-PCODE-COLOR), not plain words like "knee".
         return (bool) preg_match('/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+$/', $keyword);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function variationMatchNeedles(string $ariaSku, ?string $searchQuery = null): array
+    {
+        $needles = [];
+        foreach ([$ariaSku, $searchQuery] as $candidate) {
+            $upper = strtoupper(trim((string) $candidate));
+            if ($upper === '') {
+                continue;
+            }
+            if (! in_array($upper, $needles, true)) {
+                $needles[] = $upper;
+            }
+        }
+
+        return $needles;
+    }
+
+    /**
+     * @param  list<string>  $needles
+     */
+    public function skuMatchesVariationNeedles(string $sku, array $needles): bool
+    {
+        if ($needles === []) {
+            return false;
+        }
+
+        $hay = strtoupper(trim($sku));
+
+        return $hay !== '' && in_array($hay, $needles, true);
     }
 
     /**

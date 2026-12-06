@@ -117,9 +117,11 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::get('items/{item}/shopee', [App\Http\Controllers\ItemsController::class, 'shopee'])->name('items.shopee');
     Route::get('items/{item}/shopee-search', [App\Http\Controllers\ItemsController::class, 'getShopeeItems'])->name('items.shopee-search');
     Route::post('items/{item}/shopee-link', [App\Http\Controllers\ItemsController::class, 'updateShopeeLink'])->name('items.shopee-link');
+    Route::post('items/{item}/shopee-links-bulk', [App\Http\Controllers\ItemsController::class, 'storeShopeeLinksBulk'])->name('items.shopee-links-bulk');
     Route::get('items/{item}/tiktok-shop', [App\Http\Controllers\ItemsController::class, 'tiktokShop'])->name('items.tiktok-shop');
     Route::get('items/{item}/tiktok-shop-search', [App\Http\Controllers\ItemsController::class, 'getTikTokShopItems'])->name('items.tiktok-shop-search');
     Route::post('items/{item}/tiktok-shop-link', [App\Http\Controllers\ItemsController::class, 'updateTikTokShopLink'])->name('items.tiktok-shop-link');
+    Route::post('items/{item}/tiktok-shop-links-bulk', [App\Http\Controllers\ItemsController::class, 'storeTikTokShopLinksBulk'])->name('items.tiktok-shop-links-bulk');
     Route::post('items/{item}/marketplace-link/clear', [App\Http\Controllers\ItemsController::class, 'clearMarketplaceLink'])->name('items.marketplace-link.clear');
     Route::post('items/{item}/marketplace-links', [App\Http\Controllers\ItemsController::class, 'storeMarketplaceLink'])->name('items.marketplace-links.store');
     Route::post('items/{item}/marketplace-links/{link}/delete', [App\Http\Controllers\ItemsController::class, 'destroyMarketplaceLink'])->whereNumber('link')->name('items.marketplace-links.destroy');

@@ -574,9 +574,11 @@ class ItemsController extends Controller
             $exactSkuRows = array_merge($exactSkuRows, $stockApi->searchRowsForExactModelSku($query));
         }
 
+        $expandMax = ($stockApi->looksLikeVariationCode($query) || $stockApi->looksLikeVariationCode($ariaSku)) ? 50 : 12;
+
         $results = $stockApi->mergeSearchResultRows(array_merge(
             $exactSkuRows,
-            $stockApi->expandSearchResultsWithModels($summaries, $ariaSku),
+            $stockApi->expandSearchResultsWithModels($summaries, $ariaSku, $expandMax, $query),
         ));
 
         $openApi = $stockApi->openApiClient();
@@ -814,6 +816,144 @@ class ItemsController extends Controller
         }
 
         return back()->with('success', 'Link marketplace ditambahkan untuk SKU '.$item->code.'.');
+    }
+
+    public function storeShopeeLinksBulk(
+        Item $item,
+        Request $request,
+        \App\Services\Marketplace\ItemMarketplaceLinkManageService $linkManage,
+    ) {
+        Gate::authorize(Item::getPermissions()['edit']);
+
+        abort_unless(Gate::any([
+            \App\Models\Omnichannel::getPermissions()['view'],
+            ShopeeStock::getPermissions()['sync'],
+            ShopeeStock::getPermissions()['view'],
+        ]), 403);
+
+        $validated = $request->validate([
+            'links' => 'required|array|min:1|max:50',
+            'links.*' => 'required|string|max:512',
+        ]);
+
+        return $this->finishBulkMarketplaceLink(
+            $item,
+            (array) $validated['links'],
+            function (array $payload) use ($linkManage, $item): array {
+                $itemId = (int) ($payload['shopee_item_id'] ?? 0);
+                $modelId = (int) ($payload['shopee_model_id'] ?? 0);
+                if ($itemId <= 0 || $modelId <= 0) {
+                    return ['ok' => false, 'message' => 'Shopee item_id/model_id tidak valid.'];
+                }
+
+                return $linkManage->createShopeeLink($item, $itemId, $modelId);
+            },
+            route('items.shopee-search', $item->id).'?q='.urlencode((string) $request->input('q', $item->code)),
+        );
+    }
+
+    public function storeTikTokShopLinksBulk(
+        Item $item,
+        Request $request,
+        \App\Services\Marketplace\ItemMarketplaceLinkManageService $linkManage,
+    ) {
+        Gate::authorize(Item::getPermissions()['edit']);
+
+        abort_unless(Gate::any([
+            \App\Models\Omnichannel::getPermissions()['view'],
+            TikTokShop::getPermissions()['item_link'],
+            TikTokShop::getPermissions()['view'],
+        ]), 403);
+
+        $validated = $request->validate([
+            'links' => 'required|array|min:1|max:50',
+            'links.*' => 'required|string|max:512',
+            'shop_cipher' => 'nullable|string|max:128',
+        ]);
+
+        $shopCipher = (string) ($validated['shop_cipher'] ?? '');
+        $redirect = route('items.tiktok-shop-search', $item->id).'?q='.urlencode((string) $request->input('q', $item->code));
+        if ($shopCipher !== '') {
+            $redirect .= '&shop_cipher='.urlencode($shopCipher);
+        }
+
+        return $this->finishBulkMarketplaceLink(
+            $item,
+            (array) $validated['links'],
+            function (array $payload) use ($linkManage, $item, $shopCipher): array {
+                $productId = trim((string) ($payload['tiktok_shop_product_id'] ?? ''));
+                $skuId = trim((string) ($payload['tiktok_shop_sku_id'] ?? ''));
+                if ($productId === '' || $skuId === '') {
+                    return ['ok' => false, 'message' => 'TikTok product_id/sku_id tidak valid.'];
+                }
+
+                $shopRef = trim((string) ($payload['shop_ref'] ?? $shopCipher));
+
+                return $linkManage->createTikTokLink(
+                    $item,
+                    $productId,
+                    $skuId,
+                    null,
+                    $shopRef !== '' ? $shopRef : null,
+                );
+            },
+            $redirect,
+        );
+    }
+
+    /**
+     * @param  list<string>  $encodedLinks
+     * @param  callable(array<string, mixed>): array{ok: bool, message?: string}  $create
+     */
+    private function finishBulkMarketplaceLink(Item $item, array $encodedLinks, callable $create, string $redirectTo): \Illuminate\Http\RedirectResponse
+    {
+        $linked = 0;
+        $failures = [];
+
+        foreach ($encodedLinks as $encoded) {
+            $payload = json_decode($encoded, true);
+            if (! is_array($payload)) {
+                $failures[] = 'Baris tidak valid (JSON).';
+
+                continue;
+            }
+
+            $result = $create($payload);
+            if ($result['ok'] ?? false) {
+                $linked++;
+            } else {
+                $label = $this->bulkLinkRowLabel($payload);
+                $message = trim((string) ($result['message'] ?? 'Gagal link.'));
+                $failures[] = $label !== '' ? $label.': '.$message : $message;
+            }
+        }
+
+        if ($linked === 0 && $failures !== []) {
+            return redirect($redirectTo)->withErrors(['marketplace_link' => implode(' ', array_slice($failures, 0, 5))]);
+        }
+
+        $summary = $linked.' link ditambahkan untuk SKU '.$item->code.'.';
+        if ($failures !== []) {
+            $summary .= ' Gagal: '.count($failures).' ('.implode('; ', array_slice($failures, 0, 3)).')';
+        }
+
+        return redirect($redirectTo)->with('success', $summary);
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function bulkLinkRowLabel(array $payload): string
+    {
+        if (isset($payload['shopee_item_id'])) {
+            return 'Shopee '.($payload['shopee_item_id'] ?? '').'/'.($payload['shopee_model_id'] ?? '');
+        }
+
+        if (isset($payload['tiktok_shop_product_id'])) {
+            return 'TikTok '.($payload['tiktok_shop_product_id'] ?? '').'/'.($payload['tiktok_shop_sku_id'] ?? '');
+        }
+
+        return '';
     }
 
     public function destroyMarketplaceLink(
