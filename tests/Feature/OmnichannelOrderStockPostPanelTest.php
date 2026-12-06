@@ -320,6 +320,12 @@ it('shows stock panel for shopee ready to ship when warehouse mapped and not pos
 it('maps unlinked Shopee line to primary item-links fix action with warehouse and sku query', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'SHOPEE-FIX-SKU',
+        'price' => 50000,
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+    ]);
 
     Jubeliosync::create([
         'warehouse_id' => $warehouse->id,
@@ -374,18 +380,72 @@ it('maps unlinked Shopee line to primary item-links fix action with warehouse an
     expect($primary)->not->toBeNull()
         ->and($primary['label'])->toBe('Hubungkan di Item links');
 
-    $expectedUrl = route('omnichannel.item-links.index', [
-        'warehouse_id' => $warehouse->id,
-        'channel' => 'shopee',
-        'q' => 'SHOPEE-FIX-SKU',
-    ]);
-    expect($primary['url'])->toBe($expectedUrl);
+    expect($primary['url'])->toBe(route('items.shopee', $item));
 
     $this->actingAs(stockPanelUser())
         ->get(route('omnichannel.orders.show', ['channel' => 'shopee', 'orderRef' => $orderRef]))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-line-fix-item-links-shopee"', false)
         ->assertSee('Hubungkan di Item links', false);
+});
+
+it('maps unlinked TikTok line to primary TikTok item tab when SKU exists in Aria', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'TIKTOK-FIX-SKU',
+        'price' => 50000,
+        'tiktok_shop_product_id' => null,
+        'tiktok_shop_sku_id' => null,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 5,
+        'on_order' => 0,
+    ]);
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $orderRef = 'TIKTOK-FIX-ACTION-1';
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'IN_TRANSIT',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 1,
+    ]);
+
+    $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'tiktok');
+
+    $primary = collect($presented['lines'][0]['fix_actions'] ?? [])->firstWhere('style', 'primary');
+    expect($primary)->not->toBeNull()
+        ->and($primary['url'])->toBe(route('items.tiktok-shop', $item));
+
+    $this->actingAs(stockPanelUser())
+        ->get(route('omnichannel.tiktok.show', $order->order_ref))
+        ->assertOk()
+        ->assertSee(e(route('items.tiktok-shop', $item)), false);
 });
 
 it('does not set item_links_url or standalone link when Shopee line is already linked', function () {
@@ -603,7 +663,10 @@ it('links unmatched marketplace sku to items index search while keeping item lin
         'last_event_at' => now(),
     ]);
 
-    $expectedSearch = route('items.index', ['search' => 'SHOPEE-FIX-SKU-2']);
+    $expectedSearch = route('items.index', [
+        'search' => 'SHOPEE-FIX-SKU-2',
+        'search_catalog' => 'items_and_asset_lancar',
+    ]);
 
     $this->actingAs(stockPanelUser())
         ->get(route('omnichannel.orders.show', ['channel' => 'shopee', 'orderRef' => $orderRef]))

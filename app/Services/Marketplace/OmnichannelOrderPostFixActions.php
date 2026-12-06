@@ -141,7 +141,7 @@ class OmnichannelOrderPostFixActions
             $actions[] = $this->action(
                 'item-links-order',
                 'Hubungkan di Item links',
-                $this->itemLinksUrl($warehouseId, $channel, $q),
+                $this->marketplaceItemLinkUrl($channel, $warehouseId, null, $q),
                 'primary',
             );
         }
@@ -206,7 +206,7 @@ class OmnichannelOrderPostFixActions
             $actions[] = $this->action(
                 'item-links-shopee',
                 'Hubungkan di Item links',
-                $this->itemLinksUrl($warehouseId, MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $searchQ),
+                $this->marketplaceItemLinkUrl(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $warehouseId, $item, $searchQ),
                 'primary',
                 $this->shopeeIdHint($rawLine),
             );
@@ -238,7 +238,7 @@ class OmnichannelOrderPostFixActions
             $actions[] = $this->action(
                 'item-links-tiktok',
                 'Hubungkan di Item links',
-                $this->itemLinksUrl($warehouseId, MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $searchQ),
+                $this->marketplaceItemLinkUrl(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $warehouseId, $item, $searchQ),
                 'primary',
             );
             if ($item !== null) {
@@ -253,7 +253,7 @@ class OmnichannelOrderPostFixActions
             $actions[] = $this->action(
                 'item-links-mismatch',
                 'Hubungkan di Item links',
-                $this->itemLinksUrl($warehouseId, $channel, $searchQ),
+                $this->marketplaceItemLinkUrl($channel, $warehouseId, $item, $searchQ),
                 'primary',
             );
             if ($item !== null) {
@@ -268,7 +268,7 @@ class OmnichannelOrderPostFixActions
             $actions[] = $this->action(
                 'item-links-generic',
                 'Hubungkan di Item links',
-                $this->itemLinksUrl($warehouseId, $channel, $searchQ),
+                $this->marketplaceItemLinkUrl($channel, $warehouseId, $item, $searchQ),
                 'primary',
             );
         }
@@ -330,7 +330,32 @@ class OmnichannelOrderPostFixActions
         return 'Shopee: '.implode(', ', $parts).' — tautkan di Item links lalu cek SKU.';
     }
 
-    private function itemLinksUrl(int $warehouseId, string $channel, ?string $q): string
+    /**
+     * Prefer per-SKU Shopee / TikTok tab; fall back to omnichannel Item links hub when SKU unknown.
+     */
+    public function marketplaceItemLinkUrl(
+        string $channel,
+        int $warehouseId,
+        ?Item $item,
+        ?string $sku,
+    ): string {
+        $skuNorm = $sku !== null ? strtoupper(trim($sku)) : '';
+
+        if ($item === null && $skuNorm !== '') {
+            $item = Item::findByCodeOrLegacySku($skuNorm);
+        }
+
+        if ($item !== null) {
+            $tabUrl = $item->marketplaceChannelLinkUrl($channel);
+            if ($tabUrl !== null) {
+                return $tabUrl;
+            }
+        }
+
+        return $this->itemLinksHubUrl($warehouseId, $channel, $skuNorm !== '' ? $skuNorm : null);
+    }
+
+    private function itemLinksHubUrl(int $warehouseId, string $channel, ?string $q): string
     {
         return route('omnichannel.item-links.index', array_filter([
             'warehouse_id' => $warehouseId > 0 ? $warehouseId : null,

@@ -497,16 +497,56 @@ class Item extends Model
     /**
      * @param  ItemType|int|string|null  $type
      */
-    public static function catalogIndexSearchUrlForCode(string $code, mixed $type = null): string
-    {
+    public static function catalogIndexSearchUrlForCode(
+        string $code,
+        mixed $type = null,
+        bool $crossManufacturedAndAssetLancar = false,
+    ): string {
         $search = trim($code);
         if ($search === '') {
             return route('items.index');
         }
 
+        if ($crossManufacturedAndAssetLancar) {
+            return route('items.index', [
+                'search' => $search,
+                'search_catalog' => 'items_and_asset_lancar',
+            ]);
+        }
+
         $routeName = self::catalogIndexSearchRouteNameForType($type);
 
         return route($routeName, ['search' => $search]);
+    }
+
+    /**
+     * Per-item Shopee / TikTok link tab for omnichannel order detail actions.
+     */
+    public function marketplaceChannelLinkUrl(string $channel): ?string
+    {
+        $channel = strtolower(trim($channel));
+
+        return match ($channel) {
+            'shopee' => route('items.shopee', $this),
+            'tiktok' => route('items.tiktok-shop', $this),
+            default => null,
+        };
+    }
+
+    public static function findByCodeOrLegacySku(string $sku): ?self
+    {
+        $needle = strtoupper(trim($sku));
+        if ($needle === '') {
+            return null;
+        }
+
+        return self::query()
+            ->where(function ($q) use ($needle) {
+                $q->whereRaw('UPPER(code) = ?', [$needle])
+                    ->orWhereRaw('UPPER(legacy_code) = ?', [$needle]);
+            })
+            ->orderBy('id')
+            ->first();
     }
 
     /**
