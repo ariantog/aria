@@ -69,6 +69,13 @@ it('refreshes tokopedia order post flags via resolved pending line after seconda
         'bin_id' => 0,
     ]);
 
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
     $orderRef = '587597445129077976';
     $order = createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -100,7 +107,5 @@ it('refreshes tokopedia order post flags via resolved pending line after seconda
     expect($updated)->toBeGreaterThanOrEqual(1);
 
     $fresh = $order->fresh();
-    expect($fresh->post_sell_block_reason)
-        ->not->toContain('tiktok_shop_sku_id')
-        ->not->toContain('1731317803947230727');
+    expect($fresh->post_sell_block_reason)->toBeNull();
 });

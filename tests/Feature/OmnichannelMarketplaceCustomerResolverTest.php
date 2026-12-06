@@ -21,27 +21,6 @@ beforeEach(function () {
     ]);
 });
 
-function seedNativeShopCustomerMapping(
-    string $channel,
-    string $shopRef,
-    int $warehouseId,
-    int $customerId,
-    array $extra = [],
-): void {
-    MarketplaceWarehouseSync::query()->create(array_merge([
-        'channel' => $channel,
-        'commerce_platform' => '',
-        'shop_ref' => $shopRef,
-        'shop_cipher' => 'cipher-'.$shopRef,
-        'shop_name' => 'Shop '.$shopRef,
-        'platform_location_id' => '',
-        'platform_warehouse_id' => 'WH-'.$shopRef,
-        'platform_warehouse_name' => 'Online',
-        'warehouse_id' => $warehouseId,
-        'customer_id' => $customerId,
-    ], $extra));
-}
-
 it('resolves tiktok channel customer from native marketplace_warehouse_syncs', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $shopeeCustomer = Addrbook::factory()->customer()->create(['name' => 'Shopee Native Customer']);

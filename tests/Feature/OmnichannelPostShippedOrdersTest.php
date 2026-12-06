@@ -59,18 +59,12 @@ function seedNativePostFixture(array $orderOverrides = []): array
         'bin_id' => 0,
     ]);
 
-    MarketplaceWarehouseSync::query()->create([
-        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
-        'commerce_platform' => '',
-        'shop_ref' => '9001',
-        'shop_cipher' => 'cipher-9001',
-        'shop_name' => 'Shop 9001',
-        'platform_location_id' => '',
-        'platform_warehouse_id' => 'WH-9001',
-        'platform_warehouse_name' => 'Online',
-        'warehouse_id' => $warehouse->id,
-        'customer_id' => $customer->id,
-    ]);
+    seedNativeShopCustomerMapping(
+        MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
 
     $defaultRef = $orderOverrides['order_ref'] ?? '241128ABC';
 
