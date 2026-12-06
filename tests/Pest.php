@@ -136,6 +136,32 @@ function createMarketplaceChannelOrder(array $attributes = []): \App\Models\Mark
     return \App\Models\MarketplaceChannelOrder::query()->create($attributes);
 }
 
+/**
+ * Native channel customer on marketplace_warehouse_syncs (required when Jubelio fallback is off).
+ *
+ * @param  array<string, mixed>  $extra
+ */
+function seedNativeShopCustomerMapping(
+    string $channel,
+    string $shopRef,
+    int $warehouseId,
+    int $customerId,
+    array $extra = [],
+): void {
+    \App\Models\MarketplaceWarehouseSync::query()->create(array_merge([
+        'channel' => $channel,
+        'commerce_platform' => '',
+        'shop_ref' => $shopRef,
+        'shop_cipher' => 'cipher-'.$shopRef,
+        'shop_name' => 'Shop '.$shopRef,
+        'platform_location_id' => '',
+        'platform_warehouse_id' => 'WH-W'.$warehouseId,
+        'platform_warehouse_name' => 'Online',
+        'warehouse_id' => $warehouseId,
+        'customer_id' => $customerId,
+    ], $extra));
+}
+
 function jubelioPayloadLine(\App\Models\Item $item, float $qty, float $price, array $extra = []): array
 {
     $jubelioItemId = (int) ($item->jubelio_item_id ?? 0);
@@ -290,6 +316,13 @@ function createPostSellKpiEligibleOrder(array $orderAttributes = []): \App\Model
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
+
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouseModel->id,
+        (int) $customer->id,
+    );
 
     $now = now();
     \App\Models\MarketplaceOrderShadow::query()->create([

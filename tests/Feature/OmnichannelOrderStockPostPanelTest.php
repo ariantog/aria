@@ -74,6 +74,13 @@ function seedStockPanelFixture(array $orderOverrides = []): array
         'bin_id' => 0,
     ]);
 
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
     $orderRef = $orderOverrides['order_ref'] ?? 'STOCK-PANEL-1';
     $order = createMarketplaceChannelOrder(array_merge([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -190,6 +197,13 @@ it('hides stale shopee link block banner on panel when sku is linked now', funct
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
+
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
 
     $item = Item::factory()->create([
         'code' => 'BAG-16-08-BLACK',

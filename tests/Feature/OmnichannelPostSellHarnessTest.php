@@ -81,6 +81,14 @@ it('runs bounded shopee dry-run via settings and stores last run', function () {
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
+
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
     \App\Models\MarketplaceOrderShadow::query()->create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
         'shop_id' => 9001,

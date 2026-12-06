@@ -55,6 +55,13 @@ it('clears stale post_sell_block_reason when shopee link is saved on item', func
         'bin_id' => 0,
     ]);
 
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
     $item = Item::factory()->create([
         'code' => 'BAG-16-08-BLACK',
         'price' => 50000,
@@ -151,6 +158,13 @@ it('clears stale eligible kpi when item marketplace links are saved', function (
         'bin_id' => 0,
     ]);
 
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
     $item = Item::factory()->create([
         'code' => 'STALE-SKU',
         'price' => 50000,
@@ -235,6 +249,13 @@ it('moves stale eligible to blocked when shadow lines refresh without sku links'
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
+
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
 
     $now = now();
     $order = createMarketplaceChannelOrder([

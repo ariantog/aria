@@ -53,6 +53,13 @@ function seedManualPostFixture(array $orderOverrides = []): array
         'bin_id' => 0,
     ]);
 
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
     $defaultRef = $orderOverrides['order_ref'] ?? 'MANUAL-POST-1';
     $order = createMarketplaceChannelOrder(array_merge([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -142,6 +149,13 @@ it('shows disabled manual post in drawer when sku is unlinked', function () {
         'bin_id' => 0,
     ]);
 
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
     $orderRef = 'DRAWER-UNLINKED-1';
     createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
@@ -213,6 +227,13 @@ it('allows manual post for shopee instant ready to ship with awb printed', funct
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
+
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
 
     $orderRef = 'RTS-INSTANT-POST-1';
     $order = createMarketplaceChannelOrder([
@@ -288,6 +309,13 @@ it('allows instant manual post override when shopee order_status is processed af
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
+
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
 
     $orderRef = '261203UH3RU99V';
     $order = createMarketplaceChannelOrder([
