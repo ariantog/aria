@@ -85,7 +85,7 @@ class OmnichannelReturnOrderPoster
         }
 
         $warehouseId = (int) $order->aria_warehouse_id;
-        $customerId = $this->customerResolver->customerIdForWarehouse($warehouseId);
+        $customerId = $this->customerResolver->customerIdForOrder($order);
         if ($customerId <= 0) {
             return ['posted' => false, 'skipped' => false, 'dry_run' => false, 'error' => 'Customer channel tidak ditemukan untuk gudang.'];
         }
