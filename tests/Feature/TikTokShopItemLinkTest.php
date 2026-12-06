@@ -99,7 +99,9 @@ it('renders tiktok shop link UI and saves link from search', function () {
     $this->actingAs($user)
         ->get(route('items.tiktok-shop', $item))
         ->assertOk()
-        ->assertSee('TikTok Shop / Tokopedia link', false);
+        ->assertSee('TikTok Shop / Tokopedia link', false)
+        ->assertDontSee('MOCK_TTS_SHOP_CIPHER', false)
+        ->assertDontSee('>shop_cipher<', false);
 
     $search = app(TikTokShopItemSearchService::class);
     $rows = $search->searchForItem($item, 'MOCK-TTS-SKU-01');
