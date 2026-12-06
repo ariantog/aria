@@ -52,6 +52,16 @@ it('mock driver returns search rows for aria sku', function () {
     expect($rows[0]['seller_sku'])->toBe('MOCK-TTS-SKU-01');
 });
 
+it('marks typed seller_sku query as exact match when different from aria code', function () {
+    $item = Item::factory()->create(['code' => 'ARIA-ONLY-99']);
+
+    $search = app(TikTokShopItemSearchService::class);
+    $rows = $search->searchForItem($item, 'MOCK-TTS-SKU-01');
+
+    expect($rows)->not->toBeEmpty()
+        ->and(collect($rows)->firstWhere('seller_sku', 'MOCK-TTS-SKU-01')['exact_match'] ?? false)->toBeTrue();
+});
+
 it('renders tiktok shop link UI and saves link from search', function () {
     $user = User::factory()->create();
     $user->givePermissionTo([

@@ -52,7 +52,9 @@ class TikTokShopItemSearchService
         $ariaSku = strtoupper(trim((string) $item->code));
         $legacy = strtoupper(trim((string) ($item->legacy_code ?? '')));
         $query = trim($query);
+        $typedQuery = strtoupper($query);
 
+        // TikTok product search matches seller_sku exactly (no substring/prefix API). Always search the typed query when present.
         $sellerSkus = array_values(array_unique(array_filter([
             $query !== '' ? $query : null,
             $ariaSku !== '' ? $ariaSku : null,
@@ -68,7 +70,7 @@ class TikTokShopItemSearchService
 
         foreach ($chunks as $chunk) {
             $products = $this->openApi->searchProductsBySellerSkus($shopCipher, $chunk);
-            $rows = array_merge($rows, $this->flattenProductsToRows($products, $ariaSku, $legacy));
+            $rows = array_merge($rows, $this->flattenProductsToRows($products, $ariaSku, $legacy, $typedQuery));
         }
 
         return $this->dedupeRows($rows);
@@ -98,10 +100,10 @@ class TikTokShopItemSearchService
      * @param  list<array<string, mixed>>  $products
      * @return list<array{product_id: string, sku_id: string, product_name: string, seller_sku: string, exact_match: bool}>
      */
-    private function flattenProductsToRows(array $products, string $ariaSku, string $legacySku): array
+    private function flattenProductsToRows(array $products, string $ariaSku, string $legacySku, string $typedQuery = ''): array
     {
         $rows = [];
-        $needles = array_values(array_filter(array_unique([$ariaSku, $legacySku])));
+        $needles = array_values(array_filter(array_unique([$ariaSku, $legacySku, $typedQuery])));
 
         foreach ($products as $product) {
             if (! is_array($product)) {

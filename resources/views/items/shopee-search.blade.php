@@ -10,6 +10,8 @@ $breadcrumbs = [
     ['title' => 'Link Shopee', 'href' => '#'],
 ];
 $ariaSku = $ariaSku ?? $item->code;
+$resultCount = count($searchResults ?? []);
+$canEdit = auth()->user()?->can(\App\Models\Item::getPermissions()['edit']) ?? false;
 @endphp
 
 <div class="p-4 sm:p-6">
@@ -37,6 +39,10 @@ $ariaSku = $ariaSku ?? $item->code;
         <button type="submit" class="rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white hover:bg-orange-700">Search</button>
     </form>
 
+    @if(session('success'))
+        <div class="mb-4 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-900" data-testid="shopee-search-flash-success">{{ session('success') }}</div>
+    @endif
+
     @can(\App\Models\Item::getPermissions()['edit'])
     <form method="POST" action="{{ route('items.shopee-link', $item->id) }}" class="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-gray-200 bg-white p-4" data-testid="shopee-link-by-id-form">
         @csrf
@@ -58,11 +64,55 @@ $ariaSku = $ariaSku ?? $item->code;
         </div>
     @endif
 
+    <p class="mb-2 text-sm text-gray-600" data-testid="shopee-search-result-count">{{ $resultCount }} hasil</p>
+
+    @can(\App\Models\Item::getPermissions()['edit'])
+    @if($resultCount > 0)
+    <form
+        id="shopee-bulk-link-form"
+        method="POST"
+        action="{{ route('items.shopee-links-bulk', $item->id) }}"
+        data-testid="shopee-search-bulk-form"
+        x-data="{
+            selectedCount: 0,
+            refreshCount() {
+                this.selectedCount = document.querySelectorAll('#shopee-bulk-link-form input[data-bulk-link]:checked').length;
+            },
+            toggleAll(checked) {
+                document.querySelectorAll('#shopee-bulk-link-form input[data-bulk-link]').forEach(el => { el.checked = checked; });
+                this.refreshCount();
+            },
+            canSubmit() { return this.selectedCount > 0; },
+        }"
+        @change="refreshCount()"
+    >
+        @csrf
+        <input type="hidden" name="q" value="{{ $query }}">
+        <div class="sticky bottom-2 z-10 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 shadow-sm" data-testid="shopee-search-bulk-bar">
+            <label class="flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" class="rounded border-gray-300" data-testid="shopee-search-select-all" @change="toggleAll($event.target.checked)">
+                Pilih semua
+            </label>
+            <button
+                type="submit"
+                class="rounded-lg bg-orange-700 px-4 py-2 text-sm font-medium text-white hover:bg-orange-800 disabled:cursor-not-allowed disabled:opacity-50"
+                data-testid="shopee-search-bulk-submit"
+                :disabled="!canSubmit()"
+                x-text="selectedCount > 0 ? 'Link selected (' + selectedCount + ')' : 'Link selected'"
+            >Link selected</button>
+        </div>
+    </form>
+    @endif
+    @endcan
+
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white">
         <div class="overflow-x-auto" data-testid="shopee-search-results-scroll">
-        <table class="w-full min-w-[640px] text-sm">
+        <table class="w-full min-w-[680px] text-sm">
             <thead class="bg-gray-50 text-xs uppercase text-gray-500">
                 <tr>
+                    @if($canEdit)
+                    <th class="w-10 px-2 py-3"></th>
+                    @endif
                     <th class="px-4 py-3 text-left">Item ID</th>
                     <th class="px-4 py-3 text-left">Model ID</th>
                     <th class="px-4 py-3 text-left">Name</th>
@@ -76,8 +126,27 @@ $ariaSku = $ariaSku ?? $item->code;
                 @php
                     $exact = !empty($row['exact_match']);
                     $hasModel = !empty($row['model_id']);
+                    $linkPayload = $hasModel ? json_encode([
+                        'shopee_item_id' => (int) ($row['item_id'] ?? 0),
+                        'shopee_model_id' => (int) ($row['model_id'] ?? 0),
+                    ]) : '';
                 @endphp
                 <tr class="{{ $exact ? 'bg-emerald-50' : '' }}" data-testid="{{ $exact ? 'shopee-search-exact-match' : 'shopee-search-row' }}">
+                    @if($canEdit)
+                    <td class="px-2 py-3 text-center">
+                        @if($hasModel && $linkPayload !== '')
+                        <input
+                            type="checkbox"
+                            form="shopee-bulk-link-form"
+                            name="links[]"
+                            value="{{ $linkPayload }}"
+                            data-bulk-link
+                            class="rounded border-gray-300"
+                            data-testid="shopee-search-row-checkbox"
+                        >
+                        @endif
+                    </td>
+                    @endif
                     <td class="px-4 py-3 font-mono">{{ $row['item_id'] ?? '—' }}</td>
                     <td class="px-4 py-3 font-mono text-xs">{{ $row['model_id'] ?? '—' }}</td>
                     <td class="px-4 py-3">{{ $row['item_name'] ?? $row['name'] ?? '—' }}</td>
@@ -101,7 +170,7 @@ $ariaSku = $ariaSku ?? $item->code;
                     </td>
                 </tr>
                 @empty
-                <tr><td colspan="6" class="px-4 py-8 text-center text-gray-500">
+                <tr><td colspan="{{ $canEdit ? 7 : 6 }}" class="px-4 py-8 text-center text-gray-500">
                     No results. Try product name, parent <span class="font-mono">KNEESUPPORT-21</span>, or full Kode Variasi <span class="font-mono">{{ $ariaSku }}</span>.
                 </td></tr>
                 @endforelse
