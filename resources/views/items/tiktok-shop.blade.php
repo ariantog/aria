@@ -42,10 +42,10 @@ $tiktokPerms = \App\Models\TikTokShop::getPermissions();
             <div class="flex items-center justify-between border-b border-gray-100 bg-gray-50 px-6 py-4">
                 <div>
                     <h3 class="font-semibold text-gray-900">TikTok Shop / Tokopedia link</h3>
-                    <p class="text-sm text-gray-500">Partner product ID + SKU ID (satu toko per <code class="text-xs">shop_cipher</code>)</p>
+                    <p class="text-sm text-gray-500">Partner product ID + SKU ID per toko</p>
                 </div>
                 @can(\App\Models\Item::getPermissions()['edit'])
-                <a href="{{ route('items.tiktok-shop-search', ['item' => $item->id, 'shop_cipher' => $shopCipher ?? '']) }}" class="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-700">
+                <a href="{{ route('items.tiktok-shop-search', $item->id) }}" class="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-700">
                     Link SKU
                 </a>
                 @endcan
@@ -59,12 +59,6 @@ $tiktokPerms = \App\Models\TikTokShop::getPermissions();
                     <span class="font-bold text-gray-500">SKU ID</span>
                     <span class="font-mono break-all">{{ $item->tiktok_shop_sku_id ?: '—' }}</span>
                 </div>
-                @if(filled($shopCipher ?? null))
-                <div class="grid grid-cols-2 gap-2 py-2">
-                    <span class="font-bold text-gray-500">shop_cipher</span>
-                    <span class="font-mono text-xs break-all text-gray-600">{{ $shopCipher }}</span>
-                </div>
-                @endif
             </div>
         </div>
 
@@ -73,7 +67,7 @@ $tiktokPerms = \App\Models\TikTokShop::getPermissions();
                 <h3 class="font-semibold text-gray-900">Catatan</h3>
             </div>
             <div class="space-y-3 p-6 text-sm text-gray-700">
-                <p>Tokopedia (via TikTok Partner) memakai API dan <strong>shop_cipher</strong> yang sama dengan TikTok Shop.</p>
+                <p>Tokopedia (via TikTok Partner) memakai API TikTok Shop yang sama.</p>
                 <p>Pencocokan SKU memakai <span class="font-mono">{{ $item->code }}</span>@if($item->legacy_code) atau legacy <span class="font-mono">{{ $item->legacy_code }}</span>@endif — field Partner <strong>seller_sku</strong>.</p>
                 <p>Scope OAuth yang dibutuhkan: <code class="text-xs">seller.product.basic</code> (product search / read).</p>
             </div>
