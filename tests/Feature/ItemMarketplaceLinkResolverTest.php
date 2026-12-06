@@ -2,6 +2,7 @@
 
 use App\Models\Item;
 use App\Models\ItemMarketplaceLink;
+use App\Services\Marketplace\ItemMarketplaceLinkResolver;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelPostSellItemMatcher;
 use App\Services\Shopee\ShopeeItemLinkApplier;
@@ -198,6 +199,54 @@ it('upserts link row on successful shopee manual link', function () {
 
     expect($row)->not->toBeNull()
         ->and((int) $row->item_id)->toBe((int) $item->id);
+});
+
+it('merges tiktok upsert for same item pair regardless of shop_ref', function () {
+    $item = Item::factory()->create([
+        'code' => 'TT-SHOPREF-MERGE',
+        'tiktok_shop_product_id' => 'PROD-MERGE-1',
+        'tiktok_shop_sku_id' => 'SKU-MERGE-1',
+    ]);
+
+    $resolver = app(ItemMarketplaceLinkResolver::class);
+
+    $resolver->upsertTikTokLink($item, 'PROD-MERGE-1', 'SKU-MERGE-1', '', null);
+    $resolver->upsertTikTokLink($item, 'PROD-MERGE-1', 'SKU-MERGE-1', 'cipher-x', null);
+
+    $rows = ItemMarketplaceLink::query()
+        ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+        ->where('item_id', (int) $item->id)
+        ->where('tiktok_shop_product_id', 'PROD-MERGE-1')
+        ->where('tiktok_shop_sku_id', 'SKU-MERGE-1')
+        ->orderBy('id')
+        ->get();
+
+    expect($rows)->toHaveCount(1)
+        ->and((string) $rows->first()->shop_ref)->toBe('cipher-x');
+});
+
+it('merges shopee upsert for same item pair regardless of shop_ref', function () {
+    $item = Item::factory()->create([
+        'code' => 'SHP-SHOPREF-MERGE',
+        'shopee_item_id' => 77001,
+        'shopee_model_id' => 88001,
+    ]);
+
+    $resolver = app(ItemMarketplaceLinkResolver::class);
+
+    $resolver->upsertShopeeLink($item, 77001, 88001, '', null);
+    $resolver->upsertShopeeLink($item, 77001, 88001, 'shop-ref-9', null);
+
+    $rows = ItemMarketplaceLink::query()
+        ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+        ->where('item_id', (int) $item->id)
+        ->where('shopee_item_id', 77001)
+        ->where('shopee_model_id', 88001)
+        ->orderBy('id')
+        ->get();
+
+    expect($rows)->toHaveCount(1)
+        ->and((string) $rows->first()->shop_ref)->toBe('shop-ref-9');
 });
 
 it('blocks duplicate tiktok pair on link table across different skus', function () {
