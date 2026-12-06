@@ -22,6 +22,7 @@ class TikTokShopItemAutoLinkController extends Controller
             'stats' => $service->dashboardStats(),
             'attempts' => $service->recentDebugAttempts(),
             'searchReady' => app(TikTokShopItemSearchService::class)->isReady(),
+            'cronEnabled' => $service->isEnabled(),
             'flash' => ['success' => session('success'), 'error' => session('error')],
         ]);
     }
@@ -47,6 +48,10 @@ class TikTokShopItemAutoLinkController extends Controller
     public function runBatch(Request $request, TikTokShopItemAutoLinkService $service): RedirectResponse
     {
         $this->authorizeAutoLink();
+
+        if (! $service->isEnabled()) {
+            return back()->with('error', 'TikTok Shop item auto-link is disabled in application config (MARKETPLACE_TIKTOK_ITEM_AUTO_LINK_ENABLED).');
+        }
 
         $validated = $request->validate([
             'limit' => ['nullable', 'integer', 'min:1', 'max:50'],

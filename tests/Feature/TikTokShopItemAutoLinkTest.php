@@ -13,6 +13,11 @@ use App\Services\TikTokShop\TikTokShopItemSearchService;
 use Mockery\MockInterface;
 
 beforeEach(function () {
+    config([
+        'marketplace.item_auto_link.shopee' => false,
+        'marketplace.item_auto_link.tiktok' => true,
+    ]);
+
     $this->artisan('migrate', ['--path' => 'database/migrations/2026_11_24_120000_add_tiktok_shop_item_link_columns_to_items.php']);
     $this->artisan('migrate', ['--path' => 'database/migrations/2026_11_22_160000_install_tiktok_shop_syncs_table.php']);
     $this->artisan('migrate', ['--path' => 'database/migrations/2026_11_29_100000_install_tiktok_shop_item_link_auto_tables.php']);
