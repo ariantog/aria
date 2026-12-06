@@ -184,46 +184,67 @@ class ShopeeStockApiService
             return [];
         }
 
-        $pageSize = min(50, max(1, $pageSize));
+        return $this->discoverCandidatesForKeywords([$keyword], $pageSize);
+    }
 
-        if (ctype_digit($keyword)) {
-            $itemId = (int) $keyword;
-            if ($itemId > 0) {
-                return $this->itemSummariesForIds([$itemId]);
+    /**
+     * @param  list<string>  $keywords
+     * @return list<array<string, mixed>>
+     */
+    public function discoverCandidatesForKeywords(array $keywords, int $pageSize = 20, bool $allowCatalogFallback = true): array
+    {
+        $pageSize = min(50, max(1, $pageSize));
+        $keywords = array_values(array_unique(array_filter(array_map('trim', $keywords), fn (string $k) => $k !== '')));
+
+        if ($keywords === []) {
+            return [];
+        }
+
+        foreach ($keywords as $keyword) {
+            if (ctype_digit($keyword)) {
+                $itemId = (int) $keyword;
+                if ($itemId > 0) {
+                    return $this->itemSummariesForIds([$itemId]);
+                }
             }
         }
 
         $statusFilter = ['NORMAL', 'UNLIST'];
-        $itemIds = [];
+        $searchSpecs = [];
 
-        if ($this->looksLikeVariationCode($keyword)) {
-            foreach ($this->itemSkuSearchQueries($keyword) as $parentSku) {
-                foreach ($this->searchItemIdsByItemSku($parentSku, $pageSize, $statusFilter) as $id) {
-                    $itemIds[$id] = true;
+        foreach ($keywords as $keyword) {
+            if ($this->looksLikeVariationCode($keyword)) {
+                foreach ($this->itemSkuSearchQueries($keyword) as $parentSku) {
+                    $key = 'sku:'.strtoupper($parentSku);
+                    if (! isset($searchSpecs[$key])) {
+                        $searchSpecs[$key] = ['kind' => 'item_sku', 'value' => $parentSku];
+                    }
                 }
+            }
 
-                if (count($itemIds) >= $pageSize) {
-                    break;
+            foreach ($this->itemNameSearchQueries($keyword) as $nameQuery) {
+                $key = 'name:'.strtoupper($nameQuery);
+                if (! isset($searchSpecs[$key])) {
+                    $searchSpecs[$key] = ['kind' => 'item_name', 'value' => $nameQuery];
                 }
             }
         }
 
-        foreach ($this->itemNameSearchQueries($keyword) as $query) {
-            foreach ($this->searchItemIdsByName($query, $pageSize, $statusFilter) as $id) {
-                $itemIds[$id] = true;
-            }
-
-            if (count($itemIds) >= $pageSize) {
-                break;
-            }
-        }
+        $itemIds = $this->searchItemIdsPooled(array_values($searchSpecs), $pageSize, $statusFilter);
 
         if ($itemIds !== []) {
-            return $this->itemSummariesForIds(array_slice(array_keys($itemIds), 0, $pageSize));
+            return $this->itemSummariesForIds(array_slice($itemIds, 0, $pageSize));
         }
 
-        if ($this->looksLikeVariationCode($keyword)) {
-            return $this->searchRowsForExactModelSku($keyword);
+        $variationNeedles = [];
+        foreach ($keywords as $keyword) {
+            if ($this->looksLikeVariationCode($keyword)) {
+                $variationNeedles[strtoupper($keyword)] = $keyword;
+            }
+        }
+
+        if ($allowCatalogFallback && $variationNeedles !== []) {
+            return $this->searchRowsForExactModelSkus(array_values($variationNeedles));
         }
 
         return [];
@@ -236,8 +257,24 @@ class ShopeeStockApiService
      */
     public function searchRowsForExactModelSku(string $modelSku, int $catalogOffset = 0): array
     {
-        $needle = strtoupper(trim($modelSku));
-        if ($needle === '') {
+        return $this->searchRowsForExactModelSkus([$modelSku], $catalogOffset);
+    }
+
+    /**
+     * @param  list<string>  $modelSkus
+     * @return list<array<string, mixed>>
+     */
+    public function searchRowsForExactModelSkus(array $modelSkus, int $catalogOffset = 0): array
+    {
+        $needleSet = [];
+        foreach ($modelSkus as $modelSku) {
+            $upper = strtoupper(trim($modelSku));
+            if ($upper !== '') {
+                $needleSet[$upper] = true;
+            }
+        }
+
+        if ($needleSet === []) {
             return [];
         }
 
@@ -247,7 +284,7 @@ class ShopeeStockApiService
         $seen = [];
 
         for ($page = 0; $page < self::MAX_CATALOG_PAGES_FOR_EXACT_SKU; $page++) {
-            $scan = $this->findExactModelSkuOnCatalogPage($modelSku, $offset, $pageSize, $pageSize);
+            $scan = $this->findExactModelSkusOnCatalogPage(array_keys($needleSet), $offset, $pageSize, $pageSize);
             foreach ($scan['matches'] as $match) {
                 $key = ($match['item_id'] ?? 0).'-'.($match['model_id'] ?? 0);
                 if (! isset($seen[$key])) {
@@ -267,6 +304,19 @@ class ShopeeStockApiService
             return [];
         }
 
+        $itemIds = array_values(array_unique(array_filter(array_map(
+            fn (array $match) => (int) ($match['item_id'] ?? 0),
+            $matches,
+        ), fn (int $id) => $id > 0)));
+
+        $summaryByItem = [];
+        foreach ($this->itemSummariesForIds($itemIds) as $summary) {
+            $itemId = (int) ($summary['item_id'] ?? 0);
+            if ($itemId > 0) {
+                $summaryByItem[$itemId] = $summary;
+            }
+        }
+
         $rows = [];
         foreach ($matches as $match) {
             $itemId = (int) ($match['item_id'] ?? 0);
@@ -275,15 +325,15 @@ class ShopeeStockApiService
                 continue;
             }
 
-            $summary = $this->itemSummariesForIds([$itemId]);
-            $name = (string) ($summary[0]['item_name'] ?? '');
-            $parentSku = (string) ($summary[0]['item_sku'] ?? '');
+            $summary = $summaryByItem[$itemId] ?? [];
+            $name = (string) ($summary['item_name'] ?? '');
+            $parentSku = (string) ($summary['item_sku'] ?? '');
 
-            $modelSkuLabel = strtoupper(trim($modelSku));
-            if ($modelId > 0) {
+            $modelSkuLabel = strtoupper(trim((string) ($match['matched_model_sku'] ?? '')));
+            if ($modelId > 0 && $modelSkuLabel === '') {
                 foreach ($this->modelsForItem($itemId) as $model) {
                     if ((int) ($model['model_id'] ?? 0) === $modelId) {
-                        $modelSkuLabel = (string) ($model['model_sku'] ?? $modelSkuLabel);
+                        $modelSkuLabel = strtoupper(trim((string) ($model['model_sku'] ?? '')));
                         break;
                     }
                 }
@@ -296,7 +346,7 @@ class ShopeeStockApiService
                 'item_sku' => $modelSkuLabel,
                 'parent_item_sku' => $parentSku,
                 'model_sku' => $modelSkuLabel,
-                'exact_match' => strtoupper(trim($modelSkuLabel)) === $needle,
+                'exact_match' => $modelSkuLabel !== '' && isset($needleSet[$modelSkuLabel]),
             ];
         }
 
@@ -362,10 +412,34 @@ class ShopeeStockApiService
         int $pageSize = 30,
         int $maxModelFetches = 8,
     ): array {
-        $needle = strtoupper(trim($modelSku));
+        return $this->findExactModelSkusOnCatalogPage([$modelSku], $offset, $pageSize, $maxModelFetches);
+    }
+
+    /**
+     * @param  list<string>  $modelSkus
+     * @return array{
+     *     matches: list<array{item_id: int, model_id: int, matched_model_sku: string}>,
+     *     api_calls: int,
+     *     next_offset: int|null
+     * }
+     */
+    public function findExactModelSkusOnCatalogPage(
+        array $modelSkus,
+        int $offset = 0,
+        int $pageSize = 30,
+        int $maxModelFetches = 8,
+    ): array {
+        $needleSet = [];
+        foreach ($modelSkus as $modelSku) {
+            $upper = strtoupper(trim($modelSku));
+            if ($upper !== '') {
+                $needleSet[$upper] = true;
+            }
+        }
+
         $apiCalls = 0;
 
-        if ($needle === '') {
+        if ($needleSet === []) {
             return ['matches' => [], 'api_calls' => 0, 'next_offset' => null];
         }
 
@@ -381,13 +455,15 @@ class ShopeeStockApiService
             $models = $modelsByItem[$itemId] ?? [];
 
             foreach ($models as $model) {
-                if (strtoupper(trim((string) ($model['model_sku'] ?? ''))) !== $needle) {
+                $label = strtoupper(trim((string) ($model['model_sku'] ?? '')));
+                if ($label === '' || ! isset($needleSet[$label])) {
                     continue;
                 }
 
                 $matches[] = [
                     'item_id' => $itemId,
                     'model_id' => (int) ($model['model_id'] ?? 0),
+                    'matched_model_sku' => $label,
                 ];
             }
         }
@@ -483,6 +559,79 @@ class ShopeeStockApiService
         }
 
         return array_slice(array_values($unique), 0, self::MAX_ITEM_SKU_SEARCH_QUERIES);
+    }
+
+    /**
+     * @param  list<array{kind: string, value: string}>  $searchSpecs
+     * @param  list<string>  $itemStatus
+     * @return list<int>
+     */
+    private function searchItemIdsPooled(array $searchSpecs, int $pageSize, array $itemStatus): array
+    {
+        if ($searchSpecs === []) {
+            return [];
+        }
+
+        $pageSize = min(50, max(1, $pageSize));
+        $statusFilter = array_values($itemStatus);
+        $itemIds = [];
+
+        $responses = Http::pool(function (Pool $pool) use ($searchSpecs, $pageSize, $statusFilter) {
+            foreach ($searchSpecs as $index => $spec) {
+                $value = trim((string) ($spec['value'] ?? ''));
+                if ($value === '') {
+                    continue;
+                }
+
+                $query = ['page_size' => $pageSize];
+                if (($spec['kind'] ?? '') === 'item_sku') {
+                    $query['item_sku'] = $value;
+                } else {
+                    $query['item_name'] = $value;
+                }
+
+                $url = $this->openApi->signedShopGetUrl(
+                    '/api/v2/product/search_item',
+                    $query,
+                    ['item_status' => $statusFilter],
+                );
+
+                if ($url !== null) {
+                    $pool->as((string) $index)->timeout(30)->get($url);
+                }
+            }
+        });
+
+        foreach ($searchSpecs as $index => $spec) {
+            $response = $responses[(string) $index] ?? null;
+            if ($response === null) {
+                continue;
+            }
+
+            $data = $this->openApi->decodeShopResponse($response, 'Shopee product search');
+            if ($data === null) {
+                continue;
+            }
+
+            $responseBody = $data['response'] ?? $data;
+            $ids = $responseBody['item_id_list'] ?? [];
+            if (! is_array($ids)) {
+                continue;
+            }
+
+            foreach ($ids as $id) {
+                $intId = (int) $id;
+                if ($intId > 0) {
+                    $itemIds[$intId] = true;
+                }
+            }
+
+            if (count($itemIds) >= $pageSize) {
+                break;
+            }
+        }
+
+        return array_keys($itemIds);
     }
 
     /**
@@ -651,8 +800,8 @@ class ShopeeStockApiService
     }
 
     /**
-     * @param  list<array{item_id: int, model_id: int}>  $matches
-     * @return list<array{item_id: int, model_id: int}>
+     * @param  list<array{item_id: int, model_id: int, matched_model_sku?: string}>  $matches
+     * @return list<array{item_id: int, model_id: int, matched_model_sku?: string}>
      */
     private function uniqueItemModelMatches(array $matches): array
     {

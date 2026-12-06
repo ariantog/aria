@@ -33,22 +33,37 @@ class ShopeeItemSearchService
             $query = $ariaSku;
         }
 
-        $summaries = $this->stockApi->discoverCandidatesForSku($query);
-        if ($summaries === [] && strcasecmp($query, $ariaSku) !== 0) {
-            $summaries = $this->stockApi->discoverCandidatesForSku($ariaSku);
+        $legacy = trim((string) ($item->legacy_code ?? ''));
+        $keywords = [];
+        foreach ([$query, $ariaSku, $legacy !== '' && strcasecmp($legacy, $ariaSku) !== 0 ? $legacy : null] as $candidate) {
+            $candidate = trim((string) $candidate);
+            if ($candidate === '') {
+                continue;
+            }
+            $upper = strtoupper($candidate);
+            if (! isset($keywords[$upper])) {
+                $keywords[$upper] = $candidate;
+            }
         }
+
+        $summaries = $keywords === []
+            ? []
+            : $this->stockApi->discoverCandidatesForKeywords(array_values($keywords), 20, false);
 
         $summariesForExpand = $this->summariesAreExpandedRows($summaries)
             ? $this->itemSummariesFromExpandedRows($summaries)
             : $summaries;
 
-        $exactSkuRows = [];
-        if ($this->stockApi->looksLikeVariationCode($ariaSku)) {
-            $exactSkuRows = $this->stockApi->searchRowsForExactModelSku($ariaSku);
+        $variationNeedles = [];
+        foreach ($keywords as $kw) {
+            if ($this->stockApi->looksLikeVariationCode($kw)) {
+                $variationNeedles[strtoupper($kw)] = $kw;
+            }
         }
-        if (strcasecmp($query, $ariaSku) !== 0 && $this->stockApi->looksLikeVariationCode($query)) {
-            $exactSkuRows = array_merge($exactSkuRows, $this->stockApi->searchRowsForExactModelSku($query));
-        }
+
+        $exactSkuRows = $variationNeedles !== []
+            ? $this->stockApi->searchRowsForExactModelSkus(array_values($variationNeedles))
+            : [];
 
         $expandMax = ($this->stockApi->looksLikeVariationCode($query) || $this->stockApi->looksLikeVariationCode($ariaSku)) ? 50 : 12;
 

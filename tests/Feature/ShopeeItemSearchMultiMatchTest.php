@@ -189,9 +189,15 @@ it('returns all exact model_sku matches when discover only returned one row', fu
 
     $this->mock(ShopeeStockApiService::class, function ($mock) use ($discoverRows, $catalogRows) {
         $mock->shouldReceive('isReady')->andReturn(true);
-        $mock->shouldReceive('discoverCandidatesForSku')->once()->with('DUO-SKU-01-RED')->andReturn($discoverRows);
+        $mock->shouldReceive('discoverCandidatesForKeywords')
+            ->once()
+            ->with(['DUO-SKU-01-RED'], 20, false)
+            ->andReturn($discoverRows);
         $mock->shouldReceive('looksLikeVariationCode')->andReturn(true);
-        $mock->shouldReceive('searchRowsForExactModelSku')->once()->with('DUO-SKU-01-RED')->andReturn($catalogRows);
+        $mock->shouldReceive('searchRowsForExactModelSkus')
+            ->once()
+            ->with(['DUO-SKU-01-RED'])
+            ->andReturn($catalogRows);
         $mock->shouldReceive('expandSearchResultsWithModels')->once()->andReturn([]);
         $mock->shouldReceive('mergeSearchResultRows')->once()->andReturnUsing(fn ($rows) => $rows);
     });
