@@ -27,6 +27,9 @@ class JubelioOrderSyncStatus
     /** Jubelio SELL cron handed off to omnichannel:post-shipped-orders (no Aria transaction on this row). */
     public const MESSAGE_NATIVE_SELL_DEFERRED = 'Native omnichannel posting (Jubelio cron dilewati).';
 
+    /** Jubelio row was finished SUCCESS without a matching Aria SELL — reset queue row for retry or native hand-off. */
+    public const MESSAGE_DUPLICATE_CLAIM_WITHOUT_TXN = 'Klaim duplikat tanpa transaksi SELL di Aria — antrian tidak diselesaikan sebagai sukses.';
+
     public const MESSAGE_SELL_API_EMPTY = 'Tidak dapat memuat order dari API Jubelio (fetch gagal atau respons kosong). Kolom payload kosong di database adalah normal — Aria selalu mengambil data lewat API. Periksa token/koneksi Jubelio, klik Refresh payload, lalu Buat Transaksi Manual.';
 
     public const MESSAGE_RETURN_SELL_MISSING = 'Transaksi jual (asal) tidak ditemukan untuk retur ini';

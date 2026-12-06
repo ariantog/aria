@@ -41,7 +41,8 @@ class MarketplaceSellPostGuard
             ->when($exceptJubelioOrderId !== null, fn ($q) => $q->where('id', '!=', $exceptJubelioOrderId))
             ->where('status', 2)
             ->where('error_type', JubelioOrderSyncStatus::SUCCESS)
-            ->exists();
+            ->get()
+            ->contains(fn (Jubelioorder $row): bool => ! $this->isGhostJubelioSellSuccess($row));
     }
 
     public function nativeAlreadyPosted(MarketplaceChannelOrder $order): bool
@@ -255,7 +256,12 @@ class MarketplaceSellPostGuard
         if ($channelOrder !== null
             && Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')
             && (int) ($channelOrder->posted_transaction_id ?? 0) > 0) {
-            return true;
+            $postedId = (int) $channelOrder->posted_transaction_id;
+
+            return Transaction::query()
+                ->whereKey($postedId)
+                ->where('type', Transaction::TYPE_SELL)
+                ->exists();
         }
 
         return Transaction::query()
@@ -464,9 +470,29 @@ class MarketplaceSellPostGuard
             }
         }
 
-        $message = $transactionId !== null
-            ? "Transaksi sudah ada (SELL #{$transactionId})."
-            : 'Transaksi sudah ada.';
+        if ($transactionId === null) {
+            if ($invoice !== '' && $this->jubelioCutoverGate->isNativeMarketplaceInvoice($invoice)) {
+                return $this->finishJubelioSellDeferredToOmnichannel($order, $runCount, $executedByUserId);
+            }
+
+            $message = JubelioOrderSyncStatus::MESSAGE_DUPLICATE_CLAIM_WITHOUT_TXN;
+            $order->update([
+                'run_count' => $runCount,
+                'error_type' => JubelioOrderSyncStatus::ERROR_DUPLICATE,
+                'error' => $message,
+                'stock_error_items' => null,
+                'status' => 2,
+                'execute_by' => $executedByUserId ?? 0,
+            ]);
+
+            return [
+                'success' => false,
+                'message' => $message,
+                'transaction_id' => null,
+            ];
+        }
+
+        $message = "Transaksi sudah ada (SELL #{$transactionId}).";
 
         $order->update([
             'run_count' => $runCount,
@@ -482,6 +508,99 @@ class MarketplaceSellPostGuard
             'message' => $message,
             'transaction_id' => $transactionId,
         ];
+    }
+
+    public function isGhostJubelioSellSuccess(Jubelioorder $order): bool
+    {
+        if ($order->type !== 'SELL' || (int) $order->status !== 2) {
+            return false;
+        }
+        if ((int) $order->error_type !== JubelioOrderSyncStatus::SUCCESS) {
+            return false;
+        }
+        $invoice = trim((string) ($order->invoice ?? ''));
+        if ($invoice === '') {
+            return false;
+        }
+        if ($this->existingSellTransactionId($invoice) !== null) {
+            return false;
+        }
+
+        return $this->errorClaimsDuplicateTransaction((string) ($order->error ?? ''));
+    }
+
+    public function findGhostJubelioSellForInvoice(string $invoice): ?Jubelioorder
+    {
+        $invoice = trim($invoice);
+        if ($invoice === '') {
+            return null;
+        }
+
+        return Jubelioorder::query()
+            ->where('type', 'SELL')
+            ->where('invoice', $invoice)
+            ->orderByDesc('id')
+            ->get()
+            ->first(fn (Jubelioorder $row): bool => $this->isGhostJubelioSellSuccess($row));
+    }
+
+    /**
+     * Reset a ghost SUCCESS row so cron or native post can proceed.
+     */
+    public function resetGhostJubelioSellSuccess(Jubelioorder $order): bool
+    {
+        if (! $this->isGhostJubelioSellSuccess($order)) {
+            return false;
+        }
+
+        $order->update([
+            'status' => 0,
+            'error_type' => 0,
+            'error' => null,
+            'stock_error_items' => null,
+            'run_count' => 0,
+            'execute_by' => null,
+        ]);
+
+        return true;
+    }
+
+    /**
+     * @return int Rows reset to pending
+     */
+    public function reconcileGhostJubelioSellSuccess(int $limit = 500): int
+    {
+        if ($limit <= 0) {
+            return 0;
+        }
+
+        $updated = 0;
+
+        Jubelioorder::query()
+            ->where('type', 'SELL')
+            ->where('status', 2)
+            ->where('error_type', JubelioOrderSyncStatus::SUCCESS)
+            ->orderBy('id')
+            ->limit($limit)
+            ->get()
+            ->each(function (Jubelioorder $jubelioOrder) use (&$updated): void {
+                if ($this->resetGhostJubelioSellSuccess($jubelioOrder)) {
+                    $updated++;
+                }
+            });
+
+        return $updated;
+    }
+
+    private function errorClaimsDuplicateTransaction(string $error): bool
+    {
+        $error = mb_strtolower(trim($error));
+        if ($error === '') {
+            return false;
+        }
+
+        return str_contains($error, 'transaksi sudah ada')
+            || str_contains($error, 'transaction sudah ada');
     }
 
     /**
@@ -578,9 +697,11 @@ class MarketplaceSellPostGuard
     public function reconcileNativeSkipBecauseInvoiceExists(MarketplaceChannelOrder $order, string $invoice): void
     {
         $transactionId = $this->existingSellTransactionId($invoice);
-        if ($transactionId !== null) {
-            $this->backfillChannelOrderPosted($order, $transactionId);
+        if ($transactionId === null) {
+            return;
         }
+
+        $this->backfillChannelOrderPosted($order, $transactionId);
 
         Jubelioorder::query()
             ->where('type', 'SELL')
@@ -589,7 +710,7 @@ class MarketplaceSellPostGuard
                 $query->where('status', 0)
                     ->orWhere('error_type', JubelioOrderSyncStatus::ERROR_DUPLICATE);
             })
-            ->each(function (Jubelioorder $jubelioOrder) use ($invoice): void {
+            ->each(function (Jubelioorder $jubelioOrder) use ($invoice, $transactionId): void {
                 $this->finishJubelioSellOnExistingInvoice(
                     $jubelioOrder,
                     (int) $jubelioOrder->run_count,
