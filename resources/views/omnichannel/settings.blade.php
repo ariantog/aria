@@ -290,6 +290,7 @@ $tabs = [
             </p>
         </section>
         @include('omnichannel.partials.settings-on-order-listing-sync')
+        @include('omnichannel.partials.settings-return-verify-bundle')
         @include('omnichannel.partials.settings-post-shipped-cron-run')
         @include('omnichannel.partials.settings-post-sell-harness')
     </div>

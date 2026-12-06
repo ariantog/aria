@@ -17,6 +17,8 @@ class OmnichannelSettingStore
 
     public const KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC = 'on_order_cross_channel_listing_sync';
 
+    public const KEY_RETURN_VERIFY_BUNDLE_POST_AND_LISTING = 'return_verify_bundle_post_and_listing';
+
     public const KEY_POST_SELL_GATE = 'post_sell_gate';
 
     public const POST_SELL_GATE_SHIPPED = 'shipped';

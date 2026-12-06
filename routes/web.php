@@ -157,6 +157,8 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
         ->name('omnichannel.returns.dismiss');
     Route::post('omnichannel/returns/{marketplaceChannelOrder}/push-shopee-listing', [App\Http\Controllers\OmnichannelReturnsController::class, 'pushShopeeListing'])
         ->name('omnichannel.returns.push-shopee-listing');
+    Route::post('omnichannel/returns/{marketplaceChannelOrder}/push-all-channels-listing', [App\Http\Controllers\OmnichannelReturnsController::class, 'pushAllChannelsListing'])
+        ->name('omnichannel.returns.push-all-channels-listing');
     Route::get('omnichannel/orders/panduan-stock-post.pdf', [App\Http\Controllers\OmnichannelOrdersController::class, 'stockPostPanelPanduanPdf'])->name('omnichannel.orders.stock-post-panduan-pdf');
     Route::get('omnichannel/orders/panduan-errors.pdf', [App\Http\Controllers\OmnichannelOrdersController::class, 'orderErrorsPanduanPdf'])->name('omnichannel.orders.errors-panduan-pdf');
     Route::get('omnichannel/orders', [App\Http\Controllers\OmnichannelOrdersController::class, 'index'])->name('omnichannel.orders.index');
@@ -219,6 +221,7 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/settings/tokopedia', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateTokopedia'])->name('omnichannel.settings.tokopedia.update');
     Route::post('omnichannel/settings/flexi-staging', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateFlexiStaging'])->name('omnichannel.settings.flexi-staging.update');
     Route::post('omnichannel/settings/on-order-listing-sync', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateOnOrderListingSync'])->name('omnichannel.settings.on-order-listing-sync.update');
+    Route::post('omnichannel/settings/return-verify-bundle', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateReturnVerifyBundle'])->name('omnichannel.settings.return-verify-bundle.update');
     Route::get('omnichannel/listing-qty-push', [App\Http\Controllers\OmnichannelListingQtyPushController::class, 'index'])->name('omnichannel.listing-qty-push.index');
     Route::get('omnichannel/listing-qty-push/item-search', [App\Http\Controllers\OmnichannelListingQtyPushController::class, 'itemSearch'])->name('omnichannel.listing-qty-push.item-search');
     Route::post('omnichannel/listing-qty-push', [App\Http\Controllers\OmnichannelListingQtyPushController::class, 'store'])->name('omnichannel.listing-qty-push.store');
