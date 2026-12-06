@@ -5,16 +5,22 @@
     $pickedEvent = $pickedEvent ?? null;
     $initialName = $initialName ?? null;
     $initialId = $initialId ?? null;
+    $suggestedItems = $suggestedItems ?? [];
+    $hiddenEmptyValue = $hiddenEmptyValue ?? '';
+    $testId = $testId ?? null;
     $initial = ($initialId !== null && $initialId !== '' && (int) $initialId > 0)
         ? ['id' => $initialId, 'name' => $initialName]
         : null;
 @endphp
-<div x-data="asyncCombobox({
-        endpoint: '{{ $endpoint }}',
+<div @if($testId) data-testid="{{ $testId }}" @endif
+     x-data="asyncCombobox({
+        endpoint: @js($endpoint),
         placeholder: @js($placeholder),
         hiddenField: @js($hiddenField),
         pickedEvent: @js($pickedEvent),
-        initial: @js($initial)
+        initial: @js($initial),
+        suggestedItems: @js($suggestedItems),
+        hiddenEmptyValue: @js($hiddenEmptyValue)
      })"
      x-init="if (selected) query = selected.name || ''"
      class="relative">
@@ -36,6 +42,7 @@
         </button>
     </div>
     <div x-show="open" x-cloak @click.away="open = false" class="combobox-options" x-ref="optionsList">
+        <div x-show="showingSuggested && !loading && items.length > 0" class="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-gray-400">Suggested</div>
         <div x-show="!loading && items.length === 0" class="px-3 py-2 text-sm text-gray-400" x-text="emptyMessage()"></div>
         <template x-for="(item, idx) in items" :key="item.id">
             <div @click="selectItem(item)" @mouseenter="activeIndex = idx" class="combobox-option" :class="{ 'active': activeIndex === idx }">

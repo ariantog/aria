@@ -209,3 +209,28 @@ it('renders unified index with channel tabs', function (): void {
         ->assertSee('data-testid="marketplace-warehouse-sync-index"', false)
         ->assertSee('data-testid="marketplace-warehouse-sync-tabs"', false);
 });
+
+it('matrix shows searchable customer picker with tiktok channel suggestions', function (): void {
+    $user = User::factory()->create();
+    $shopRef = '7498880000000000999';
+
+    Addrbook::factory()->customer()->create(['name' => 'Unrelated Wholesale']);
+    $tiktokCustomer = Addrbook::factory()->customer()->create(['name' => 'CA TikTok Shop Online']);
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        'shop_ref' => $shopRef,
+        'shop_cipher' => 'cipher-matrix-test',
+        'shop_name' => 'Matrix Test Shop',
+        'platform_warehouse_id' => 'wh-matrix-1',
+        'platform_warehouse_name' => 'Pusat',
+        'warehouse_id' => 0,
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('marketplace.warehouse-sync.matrix', ['channel' => 'tiktok', 'shopRef' => $shopRef]))
+        ->assertOk()
+        ->assertSee('data-testid="marketplace-shop-customer-select"', false)
+        ->assertSee($tiktokCustomer->name, false)
+        ->assertDontSee('Unrelated Wholesale', false);
+});

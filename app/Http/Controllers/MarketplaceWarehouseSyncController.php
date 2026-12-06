@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Addrbook;
+use App\Models\Jubeliosync;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\Omnichannel;
 use App\Models\ShopeeStock;
@@ -12,6 +13,7 @@ use App\Services\Marketplace\MarketplaceWarehouseSyncService;
 use App\Services\Shopee\ShopeeStockApiService;
 use App\Services\TikTokShop\TikTokShopOAuthService;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -170,12 +172,21 @@ class MarketplaceWarehouseSyncController extends Controller
             ->orderBy('name')
             ->get(['id', 'name']);
 
-        $customers = Addrbook::query()
-            ->where('type', Addrbook::TYPE_CUSTOMER)
-            ->orderBy('name')
-            ->get(['id', 'name']);
+        $suggestedCustomers = $this->suggestedChannelCustomers($channel, $rows);
 
-        $shopCustomerId = (int) $rows->firstWhere('customer_id', '>', 0)?->customer_id;
+        $shopCustomerId = (int) old(
+            'customer_id',
+            $rows->firstWhere('customer_id', '>', 0)?->customer_id ?? 0,
+        );
+        if ($shopCustomerId === 0
+            && $channel === MarketplaceWarehouseSync::CHANNEL_TIKTOK
+            && $suggestedCustomers->count() === 1) {
+            $shopCustomerId = (int) $suggestedCustomers->first()->id;
+        }
+
+        $selectedCustomer = $shopCustomerId > 0
+            ? Addrbook::query()->whereKey($shopCustomerId)->first(['id', 'name'])
+            : null;
 
         return view('marketplace.warehouse-sync.matrix', [
             'channel' => $channel,
@@ -184,8 +195,14 @@ class MarketplaceWarehouseSyncController extends Controller
             'shopName' => (string) ($rows->first()->shop_name ?? ''),
             'shopCipher' => (string) ($rows->first()->shop_cipher ?? ''),
             'warehouses' => $warehouses,
-            'customers' => $customers,
+            'suggestedCustomers' => $suggestedCustomers,
             'shopCustomerId' => $shopCustomerId,
+            'selectedCustomer' => $selectedCustomer,
+            'customerLookupRoute' => route('transactions.lookup', [
+                'type' => 'sell',
+                'role' => 'receiver',
+                'addrbook_type' => Addrbook::TYPE_CUSTOMER,
+            ]),
             'connectionReady' => $channel === MarketplaceWarehouseSync::CHANNEL_TIKTOK
                 ? $this->tiktokPartnerListReady()
                 : $this->shopeeStockApi->isReady(),
@@ -393,6 +410,51 @@ class MarketplaceWarehouseSyncController extends Controller
         return $channel === MarketplaceWarehouseSync::CHANNEL_SHOPEE
             ? MarketplaceWarehouseSync::CHANNEL_SHOPEE
             : MarketplaceWarehouseSync::CHANNEL_TIKTOK;
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int, MarketplaceWarehouseSync>  $rows
+     * @return EloquentCollection<int, Addrbook>
+     */
+    private function suggestedChannelCustomers(string $channel, $rows): EloquentCollection
+    {
+        $warehouseIds = $rows
+            ->pluck('warehouse_id')
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn (int $id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        $jubelioCustomerIds = $warehouseIds === []
+            ? []
+            : Jubeliosync::query()
+                ->whereIn('warehouse_id', $warehouseIds)
+                ->where('customer_id', '>', 0)
+                ->pluck('customer_id')
+                ->map(fn ($id) => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
+
+        return Addrbook::query()
+            ->where('type', Addrbook::TYPE_CUSTOMER)
+            ->where(function ($builder) use ($channel, $jubelioCustomerIds): void {
+                if ($channel === MarketplaceWarehouseSync::CHANNEL_TIKTOK) {
+                    $builder->where(function ($nameQuery): void {
+                        $nameQuery->whereRaw('LOWER(name) LIKE ?', ['%tiktok%'])
+                            ->orWhereRaw('LOWER(name) LIKE ?', ['%tokopedia%']);
+                    });
+                } else {
+                    $builder->whereRaw('LOWER(name) LIKE ?', ['%shopee%']);
+                }
+
+                if ($jubelioCustomerIds !== []) {
+                    $builder->orWhereIn('id', $jubelioCustomerIds);
+                }
+            })
+            ->orderBy('name')
+            ->get(['id', 'name']);
     }
 
     private function tiktokPartnerListReady(): bool
