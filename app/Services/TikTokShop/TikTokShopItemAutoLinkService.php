@@ -35,6 +35,11 @@ class TikTokShopItemAutoLinkService
         protected TikTokShopItemLinkApplier $applier,
     ) {}
 
+    public function isEnabled(): bool
+    {
+        return (bool) config('marketplace.item_auto_link.tiktok', false);
+    }
+
     public function runner(): TikTokShopItemLinkRunner
     {
         return TikTokShopItemLinkRunner::state();
@@ -55,6 +60,10 @@ class TikTokShopItemAutoLinkService
      */
     public function processBatch(int $maxItems): array
     {
+        if (! $this->isEnabled()) {
+            return ['processed' => 0, 'linked' => 0, 'remaining_budget' => $this->remainingHourlyBudget()];
+        }
+
         $runner = $this->runner();
         if ($runner->paused) {
             return ['processed' => 0, 'linked' => 0, 'remaining_budget' => $this->remainingHourlyBudget()];

@@ -24,6 +24,12 @@ $breadcrumbs = [
         </p>
     </div>
 
+    @if(! ($cronEnabled ?? true))
+    <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" data-testid="tiktok-shop-auto-link-disabled-config">
+        TikTok Shop item auto-link is <strong>off</strong> in config (<span class="font-mono">MARKETPLACE_TIKTOK_ITEM_AUTO_LINK_ENABLED=false</span>). Hourly cron and manual batch do nothing until you set it to <span class="font-mono">true</span> on the server. Manual linking on each SKU’s TikTok tab still works.
+    </div>
+    @endif
+
     @if($flash['success'] ?? null)
     <div class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{{ $flash['success'] }}</div>
     @endif

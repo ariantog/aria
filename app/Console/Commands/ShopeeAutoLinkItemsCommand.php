@@ -14,6 +14,12 @@ class ShopeeAutoLinkItemsCommand extends Command
 
     public function handle(ShopeeItemAutoLinkService $service): int
     {
+        if (! $service->isEnabled()) {
+            $this->comment('Shopee item auto-link disabled (MARKETPLACE_SHOPEE_ITEM_AUTO_LINK_ENABLED=false).');
+
+            return self::SUCCESS;
+        }
+
         $limit = (int) ($this->option('limit') ?: ShopeeItemAutoLinkService::DEFAULT_BATCH_PER_RUN);
         $result = $service->processBatch($limit);
 

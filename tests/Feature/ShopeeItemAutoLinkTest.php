@@ -12,6 +12,11 @@ use App\Services\Shopee\ShopeeStockApiService;
 use Mockery\MockInterface;
 
 beforeEach(function () {
+    config([
+        'marketplace.item_auto_link.shopee' => true,
+        'marketplace.item_auto_link.tiktok' => false,
+    ]);
+
     $this->artisan('migrate', ['--path' => 'database/migrations/2026_10_03_100000_install_shopee_stock_tables.php']);
     $this->artisan('migrate', ['--path' => 'database/migrations/2026_10_05_100000_install_shopee_item_link_auto_tables.php']);
     $this->artisan('migrate', ['--path' => 'database/migrations/2026_10_05_140000_add_catalog_scan_offset_to_shopee_item_link_runners.php']);
@@ -263,6 +268,15 @@ it('does not pick already-linked skus in processBatch when another sku is unlink
         ->and($unlinked->shopee_model_id)->toBe(9101);
 });
 
+it('skips processBatch when item auto-link is disabled in config', function () {
+    config(['marketplace.item_auto_link.shopee' => false]);
+
+    $result = app(ShopeeItemAutoLinkService::class)->processBatch(5);
+
+    expect($result['processed'])->toBe(0)
+        ->and($result['linked'])->toBe(0);
+});
+
 it('renders shopee auto link dashboard', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('shopee-stock-sync');
@@ -272,6 +286,18 @@ it('renders shopee auto link dashboard', function () {
         ->assertSuccessful()
         ->assertSee('Shopee Auto Link', false)
         ->assertSee('data-testid="shopee-auto-link-dashboard"', false);
+});
+
+it('shows disabled banner on shopee auto link dashboard when config is off', function () {
+    config(['marketplace.item_auto_link.shopee' => false]);
+
+    $user = User::factory()->create();
+    $user->givePermissionTo('shopee-stock-sync');
+
+    $this->actingAs($user)
+        ->get(route('shopee.auto-link.index'))
+        ->assertSuccessful()
+        ->assertSee('data-testid="shopee-auto-link-disabled-config"', false);
 });
 
 it('links to marketplace linked history from shopee auto link page', function () {

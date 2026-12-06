@@ -21,6 +21,7 @@ class ShopeeItemAutoLinkController extends Controller
             'stats' => $service->dashboardStats(),
             'attempts' => $service->recentDebugAttempts(),
             'stockReady' => app(\App\Services\Shopee\ShopeeStockApiService::class)->isReady(),
+            'cronEnabled' => $service->isEnabled(),
             'flash' => ['success' => session('success'), 'error' => session('error')],
         ]);
     }
@@ -46,6 +47,10 @@ class ShopeeItemAutoLinkController extends Controller
     public function runBatch(Request $request, ShopeeItemAutoLinkService $service): RedirectResponse
     {
         Gate::authorize(ShopeeStock::getPermissions()['sync']);
+
+        if (! $service->isEnabled()) {
+            return back()->with('error', 'Shopee item auto-link is disabled in application config (MARKETPLACE_SHOPEE_ITEM_AUTO_LINK_ENABLED).');
+        }
 
         $validated = $request->validate([
             'limit' => ['nullable', 'integer', 'min:1', 'max:50'],

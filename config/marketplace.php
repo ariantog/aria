@@ -6,6 +6,21 @@ return [
      * Increment warehouse_item.on_order on paid/awaiting-shipment marketplace signals (Shopee push + TikTok webhooks).
      * Unified gate (not per-channel). Default on; set MARKETPLACE_ON_ORDER_ENABLED=false to disable.
      */
+    /**
+     * Hourly cron + manual batch on Shopee/TikTok Auto Link pages.
+     * Default off — enable per channel when ops want automatic SKU matching; manual link tabs stay available.
+     */
+    'item_auto_link' => [
+        'shopee' => filter_var(
+            env('MARKETPLACE_SHOPEE_ITEM_AUTO_LINK_ENABLED', false),
+            FILTER_VALIDATE_BOOLEAN
+        ),
+        'tiktok' => filter_var(
+            env('MARKETPLACE_TIKTOK_ITEM_AUTO_LINK_ENABLED', false),
+            FILTER_VALIDATE_BOOLEAN
+        ),
+    ],
+
     'on_order' => [
         'enabled' => filter_var(
             env('MARKETPLACE_ON_ORDER_ENABLED', true),

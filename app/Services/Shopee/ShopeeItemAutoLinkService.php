@@ -37,6 +37,11 @@ class ShopeeItemAutoLinkService
         protected ShopeeItemLinkApplier $linkApplier,
     ) {}
 
+    public function isEnabled(): bool
+    {
+        return (bool) config('marketplace.item_auto_link.shopee', false);
+    }
+
     public function runner(): ShopeeItemLinkRunner
     {
         return ShopeeItemLinkRunner::state();
@@ -57,6 +62,10 @@ class ShopeeItemAutoLinkService
      */
     public function processBatch(int $maxItems): array
     {
+        if (! $this->isEnabled()) {
+            return ['processed' => 0, 'linked' => 0, 'remaining_budget' => $this->remainingHourlyBudget()];
+        }
+
         $runner = $this->runner();
         if ($runner->paused) {
             return ['processed' => 0, 'linked' => 0, 'remaining_budget' => $this->remainingHourlyBudget()];

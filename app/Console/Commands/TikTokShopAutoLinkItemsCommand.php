@@ -14,6 +14,12 @@ class TikTokShopAutoLinkItemsCommand extends Command
 
     public function handle(TikTokShopItemAutoLinkService $service): int
     {
+        if (! $service->isEnabled()) {
+            $this->comment('TikTok Shop item auto-link disabled (MARKETPLACE_TIKTOK_ITEM_AUTO_LINK_ENABLED=false).');
+
+            return self::SUCCESS;
+        }
+
         $limit = (int) ($this->option('limit') ?: TikTokShopItemAutoLinkService::DEFAULT_BATCH_PER_RUN);
         $result = $service->processBatch($limit);
 
