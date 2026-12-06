@@ -4,7 +4,9 @@ namespace App\Services\Marketplace;
 
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderPendingLine;
 use App\Models\MarketplaceOrderShadow;
+use App\Models\MarketplaceWebhookEvent;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -174,7 +176,13 @@ class OmnichannelPostSellOrderFlagsRefresher
                 $productId = trim((string) ($pair['tiktok_shop_product_id'] ?? ''));
                 $skuId = trim((string) ($pair['tiktok_shop_sku_id'] ?? ''));
                 if ($productId !== '' && $skuId !== '') {
-                    $refs = array_merge($refs, $this->shadowOrderRefsForTikTokPair($productId, $skuId));
+                    $refs = array_merge(
+                        $refs,
+                        $this->shadowOrderRefsForTikTokPair($productId, $skuId),
+                        $this->pendingLineOrderRefsForTikTokPair($productId, $skuId),
+                        $this->webhookOrderRefsForTikTokPair($productId, $skuId),
+                        $this->channelOrderRefsWithStaleTikTokLinkBlock($skuId),
+                    );
                 }
             }
         }
@@ -226,6 +234,93 @@ class OmnichannelPostSellOrderFlagsRefresher
     /**
      * @return list<string>
      */
+    /**
+     * @return list<string>
+     */
+    private function pendingLineOrderRefsForTikTokPair(string $productId, string $skuId): array
+    {
+        if (! Schema::hasTable('marketplace_on_order_pending_lines') || $productId === '' || $skuId === '') {
+            return [];
+        }
+
+        return MarketplaceOnOrderPendingLine::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('tiktok_shop_product_id', $productId)
+            ->where('tiktok_shop_sku_id', $skuId)
+            ->pluck('order_ref')
+            ->map(static fn ($v) => trim((string) $v))
+            ->filter(static fn (string $v) => $v !== '')
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function webhookOrderRefsForTikTokPair(string $productId, string $skuId): array
+    {
+        if (! Schema::hasTable('marketplace_webhook_events') || $productId === '' || $skuId === '') {
+            return [];
+        }
+
+        $earliest = $this->statsScope->earliestRollingAnchor();
+        $productNeedles = [
+            '"product_id":"'.addcslashes($productId, '"\\').'"',
+            '"product_id": "'.addcslashes($productId, '"\\').'"',
+        ];
+        $skuNeedles = [
+            '"sku_id":"'.addcslashes($skuId, '"\\').'"',
+            '"sku_id": "'.addcslashes($skuId, '"\\').'"',
+        ];
+
+        $query = MarketplaceWebhookEvent::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('received_at', '>=', $earliest)
+            ->where(function ($builder) use ($productNeedles): void {
+                foreach ($productNeedles as $needle) {
+                    $builder->orWhere('payload', 'like', '%'.$needle.'%');
+                }
+            })
+            ->where(function ($builder) use ($skuNeedles): void {
+                foreach ($skuNeedles as $needle) {
+                    $builder->orWhere('payload', 'like', '%'.$needle.'%');
+                }
+            });
+
+        return $query
+            ->pluck('order_ref')
+            ->map(static fn ($v) => trim((string) $v))
+            ->filter(static fn (string $v) => $v !== '')
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function channelOrderRefsWithStaleTikTokLinkBlock(string $skuId): array
+    {
+        if (! $this->postSellFlags->blockReasonColumnReady() || $skuId === '') {
+            return [];
+        }
+
+        $needle = addcslashes($skuId, '%_\\');
+
+        $query = $this->postSellCandidateQuery();
+        $query->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('post_sell_block_reason', 'like', '%'.$needle.'%');
+
+        return $query
+            ->pluck('order_ref')
+            ->map(static fn ($v) => trim((string) $v))
+            ->filter(static fn (string $v) => $v !== '')
+            ->unique()
+            ->values()
+            ->all();
+    }
+
     private function shadowOrderRefsForTikTokPair(string $productId, string $skuId): array
     {
         if (! Schema::hasTable('marketplace_order_shadows') || $productId === '' || $skuId === '') {

@@ -3,6 +3,7 @@
 use App\Enums\ItemType;
 use App\Models\Addrbook;
 use App\Models\Item;
+use App\Models\ItemMarketplaceLink;
 use App\Models\Jubeliosync;
 use App\Models\MarketplaceOnOrderPendingLine;
 use App\Models\MarketplaceOnOrderReservation;
@@ -11,8 +12,10 @@ use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelOrderStockPostPresenter;
+use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
+use Mockery\MockInterface;
 use Spatie\Permission\Models\Permission;
 
 beforeEach(function () {
@@ -388,6 +391,158 @@ it('maps unlinked Shopee line to primary item-links fix action with warehouse an
         ->assertOk()
         ->assertSee('data-testid="omnichannel-line-fix-item-links-shopee"', false)
         ->assertSee('Hubungkan di Item links', false);
+});
+
+it('shows matched stock post row from resolved pending line after etalase link', function () {
+    if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
+        $this->markTestSkipped('marketplace_on_order_pending_lines missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'ANKLESTRAP-03-BLACK',
+        'price' => 50000,
+        'tiktok_shop_product_id' => 'PRIMARY-PROD',
+        'tiktok_shop_sku_id' => 'PRIMARY-SKU',
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'shop_ref' => '',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+        'tiktok_shop_product_id' => '1731162595051210247',
+        'tiktok_shop_sku_id' => '1731317803947230727',
+        'item_id' => (int) $item->id,
+        'label' => 'etalase',
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 4,
+        'on_order' => 0,
+    ]);
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $orderRef = '587597445129077976';
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'DELIVERED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(2),
+        'marketplace_ordered_at' => now()->subDays(2),
+    ]);
+
+    MarketplaceOnOrderPendingLine::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'aria_warehouse_id' => $warehouse->id,
+        'tiktok_shop_product_id' => '1731162595051210247',
+        'tiktok_shop_sku_id' => '1731317803947230727',
+        'seller_sku' => 'ANKLESTRAP-03-BLACK',
+        'qty' => 1,
+        'item_id' => (int) $item->id,
+        'resolved_at' => now()->subHour(),
+    ]);
+
+    $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'tiktok');
+
+    expect($presented['show'])->toBeTrue()
+        ->and($presented['lines'])->toHaveCount(1)
+        ->and($presented['lines'][0]['match_error'])->toBeNull()
+        ->and($presented['lines'][0]['item_code'])->toBe('ANKLESTRAP-03-BLACK');
+});
+
+it('falls back to live tiktok order detail for stock post when persisted sources are empty', function () {
+    config(['marketplace.post_sell.fetch_tiktok_lines_on_post' => true]);
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'LIVE-PANEL-SKU',
+        'tiktok_shop_product_id' => 'PROD-LIVE-1',
+        'tiktok_shop_sku_id' => 'SKU-LIVE-1',
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 6,
+        'on_order' => 0,
+    ]);
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $orderRef = '587599999999999999';
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'DELIVERED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(2),
+        'marketplace_ordered_at' => now()->subDays(2),
+    ]);
+
+    $detailResponse = [
+        'data' => [
+            'orders' => [[
+                'commerce_platform' => 'TOKOPEDIA',
+                'line_items' => [[
+                    'seller_sku' => 'LIVE-PANEL-SKU',
+                    'quantity' => 1,
+                    'product_id' => 'PROD-LIVE-1',
+                    'sku_id' => 'SKU-LIVE-1',
+                ]],
+            ]],
+        ],
+    ];
+
+    $this->mock(TikTokShopOpenApiService::class, function (MockInterface $mock) use ($detailResponse): void {
+        $mock->shouldReceive('getOrderDetail')->andReturn($detailResponse);
+        $mock->shouldReceive('extractFirstOrder')->andReturnUsing(function (?array $response) {
+            if ($response === null) {
+                return null;
+            }
+            $orders = $response['data']['orders'] ?? null;
+            if (! is_array($orders) || $orders === []) {
+                return null;
+            }
+            $first = $orders[0] ?? null;
+
+            return is_array($first) ? $first : null;
+        });
+    });
+
+    $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'tiktok');
+
+    expect($presented['lines'])->toHaveCount(1)
+        ->and($presented['lines'][0]['item_code'])->toBe('LIVE-PANEL-SKU')
+        ->and($presented['lines'][0]['match_error'])->toBeNull();
 });
 
 it('shows stock post table row from open on order pending line without reservation', function () {
