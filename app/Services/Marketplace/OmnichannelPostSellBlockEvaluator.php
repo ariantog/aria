@@ -39,9 +39,8 @@ class OmnichannelPostSellBlockEvaluator
             }
         }
 
-        $existingInvoice = $this->sellPostGuard->resolveExistingSellInvoice($order);
-        if ($existingInvoice !== null) {
-            return 'Transaction sudah ada.';
+        if ($this->sellPostGuard->resolveExistingSellInvoice($order) !== null) {
+            return null;
         }
 
         $invoice = $this->eligibility->resolveInvoice($order);

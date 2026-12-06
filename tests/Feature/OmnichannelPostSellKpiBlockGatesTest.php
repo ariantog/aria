@@ -8,7 +8,9 @@ use App\Models\Transaction;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 use App\Services\Marketplace\OmnichannelPostSellStatsClassifier;
+use App\Services\Marketplace\OmnichannelSellPostOrderFilter;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
 
@@ -223,7 +225,7 @@ it('kpi flags error when stock insufficient', function () {
         ->and($flags['post_sell_block_reason'] ?? '')->toContain('Stok tidak cukup');
 });
 
-it('kpi flags error when sell invoice exists but flags stale', function () {
+it('kpi flags neutral when sell invoice exists but flags stale', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $customer = Addrbook::factory()->customer()->create();
     $now = now();
@@ -256,6 +258,51 @@ it('kpi flags error when sell invoice exists but flags stale', function () {
     );
 
     expect($flags['post_sell_kpi_eligible'])->toBeFalse()
-        ->and($flags['post_sell_kpi_error'])->toBeTrue()
-        ->and($flags['post_sell_block_reason'] ?? '')->toBe('Transaction sudah ada.');
+        ->and($flags['post_sell_kpi_error'])->toBeFalse()
+        ->and($flags['post_sell_block_reason'] ?? null)->toBeNull();
+});
+
+it('blocked list excludes order after refresh when sell txn exists but kpi error was stale', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $now = now();
+    $orderRef = 'KPI-STALE-ERR-LIST';
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+        'post_sell_shipped' => true,
+        'has_sell_invoice' => false,
+        'post_sell_kpi_eligible' => false,
+        'post_sell_kpi_error' => true,
+        'post_sell_block_reason' => 'Transaction sudah ada.',
+    ]);
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => (string) $order->expected_sell_invoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    app(OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($order->fresh());
+
+    $blockedQuery = MarketplaceChannelOrder::query()->where('order_ref', $orderRef);
+    app(OmnichannelSellPostOrderFilter::class)->applyBlockedDenormalized($blockedQuery, includeShippedScope: true);
+    $blockedIds = $blockedQuery->pluck('id')->all();
+
+    expect($blockedIds)->toBeEmpty();
+
+    $order->refresh();
+    expect($order->post_sell_kpi_error)->toBeFalse()
+        ->and($order->has_sell_invoice)->toBeTrue()
+        ->and($order->post_sell_block_reason)->toBeNull();
 });
