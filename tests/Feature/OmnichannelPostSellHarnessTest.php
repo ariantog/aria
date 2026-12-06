@@ -81,6 +81,9 @@ it('runs bounded shopee dry-run via settings and stores last run', function () {
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
+
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
+
     \App\Models\MarketplaceOrderShadow::query()->create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
         'shop_id' => 9001,

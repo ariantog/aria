@@ -53,6 +53,14 @@ function seedManualPostFixture(array $orderOverrides = []): array
         'bin_id' => 0,
     ]);
 
+    $shopRef = (string) ($orderOverrides['shop_ref'] ?? '9001');
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        $shopRef,
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
     $defaultRef = $orderOverrides['order_ref'] ?? 'MANUAL-POST-1';
     $order = createMarketplaceChannelOrder(array_merge([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -214,6 +222,8 @@ it('allows manual post for shopee instant ready to ship with awb printed', funct
         'bin_id' => 0,
     ]);
 
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
+
     $orderRef = 'RTS-INSTANT-POST-1';
     $order = createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
@@ -288,6 +298,8 @@ it('allows instant manual post override when shopee order_status is processed af
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
+
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
 
     $orderRef = '261203UH3RU99V';
     $order = createMarketplaceChannelOrder([

@@ -58,6 +58,14 @@ function seedNativePostFixture(array $orderOverrides = []): array
         'bin_id' => 0,
     ]);
 
+    $shopRef = (string) ($orderOverrides['shop_ref'] ?? '9001');
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        $shopRef,
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
     $defaultRef = $orderOverrides['order_ref'] ?? '241128ABC';
 
     MarketplaceOrderShadow::query()->updateOrCreate(

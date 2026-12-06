@@ -85,6 +85,8 @@ it('native poster posts after jubelio defers sp sell without transaction', funct
         'bin_id' => 0,
     ]);
 
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
+
     $orderRef = 'DEFER-NATIVE-1';
     $channelOrder = createMarketplaceChannelOrder([
         'channel' => \App\Services\Marketplace\MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
@@ -174,6 +176,8 @@ it('reclassifies legacy success defer so native cron can post', function () {
         'jubelio_location_name' => 'CITOS',
         'bin_id' => 0,
     ]);
+
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
 
     $orderRef = 'LEGACY-DEFER-1';
     $channelOrder = createMarketplaceChannelOrder([

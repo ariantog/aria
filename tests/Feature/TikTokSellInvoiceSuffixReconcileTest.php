@@ -3,7 +3,6 @@
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
-use App\Models\MarketplaceWarehouseSync;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\Transaction;
 use App\Models\WarehouseItem;
@@ -52,18 +51,12 @@ function seedTikTokSuffixReconcileOrder(string $orderRef = '587217622065645445')
         'bin_id' => 0,
     ]);
 
-    MarketplaceWarehouseSync::query()->create([
-        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
-        'commerce_platform' => '',
-        'shop_ref' => 'shop-cipher-1',
-        'shop_cipher' => 'shop-cipher-1',
-        'shop_name' => 'TikTok Test Shop',
-        'platform_location_id' => '',
-        'platform_warehouse_id' => 'WH-1',
-        'platform_warehouse_name' => 'Online',
-        'warehouse_id' => $warehouse->id,
-        'customer_id' => $customer->id,
-    ]);
+    wireNativePostSellCustomerMapping(
+        (int) $warehouse->id,
+        (int) $customer->id,
+        'shop-cipher-1',
+        'tiktok',
+    );
 
     $order = createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,

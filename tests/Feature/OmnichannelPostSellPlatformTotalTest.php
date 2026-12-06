@@ -49,6 +49,13 @@ it('posts tiktok sell with header total_amount when line sale prices sum higher'
         'bin_id' => 0,
     ]);
 
+    wireNativePostSellCustomerMapping(
+        (int) $warehouse->id,
+        (int) $customer->id,
+        '7495540735365777507',
+        'tiktok',
+    );
+
     $orderRef = '587583352877844404';
 
     $order = createMarketplaceChannelOrder([
@@ -128,6 +135,8 @@ it('posts shopee sell with header total_amount when line amounts sum higher', fu
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
+
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
 
     $orderRef = '241128TOTAL';
 

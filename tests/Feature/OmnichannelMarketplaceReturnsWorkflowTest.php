@@ -53,6 +53,8 @@ function seedMarketplaceReturnVerifyFixture(): array
         'bin_id' => 0,
     ]);
 
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
+
     $sell = Transaction::factory()->create([
         'type' => Transaction::TYPE_SELL,
         'invoice' => 'SP-241128RET',

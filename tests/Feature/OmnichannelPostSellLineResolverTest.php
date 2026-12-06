@@ -80,6 +80,14 @@ function seedTikTokPostOrder(array $overrides = []): MarketplaceChannelOrder
         'bin_id' => 0,
     ]);
 
+    $shopRef = (string) ($overrides['shop_ref'] ?? 'shop-cipher-1');
+    wireNativePostSellCustomerMapping(
+        (int) $warehouse->id,
+        (int) $customer->id,
+        $shopRef,
+        'tiktok',
+    );
+
     return createMarketplaceChannelOrder(array_merge([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => '70001TT',

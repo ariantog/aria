@@ -126,6 +126,49 @@ function enrichJubelioPayloadItems(array $payload): array
  *
  * @param  array<string, mixed>  $attributes
  */
+/**
+ * Native post-sell customer on marketplace_warehouse_syncs (required when Jubelio fallback is off).
+ *
+ * @param  array<string, mixed>  $extra
+ */
+function seedNativeShopCustomerMapping(
+    string $channel,
+    string $shopRef,
+    int $warehouseId,
+    int $customerId,
+    array $extra = [],
+): void {
+    \App\Models\MarketplaceWarehouseSync::query()->create(array_merge([
+        'channel' => $channel,
+        'commerce_platform' => '',
+        'shop_ref' => $shopRef,
+        'shop_cipher' => 'cipher-'.$shopRef,
+        'shop_name' => 'Shop '.$shopRef,
+        'platform_location_id' => '',
+        // Per Aria warehouse so parallel test fixtures can reuse the same shop_ref.
+        'platform_warehouse_id' => 'WH-'.$shopRef.'-'.$warehouseId,
+        'platform_warehouse_name' => 'Online',
+        'warehouse_id' => $warehouseId,
+        'customer_id' => $customerId,
+    ], $extra));
+}
+
+/**
+ * @param  'shopee'|'tiktok'  $storageChannel
+ */
+function wireNativePostSellCustomerMapping(
+    int $warehouseId,
+    int $customerId,
+    string $shopRef,
+    string $storageChannel = 'shopee',
+): void {
+    $channel = $storageChannel === 'tiktok'
+        ? \App\Models\MarketplaceWarehouseSync::CHANNEL_TIKTOK
+        : \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE;
+
+    seedNativeShopCustomerMapping($channel, $shopRef, $warehouseId, $customerId);
+}
+
 function createMarketplaceChannelOrder(array $attributes = []): \App\Models\MarketplaceChannelOrder
 {
     $last = $attributes['last_event_at'] ?? now();
@@ -290,6 +333,13 @@ function createPostSellKpiEligibleOrder(array $orderAttributes = []): \App\Model
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
+
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouseModel->id,
+        (int) $customer->id,
+    );
 
     $now = now();
     \App\Models\MarketplaceOrderShadow::query()->create([

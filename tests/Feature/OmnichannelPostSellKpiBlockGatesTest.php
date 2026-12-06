@@ -67,6 +67,8 @@ function seedKpiPostableOrder(string $orderRef = 'KPI-POSTABLE'): MarketplaceCha
         'bin_id' => 0,
     ]);
 
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
+
     $now = now();
     $order = createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
@@ -123,6 +125,8 @@ it('kpi flags mark missing lines as error not eligible', function () {
         'bin_id' => 0,
     ]);
 
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
+
     $order = createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'KPI-NO-LINES',
@@ -170,6 +174,8 @@ it('kpi flags error for unlinked shopee sku', function () {
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
+
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
 
     $order = createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,

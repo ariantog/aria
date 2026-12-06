@@ -70,6 +70,14 @@ function seedStockPanelFixture(array $orderOverrides = []): array
         'bin_id' => 0,
     ]);
 
+    $shopRef = (string) ($orderOverrides['shop_ref'] ?? '9001');
+    wireNativePostSellCustomerMapping(
+        (int) $warehouse->id,
+        (int) $customer->id,
+        $shopRef,
+        'tiktok',
+    );
+
     $orderRef = $orderOverrides['order_ref'] ?? 'STOCK-PANEL-1';
     $order = createMarketplaceChannelOrder(array_merge([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -187,6 +195,8 @@ it('hides stale shopee link block banner on panel when sku is linked now', funct
         'bin_id' => 0,
     ]);
 
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
+
     $item = Item::factory()->create([
         'code' => 'BAG-16-08-BLACK',
         'price' => 50000,
@@ -271,6 +281,8 @@ it('shows stock panel for shopee ready to ship when warehouse mapped and not pos
         'bin_id' => 0,
     ]);
 
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
+
     $orderRef = '261203UH3RU99V';
     $order = createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
@@ -330,6 +342,8 @@ it('maps unlinked Shopee line to primary item-links fix action with warehouse an
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
+
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
 
     $orderRef = 'SHOPEE-FIX-ACTION-1';
     $order = createMarketplaceChannelOrder([
@@ -414,6 +428,8 @@ it('does not set item_links_url or standalone link when Shopee line is already l
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
+
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
 
     $orderRef = '261203V631CAMX';
     $order = createMarketplaceChannelOrder([
@@ -520,6 +536,8 @@ it('routes asset lancar matched SKU to assetlancar index search', function () {
         'bin_id' => 0,
     ]);
 
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001', 'tiktok');
+
     $orderRef = 'STOCK-PANEL-AL-SKU';
     $order = createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -569,6 +587,8 @@ it('links unmatched marketplace sku to items index search while keeping item lin
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
     ]);
+
+    wireNativePostSellCustomerMapping((int) $warehouse->id, (int) $customer->id, '9001');
 
     $orderRef = 'SHOPEE-SKU-SEARCH-LINK';
     $order = createMarketplaceChannelOrder([
