@@ -302,22 +302,49 @@ class TransactionsController extends Controller
 
         $date = $request->validated('date') ?: now()->toDateString();
         $bookClosingService->validateDate($date);
-        $action->execute($transaction, [
+
+        $sellCashInPresenter = app(SellCashInPresenter::class);
+        $invoiceSettlement = app(StandaloneInvoiceSettlement::class)->snapshotForTransaction($transaction);
+        $formContext = $sellCashInPresenter->forSell($transaction, Auth::user(), $invoiceSettlement);
+        $sellRemaining = (float) ($formContext['remaining'] ?? $transaction->displayGrandTotal());
+
+        $result = $action->execute($transaction, [
             'date' => $date,
             'account_id' => (int) $request->validated('account_id'),
             'amount' => (float) $request->validated('amount'),
+            'shipping_amount' => $request->boolean('create_shipping_cash_in')
+                ? (float) $request->validated('shipping_amount')
+                : 0,
+            'create_fee_adjust' => $request->boolean('create_fee_adjust'),
+            'sell_remaining' => $sellRemaining,
+            'variance_expense_addrbook_id' => $request->validated('variance_expense_addrbook_id'),
+            'variance_record_ppn' => $request->boolean('variance_record_ppn'),
+            'variance_record_pph' => $request->boolean('variance_record_pph'),
+            'variance_ppn_dpp' => $request->validated('variance_ppn_dpp'),
+            'variance_ppn' => $request->validated('variance_ppn'),
+            'variance_pph' => $request->validated('variance_pph'),
         ]);
+
+        $message = 'Cash In created.';
+        $cashInCount = count($result['cash_ins']);
+        if ($cashInCount > 1 && $result['variance']) {
+            $message = 'Cash In records and fee adjustment created.';
+        } elseif ($cashInCount > 1) {
+            $message = 'Cash In records created (invoice + shipping).';
+        } elseif ($result['variance']) {
+            $message = 'Cash In and fee adjustment created.';
+        }
 
         $returnInvoiceId = $request->validated('return_invoice_id');
         if ($returnInvoiceId) {
             return redirect()
                 ->route('invoice-maker.show', (int) $returnInvoiceId)
-                ->with('success', 'Cash In created.');
+                ->with('success', $message);
         }
 
         return redirect()
             ->route('transactions.show', $transaction)
-            ->with('success', 'Cash In created.');
+            ->with('success', $message);
     }
 
     public function cashOut(BookClosingService $bookClosingService, UserPreferenceService $userPreferences)
