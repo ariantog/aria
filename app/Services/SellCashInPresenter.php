@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Addrbook;
+use App\Models\ReportingEntity;
 use App\Models\StandaloneInvoice;
 use App\Models\Transaction;
 use App\Models\User;
@@ -29,6 +30,19 @@ class SellCashInPresenter
         return $user->can(Transaction::getPermissions()['type-cash-in']);
     }
 
+    public function userCanCreateFeeAdjust(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        if ($user->is_superadmin) {
+            return true;
+        }
+
+        return $user->can(Transaction::getPermissions()['type-adjust']);
+    }
+
     /**
      * @return array{
      *     can_create: bool,
@@ -50,10 +64,15 @@ class SellCashInPresenter
 
         return [
             'can_create' => $this->userCanCreate($user),
+            'can_create_fee_adjust' => $this->userCanCreateFeeAdjust($user),
             'banks' => Addrbook::query()
                 ->where('type', Addrbook::TYPE_BANK)
                 ->orderBy('name')
                 ->get(),
+            'expense_accounts' => Addrbook::query()
+                ->where('type', Addrbook::TYPE_ACCOUNT)
+                ->orderBy('name')
+                ->get(['id', 'name']),
             'default_account' => $user
                 ? $this->userPreferences->defaultCashAccount($user, true)
                 : null,
@@ -64,7 +83,20 @@ class SellCashInPresenter
             'remaining' => $defaultAmount,
             'sell_total' => $defaultAmount,
             'linked' => collect(),
+            'ppn_rate' => (float) \App\Models\Setting::getValue('ppn_rate', 11),
+            'pph_rate' => (float) config('reporting.pph_withholding_rate', 10),
+            'variance_entity_is_pkp' => false,
+            'pkp_bank_ids' => ReportingEntity::activePkpBankIds(),
         ];
+    }
+
+    public function varianceEntityIsPkpForBank(?int $bankId): bool
+    {
+        if ($bankId === null || $bankId < 1) {
+            return false;
+        }
+
+        return (bool) ReportingEntity::findActiveForBank($bankId)?->is_pkp;
     }
 
     /**

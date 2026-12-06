@@ -169,7 +169,7 @@ it('defaults the cash in amount to the invoice remaining when invoice maker is l
         ->assertSee('Linked cash-in', false)
         ->getContent();
 
-    expect($html)->toContain('amount: 1100000');
+    expect($html)->toContain('\u0022amount\u0022:1100000');
 });
 
 it('shows all linked cash-ins on a sell and defaults the next amount to the sell remaining', function () {
@@ -207,7 +207,7 @@ it('shows all linked cash-ins on a sell and defaults the next amount to the sell
         ->assertSee(route('transactions.show', $secondCashIn), false)
         ->getContent();
 
-    expect($html)->toContain('amount: 850000')
+    expect($html)->toContain('\u0022amount\u0022:850000')
         ->and($html)->toContain('Remaining')
         ->and($html)->toContain('Paid');
 });
@@ -514,7 +514,7 @@ it('shows a cash in form on invoice maker when no sell is linked yet', function 
         ->assertSee('data-testid="sell-cash-in-bank"', false)
         ->assertSee('data-testid="sell-cash-in-sender"', false)
         ->assertSee('data-testid="sell-cash-in-submit"', false)
-        ->assertSee('amount: 5400000', false)
+        ->assertSee('\u0022amount\u0022:5400000', false)
         ->assertSee('Search customer or reseller', false)
         ->assertSee('addrbook_type%5B0%5D=1', false)
         ->assertSee('addrbook_type%5B1%5D=7', false);
@@ -633,7 +633,7 @@ it('keeps the invoice maker cash in form when sell linking is complete but invoi
         ->get(route('invoice-maker.show', $invoice))
         ->assertOk()
         ->assertSee('data-testid="sell-cash-in-submit"', false)
-        ->assertSee('amount: 300000', false);
+        ->assertSee('\u0022amount\u0022:300000', false);
 });
 
 it('keeps the invoice maker cash in form when the only payment is a pending cash-in', function () {
@@ -667,7 +667,7 @@ it('keeps the invoice maker cash in form when the only payment is a pending cash
         ->get(route('invoice-maker.show', $invoice))
         ->assertOk()
         ->assertSee('data-testid="sell-cash-in-submit"', false)
-        ->assertSee('amount: 1500000', false);
+        ->assertSee('\u0022amount\u0022:1500000', false);
 });
 
 it('redirects back to invoice maker after creating cash in from the invoice page', function () {
@@ -692,6 +692,67 @@ it('redirects back to invoice maker after creating cash in from the invoice page
         ])
         ->assertRedirect(route('invoice-maker.show', $invoice))
         ->assertSessionHas('success', 'Cash In created.');
+});
+
+it('creates a separate shipping cash in with the same invoice', function () {
+    $this->actingAs($this->user)
+        ->post(route('transactions.sell-cash-in.store', $this->sell), [
+            'amount' => 1_450_000,
+            'shipping_amount' => 50_000,
+            'create_shipping_cash_in' => true,
+            'account_id' => $this->bank->id,
+            'date' => '2026-08-20',
+        ])
+        ->assertRedirect(route('transactions.show', $this->sell))
+        ->assertSessionHas('success', 'Cash In records created (invoice + shipping).');
+
+    $cashIns = Transaction::query()
+        ->where('type', Transaction::TYPE_CASH_IN)
+        ->where('invoice', $this->sell->invoice)
+        ->orderBy('id')
+        ->get();
+
+    expect($cashIns)->toHaveCount(2)
+        ->and((float) $cashIns[0]->total)->toBe(1_450_000.0)
+        ->and((float) $cashIns[1]->total)->toBe(50_000.0)
+        ->and($cashIns[1]->notes)->toBe('Ongkir / biaya kirim');
+});
+
+it('creates fee adjustment when bank invoice amount is below sell remaining', function () {
+    $expense = Addrbook::factory()->create([
+        'type' => Addrbook::TYPE_ACCOUNT,
+        'name' => 'Biaya Admin Bank',
+    ]);
+
+    $this->actingAs($this->user)
+        ->post(route('transactions.sell-cash-in.store', $this->sell), [
+            'amount' => 1_485_000,
+            'account_id' => $this->bank->id,
+            'create_fee_adjust' => true,
+            'variance_expense_addrbook_id' => $expense->id,
+            'date' => '2026-08-21',
+        ])
+        ->assertRedirect(route('transactions.show', $this->sell))
+        ->assertSessionHas('success', 'Cash In and fee adjustment created.');
+
+    $adjust = Transaction::query()
+        ->where('type', Transaction::TYPE_ADJUST)
+        ->where('invoice', $this->sell->invoice)
+        ->first();
+
+    expect($adjust)->not->toBeNull()
+        ->and((float) $adjust->total)->toBe(15_000.0)
+        ->and((int) $adjust->receiver_id)->toBe($expense->id)
+        ->and((int) $adjust->sender_id)->toBe($this->customer->id);
+});
+
+it('shows shipping and fee adjust switches on sell transaction show', function () {
+    $this->actingAs($this->user)
+        ->get(route('transactions.show', $this->sell))
+        ->assertOk()
+        ->assertSee('data-testid="sell-cash-in-shipping-switch"', false)
+        ->assertSee('data-testid="sell-cash-in-fee-adjust-switch"', false)
+        ->assertSee('Invoice amount (Rp)', false);
 });
 
 it('does not create cash in when the sell form switch is off', function () {
