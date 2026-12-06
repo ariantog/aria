@@ -5,7 +5,9 @@ namespace App\Services\Marketplace;
 use App\Models\Item;
 use App\Models\Jubelioorder;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\Omnichannel;
 use App\Models\Transaction;
+use App\Models\User;
 
 /**
  * Actionable maintainer links for native post block reasons (order detail stock panel).
@@ -18,7 +20,7 @@ class OmnichannelOrderPostFixActions
      * @param  list<array<string, mixed>>  $lines  Presented line rows (match_error, marketplace_sku, item_id, …)
      * @return list<FixAction>
      */
-    public function forOrder(MarketplaceChannelOrder $order, ?string $blockReason, array $lines): array
+    public function forOrder(MarketplaceChannelOrder $order, ?string $blockReason, array $lines, ?User $viewer = null): array
     {
         if ($blockReason === null || trim($blockReason) === '') {
             return [];
@@ -54,6 +56,10 @@ class OmnichannelOrderPostFixActions
                     'secondary',
                 );
             }
+        }
+
+        if (str_contains($reason, OmnichannelPostSellEligibility::REJECT_JUBELIO_QUEUE)) {
+            $actions = array_merge($actions, $this->actionsForJubelioQueueBlock($order, $channel, $invoice, $viewer));
         }
 
         if (str_contains($reason, 'Baris item tidak ditemukan')) {
@@ -100,31 +106,6 @@ class OmnichannelOrderPostFixActions
                 route('transactions.create', ['type' => 'move']),
                 'secondary',
             );
-        }
-
-        if (str_contains($reason, 'Jubelio queue')) {
-            if ($invoice !== '') {
-                $jubelioId = Jubelioorder::query()
-                    ->where('type', 'SELL')
-                    ->where('invoice', $invoice)
-                    ->orderByDesc('id')
-                    ->value('id');
-                if ($jubelioId !== null) {
-                    $actions[] = $this->action(
-                        'jubelio-queue-edit',
-                        'Edit baris antrian Jubelio',
-                        route('jubelio.show', (int) $jubelioId),
-                        'primary',
-                        'Hand-off ke native atau edit status/error pada detail Jubelio.',
-                    );
-                }
-                $actions[] = $this->action(
-                    'jubelio-queue',
-                    'Antrean Jubelio',
-                    route('jubelio.index', ['invoice' => $invoice]),
-                    'secondary',
-                );
-            }
         }
 
         if (str_contains($reason, 'Gudang belum dipetakan') || str_contains($reason, 'Customer channel')) {
@@ -270,6 +251,58 @@ class OmnichannelOrderPostFixActions
                 'Hubungkan di Item links',
                 $this->marketplaceItemLinkUrl($channel, $warehouseId, $item, $searchQ),
                 'primary',
+            );
+        }
+
+        return $actions;
+    }
+
+    /**
+     * @return list<FixAction>
+     */
+    private function actionsForJubelioQueueBlock(
+        MarketplaceChannelOrder $order,
+        string $urlChannel,
+        string $invoice,
+        ?User $viewer,
+    ): array {
+        if ($invoice === '') {
+            return [];
+        }
+
+        $actions = [];
+        $jubelioId = Jubelioorder::query()
+            ->where('type', 'SELL')
+            ->where('invoice', $invoice)
+            ->orderByDesc('id')
+            ->value('id');
+        if ($jubelioId !== null) {
+            $actions[] = $this->action(
+                'jubelio-queue-edit',
+                'Edit baris antrian Jubelio',
+                route('jubelio.show', (int) $jubelioId),
+                'primary',
+                'Hand-off ke native atau edit status/error pada detail Jubelio.',
+            );
+        }
+        $actions[] = $this->action(
+            'jubelio-queue',
+            'Antrean Jubelio',
+            route('jubelio.index', ['invoice' => $invoice]),
+            'secondary',
+        );
+
+        if ($viewer !== null && Omnichannel::userCanTools($viewer)) {
+            $actions[] = $this->action(
+                'defer-jubelio-native',
+                'Lepas antrean Jubelio → native',
+                route('omnichannel.orders.defer-jubelio-for-native', [
+                    'channel' => $urlChannel,
+                    'orderRef' => (string) $order->order_ref,
+                ]),
+                'secondary',
+                'Selesaikan baris antrian Jubelio tanpa transaksi Jubelio agar native post dapat lanjut.',
+                'post',
             );
         }
 

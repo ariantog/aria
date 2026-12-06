@@ -49,7 +49,7 @@ class OmnichannelPostSellBlockEvaluator
         }
 
         if ($this->sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref)) {
-            return 'Jubelio queue SELL pending untuk invoice ini.';
+            return OmnichannelPostSellEligibility::REJECT_JUBELIO_QUEUE;
         }
 
         $warehouseId = (int) $order->aria_warehouse_id;
