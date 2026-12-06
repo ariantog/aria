@@ -27,7 +27,9 @@ use App\Services\Marketplace\OmnichannelOrderStockPostPresenter;
 use App\Services\Marketplace\OmnichannelOrderSellPostListState;
 use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
+use App\Services\Marketplace\OmnichannelJubelioCutoverGate;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
+use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 use App\Services\Marketplace\OmnichannelAwbScanService;
 use App\Services\Marketplace\OmnichannelMarkOrderFinishedService;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
@@ -470,8 +472,8 @@ class OmnichannelOrdersController extends Controller
             return $this->showChannelPage($request, $channel, $orderRef, $detailReader, $statusPresenter);
         }
 
-        $manualPost = $this->manualSellPostViewState($channel, $orderRef, $channel);
-        $stockPost = $this->stockPostPanelForDetail($channel, $orderRef, $channel);
+        $manualPost = $this->manualSellPostViewState($channel, $orderRef, $channel, $request->user());
+        $stockPost = $this->stockPostPanelForDetail($channel, $orderRef, $channel, $request->user());
 
         return view('omnichannel.partials.order-detail-panel', [
             'detail' => $payload,
@@ -619,8 +621,8 @@ class OmnichannelOrdersController extends Controller
 
         $detail = $detailReader->build($storageChannel, $orderRef);
 
-        $manualPost = $this->manualSellPostViewState($storageChannel, $orderRef, $channel);
-        $stockPost = $this->stockPostPanelForDetail($storageChannel, $orderRef, $channel);
+        $manualPost = $this->manualSellPostViewState($storageChannel, $orderRef, $channel, $request->user());
+        $stockPost = $this->stockPostPanelForDetail($storageChannel, $orderRef, $channel, $request->user());
 
         $awbScanSkip = $this->awbScanSkipViewState($storageChannel, $orderRef, $channel);
         $readyToShipClear = $this->readyToShipClearViewState($storageChannel, $orderRef, strtolower($channel));
@@ -1171,8 +1173,12 @@ class OmnichannelOrdersController extends Controller
     /**
      * @return array<string, mixed>|null
      */
-    private function stockPostPanelForDetail(string $storageChannel, string $orderRef, string $urlChannel): ?array
-    {
+    private function stockPostPanelForDetail(
+        string $storageChannel,
+        string $orderRef,
+        string $urlChannel,
+        ?\App\Models\User $viewer = null,
+    ): ?array {
         if (! Schema::hasTable('marketplace_channel_orders')) {
             return null;
         }
@@ -1186,8 +1192,18 @@ class OmnichannelOrdersController extends Controller
             return null;
         }
 
-        return app(OmnichannelOrderStockPostPresenter::class)
-            ->forOrder($order, $urlChannel);
+        $panel = app(OmnichannelOrderStockPostPresenter::class)
+            ->forOrder($order, $urlChannel, $viewer);
+
+        if ($panel['show'] && $this->userCanRefreshPostSellStatus($viewer)) {
+            $panel['can_repair_post_sell_status'] = $this->shouldOfferRepairPostSellStatus($order, $panel);
+            $panel['repair_post_sell_status_url'] = route('omnichannel.orders.refresh-post-sell-status', [
+                'channel' => strtolower($urlChannel),
+                'orderRef' => $orderRef,
+            ]);
+        }
+
+        return $panel;
     }
 
     public function postSell(
@@ -1242,6 +1258,141 @@ class OmnichannelOrdersController extends Controller
 
         return $this->redirectToOrderShow($urlChannel, $orderRef)
             ->with('error', $result['error'] ?? 'Posting gagal.');
+    }
+
+    public function refreshPostSellStatus(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        OmnichannelPostSellOrderFlagsRefresher $refresher,
+        OmnichannelShippedOrderPoster $poster,
+        MarketplaceSellPostGuard $sellPostGuard,
+    ): RedirectResponse {
+        abort_unless($this->userCanRefreshPostSellStatus($request->user()), 403);
+
+        $urlChannel = strtolower($channel);
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Tabel marketplace_channel_orders belum ada.');
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order tidak ditemukan.');
+        }
+
+        $refresher->refreshOrder($order->fresh());
+        $order->refresh();
+
+        $transactionId = $sellPostGuard->existingSellTransactionIdForOrder($order);
+        $diagnose = $poster->diagnosePrimarySkipReason($order);
+
+        if ($transactionId !== null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with(
+                    'success',
+                    'Status native post diperbarui. Transaksi SELL terhubung (#'.$transactionId.').',
+                );
+        }
+
+        if ($diagnose === '(would post)') {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('success', 'Status native post diperbarui. Order siap dipost (tidak ada blokir aktif).');
+        }
+
+        if (str_contains($diagnose, OmnichannelPostSellEligibility::REJECT_JUBELIO_QUEUE)) {
+            $invoice = app(OmnichannelPostSellEligibility::class)->resolveInvoice($order);
+
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with(
+                    'warning',
+                    'Status diperbarui, tetapi masih diblokir: '.$diagnose
+                    .($invoice !== '' ? ' Lihat antrean Jubelio untuk invoice '.$invoice.'.' : ''),
+                );
+        }
+
+        return $this->redirectToOrderShow($urlChannel, $orderRef)
+            ->with('success', 'Status native post diperbarui. Blokir saat ini: '.$diagnose);
+    }
+
+    public function deferJubelioForNative(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        MarketplaceSellPostGuard $sellPostGuard,
+        OmnichannelJubelioCutoverGate $cutoverGate,
+        OmnichannelPostSellOrderFlagsRefresher $refresher,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanTools($request->user()), 403);
+
+        $urlChannel = strtolower($channel);
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order tidak ditemukan.');
+        }
+
+        $invoice = app(OmnichannelPostSellEligibility::class)->resolveInvoice($order);
+        if ($invoice === '') {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Invoice SELL tidak dapat ditentukan untuk order ini.');
+        }
+
+        $jubelioOrder = Jubelioorder::query()
+            ->where('type', 'SELL')
+            ->where('invoice', $invoice)
+            ->orderByDesc('id')
+            ->first();
+
+        if ($jubelioOrder === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Baris antrian Jubelio SELL tidak ditemukan untuk invoice '.$invoice.'.');
+        }
+
+        $blocksNative = $sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref);
+        $hasSellTxn = $sellPostGuard->existingSellTransactionId($invoice) !== null;
+        $isDeferred = $sellPostGuard->isJubelioDeferredToNative($jubelioOrder);
+        $pendingNativeQueueHygiene = (int) $jubelioOrder->status === 0
+            && $cutoverGate->stopFeedingJubelioQueue()
+            && $cutoverGate->isNativeMarketplaceInvoice($invoice);
+
+        $canHandOff = $invoice !== ''
+            && $cutoverGate->isNativeMarketplaceInvoice($invoice)
+            && ($blocksNative || $pendingNativeQueueHygiene)
+            && ! $hasSellTxn
+            && ! $isDeferred;
+
+        if (! $canHandOff) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Antrian Jubelio tidak dapat dilepas ke native untuk invoice ini.');
+        }
+
+        $sellPostGuard->finishJubelioSellDeferredToOmnichannel(
+            $jubelioOrder,
+            (int) $jubelioOrder->run_count + 1,
+            (int) ($request->user()?->id ?? 0),
+        );
+
+        $refresher->refreshOrder($order->fresh());
+
+        return $this->redirectToOrderShow($urlChannel, $orderRef)
+            ->with(
+                'success',
+                'Antrian Jubelio diselesaikan untuk posting native (tanpa transaksi Jubelio). Invoice: '.$invoice,
+            );
     }
 
     /**
@@ -1339,14 +1490,20 @@ class OmnichannelOrdersController extends Controller
         ];
     }
 
-    private function manualSellPostViewState(string $storageChannel, string $orderRef, string $urlChannel): array
-    {
+    private function manualSellPostViewState(
+        string $storageChannel,
+        string $orderRef,
+        string $urlChannel,
+        ?\App\Models\User $viewer = null,
+    ): array {
         $empty = [
             'can_post' => false,
             'can_offer' => false,
             'post_url' => null,
             'block_reason' => null,
             'post_sell_block_reason' => null,
+            'can_repair_post_sell_status' => false,
+            'repair_post_sell_status_url' => null,
         ];
 
         if (! Schema::hasTable('marketplace_channel_orders')) {
@@ -1368,8 +1525,11 @@ class OmnichannelOrdersController extends Controller
 
         $canOffer = $stockPresenter->shouldShow($order);
         $diagnose = $poster->diagnosePrimarySkipReason($order);
-        $blockReason = $diagnose !== '(would post)' ? $diagnose : null;
+        $liveBlockReason = $diagnose !== '(would post)' ? $diagnose : null;
         $canPost = $eligibility->canOfferManualPost($order) && $diagnose === '(would post)';
+
+        $stockPanel = $stockPresenter->forOrder($order, $urlChannel, $viewer);
+        $displayBlock = $stockPanel['post_sell_block_reason'] ?? $liveBlockReason;
 
         $columnReason = null;
         if (Schema::hasColumn('marketplace_channel_orders', 'post_sell_block_reason')) {
@@ -1377,7 +1537,8 @@ class OmnichannelOrdersController extends Controller
             $columnReason = $raw !== '' ? $raw : null;
         }
 
-        $displayBlock = $columnReason ?? $blockReason;
+        $canRepair = $this->userCanRefreshPostSellStatus($viewer)
+            && $this->shouldOfferRepairPostSellStatus($order, $stockPanel);
 
         return [
             'can_post' => $canPost,
@@ -1387,7 +1548,43 @@ class OmnichannelOrdersController extends Controller
                 : null,
             'block_reason' => $displayBlock,
             'post_sell_block_reason' => $columnReason,
+            'can_repair_post_sell_status' => $canRepair,
+            'repair_post_sell_status_url' => $canRepair
+                ? route('omnichannel.orders.refresh-post-sell-status', [
+                    'channel' => strtolower($urlChannel),
+                    'orderRef' => $orderRef,
+                ])
+                : null,
         ];
+    }
+
+    private function userCanRefreshPostSellStatus(?\App\Models\User $user): bool
+    {
+        return Omnichannel::userCanOrders($user) || Omnichannel::userCanTools($user);
+    }
+
+    /**
+     * @param  array<string, mixed>  $stockPanel
+     */
+    private function shouldOfferRepairPostSellStatus(MarketplaceChannelOrder $order, array $stockPanel): bool
+    {
+        if (Schema::hasColumn('marketplace_channel_orders', 'post_sell_kpi_error')
+            && (bool) ($order->post_sell_kpi_error ?? false)) {
+            return true;
+        }
+
+        $block = trim((string) ($stockPanel['post_sell_block_reason'] ?? ''));
+        if ($block === '') {
+            $block = trim((string) ($order->post_sell_block_reason ?? ''));
+        }
+
+        if ($block === '') {
+            return false;
+        }
+
+        return str_contains($block, 'Transaction sudah ada')
+            || str_contains($block, OmnichannelPostSellEligibility::REJECT_JUBELIO_QUEUE)
+            || str_contains($block, 'Jubelio queue');
     }
 
     private function channelOrderLiveUpdateRoute(string $urlChannel, string $orderRef): ?string
