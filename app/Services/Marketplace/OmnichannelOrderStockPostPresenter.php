@@ -6,6 +6,7 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
+use App\Models\User;
 use App\Models\WarehouseItem;
 use Illuminate\Support\Facades\Schema;
 
@@ -38,7 +39,7 @@ class OmnichannelOrderStockPostPresenter
      *     ops_manually_finished_at: ?string,
      * }
      */
-    public function forOrder(MarketplaceChannelOrder $order, string $urlChannel): array
+    public function forOrder(MarketplaceChannelOrder $order, string $urlChannel, ?User $viewer = null): array
     {
         $empty = [
             'show' => false,
@@ -96,7 +97,7 @@ class OmnichannelOrderStockPostPresenter
             ],
             'lines' => $lines,
             'listing_buffer' => $listingBuffer,
-            'order_fix_actions' => $this->fixActions->forOrder($order, $blockReason, $lines),
+            'order_fix_actions' => $this->fixActions->forOrder($order, $blockReason, $lines, $viewer),
             'can_mark_finished' => $this->markFinishedService->canMarkFinished($order),
             'mark_finished_url' => route('omnichannel.orders.mark-finished', [
                 'channel' => $urlChannel,
@@ -142,6 +143,10 @@ class OmnichannelOrderStockPostPresenter
                     return null;
                 }
 
+                if ($liveReason !== null) {
+                    return $liveReason;
+                }
+
                 return $raw;
             }
         }
@@ -162,7 +167,7 @@ class OmnichannelOrderStockPostPresenter
             return false;
         }
 
-        return $this->sellPostGuard->nativeAlreadyPosted($order);
+        return ! $this->sellPostGuard->nativeAlreadyPosted($order);
     }
 
     private function hasVisiblePostSellErrorState(MarketplaceChannelOrder $order): bool

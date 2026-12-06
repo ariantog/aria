@@ -13,6 +13,8 @@ class OmnichannelPostSellEligibility
 {
     public const REJECT_SHIPPED_GATE = 'Order belum memenuhi gate shipped.';
 
+    public const REJECT_JUBELIO_QUEUE = 'Jubelio queue SELL pending untuk invoice ini.';
+
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private JubelioSellInvoiceGuard $sellInvoiceGuard,
@@ -96,8 +98,12 @@ class OmnichannelPostSellEligibility
         if (! $this->passesChannelAllowlist($order)) {
             return 'Channel tidak diizinkan untuk native post.';
         }
-        if ($this->alreadyPosted($order)) {
+        if ($this->sellPostGuard->nativeAlreadyPosted($order)) {
             return 'Transaction sudah ada.';
+        }
+        $invoice = $this->resolveInvoice($order);
+        if ($this->sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref)) {
+            return self::REJECT_JUBELIO_QUEUE;
         }
         if (! $this->passesRollingWindow($order)) {
             return 'Order di luar rolling window.';

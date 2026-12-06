@@ -38,6 +38,25 @@ $canMarkFinished = $canMarkFinished ?? false;
         </div>
         @endif
     </div>
+    @elseif(!empty($stockPost['can_repair_post_sell_status']) && !empty($stockPost['repair_post_sell_status_url']))
+    <div class="mt-2 rounded border border-amber-100 bg-amber-50/50 px-2 py-1.5 text-[11px] text-amber-900"
+         data-testid="omnichannel-order-post-sell-repair-hint">
+        <p class="text-gray-700">Flag KPI native post mungkin usang — perbarui dari database &amp; diagnose live.</p>
+    </div>
+    @endif
+
+    @if(!empty($stockPost['can_repair_post_sell_status']) && !empty($stockPost['repair_post_sell_status_url']))
+    <form method="POST"
+          action="{{ $stockPost['repair_post_sell_status_url'] }}"
+          class="mt-2"
+          data-testid="omnichannel-repair-post-sell-status-form">
+        @csrf
+        <button type="submit"
+                class="inline-flex h-8 items-center rounded-lg border border-amber-300 bg-white px-3 text-[11px] font-medium text-amber-900 hover:bg-amber-50"
+                data-testid="omnichannel-repair-post-sell-status">
+            Perbarui status native post
+        </button>
+    </form>
     @endif
 
   @if(!empty($stockPost['warehouse']['name']))
@@ -199,6 +218,19 @@ $canMarkFinished = $canMarkFinished ?? false;
         </button>
         @if(!empty($manualPost['block_reason']))
         <p class="mt-1 text-[10px] text-amber-800">{{ $manualPost['block_reason'] }}</p>
+        @endif
+        @if(!empty($manualPost['can_repair_post_sell_status']) && !empty($manualPost['repair_post_sell_status_url']))
+        <form method="POST"
+              action="{{ $manualPost['repair_post_sell_status_url'] }}"
+              class="mt-2"
+              data-testid="omnichannel-manual-post-repair-status-form">
+            @csrf
+            <button type="submit"
+                    class="inline-flex h-8 items-center rounded-lg border border-amber-300 bg-white px-3 text-[10px] font-medium text-amber-900 hover:bg-amber-50"
+                    data-testid="omnichannel-manual-post-repair-status">
+                Perbarui status native post
+            </button>
+        </form>
         @endif
         @endif
     </div>
