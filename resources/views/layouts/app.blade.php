@@ -965,6 +965,9 @@ function asyncCombobox(config) {
         pickedEvent: config.pickedEvent || null,
         onSelect: config.onSelect || null,
         excludedIds: config.excludedIds || [],
+        suggestedItems: config.suggestedItems || [],
+        showingSuggested: false,
+        hiddenEmptyValue: config.hiddenEmptyValue ?? '',
         minChars: config.minChars ?? COMBOBOX_MIN_CHARS,
         maxResults: config.maxResults ?? COMBOBOX_MAX_RESULTS,
 
@@ -1056,7 +1059,7 @@ function asyncCombobox(config) {
             if (this.hiddenField) {
                 const el = document.getElementById(this.hiddenField);
                 if (el) {
-                    el.value = item ? item.id : '';
+                    el.value = item ? item.id : this.hiddenEmptyValue;
                     el.dispatchEvent(new Event('input', { bubbles: true }));
                 }
             }
@@ -1074,12 +1077,19 @@ function asyncCombobox(config) {
         },
 
         handleInput() {
+            this.showingSuggested = false;
             this.open = true;
             this.doSearch(this.query);
         },
 
         handleFocus() {
             this.activeIndex = -1;
+            if (this.needsMoreChars() && this.suggestedItems.length > 0) {
+                this.items = this.suggestedItems;
+                this.showingSuggested = true;
+                this.open = true;
+                return;
+            }
             if (this.needsMoreChars() && this.items.length === 0) {
                 return;
             }

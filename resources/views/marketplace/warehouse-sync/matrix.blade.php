@@ -34,14 +34,28 @@
         @csrf
         @method('PATCH')
         <div class="border-b border-gray-100 px-4 py-3 dark:border-gray-700">
-            <label for="shop_channel_customer_id" class="mb-1 block text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Customer channel (post-sell)</label>
-            <p class="mb-2 text-[10px] text-gray-500 dark:text-gray-400">Penerima transaksi SELL native untuk shop_ref ini — tidak memakai jubeliosyncs.</p>
-            <select name="customer_id" id="shop_channel_customer_id" class="{{ $formControlClassLg }} text-sm min-w-[16rem] max-w-xl" data-testid="marketplace-shop-customer-select">
-                <option value="0">— belum dipilih —</option>
-                @foreach($customers as $customer)
-                <option value="{{ $customer->id }}" @selected((int) $shopCustomerId === (int) $customer->id)>{{ $customer->name }}</option>
-                @endforeach
-            </select>
+            <label for="shop_channel_customer_lookup" class="mb-1 block text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Customer channel (post-sell)</label>
+            <p class="mb-2 text-[10px] text-gray-500 dark:text-gray-400">Penerima transaksi SELL native untuk shop_ref ini. Saran nama channel + mapping Jubelio lama (hanya bantu memilih — bukan resolver).</p>
+            <input type="hidden" name="customer_id" id="shop_channel_customer_id" value="{{ (int) $shopCustomerId }}">
+            <div class="max-w-xl">
+                @include('jubelio.partials.lookup-combobox', [
+                    'endpoint' => $customerLookupRoute,
+                    'placeholder' => 'Cari customer…',
+                    'hiddenField' => 'shop_channel_customer_id',
+                    'hiddenEmptyValue' => '0',
+                    'initialId' => $shopCustomerId,
+                    'initialName' => $selectedCustomer?->name,
+                    'suggestedItems' => $suggestedCustomers->map(fn ($c) => ['id' => $c->id, 'name' => $c->name])->values()->all(),
+                    'testId' => 'marketplace-shop-customer-select',
+                ])
+            </div>
+            @if($suggestedCustomers->isNotEmpty())
+                <p class="mt-2 text-[10px] text-gray-500 dark:text-gray-400">
+                    Saran:
+                    {{ $suggestedCustomers->pluck('name')->join(', ') }}
+                </p>
+            @endif
+            @error('customer_id')<p class="mt-1 text-[10px] text-red-600">{{ $message }}</p>@enderror
         </div>
         <div class="overflow-x-auto">
             <table class="w-full min-w-[48rem] text-left text-sm">
