@@ -43,12 +43,14 @@
         ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
         ->where('shopee_item_id', '>', 0)
         ->sortBy('id')
+        ->unique(fn ($row) => (int) $row->shopee_item_id.'-'.(int) $row->shopee_model_id)
         ->values();
 
     $tiktokLinks = $allLinks
         ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
         ->filter(fn ($row) => filled($row->tiktok_shop_product_id) && filled($row->tiktok_shop_sku_id))
         ->sortBy('id')
+        ->unique(fn ($row) => trim((string) $row->tiktok_shop_product_id).'|'.trim((string) $row->tiktok_shop_sku_id))
         ->values();
 
     $primaryShopeeLinkId = $shopeeLinks->first()?->id;
@@ -146,7 +148,7 @@
                                     </td>
                                     <td class="py-2 pr-3">{{ $link->label ?: '—' }}</td>
                                     <td class="py-2 pr-3 text-right">
-                                        @if($canManageMultiLinks)
+                                        @if($canManageMultiLinks && $shopeeLinks->count() > 1 && (int) $link->id !== (int) $primaryShopeeLinkId)
                                             <form method="POST" action="{{ route('items.marketplace-links.destroy', [$item, $link->id]) }}" class="inline" data-testid="item-marketplace-shopee-link-delete-{{ $link->id }}" onsubmit="return confirm('Hapus baris link Shopee {{ $link->shopee_item_id }}/{{ $link->shopee_model_id }}?');">
                                                 @csrf
                                                 <button type="submit" class="text-xs font-medium text-red-700 hover:text-red-900">Hapus</button>
@@ -240,7 +242,7 @@
                                     </td>
                                     <td class="py-2 pr-3">{{ $link->label ?: '—' }}</td>
                                     <td class="py-2 pr-3 text-right">
-                                        @if($canManageMultiLinks)
+                                        @if($canManageMultiLinks && $tiktokLinks->count() > 1 && (int) $link->id !== (int) $primaryTiktokLinkId)
                                             <form method="POST" action="{{ route('items.marketplace-links.destroy', [$item, $link->id]) }}" class="inline" data-testid="item-marketplace-tiktok-link-delete-{{ $link->id }}" onsubmit="return confirm('Hapus baris link TikTok ini?');">
                                                 @csrf
                                                 <button type="submit" class="text-xs font-medium text-red-700 hover:text-red-900">Hapus</button>
