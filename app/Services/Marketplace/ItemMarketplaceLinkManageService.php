@@ -22,6 +22,7 @@ class ItemMarketplaceLinkManageService
         int $shopeeModelId,
         ?string $label = null,
         ?string $shopRef = null,
+        bool $refreshPostSellFlags = true,
     ): array {
         if ($shopeeItemId <= 0 || $shopeeModelId <= 0) {
             return ['ok' => false, 'message' => 'Shopee item_id dan model_id wajib diisi.'];
@@ -43,7 +44,9 @@ class ItemMarketplaceLinkManageService
             ->orderBy('id')
             ->first();
 
-        $this->refreshShopeeFlags($item);
+        if ($refreshPostSellFlags) {
+            $this->refreshShopeeFlags($item);
+        }
 
         return ['ok' => true, 'link_id' => $row !== null ? (int) $row->id : null];
     }
@@ -57,6 +60,7 @@ class ItemMarketplaceLinkManageService
         string $skuId,
         ?string $label = null,
         ?string $shopRef = null,
+        bool $refreshPostSellFlags = true,
     ): array {
         $productId = trim($productId);
         $skuId = trim($skuId);
@@ -80,9 +84,21 @@ class ItemMarketplaceLinkManageService
             ->orderBy('id')
             ->first();
 
-        $this->refreshTikTokFlags($item);
+        if ($refreshPostSellFlags) {
+            $this->refreshTikTokFlags($item);
+        }
 
         return ['ok' => true, 'link_id' => $row !== null ? (int) $row->id : null];
+    }
+
+    public function refreshShopeePostSellFlags(Item $item): void
+    {
+        $this->refreshShopeeFlags($item);
+    }
+
+    public function refreshTikTokPostSellFlags(Item $item): void
+    {
+        $this->refreshTikTokFlags($item);
     }
 
     /**

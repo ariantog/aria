@@ -154,3 +154,36 @@ it('bulk links multiple shopee rows from search', function () {
         ->where('channel', \App\Services\Marketplace\MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
         ->count())->toBe(2);
 });
+
+it('skips redundant exact sku catalog scan when discover already returned rows', function () {
+    User::factory()->create();
+    app(PermissionGenerator::class)->generateForModule('Item');
+
+    $user = User::factory()->create();
+    $user->givePermissionTo(['items-edit']);
+
+    $item = Item::factory()->create(['code' => 'DUO-SKU-01-RED']);
+
+    $exactRows = [
+        [
+            'item_id' => 6001,
+            'model_id' => 7001,
+            'item_name' => 'A',
+            'model_sku' => 'DUO-SKU-01-RED',
+            'exact_match' => true,
+        ],
+    ];
+
+    $this->mock(ShopeeStockApiService::class, function ($mock) use ($exactRows) {
+        $mock->shouldReceive('isReady')->andReturn(true);
+        $mock->shouldReceive('openApiClient')->andReturn(app(ShopeeStockOpenApiService::class));
+        $mock->shouldReceive('discoverCandidatesForSku')->once()->with('DUO-SKU-01-RED')->andReturn($exactRows);
+        $mock->shouldReceive('looksLikeVariationCode')->andReturn(true);
+        $mock->shouldReceive('mergeSearchResultRows')->once()->andReturnUsing(fn ($rows) => $rows);
+        $mock->shouldReceive('searchRowsForExactModelSku')->never();
+    });
+
+    $this->actingAs($user)
+        ->get(route('items.shopee-search', ['item' => $item, 'q' => 'DUO-SKU-01-RED']))
+        ->assertOk();
+});

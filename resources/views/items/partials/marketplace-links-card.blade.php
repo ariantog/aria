@@ -1,5 +1,5 @@
 @php
-    use App\Services\Marketplace\MarketplaceWebhookRecorder;
+    use App\Support\ItemMarketplaceLinkUi;
 
     $shopeePerms = \App\Models\ShopeeStock::getPermissions();
     $tiktokPerms = \App\Models\TikTokShop::getPermissions();
@@ -39,17 +39,9 @@
         ? $item->marketplaceLinks
         : collect();
 
-    $shopeeLinks = $allLinks
-        ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-        ->where('shopee_item_id', '>', 0)
-        ->sortBy('id')
-        ->values();
+    $shopeeLinks = ItemMarketplaceLinkUi::shopeeRows($allLinks);
 
-    $tiktokLinks = $allLinks
-        ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
-        ->filter(fn ($row) => filled($row->tiktok_shop_product_id) && filled($row->tiktok_shop_sku_id))
-        ->sortBy('id')
-        ->values();
+    $tiktokLinks = ItemMarketplaceLinkUi::tiktokRows($allLinks);
 
     $primaryShopeeLinkId = $shopeeLinks->first()?->id;
     $primaryTiktokLinkId = $tiktokLinks->first()?->id;
