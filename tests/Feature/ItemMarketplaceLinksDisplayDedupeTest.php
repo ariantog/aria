@@ -12,7 +12,7 @@ beforeEach(function () {
     app(PermissionGenerator::class)->generateForModule('ShopeeStock');
 });
 
-it('dedupes duplicate shopee pairs on item show marketplace card', function () {
+it('shows every marketplace link row including legacy duplicate pairs', function () {
     $user = User::factory()->create();
     $user->givePermissionTo(['items-list', 'shopee-stock-view']);
 
@@ -59,5 +59,5 @@ it('dedupes duplicate shopee pairs on item show marketplace card', function () {
         ->assertOk()
         ->getContent();
 
-    expect(substr_count($html, 'data-testid="item-marketplace-shopee-link-row-'))->toBe(2);
+    expect(substr_count($html, 'data-testid="item-marketplace-shopee-link-row-'))->toBe(3);
 });

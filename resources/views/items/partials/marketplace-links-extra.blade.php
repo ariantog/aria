@@ -32,7 +32,6 @@
             ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
             ->where('shopee_item_id', '>', 0)
             ->sortBy('id')
-            ->unique(fn ($row) => (int) $row->shopee_item_id.'-'.(int) $row->shopee_model_id)
             ->values();
         $primaryShopeeLinkId = $shopeeLinks->first()?->id;
     @endphp
@@ -118,7 +117,6 @@
             ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
             ->filter(fn ($row) => filled($row->tiktok_shop_product_id) && filled($row->tiktok_shop_sku_id))
             ->sortBy('id')
-            ->unique(fn ($row) => trim((string) $row->tiktok_shop_product_id).'|'.trim((string) $row->tiktok_shop_sku_id))
             ->values();
         $primaryTiktokLinkId = $tiktokLinks->first()?->id;
     @endphp
