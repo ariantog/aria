@@ -14,6 +14,7 @@ class OmnichannelMarkOrderFinishedService
     public function __construct(
         private MarketplaceSellPostGuard $sellPostGuard,
         private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
+        private OmnichannelPostSellStatsScope $postSellStatsScope,
     ) {}
 
     public function columnsReady(): bool
@@ -78,9 +79,46 @@ class OmnichannelMarkOrderFinishedService
         return in_array($status, $allowed, true);
     }
 
+    public function qualifiesForPostSellErrorFinish(MarketplaceChannelOrder $order): bool
+    {
+        if (! $this->columnsReady()) {
+            return false;
+        }
+
+        if (filled($order->ops_manually_finished_at ?? null)) {
+            return false;
+        }
+
+        $channel = strtolower((string) $order->channel);
+        if (! in_array($channel, [
+            MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        ], true)) {
+            return false;
+        }
+
+        if (! $this->orderInPostSellShippedScope($order)) {
+            return false;
+        }
+
+        $hasKpiError = Schema::hasColumn('marketplace_channel_orders', 'post_sell_kpi_error')
+            && (bool) ($order->post_sell_kpi_error ?? false);
+        $blockReason = Schema::hasColumn('marketplace_channel_orders', 'post_sell_block_reason')
+            ? trim((string) ($order->post_sell_block_reason ?? ''))
+            : '';
+
+        return $hasKpiError || $blockReason !== '';
+    }
+
+    public function canMarkFinished(MarketplaceChannelOrder $order): bool
+    {
+        return $this->qualifiesForMarkFinished($order)
+            || $this->qualifiesForPostSellErrorFinish($order);
+    }
+
     public function markFinished(User $user, MarketplaceChannelOrder $order, ?string $note = null): void
     {
-        if (! $this->qualifiesForMarkFinished($order)) {
+        if (! $this->canMarkFinished($order)) {
             throw new \InvalidArgumentException('Order tidak memenuhi syarat tandai selesai atau sudah ditutup.');
         }
 
@@ -122,5 +160,14 @@ class OmnichannelMarkOrderFinishedService
         }
 
         return str_replace(' ', '_', $upper);
+    }
+
+    private function orderInPostSellShippedScope(MarketplaceChannelOrder $order): bool
+    {
+        if (Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
+            return (bool) ($order->post_sell_shipped ?? false);
+        }
+
+        return $this->postSellStatsScope->orderInScope($order);
     }
 }

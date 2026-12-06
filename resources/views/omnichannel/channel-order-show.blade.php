@@ -82,6 +82,7 @@ $breadcrumbs = [
             'stockPost' => $stockPost ?? null,
             'manualPost' => $manualPost ?? null,
             'showDetailLink' => false,
+            'canMarkFinished' => $canMarkFinished ?? false,
         ])
     </div>
 

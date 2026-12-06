@@ -478,6 +478,7 @@ class OmnichannelOrdersController extends Controller
             'statusPresenter' => $statusPresenter,
             'stockPost' => $stockPost,
             'manualPost' => $manualPost,
+            'canMarkFinished' => Omnichannel::userCanMarkFinished($request->user()),
         ]);
     }
 
@@ -640,6 +641,7 @@ class OmnichannelOrdersController extends Controller
             'detailFetchedNow' => (bool) ($detailFetchHints['detailFetchedNow'] ?? false),
             'detailFromCache' => (bool) ($detailFetchHints['detailFromCache'] ?? false),
             'marketplaceApiJsonUrl' => $this->marketplaceApiJsonRoute($urlChannel, $orderRef),
+            'canMarkFinished' => Omnichannel::userCanMarkFinished($request->user()),
         ]);
     }
 

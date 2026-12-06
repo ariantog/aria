@@ -3,6 +3,7 @@
 $stockPost = $stockPost ?? null;
 /** @var array<string, mixed>|null $manualPost */
 $manualPost = $manualPost ?? null;
+$canMarkFinished = $canMarkFinished ?? false;
 @endphp
 @if(is_array($stockPost) && !empty($stockPost['show']))
 <div class="rounded-lg border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-800/30"
@@ -143,6 +144,35 @@ $manualPost = $manualPost ?? null;
         <p class="mt-1 text-[10px] text-gray-500">
             † Sellable listing = fisik − on_order − buffer {{ (int) ($stockPost['listing_buffer'] ?? 0) }} (Shopee low-stock threshold).
         </p>
+    </div>
+    @endif
+
+    @if(!empty($stockPost['ops_manually_finished_at']))
+    <p class="mt-3 rounded border border-green-200 bg-green-50 px-2 py-1.5 text-[11px] text-green-900"
+       data-testid="omnichannel-order-ops-manually-finished-badge">
+        <span class="font-medium">Ditandai selesai</span> oleh ops
+        <span class="text-green-800">({{ $stockPost['ops_manually_finished_at'] }})</span>
+    </p>
+    @elseif($canMarkFinished && !empty($stockPost['can_mark_finished']) && !empty($stockPost['mark_finished_url']))
+    <div class="mt-3 border-t border-gray-100 pt-3 dark:border-gray-700"
+         data-testid="omnichannel-order-mark-finished-actions">
+        <form method="POST"
+              action="{{ $stockPost['mark_finished_url'] }}"
+              onsubmit="return confirm('Tandai order ini selesai? Ini menutup antrian error native post tanpa posting retur.')">
+            @csrf
+            <label class="block text-[10px] text-gray-600" for="omnichannel-mark-finished-note">Catatan ops (opsional)</label>
+            <input type="text"
+                   name="note"
+                   id="omnichannel-mark-finished-note"
+                   maxlength="255"
+                   class="mt-1 w-full max-w-md rounded border border-gray-300 px-2 py-1 text-[11px]"
+                   placeholder="mis. Invoice sudah ada di Aria">
+            <button type="submit"
+                    class="mt-2 inline-flex h-9 items-center rounded-lg border border-gray-300 bg-white px-4 text-[11px] font-medium text-gray-800 hover:bg-gray-50"
+                    data-testid="omnichannel-mark-finished-submit">
+                Tandai selesai
+            </button>
+        </form>
     </div>
     @endif
 

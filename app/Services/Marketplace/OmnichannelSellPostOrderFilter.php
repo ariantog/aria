@@ -406,6 +406,8 @@ class OmnichannelSellPostOrderFilter
             return;
         }
 
+        $this->constrainExcludeManuallyFinished($query);
+
         $this->applyNotPosted($query);
         $this->whereSellInvoiceInTransactionsExists($query, exists: false, expectedInvoiceOnly: $expectedInvoiceOnly);
         $query->where(function (Builder $outer): void {
@@ -538,6 +540,8 @@ class OmnichannelSellPostOrderFilter
      */
     public function applyBlockedDenormalized(Builder $query, bool $includeShippedScope = false): bool
     {
+        $this->constrainExcludeManuallyFinished($query);
+
         if ($this->kpiFlagsAvailable()) {
             if ($includeShippedScope && Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
                 $query->where('marketplace_channel_orders.post_sell_shipped', true);
@@ -563,6 +567,16 @@ class OmnichannelSellPostOrderFilter
             });
 
         return true;
+    }
+
+    /**
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    public function constrainExcludeManuallyFinished(Builder $query): void
+    {
+        if (Schema::hasColumn('marketplace_channel_orders', 'ops_manually_finished_at')) {
+            $query->whereNull('marketplace_channel_orders.ops_manually_finished_at');
+        }
     }
 
     public function usesExpectedSellInvoiceFastPath(): bool

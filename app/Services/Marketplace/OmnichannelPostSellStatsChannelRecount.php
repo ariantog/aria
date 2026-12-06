@@ -323,9 +323,10 @@ class OmnichannelPostSellStatsChannelRecount
             $onBeforeCount('errors');
         }
         foreach ($channels as $channel) {
-            $errors += $this->channelScopeQuery($channel)
-                ->where('post_sell_kpi_error', true)
-                ->count();
+            $errorQuery = $this->channelScopeQuery($channel)
+                ->where('post_sell_kpi_error', true);
+            $this->sellPostOrderFilter->constrainExcludeManuallyFinished($errorQuery);
+            $errors += $errorQuery->count();
         }
 
         return [
@@ -354,6 +355,8 @@ class OmnichannelPostSellStatsChannelRecount
      */
     private function constrainBlockedWithFlags(Builder $query): void
     {
+        $this->sellPostOrderFilter->constrainExcludeManuallyFinished($query);
+
         if ($this->useKpiFlagRecount()) {
             $query->where('post_sell_kpi_error', true);
 

@@ -22,6 +22,7 @@ class OmnichannelOrderStockPostPresenter
         private OmnichannelShippedOrderPoster $poster,
         private OmnichannelOrderPostFixActions $fixActions,
         private MarketplaceSellPostGuard $sellPostGuard,
+        private OmnichannelMarkOrderFinishedService $markFinishedService,
     ) {}
 
     /**
@@ -32,6 +33,9 @@ class OmnichannelOrderStockPostPresenter
      *     lines: list<array<string, mixed>>,
      *     listing_buffer: int,
      *     order_fix_actions: list<array{id: string, label: string, url: string, style: string, description?: string}>,
+     *     can_mark_finished: bool,
+     *     mark_finished_url: ?string,
+     *     ops_manually_finished_at: ?string,
      * }
      */
     public function forOrder(MarketplaceChannelOrder $order, string $urlChannel): array
@@ -43,6 +47,9 @@ class OmnichannelOrderStockPostPresenter
             'lines' => [],
             'listing_buffer' => 0,
             'order_fix_actions' => [],
+            'can_mark_finished' => false,
+            'mark_finished_url' => null,
+            'ops_manually_finished_at' => null,
         ];
 
         if (! $this->shouldShow($order)) {
@@ -76,6 +83,10 @@ class OmnichannelOrderStockPostPresenter
             );
         }
 
+        $urlChannel = strtolower($urlChannel);
+        $opsFinishedAt = $order->ops_manually_finished_at;
+        $opsFinishedAtIso = $opsFinishedAt !== null ? $opsFinishedAt->toIso8601String() : null;
+
         return [
             'show' => true,
             'post_sell_block_reason' => $blockReason,
@@ -86,6 +97,12 @@ class OmnichannelOrderStockPostPresenter
             'lines' => $lines,
             'listing_buffer' => $listingBuffer,
             'order_fix_actions' => $this->fixActions->forOrder($order, $blockReason, $lines),
+            'can_mark_finished' => $this->markFinishedService->canMarkFinished($order),
+            'mark_finished_url' => route('omnichannel.orders.mark-finished', [
+                'channel' => $urlChannel,
+                'orderRef' => (string) $order->order_ref,
+            ]),
+            'ops_manually_finished_at' => $opsFinishedAtIso,
         ];
     }
 
@@ -100,7 +117,7 @@ class OmnichannelOrderStockPostPresenter
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
             return false;
         }
-        if ($this->eligibility->alreadyPosted($order)) {
+        if ($this->eligibility->alreadyPosted($order) && ! $this->hasVisiblePostSellErrorState($order)) {
             return false;
         }
         if ($this->eligibility->orderIsCancelled($order)) {
@@ -146,6 +163,20 @@ class OmnichannelOrderStockPostPresenter
         }
 
         return $this->sellPostGuard->nativeAlreadyPosted($order);
+    }
+
+    private function hasVisiblePostSellErrorState(MarketplaceChannelOrder $order): bool
+    {
+        if (Schema::hasColumn('marketplace_channel_orders', 'post_sell_kpi_error')
+            && (bool) ($order->post_sell_kpi_error ?? false)) {
+            return true;
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'post_sell_block_reason')) {
+            return trim((string) ($order->post_sell_block_reason ?? '')) !== '';
+        }
+
+        return false;
     }
 
     /**
