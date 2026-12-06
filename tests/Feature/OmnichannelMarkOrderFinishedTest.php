@@ -51,11 +51,23 @@ it('normalizes TO RETURN with space for qualification', function () {
 });
 
 it('rejects when native sell already posted', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    $sell = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-TO-RETURN-POSTED-1',
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+        'total' => Transaction::signedAmount(Transaction::TYPE_SELL, 50000),
+    ]);
+
     $order = createMarketplaceChannelOrder([
         'channel' => 'shopee',
         'order_ref' => 'TO-RETURN-POSTED-1',
         'order_status' => 'TO_RETURN',
-        'posted_transaction_id' => 99001,
+        'posted_transaction_id' => $sell->id,
         'last_event_at' => now(),
         'first_received_at' => now()->subDay(),
     ]);

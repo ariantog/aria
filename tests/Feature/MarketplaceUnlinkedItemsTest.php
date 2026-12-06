@@ -228,6 +228,7 @@ it('accepts manual batch from item links hub route', function () {
     $user->givePermissionTo('shopee-stock-sync');
 
     $this->mock(ShopeeItemAutoLinkService::class, function (MockInterface $mock) {
+        $mock->shouldReceive('isEnabled')->andReturn(true);
         $mock->shouldReceive('processBatch')->once()->with(12)->andReturn([
             'processed' => 12,
             'linked' => 3,
