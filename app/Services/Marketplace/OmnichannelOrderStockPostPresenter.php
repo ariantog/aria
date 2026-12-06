@@ -66,6 +66,9 @@ class OmnichannelOrderStockPostPresenter
         $blockReason = $this->resolvePostSellBlockReason($order);
 
         $rawLines = $this->lineResolver->persistedLinesForOrder($order);
+        if ($rawLines === []) {
+            $rawLines = $this->lineResolver->linesForOrder($order, allowLiveMarketplaceApi: true);
+        }
         $listingBuffer = $this->settings->getInt(OmnichannelSettingStore::KEY_SHOPEE_LOW_STOCK_THRESHOLD, 0);
 
         $lines = [];

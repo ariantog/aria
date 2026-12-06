@@ -327,6 +327,37 @@ it('resolves distinct colorways on the same shopee item_id via model_id and shop
         ->and($oceanMatch['items'][0]['itemId'])->toBe((int) $ocean->id);
 });
 
+it('resolves secondary tiktok etalase link when primary item columns use another pair', function () {
+    $item = Item::factory()->create([
+        'code' => 'ANKLESTRAP-03-BLACK',
+        'tiktok_shop_product_id' => 'PRIMARY-PROD-1',
+        'tiktok_shop_sku_id' => 'PRIMARY-SKU-1',
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'shop_ref' => '',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+        'tiktok_shop_product_id' => '1731162595051210247',
+        'tiktok_shop_sku_id' => '1731317803947230727',
+        'item_id' => (int) $item->id,
+        'label' => 'etalase',
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    $result = app(OmnichannelPostSellItemMatcher::class)->match(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, [[
+        'tiktok_shop_product_id' => '1731162595051210247',
+        'tiktok_shop_sku_id' => '1731317803947230727',
+        'sku' => 'ANKLESTRAP-03-BLACK',
+        'qty' => 1,
+    ]]);
+
+    expect($result['error'])->toBeNull()
+        ->and($result['items'][0]['itemId'])->toBe((int) $item->id)
+        ->and($result['items'][0]['code'])->toBe('ANKLESTRAP-03-BLACK');
+});
+
 it('blocks duplicate tiktok pair on link table across different skus', function () {
     Item::factory()->create([
         'code' => 'TT-LINK-OWNER',

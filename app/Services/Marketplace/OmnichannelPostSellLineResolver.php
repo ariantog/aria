@@ -334,6 +334,16 @@ class OmnichannelPostSellLineResolver
             ->get();
 
         if ($rows->isEmpty()) {
+            $rows = MarketplaceOnOrderPendingLine::query()
+                ->where('channel', $channel)
+                ->where('order_ref', $orderRef)
+                ->whereNotNull('resolved_at')
+                ->orderByDesc('resolved_at')
+                ->orderBy('id')
+                ->get();
+        }
+
+        if ($rows->isEmpty()) {
             return [];
         }
 
