@@ -5,6 +5,7 @@ use App\Models\Item;
 use App\Models\Jubelioorder;
 use App\Models\Jubeliosync;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceWarehouseSync;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\Transaction;
@@ -56,6 +57,19 @@ function seedNativePostFixture(array $orderOverrides = []): array
         'jubelio_location_id' => 8,
         'jubelio_location_name' => 'Online',
         'bin_id' => 0,
+    ]);
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'commerce_platform' => '',
+        'shop_ref' => '9001',
+        'shop_cipher' => 'cipher-9001',
+        'shop_name' => 'Shop 9001',
+        'platform_location_id' => '',
+        'platform_warehouse_id' => 'WH-9001',
+        'platform_warehouse_name' => 'Online',
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
     ]);
 
     $defaultRef = $orderOverrides['order_ref'] ?? '241128ABC';
