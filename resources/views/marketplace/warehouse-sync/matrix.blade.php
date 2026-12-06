@@ -30,9 +30,19 @@
         @endif
     </div>
 
-    <form method="POST" action="{{ route('marketplace.warehouse-sync.matrix.update', ['channel' => $channel, 'shopRef' => $matrixShopRef]) }}" class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800/50">
+    <form method="POST" action="{{ route('marketplace.warehouse-sync.matrix.update', ['channel' => $channel, 'shopRef' => $matrixShopRef]) }}" class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800/50" data-testid="marketplace-warehouse-sync-matrix-form">
         @csrf
         @method('PATCH')
+        <div class="border-b border-gray-100 px-4 py-3 dark:border-gray-700">
+            <label for="shop_channel_customer_id" class="mb-1 block text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Customer channel (post-sell)</label>
+            <p class="mb-2 text-[10px] text-gray-500 dark:text-gray-400">Penerima transaksi SELL native untuk shop_ref ini — tidak memakai jubeliosyncs.</p>
+            <select name="customer_id" id="shop_channel_customer_id" class="{{ $formControlClassLg }} text-sm min-w-[16rem] max-w-xl" data-testid="marketplace-shop-customer-select">
+                <option value="0">— belum dipilih —</option>
+                @foreach($customers as $customer)
+                <option value="{{ $customer->id }}" @selected((int) $shopCustomerId === (int) $customer->id)>{{ $customer->name }}</option>
+                @endforeach
+            </select>
+        </div>
         <div class="overflow-x-auto">
             <table class="w-full min-w-[48rem] text-left text-sm">
                 <thead class="border-b border-gray-100 bg-gray-50 text-xs uppercase text-gray-500 dark:border-gray-700 dark:bg-gray-900/40">

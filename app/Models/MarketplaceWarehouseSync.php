@@ -19,6 +19,7 @@ class MarketplaceWarehouseSync extends Model
     {
         return [
             'warehouse_id' => 'integer',
+            'customer_id' => 'integer',
             'last_synced_at' => 'datetime',
             'meta' => 'array',
         ];

@@ -337,7 +337,7 @@ class MarketplaceSellPostGuard
 
     private function resolveJubelioStoreIdForOrder(MarketplaceChannelOrder $order): ?int
     {
-        $sync = $this->marketplaceCustomerResolver->jubelioSyncForOrder($order);
+        $sync = $this->marketplaceCustomerResolver->jubelioSyncForOrderInvoiceSuffix($order);
         if ($sync === null) {
             return null;
         }
