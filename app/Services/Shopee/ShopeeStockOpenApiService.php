@@ -215,8 +215,9 @@ class ShopeeStockOpenApiService
      * Signed GET URL for Http::pool (each call gets a fresh timestamp/sign).
      *
      * @param  array<string, mixed>  $query
+     * @param  array<string, list<string>>  $repeatedQuery
      */
-    public function signedShopGetUrl(string $path, array $query = []): ?string
+    public function signedShopGetUrl(string $path, array $query = [], array $repeatedQuery = []): ?string
     {
         $token = $this->getAccessToken();
         $oauth = $this->getOAuthPayload();
@@ -237,7 +238,12 @@ class ShopeeStockOpenApiService
             'sign' => $sign,
         ];
 
-        return $this->adminApiBaseUrl().$path.'?'.http_build_query(array_merge($baseQuery, $query));
+        $url = $this->adminApiBaseUrl().$path;
+        if ($repeatedQuery === []) {
+            return $url.'?'.http_build_query(array_merge($baseQuery, $query));
+        }
+
+        return $url.'?'.$this->encodeShopQuery(array_merge($baseQuery, $query), $repeatedQuery);
     }
 
     /**

@@ -564,31 +564,7 @@ class ItemsController extends Controller
         $query = (string) $request->input('q', $item->code);
         $ariaSku = (string) $item->code;
 
-        $summaries = $stockApi->discoverCandidatesForSku($query);
-        if ($summaries === [] && strcasecmp($query, $ariaSku) !== 0) {
-            $summaries = $stockApi->discoverCandidatesForSku($ariaSku);
-        }
-
-        $discoverReturnedRows = $summaries !== []
-            && is_array($summaries[0] ?? null)
-            && array_key_exists('model_sku', $summaries[0]);
-
-        $exactSkuRows = [];
-        if (! $discoverReturnedRows && $stockApi->looksLikeVariationCode($ariaSku)) {
-            $exactSkuRows = $stockApi->searchRowsForExactModelSku($ariaSku);
-        }
-        if (strcasecmp($query, $ariaSku) !== 0 && $stockApi->looksLikeVariationCode($query)) {
-            $exactSkuRows = array_merge($exactSkuRows, $stockApi->searchRowsForExactModelSku($query));
-        }
-
-        $expandMax = ($stockApi->looksLikeVariationCode($query) || $stockApi->looksLikeVariationCode($ariaSku)) ? 50 : 12;
-
-        $results = $discoverReturnedRows
-            ? $stockApi->mergeSearchResultRows($summaries)
-            : $stockApi->mergeSearchResultRows(array_merge(
-                $exactSkuRows,
-                $stockApi->expandSearchResultsWithModels($summaries, $ariaSku, $expandMax, $query),
-            ));
+        $results = $stockApi->searchForItem($item, $query);
 
         $openApi = $stockApi->openApiClient();
 

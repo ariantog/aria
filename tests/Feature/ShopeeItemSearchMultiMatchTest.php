@@ -174,13 +174,12 @@ it('skips redundant exact sku catalog scan when discover already returned rows',
         ],
     ];
 
-    $this->mock(ShopeeStockApiService::class, function ($mock) use ($exactRows) {
+    $this->mock(ShopeeStockApiService::class, function ($mock) use ($exactRows, $item) {
         $mock->shouldReceive('isReady')->andReturn(true);
         $mock->shouldReceive('openApiClient')->andReturn(app(ShopeeStockOpenApiService::class));
-        $mock->shouldReceive('discoverCandidatesForSku')->once()->with('DUO-SKU-01-RED')->andReturn($exactRows);
-        $mock->shouldReceive('looksLikeVariationCode')->andReturn(true);
-        $mock->shouldReceive('mergeSearchResultRows')->once()->andReturnUsing(fn ($rows) => $rows);
+        $mock->shouldReceive('searchForItem')->once()->with(\Mockery::on(fn ($i) => (int) $i->id === (int) $item->id), 'DUO-SKU-01-RED')->andReturn($exactRows);
         $mock->shouldReceive('searchRowsForExactModelSku')->never();
+        $mock->shouldReceive('searchRowsForExactModelSkus')->never();
     });
 
     $this->actingAs($user)
