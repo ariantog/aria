@@ -30,6 +30,7 @@ class OmnichannelOrderDetailReader
         protected OmnichannelOnOrderPendingLineService $onOrderPendingLines,
         protected OmnichannelPostSellLineResolver $postSellLineResolver,
         protected OmnichannelMarketplaceOrderTrackingPersist $orderTrackingPersist,
+        protected OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
     ) {}
 
     /**
@@ -47,6 +48,9 @@ class OmnichannelOrderDetailReader
                 ->where('channel', $channel)
                 ->where('order_ref', $orderRef)
                 ->first();
+            if ($channelOrder !== null) {
+                $this->postSellFlagsRefresher->refreshOrder($channelOrder);
+            }
             $commercePlatform = filled($channelOrder?->commerce_platform)
                 ? strtoupper((string) $channelOrder->commerce_platform)
                 : null;

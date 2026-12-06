@@ -21,6 +21,7 @@ class OmnichannelOrderStockPostPresenter
         private OmnichannelSettingStore $settings,
         private OmnichannelShippedOrderPoster $poster,
         private OmnichannelOrderPostFixActions $fixActions,
+        private MarketplaceSellPostGuard $sellPostGuard,
     ) {}
 
     /**
@@ -120,6 +121,9 @@ class OmnichannelOrderStockPostPresenter
                 if ($liveReason === null && $this->persistedLinkBlockLooksStale($raw)) {
                     return null;
                 }
+                if ($liveReason === null && $this->persistedDuplicateSellBlockLooksStale($order, $raw)) {
+                    return null;
+                }
 
                 return $raw;
             }
@@ -133,6 +137,15 @@ class OmnichannelOrderStockPostPresenter
         return str_contains($persistedReason, 'SKU belum terhubung Shopee')
             || str_contains($persistedReason, 'Item tidak ditemukan untuk tiktok_shop_sku_id')
             || str_contains($persistedReason, 'belum terhubung TikTok');
+    }
+
+    private function persistedDuplicateSellBlockLooksStale(MarketplaceChannelOrder $order, string $persistedReason): bool
+    {
+        if (! str_contains($persistedReason, 'Transaction sudah ada')) {
+            return false;
+        }
+
+        return $this->sellPostGuard->nativeAlreadyPosted($order);
     }
 
     /**

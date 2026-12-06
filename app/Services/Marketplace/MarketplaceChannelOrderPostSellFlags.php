@@ -210,6 +210,10 @@ class MarketplaceChannelOrderPostSellFlags
             return $this->kpiBlocked('Gudang belum dipetakan.');
         }
 
+        if ($this->sellPostGuard->resolveExistingSellInvoice($order) !== null) {
+            return $this->kpiNeutral();
+        }
+
         $blockReason = $this->blockEvaluator->primaryBlockReason($order);
         if ($blockReason !== null) {
             return $this->kpiBlocked($blockReason);
