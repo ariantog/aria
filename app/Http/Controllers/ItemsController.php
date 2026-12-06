@@ -553,52 +553,27 @@ class ItemsController extends Controller
         ]);
     }
 
-    public function getShopeeItems(Item $item, \App\Services\Shopee\ShopeeStockApiService $stockApi, Request $request)
-    {
+    public function getShopeeItems(
+        Item $item,
+        \App\Services\Shopee\ShopeeItemSearchService $searchService,
+        Request $request,
+    ) {
         Gate::authorize(Item::getPermissions()['edit']);
 
-        if (! $stockApi->isReady()) {
+        if (! $searchService->isReady()) {
             return back()->withErrors(['message' => 'Shopee STOCK CHECKER belum ter-authorize. Buka Shopee → Warehouse mapping → Authorize.']);
         }
 
         $query = (string) $request->input('q', $item->code);
-        $ariaSku = (string) $item->code;
-
-        $summaries = $stockApi->discoverCandidatesForSku($query);
-        if ($summaries === [] && strcasecmp($query, $ariaSku) !== 0) {
-            $summaries = $stockApi->discoverCandidatesForSku($ariaSku);
-        }
-
-        $discoverReturnedRows = $summaries !== []
-            && is_array($summaries[0] ?? null)
-            && array_key_exists('model_sku', $summaries[0]);
-
-        $exactSkuRows = [];
-        if (! $discoverReturnedRows && $stockApi->looksLikeVariationCode($ariaSku)) {
-            $exactSkuRows = $stockApi->searchRowsForExactModelSku($ariaSku);
-        }
-        if (strcasecmp($query, $ariaSku) !== 0 && $stockApi->looksLikeVariationCode($query)) {
-            $exactSkuRows = array_merge($exactSkuRows, $stockApi->searchRowsForExactModelSku($query));
-        }
-
-        $expandMax = ($stockApi->looksLikeVariationCode($query) || $stockApi->looksLikeVariationCode($ariaSku)) ? 50 : 12;
-
-        $results = $discoverReturnedRows
-            ? $stockApi->mergeSearchResultRows($summaries)
-            : $stockApi->mergeSearchResultRows(array_merge(
-                $exactSkuRows,
-                $stockApi->expandSearchResultsWithModels($summaries, $ariaSku, $expandMax, $query),
-            ));
-
-        $openApi = $stockApi->openApiClient();
+        $results = $searchService->searchForItem($item, $query);
 
         return view('items.shopee-search', [
             'item' => $item,
             'query' => $query,
-            'ariaSku' => $ariaSku,
+            'ariaSku' => (string) $item->code,
             'searchResults' => $results,
             'searchErrorHint' => $results === []
-                ? $openApi->formatOAuthErrorForUser($openApi->getLastOAuthError())
+                ? $searchService->formatLastErrorForUser()
                 : null,
         ]);
     }
