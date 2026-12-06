@@ -336,31 +336,97 @@ class ItemMarketplaceLinkResolver
             return null;
         }
 
-        $shopRef = $this->normalizeShopRef($shopRef);
-
-        $row = ItemMarketplaceLink::query()
-            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-            ->where('shopee_item_id', $shopeeItemId)
-            ->where('shopee_model_id', $shopeeModelId)
-            ->when($shopRef !== '', fn ($q) => $q->where('shop_ref', $shopRef))
-            ->orderBy('id')
-            ->first();
-
-        if ($row === null && $shopRef !== '') {
-            $row = ItemMarketplaceLink::query()
-                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-                ->where('shop_ref', '')
-                ->where('shopee_item_id', $shopeeItemId)
-                ->where('shopee_model_id', $shopeeModelId)
-                ->orderBy('id')
-                ->first();
-        }
+        $row = $this->shopeeLinkRowForPair($shopeeItemId, $shopeeModelId, $shopRef);
 
         if ($row === null) {
             return null;
         }
 
         return Item::query()->find((int) $row->item_id);
+    }
+
+    /**
+     * Prefer the link row for this order shop; when seller SKU disagrees with the first hit, pick the row whose item code matches.
+     */
+    public function resolveShopeeItemForSellerSku(
+        int $shopeeItemId,
+        int $shopeeModelId,
+        string $sellerSku,
+        ?string $shopRef = null,
+    ): ?Item {
+        if ($shopeeItemId <= 0 || $shopeeModelId <= 0) {
+            return null;
+        }
+
+        $sellerSku = strtoupper(trim($sellerSku));
+        if ($sellerSku === '') {
+            return null;
+        }
+
+        if ($this->tableReady()) {
+            foreach ($this->shopeeLinkRowsForPair($shopeeItemId, $shopeeModelId, $shopRef) as $row) {
+                $item = Item::query()->find((int) $row->item_id);
+                if ($item !== null && $this->sellerSkuMatchesItemCode($sellerSku, $item)) {
+                    return $item;
+                }
+            }
+        }
+
+        foreach (
+            Item::query()
+                ->where('shopee_item_id', $shopeeItemId)
+                ->where('shopee_model_id', $shopeeModelId)
+                ->orderBy('id')
+                ->get() as $item
+        ) {
+            if ($this->sellerSkuMatchesItemCode($sellerSku, $item)) {
+                return $item;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<ItemMarketplaceLink>
+     */
+    private function shopeeLinkRowsForPair(int $shopeeItemId, int $shopeeModelId, ?string $shopRef): array
+    {
+        if (! $this->tableReady()) {
+            return [];
+        }
+
+        $shopRef = $this->normalizeShopRef($shopRef);
+        $base = ItemMarketplaceLink::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('shopee_item_id', $shopeeItemId)
+            ->where('shopee_model_id', $shopeeModelId);
+
+        if ($shopRef === '') {
+            return $base->where('shop_ref', '')->orderBy('id')->get()->all();
+        }
+
+        $shopRows = (clone $base)->where('shop_ref', $shopRef)->orderBy('id')->get();
+        if ($shopRows->isNotEmpty()) {
+            return $shopRows->all();
+        }
+
+        return (clone $base)->where('shop_ref', '')->orderBy('id')->get()->all();
+    }
+
+    private function shopeeLinkRowForPair(int $shopeeItemId, int $shopeeModelId, ?string $shopRef): ?ItemMarketplaceLink
+    {
+        $rows = $this->shopeeLinkRowsForPair($shopeeItemId, $shopeeModelId, $shopRef);
+
+        return $rows[0] ?? null;
+    }
+
+    private function sellerSkuMatchesItemCode(string $sellerSku, Item $item): bool
+    {
+        $code = strtoupper(trim((string) $item->code));
+        $legacy = strtoupper(trim((string) ($item->legacy_code ?? '')));
+
+        return $sellerSku === $code || ($legacy !== '' && $sellerSku === $legacy);
     }
 
     private function resolveTikTokFromLinkTable(string $productId, string $skuId, ?string $shopRef): ?Item

@@ -72,10 +72,13 @@ class OmnichannelOrderStockPostPresenter
         $channel = (string) $order->channel;
         $orderRef = (string) $order->order_ref;
 
+        $shopRef = (string) ($order->shop_ref ?? '');
+
         foreach ($rawLines as $index => $rawLine) {
             $lines[] = $this->buildLineRow(
                 $channel,
                 $orderRef,
+                $shopRef,
                 $warehouseId,
                 $warehouseName,
                 $rawLine,
@@ -191,6 +194,7 @@ class OmnichannelOrderStockPostPresenter
     private function buildLineRow(
         string $channel,
         string $orderRef,
+        string $shopRef,
         int $warehouseId,
         ?string $warehouseName,
         array $rawLine,
@@ -200,7 +204,7 @@ class OmnichannelOrderStockPostPresenter
         $qtyNeeded = (float) ($rawLine['qty'] ?? 0);
         $marketplaceLineId = $this->marketplaceLineId($channel, $rawLine);
 
-        $match = $this->itemMatcher->match($channel, [$rawLine]);
+        $match = $this->itemMatcher->match($channel, [$rawLine], $shopRef);
         $matchError = $match['error'];
         $item = null;
         $itemId = 0;

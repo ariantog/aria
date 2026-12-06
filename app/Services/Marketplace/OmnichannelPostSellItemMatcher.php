@@ -17,13 +17,14 @@ class OmnichannelPostSellItemMatcher
      * @param  list<array<string, mixed>>  $rawLines
      * @return array{error: ?string, items: list<array<string, mixed>>, adjustment: float}
      */
-    public function match(string $channel, array $rawLines): array
+    public function match(string $channel, array $rawLines, ?string $shopRef = null): array
     {
         $channel = strtolower(trim($channel));
+        $shopRef = trim((string) ($shopRef ?? ''));
         $items = [];
 
         foreach ($rawLines as $line) {
-            $resolved = $this->resolveOne($channel, $line);
+            $resolved = $this->resolveOne($channel, $line, $shopRef);
             if ($resolved['error'] !== null) {
                 return ['error' => $resolved['error'], 'items' => [], 'adjustment' => 0.0];
             }
@@ -56,14 +57,14 @@ class OmnichannelPostSellItemMatcher
      * @param  array<string, mixed>  $line
      * @return array{error: ?string, item: ?Item}
      */
-    private function resolveOne(string $channel, array $line): array
+    private function resolveOne(string $channel, array $line, string $shopRef): array
     {
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-            return $this->resolveShopee($line);
+            return $this->resolveShopee($line, $shopRef);
         }
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            return $this->resolveTikTok($line);
+            return $this->resolveTikTok($line, $shopRef);
         }
 
         $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
@@ -146,7 +147,7 @@ class OmnichannelPostSellItemMatcher
      * @param  array<string, mixed>  $line
      * @return array{error: ?string, item: ?Item}
      */
-    private function resolveShopee(array $line): array
+    private function resolveShopee(array $line, string $shopRef): array
     {
         $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
         $itemId = isset($line['item_id']) ? (int) $line['item_id'] : 0;
@@ -160,6 +161,7 @@ class OmnichannelPostSellItemMatcher
                     'shopee_item_id' => $shopeeItemId,
                     'shopee_model_id' => $shopeeModelId,
                 ],
+                $shopRef !== '' ? $shopRef : null,
             );
 
             if ($item === null) {
@@ -171,7 +173,19 @@ class OmnichannelPostSellItemMatcher
             }
 
             if ($sku !== '' && ! $this->sellerSkuMatchesItem($sku, $item)) {
-                return ['error' => 'SKU Shopee tidak cocok dengan item terhubung: '.$sku.' vs '.$item->code.'.', 'item' => null];
+                $disambiguated = $this->marketplaceLinkResolver->resolveShopeeItemForSellerSku(
+                    $shopeeItemId,
+                    $shopeeModelId,
+                    $sku,
+                    $shopRef !== '' ? $shopRef : null,
+                );
+                if ($disambiguated === null) {
+                    return ['error' => 'SKU Shopee tidak cocok dengan item terhubung: '.$sku.' vs '.$item->code.'.', 'item' => null];
+                }
+                if ($itemId > 0 && (int) $disambiguated->id !== $itemId) {
+                    return ['error' => 'Shopee item/model tidak cocok dengan reservasi item_id '.$itemId.'.', 'item' => null];
+                }
+                $item = $disambiguated;
             }
 
             return ['error' => null, 'item' => $item];
@@ -213,7 +227,7 @@ class OmnichannelPostSellItemMatcher
      * @param  array<string, mixed>  $line
      * @return array{error: ?string, item: ?Item}
      */
-    private function resolveTikTok(array $line): array
+    private function resolveTikTok(array $line, string $shopRef): array
     {
         $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
         $itemId = isset($line['item_id']) ? (int) $line['item_id'] : 0;
@@ -227,6 +241,7 @@ class OmnichannelPostSellItemMatcher
                     'tiktok_shop_product_id' => $productId,
                     'tiktok_shop_sku_id' => $skuId,
                 ],
+                $shopRef !== '' ? $shopRef : null,
             );
 
             if ($item === null) {

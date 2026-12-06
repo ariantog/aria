@@ -249,6 +249,84 @@ it('merges shopee upsert for same item pair regardless of shop_ref', function ()
         ->and((string) $rows->first()->shop_ref)->toBe('shop-ref-9');
 });
 
+it('resolves distinct colorways on the same shopee item_id via model_id and shop_ref', function () {
+    $shopeeItemId = 5_153_743_876;
+    $toscaModelId = 376_369_576_516;
+    $oceanModelId = 376_369_576_517;
+
+    $tosca = Item::factory()->create([
+        'code' => 'FABRICBAND-03-TOSCA-MEDIUM',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $toscaModelId,
+    ]);
+    $ocean = Item::factory()->create([
+        'code' => 'FABRICBAND-03-OCEANBLUE-MEDIUM',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $oceanModelId,
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $toscaModelId,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $ocean->id,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => 'aria3-shop',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $toscaModelId,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $tosca->id,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => 'aria3-shop',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $oceanModelId,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $ocean->id,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    $matcher = app(OmnichannelPostSellItemMatcher::class);
+
+    $line = [
+        'sku' => 'FABRICBAND-03-TOSCA-MEDIUM',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $toscaModelId,
+        'qty' => 1,
+    ];
+
+    $withoutShop = $matcher->match(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, [$line]);
+
+    expect($withoutShop['error'])->toBeNull()
+        ->and($withoutShop['items'][0]['itemId'])->toBe((int) $tosca->id);
+
+    $withShop = $matcher->match(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, [$line], 'aria3-shop');
+
+    expect($withShop['error'])->toBeNull()
+        ->and($withShop['items'][0]['itemId'])->toBe((int) $tosca->id)
+        ->and($withShop['items'][0]['code'])->toBe('FABRICBAND-03-TOSCA-MEDIUM');
+
+    $oceanMatch = $matcher->match(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, [[
+        'sku' => 'FABRICBAND-03-OCEANBLUE-MEDIUM',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $oceanModelId,
+        'qty' => 1,
+    ]], 'aria3-shop');
+
+    expect($oceanMatch['error'])->toBeNull()
+        ->and($oceanMatch['items'][0]['itemId'])->toBe((int) $ocean->id);
+});
+
 it('blocks duplicate tiktok pair on link table across different skus', function () {
     Item::factory()->create([
         'code' => 'TT-LINK-OWNER',
