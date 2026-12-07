@@ -894,7 +894,8 @@ it('posts selisih-only adjust when amount equals remaining after partial cash in
 
     expect($adjust)->not->toBeNull()
         ->and((float) $adjust->total)->toBe(55_000.0)
-        ->and((int) $adjust->receiver_id)->toBe($expense->id);
+        ->and((int) $adjust->sender_id)->toBe($expense->id)
+        ->and((int) $adjust->receiver_id)->toBe($this->customer->id);
 });
 
 it('creates fee adjustment when bank invoice amount is below sell remaining', function () {
@@ -921,8 +922,48 @@ it('creates fee adjustment when bank invoice amount is below sell remaining', fu
 
     expect($adjust)->not->toBeNull()
         ->and((float) $adjust->total)->toBe(15_000.0)
-        ->and((int) $adjust->receiver_id)->toBe($expense->id)
-        ->and((int) $adjust->sender_id)->toBe($this->customer->id);
+        ->and((int) $adjust->sender_id)->toBe($expense->id)
+        ->and((int) $adjust->receiver_id)->toBe($this->customer->id);
+});
+
+it('zeros customer running balance after partial cash in and selisih adjust', function () {
+    $expense = Addrbook::factory()->create(['type' => Addrbook::TYPE_ACCOUNT, 'name' => 'Biaya Bank']);
+    $service = app(\App\Services\TransactionService::class);
+
+    $service->handleTransaction($this->sell->fresh());
+
+    $cashIn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_CASH_IN,
+        'invoice' => $this->sell->invoice,
+        'sender_type' => (string) Addrbook::TYPE_CUSTOMER,
+        'sender_id' => $this->customer->id,
+        'receiver_type' => (string) Addrbook::TYPE_BANK,
+        'receiver_id' => $this->bank->id,
+        'total' => 1_445_000,
+        'real_total' => 1_445_000,
+        'status' => Transaction::STATUS_COMPLETED,
+        'user_id' => $this->user->id,
+    ]);
+    $service->handleTransaction($cashIn->fresh());
+
+    $customerAfterCashIn = (float) \App\Models\AddrbookStat::where('customer_id', $this->customer->id)->value('balance');
+    expect($customerAfterCashIn)->toBe(-55_000.0);
+
+    $this->actingAs($this->user)
+        ->post(route('transactions.sell-cash-in.store', $this->sell), [
+            'amount' => 55_000,
+            'account_id' => $this->bank->id,
+            'create_fee_adjust' => true,
+            'variance_expense_addrbook_id' => $expense->id,
+            'date' => '2026-08-22',
+        ])
+        ->assertRedirect();
+
+    $customerAfterSelisih = (float) \App\Models\AddrbookStat::where('customer_id', $this->customer->id)->value('balance');
+    $expenseBalance = (float) \App\Models\AddrbookStat::where('customer_id', $expense->id)->value('balance');
+
+    expect($customerAfterSelisih)->toBe(0.0)
+        ->and($expenseBalance)->toBe(-55_000.0);
 });
 
 it('shows shipping and fee adjust switches on sell transaction show', function () {
