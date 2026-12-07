@@ -414,15 +414,18 @@ document.addEventListener('alpine:init', () => {
             }
         },
         guardSellCashInSubmit(event) {
+            const form = event.target;
             if (this.canShowSelisihSubmit() && !this.canShowCashInSubmit()) {
-                event.preventDefault();
+                this.prepareFormFieldsForSubmit(form);
+
                 return;
             }
             if (!this.canShowCashInSubmit()) {
                 event.preventDefault();
+
                 return;
             }
-            this.prepareFormFieldsForSubmit(event.target);
+            this.prepareFormFieldsForSubmit(form);
         },
         submitSelisih(event) {
             if (!this.canShowSelisihSubmit()) {
