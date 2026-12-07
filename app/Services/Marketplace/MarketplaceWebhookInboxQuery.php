@@ -151,8 +151,8 @@ class MarketplaceWebhookInboxQuery
     {
         $query = MarketplaceChannelOrder::query()
             ->with([
-                // List rows use persisted warehouse keys + shop map; full webhook JSON loads on detail/hydration only.
-                'lastWebhookEvent:id,channel,commerce_platform',
+                // Payload needed on list rows for platform warehouse_id → matrix name (Aria gudang still from persist/map).
+                'lastWebhookEvent:id,channel,commerce_platform,payload',
             ]);
 
         $this->warehouseScope->applyOrdersScope($query, $viewer);

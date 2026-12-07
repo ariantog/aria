@@ -14,12 +14,21 @@ function makePresentationDetailModel(int $type, float $qty, array $transactionAt
         'receiver_id' => 20,
     ], $transactionAttrs));
 
+    $hasLineNotes = array_key_exists('notes', $detailAttrs);
+    $lineNotes = $detailAttrs['notes'] ?? null;
+    unset($detailAttrs['notes']);
+
     $detail = new TransactionDetail(array_merge([
         'transaction_type' => $type,
         'quantity' => $qty,
         'sender_id' => $transaction->sender_id,
         'receiver_id' => $transaction->receiver_id,
     ], $detailAttrs));
+
+    if ($hasLineNotes) {
+        // Greenfield/SQLite transaction_details has no notes column; bypass mass-assignment discard.
+        $detail->setAttribute('notes', $lineNotes);
+    }
 
     $detail->setRelation('transaction', $transaction);
 
