@@ -160,7 +160,7 @@ it('verify bundle posts return then pushes all channel listing when toggle on', 
         ->exists())->toBeTrue();
 });
 
-it('verify without bundle toggle does not post return', function () {
+it('verify without listing toggle still posts return when post returns enabled', function () {
     $user = User::factory()->create(['id' => 1]);
     $fixture = seedReturnVerifyBundleFixture();
 
@@ -171,7 +171,11 @@ it('verify without bundle toggle does not post return', function () {
         ->assertRedirect()
         ->assertSessionHas('success');
 
-    expect(Transaction::query()->where('type', Transaction::TYPE_RETURN)->exists())->toBeFalse();
+    expect(Transaction::query()->where('type', Transaction::TYPE_RETURN)->exists())->toBeTrue()
+        ->and((int) WarehouseItem::query()
+            ->where('warehouse_id', $fixture['warehouse']->id)
+            ->where('item_id', $fixture['item']->id)
+            ->value('quantity'))->toBe(5);
 });
 
 it('saves return verify bundle toggle from fulfillment settings', function () {

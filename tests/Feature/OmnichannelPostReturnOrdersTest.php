@@ -176,14 +176,17 @@ it('skips duplicate return for sell invoice', function () {
         ->and($stats['posted'])->toBe(0);
 });
 
-it('artisan returns requires enable or dry-run', function () {
-    config(['marketplace.post_return.enabled' => false, 'marketplace.post_return.dry_run' => false]);
+it('artisan returns batch rejects real posts and allows dry-run only', function () {
+    config(['marketplace.post_return.enabled' => true, 'marketplace.post_return.dry_run' => false]);
 
     Artisan::call('omnichannel:post-shipped-orders', ['--returns' => true]);
-    expect(Artisan::output())->toContain('OMNICHANNEL_POST_RETURNS');
+    expect(Artisan::output())->toContain('batch posting is disabled');
+
+    seedNativeReturnFixture();
 
     Artisan::call('omnichannel:post-shipped-orders', ['--returns' => true, '--dry-run' => true]);
-    expect(Artisan::output())->toContain('RETURN gate=');
+    expect(Artisan::output())->toContain('RETURN gate=')
+        ->and(Transaction::query()->where('invoice', 'RT-SP-241128RET')->exists())->toBeFalse();
 });
 
 it('native return poster skips when jubelio return queue pending for sell invoice', function () {

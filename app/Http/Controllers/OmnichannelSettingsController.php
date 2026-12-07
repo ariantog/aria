@@ -164,7 +164,8 @@ class OmnichannelSettingsController extends Controller
             'listingSyncPushes' => $listingSyncPushes,
             'shopeePushInboxForOrders' => $shopeePushInboxForOrders,
             'listingPushTableExists' => $listingPushTableExists,
-            'returnListingSyncEnabled' => (bool) config('marketplace.listing_push.return_listing_sync', false),
+            'returnAutoListingOpsEnabled' => app(OmnichannelReturnVerifyBundleSettings::class)->autoListingEnabled(),
+            'returnListingSyncEnvFallback' => (bool) config('marketplace.listing_push.return_listing_sync', false),
             'canListingQtyTest' => $canListingQtyTest,
             'postSellEnabled' => $postSellEligibility->masterEnabled(),
             'postSellEnvDryRun' => $postSellEligibility->configDryRun(),
@@ -312,7 +313,7 @@ class OmnichannelSettingsController extends Controller
 
         return redirect()
             ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
-            ->with('success', 'Return verify bundle (post + listing) disimpan.');
+            ->with('success', 'Return auto listing (ops) disimpan.');
     }
 
     public function cutoverChecklistPdf(Request $request, OmnichannelCutoverChecklistPdfService $pdf): Response

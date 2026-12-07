@@ -5,9 +5,10 @@
     <div class="border-b border-gray-100 px-3 py-2.5 dark:border-gray-700">
         <h2 class="text-sm font-medium text-gray-700 dark:text-gray-200">Return listing — read-back audit</h2>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            Auto return listing sync (webhook + post-verify): flag <code class="text-[10px]">OMNICHANNEL_RETURN_LISTING_SYNC</code>
-            <strong>{{ ($returnListingSyncEnabled ?? false) ? 'on' : 'off' }}</strong>
-            — semua SKU terhubung pada jalur auto; manual Returns + transaction show selalu push semua SKU terhubung.
+            Auto return listing (ops): <a href="{{ route('omnichannel.settings.index', ['tab' => 'fulfillment']) }}#omnichannel-settings-return-verify-bundle" class="text-blue-700 hover:underline">Settings → Fulfillment</a>
+            toggle <strong>{{ ($returnAutoListingOpsEnabled ?? false) ? 'on' : 'off' }}</strong>
+            — webhook + post-verify push untuk semua SKU terhubung. Legacy env <code class="text-[10px]">OMNICHANNEL_RETURN_LISTING_SYNC</code>
+            <strong>{{ ($returnListingSyncEnvFallback ?? false) ? 'on' : 'off' }}</strong> hanya fallback maintainer.
         </p>
     </div>
     <div class="p-3">

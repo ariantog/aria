@@ -16,7 +16,7 @@ Options: `--channel=shopee`, `--dry-run`, `--limit=N` (per-iteration batch size)
 
 Batch candidates match **Eligible** scope: shipped gate, mapped gudang, rolling window, no existing SELL invoice, no pending **non-native** Jubelio SELL queue row (native-prefix pending rows ignored after cutover) — not merely oldest unposted blocked rows. CLI totals aggregate all iterations; when `posted=0` and rows were skipped, a per-reason skip breakdown is shown.
 
-**RETURN posting:** same command with `--returns` (cancelled / `TO_RETURN` gate; requires linked SELL). Cron: **Omnichannel post marketplace returns** (`omnichannel:post-shipped-orders --returns`, **inactive** by default).
+**RETURN stock (ops):** **Omnichannel → Returns → Verify** only (`OMNICHANNEL_POST_RETURNS=true`). CLI `--returns` is **dry-run shadow only** (`--dry-run` required); Cron row **Omnichannel post marketplace returns** is **deprecated** — do not enable.
 
 Registered in Cron Manager as **Omnichannel post shipped marketplace sells** (`everyFiveMinutes`, **inactive** by default).
 
@@ -144,18 +144,18 @@ At the start of each `jubelio:order-jubelio-to-aria` run, a bounded reconcile pa
 
 ## Native marketplace RETURN posting
 
-`php artisan omnichannel:post-shipped-orders --returns`
-
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `OMNICHANNEL_POST_RETURNS` | `false` | Master enable for real RETURN posts |
-| `OMNICHANNEL_POST_RETURN_DRY_RUN` | `false` | Log would-post without transactions |
+| `OMNICHANNEL_POST_RETURNS` | `false` | When `true`, **Verify** on Returns creates the RETURN transaction (stock) |
+| `OMNICHANNEL_POST_RETURN_DRY_RUN` | `false` | Legacy flag for code paths that still read it |
 
-Return batch/window/channels and `require_physical_verify` (default `true`) are in `config/marketplace.php` → `post_return`.
+Shadow harness only: `php artisan omnichannel:post-shipped-orders --returns --dry-run` (no stock). **No batch live posting.**
+
+Return window/channels and `require_physical_verify` (default `true`) are in `config/marketplace.php` → `post_return`. Full ops flow: `doc/omnichannel-marketplace-returns.md`.
 
 ### Physical verify (Shopee / TikTok / Tokopedia)
 
-Marketplace webhooks may report return **before** goods arrive at the warehouse. Posting (cron or manual) is gated on staff **Verify** on **Omnichannel → Marketplace returns** (`/omnichannel/returns`).
+Marketplace webhooks may report return **before** goods arrive at the warehouse. **Verify** on **Omnichannel → Marketplace returns** (`/omnichannel/returns`) confirms physical receipt and posts RETURN when the master gate is on.
 
 | Column | Meaning |
 |--------|---------|
@@ -165,7 +165,7 @@ Marketplace webhooks may report return **before** goods arrive at the warehouse.
 
 `post_return.require_physical_verify` in config (default `true`) — when set `false` in code, legacy auto-post from signal only (not recommended for the three native channels).
 
-Workflow: **pending_verification** (return signal, no verify) → **verified** → **posted** (`posted_return_transaction_id`).
+Workflow: **pending_verification** → **Verify** (sets `return_verified_*` and posts RETURN when enabled) → **posted** (`posted_return_transaction_id`).
 
 **Listing sync pilot** (Shopee webhook listing correct + verify multi-channel push) — see `doc/omnichannel-marketplace-returns.md`.
 
@@ -195,8 +195,9 @@ Post-return KPI cards are **not** added in this phase (post-sell incremental sta
 
 ### Production checklist (RETURN)
 
-1. Migrate `2026_11_28_210000_add_posted_return_columns_to_marketplace_channel_orders.php`.
-2. `OMNICHANNEL_POST_RETURN_DRY_RUN=true`; run `omnichannel:post-shipped-orders --returns --dry-run`.
-3. Confirm linked SELL exists for each return-eligible row; compare line SKUs to shadow.
-4. `OMNICHANNEL_POST_RETURNS=true`; activate **Omnichannel post marketplace returns** in Cron Manager.
-5. Pause Jubelio RETURN queue for the same channel once native returns are trusted.
+1. Migrate return verify + `posted_return_*` columns as needed.
+2. Optional shadow: `omnichannel:post-shipped-orders --returns --dry-run` (eligibility only).
+3. Confirm linked SELL exists for return rows; compare line SKUs to shadow.
+4. `OMNICHANNEL_POST_RETURNS=true`; ops use **Returns → Verify** for stock (do **not** enable RETURN batch cron).
+5. Auto listing: **Settings → Fulfillment** toggle (default off) — not `OMNICHANNEL_RETURN_LISTING_SYNC` for ops.
+6. Pause Jubelio RETURN queue for the channel once native returns are trusted.

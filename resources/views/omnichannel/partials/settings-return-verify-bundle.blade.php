@@ -1,12 +1,14 @@
 <section id="omnichannel-settings-return-verify-bundle" class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800/50"
          data-testid="omnichannel-settings-return-verify-bundle">
-    <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Return verify bundle (pilot)</h2>
+    <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Return auto listing (ops)</h2>
     <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">
-        Saat diaktifkan, tombol <strong>Verify</strong> pada antrian Returns juga mem-posting <strong>RETURN</strong> (butuh <code class="rounded bg-gray-100 px-1 text-xs dark:bg-gray-800">OMNICHANNEL_POST_RETURNS=true</code>) lalu push listing sellable ke <strong>semua channel terpetakan</strong> untuk baris SKU — tanpa allowlist pilot.
+        Satu toggle untuk auto listing return: webhook Shopee <code class="rounded bg-gray-100 px-1 text-xs dark:bg-gray-800">TO_RETURN</code> / cancel memperbarui listing sellable,
+        dan setelah <strong>Verify</strong> pada antrian Returns push sellable ke <strong>semua channel terpetakan</strong> untuk setiap baris SKU terhubung.
+        <strong>Tidak mengganti</strong> posting RETURN — stok fisik tetap dari <strong>Verify</strong> saat <code class="rounded bg-gray-100 px-1 text-xs dark:bg-gray-800">OMNICHANNEL_POST_RETURNS=true</code>.
     </p>
     <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-        Default off. Listing otomatis webhook (<code class="text-[11px]">OMNICHANNEL_RETURN_LISTING_SYNC</code>) tidak diperlukan untuk bundle ini.
-        Break-glass: aksi manual <strong>Push semua channel listing</strong> dan <strong>Post</strong> tetap tersedia terpisah.
+        Default <strong>off</strong> (aria3 manual-only). Gunakan toggle ini — bukan <code class="text-[11px]">OMNICHANNEL_RETURN_LISTING_SYNC</code> di <code>.env</code> — untuk cutover ops.
+        Aksi manual <strong>Push semua channel listing</strong> / <strong>Push Shopee listing</strong> tetap tersedia per baris.
     </p>
 
     @if(! ($settingsTableExists ?? false))
@@ -23,7 +25,7 @@
                    @checked($returnVerifyBundlePostAndListing ?? false)
                    @disabled(! ($canEditLowStock ?? false))
                    data-testid="omnichannel-settings-return-verify-bundle-toggle">
-            <span>Setelah Verify: post RETURN lalu push listing semua channel</span>
+            <span>Aktifkan auto listing return (webhook + setelah Verify)</span>
         </label>
         @if($canEditLowStock ?? false)
         <button type="submit"
