@@ -15,7 +15,7 @@ Manual **Aria submit** transactions can push **computed listing sellable** to ma
 
 ## SKU coverage
 
-**Manual push** sends **every line item** on the transaction that has marketplace mapping; SKUs without Shopee item/model or TikTok product/sku link are reported as errors in the flash. **`MARKETPLACE_STOCK_PUSH_ITEM_IDS` does not apply** — that allowlist gates only automatic return listing sync (`OMNICHANNEL_RETURN_LISTING_SYNC` webhook / verify paths).
+**Manual push** sends **every line item** on the transaction that has marketplace mapping; SKUs without Shopee item/model or TikTok product/sku link are reported as errors in the flash. Automatic return listing sync (`OMNICHANNEL_RETURN_LISTING_SYNC`) uses the same linked-SKU coverage.
 
 Audit:
 

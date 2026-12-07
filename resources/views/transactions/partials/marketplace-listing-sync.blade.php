@@ -12,11 +12,6 @@
      }">
     <div class="flex flex-wrap items-center gap-2">
         <span class="text-sm font-semibold text-gray-900">Sinkron listing marketplace</span>
-        @if(($marketplaceListingSync['allowlist_missing'] ?? 0) > 0)
-        <span class="text-xs text-amber-700">
-            {{ $marketplaceListingSync['allowlist_missing'] }} baris di luar pilot allowlist — dilewati pada jalur auto return.
-        </span>
-        @endif
         <span class="ml-auto text-[10px] text-gray-500">Shopee + TikTok Shop · tidak mengubah stok fisik</span>
     </div>
 

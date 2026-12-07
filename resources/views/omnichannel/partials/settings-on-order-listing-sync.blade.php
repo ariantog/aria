@@ -10,7 +10,7 @@
         <li><strong>Shopee FLEXI export</strong> — same master switch; FLEXI follow-up keeps excluding domestic Indonesia Shopee targets.</li>
     </ul>
     <p class="mt-2 text-xs text-gray-500">
-        Pilot SKU allowlist: <code class="text-[11px]">MARKETPLACE_STOCK_PUSH_ITEM_IDS</code> — when non-empty, only those item IDs sync; empty allowlist = all linked SKUs.
+        Semua SKU terhubung pada gudang yang sama ikut disinkronkan ke toko marketplace lain yang ter-mapping.
         Env fallback when unset here: <code class="text-[11px]">MARKETPLACE_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC</code> (default off).
     </p>
 

@@ -26,13 +26,7 @@
         <h2 class="text-sm font-medium text-gray-700 dark:text-gray-200">Push qty ke marketplace</h2>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
             Pilih SKU linked + gudang dengan mapping sync. Mode <strong>tambah / kurangi</strong> dihitung dari <strong>Aria sellable hint</strong> (fisik − on_order − buffer).
-            @if(($allowlistItemIds ?? []) !== [])
-                <span class="mt-1 block text-[10px] text-amber-800 dark:text-amber-300">
-                    <code>MARKETPLACE_STOCK_PUSH_ITEM_IDS</code> ({{ implode(', ', $allowlistItemIds) }}) hanya untuk auto-sync return/webhook — panel ini tidak memerlukannya.
-                </span>
-            @else
-                <span class="mt-1 block text-[10px] text-gray-500">Allowlist pilot kosong — auto listing sync tetap off; uji manual tetap bisa dipakai.</span>
-            @endif
+            Listing-only — tidak mengubah <code class="text-[10px]">warehouse_item</code>.
         </p>
     </div>
     <div class="p-3">
@@ -116,15 +110,6 @@
                         'attributes' => 'x-model="channel"',
                     ])
                 </div>
-                @if(($pilotListingItems ?? collect())->isNotEmpty())
-                <p class="text-[10px] text-gray-500">
-                    Shortcut pilot allowlist:
-                    @foreach($pilotListingItems as $shortcut)
-                        <span class="font-mono">{{ $shortcut->code }}</span>@if(! $loop->last), @endif
-                    @endforeach
-                    — gunakan pencarian di atas.
-                </p>
-                @endif
                 <div class="flex flex-wrap items-end gap-2">
                     <input type="hidden" name="mode" x-model="mode">
                     @include('omnichannel.partials.form-field', [

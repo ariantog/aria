@@ -3,16 +3,11 @@
 
 <div class="rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800/50" data-testid="omnichannel-listing-sync-audit">
     <div class="border-b border-gray-100 px-3 py-2.5 dark:border-gray-700">
-        <h2 class="text-sm font-medium text-gray-700 dark:text-gray-200">Return listing pilot — read-back audit</h2>
+        <h2 class="text-sm font-medium text-gray-700 dark:text-gray-200">Return listing — read-back audit</h2>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            Auto-sync pilot SKU: <code class="text-[10px]">MARKETPLACE_STOCK_PUSH_ITEM_IDS</code>
-            @if(($allowlistItemIds ?? []) !== [])
-                ({{ implode(', ', $allowlistItemIds) }})
-            @else
-                — kosong, webhook/verify auto-push ditolak (manual Returns + transaction show tidak pakai allowlist).
-            @endif
-            · Flag <code class="text-[10px]">OMNICHANNEL_RETURN_LISTING_SYNC</code>:
+            Auto return listing sync (webhook + post-verify): flag <code class="text-[10px]">OMNICHANNEL_RETURN_LISTING_SYNC</code>
             <strong>{{ ($returnListingSyncEnabled ?? false) ? 'on' : 'off' }}</strong>
+            — semua SKU terhubung pada jalur auto; manual Returns + transaction show selalu push semua SKU terhubung.
         </p>
     </div>
     <div class="p-3">
@@ -21,7 +16,7 @@
                 Tabel <code>marketplace_listing_stock_pushes</code> belum ada — jalankan migrasi listing push.
             </p>
         @elseif(($listingSyncPushes ?? collect())->isEmpty())
-            <p class="text-sm text-gray-600">Belum ada baris audit untuk allowlist SKU (maks. 50 terakhir).</p>
+            <p class="text-sm text-gray-600">Belum ada baris audit listing push (maks. 50 terakhir).</p>
         @else
         <div class="overflow-x-auto">
                 <table class="w-full min-w-[720px] text-left text-xs text-gray-700 dark:text-gray-200">

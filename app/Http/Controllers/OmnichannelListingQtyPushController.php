@@ -25,20 +25,7 @@ class OmnichannelListingQtyPushController extends Controller
     {
         abort_unless(Omnichannel::userCanListingPush($request->user()), 403);
 
-        $allowlistItemIds = array_values(array_filter(
-            config('marketplace.listing_push.allowlist_item_ids', []),
-            static fn ($id) => (int) $id > 0,
-        ));
-
         $pilotListingWarehouses = $this->mappedListingWarehouses();
-
-        $pilotListingItems = collect();
-        if ($allowlistItemIds !== []) {
-            $pilotListingItems = Item::query()
-                ->whereIn('id', $allowlistItemIds)
-                ->orderBy('code')
-                ->get(['id', 'code', 'name']);
-        }
 
         $lastListingQtyTest = session('listing_qty_test_result');
         $selectedItemId = (int) old(
@@ -52,8 +39,6 @@ class OmnichannelListingQtyPushController extends Controller
         }
 
         return view('omnichannel.listing-qty-push', [
-            'allowlistItemIds' => $allowlistItemIds,
-            'pilotListingItems' => $pilotListingItems,
             'pilotListingWarehouses' => $pilotListingWarehouses,
             'listingQtySelectedItem' => $listingQtySelectedItem,
             'listingQtyItemSearchUrl' => route('omnichannel.listing-qty-push.item-search'),
