@@ -5,7 +5,7 @@ namespace App\Services\Marketplace;
 use App\Models\MarketplaceChannelOrder;
 
 /**
- * After physical verify: post native RETURN when OMNICHANNEL_POST_RETURNS master gate is on.
+ * After physical verify: post native RETURN (default ops path — not gated on OMNICHANNEL_POST_RETURNS).
  */
 class OmnichannelReturnVerifyPostFollowUp
 {
@@ -15,12 +15,7 @@ class OmnichannelReturnVerifyPostFollowUp
     ) {}
 
     /**
-     * @return array{
-     *     posted: bool,
-     *     skipped: bool,
-     *     post_error: ?string,
-     *     master_off: bool
-     * }
+     * @return array{posted: bool, skipped: bool, post_error: ?string}
      */
     public function afterVerify(MarketplaceChannelOrder $order): array
     {
@@ -28,15 +23,7 @@ class OmnichannelReturnVerifyPostFollowUp
             'posted' => false,
             'skipped' => false,
             'post_error' => null,
-            'master_off' => false,
         ];
-
-        if (! $this->eligibility->masterEnabled()) {
-            $result['skipped'] = true;
-            $result['master_off'] = true;
-
-            return $result;
-        }
 
         $order->refresh();
 
@@ -53,6 +40,7 @@ class OmnichannelReturnVerifyPostFollowUp
             return $result;
         }
 
+        // Explicit live post on verify (shadow/dry-run is CLI harness only, not Verify).
         $post = $this->poster->postOrder($order, false);
         $result['posted'] = (bool) ($post['posted'] ?? false);
         $result['skipped'] = (bool) ($post['skipped'] ?? false);
@@ -62,21 +50,12 @@ class OmnichannelReturnVerifyPostFollowUp
     }
 
     /**
-     * @param  array{
-     *     posted: bool,
-     *     skipped: bool,
-     *     post_error: ?string,
-     *     master_off: bool
-     * }  $post
+     * @param  array{posted: bool, skipped: bool, post_error: ?string}  $post
+     * @param  list<string>  $parts
+     * @return list<string>
      */
     public function appendFlashParts(array $post, array $parts): array
     {
-        if ($post['master_off']) {
-            $parts[] = 'RETURN tidak diposting (OMNICHANNEL_POST_RETURNS off).';
-
-            return $parts;
-        }
-
         if ($post['posted']) {
             $parts[] = 'RETURN diposting — stok gudang bertambah.';
         } elseif (filled($post['post_error'])) {
@@ -89,20 +68,12 @@ class OmnichannelReturnVerifyPostFollowUp
     }
 
     /**
-     * @param  array{
-     *     posted: bool,
-     *     skipped: bool,
-     *     post_error: ?string,
-     *     master_off: bool
-     * }  $post
+     * @param  array{posted: bool, skipped: bool, post_error: ?string}  $post
      */
     public function flashLevel(array $post, string $default = 'success'): string
     {
         if ($post['posted']) {
             return 'success';
-        }
-        if ($post['master_off']) {
-            return $default;
         }
         if (filled($post['post_error'])) {
             return 'warning';

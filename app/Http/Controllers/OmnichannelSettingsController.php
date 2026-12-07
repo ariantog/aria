@@ -313,7 +313,7 @@ class OmnichannelSettingsController extends Controller
 
         return redirect()
             ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
-            ->with('success', 'Return auto listing (ops) disimpan.');
+            ->with('success', 'Return auto listing marketplace disimpan.');
     }
 
     public function cutoverChecklistPdf(Request $request, OmnichannelCutoverChecklistPdfService $pdf): Response

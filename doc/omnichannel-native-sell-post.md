@@ -16,7 +16,7 @@ Options: `--channel=shopee`, `--dry-run`, `--limit=N` (per-iteration batch size)
 
 Batch candidates match **Eligible** scope: shipped gate, mapped gudang, rolling window, no existing SELL invoice, no pending **non-native** Jubelio SELL queue row (native-prefix pending rows ignored after cutover) — not merely oldest unposted blocked rows. CLI totals aggregate all iterations; when `posted=0` and rows were skipped, a per-reason skip breakdown is shown.
 
-**RETURN stock (ops):** **Omnichannel → Returns → Verify** only (`OMNICHANNEL_POST_RETURNS=true`). CLI `--returns` is **dry-run shadow only** (`--dry-run` required); Cron row **Omnichannel post marketplace returns** is **deprecated** — do not enable.
+**RETURN stock (ops):** **Omnichannel → Returns → Verify** only (always posts RETURN when eligible). CLI `--returns` is **dry-run shadow only**; RETURN cron row is **deprecated**.
 
 Registered in Cron Manager as **Omnichannel post shipped marketplace sells** (`everyFiveMinutes`, **inactive** by default).
 
@@ -146,16 +146,16 @@ At the start of each `jubelio:order-jubelio-to-aria` run, a bounded reconcile pa
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `OMNICHANNEL_POST_RETURNS` | `false` | When `true`, **Verify** on Returns creates the RETURN transaction (stock) |
-| `OMNICHANNEL_POST_RETURN_DRY_RUN` | `false` | Legacy flag for code paths that still read it |
+| `OMNICHANNEL_POST_RETURNS` | `false` | Legacy maintainer flag — **does not** gate Verify stock post |
+| `OMNICHANNEL_POST_RETURN_DRY_RUN` | `false` | Shadow harness / poster dry-run when no live override |
 
-Shadow harness only: `php artisan omnichannel:post-shipped-orders --returns --dry-run` (no stock). **No batch live posting.**
+Shadow: `php artisan omnichannel:post-shipped-orders --returns --dry-run`. **No batch live posting.**
 
 Return window/channels and `require_physical_verify` (default `true`) are in `config/marketplace.php` → `post_return`. Full ops flow: `doc/omnichannel-marketplace-returns.md`.
 
 ### Physical verify (Shopee / TikTok / Tokopedia)
 
-Marketplace webhooks may report return **before** goods arrive at the warehouse. **Verify** on **Omnichannel → Marketplace returns** (`/omnichannel/returns`) confirms physical receipt and posts RETURN when the master gate is on.
+Marketplace webhooks may report return **before** goods arrive. **Verify** on `/omnichannel/returns` confirms physical receipt and **always** posts RETURN when eligibility passes.
 
 | Column | Meaning |
 |--------|---------|
@@ -165,7 +165,7 @@ Marketplace webhooks may report return **before** goods arrive at the warehouse.
 
 `post_return.require_physical_verify` in config (default `true`) — when set `false` in code, legacy auto-post from signal only (not recommended for the three native channels).
 
-Workflow: **pending_verification** → **Verify** (sets `return_verified_*` and posts RETURN when enabled) → **posted** (`posted_return_transaction_id`).
+Workflow: **pending_verification** → **Verify** (`return_verified_*` + RETURN) → **posted** (`posted_return_transaction_id`).
 
 **Listing sync pilot** (Shopee webhook listing correct + verify multi-channel push) — see `doc/omnichannel-marketplace-returns.md`.
 
@@ -198,6 +198,7 @@ Post-return KPI cards are **not** added in this phase (post-sell incremental sta
 1. Migrate return verify + `posted_return_*` columns as needed.
 2. Optional shadow: `omnichannel:post-shipped-orders --returns --dry-run` (eligibility only).
 3. Confirm linked SELL exists for return rows; compare line SKUs to shadow.
-4. `OMNICHANNEL_POST_RETURNS=true`; ops use **Returns → Verify** for stock (do **not** enable RETURN batch cron).
-5. Auto listing: **Settings → Fulfillment** toggle (default off) — not `OMNICHANNEL_RETURN_LISTING_SYNC` for ops.
+4. Ops use **Returns → Verify** for stock (no RETURN batch cron).
+5. Auto listing only if **Settings → Fulfillment** toggle on (default off).
+6. Per-line Jubelio exclusions: **not built** — follow-up if needed.
 6. Pause Jubelio RETURN queue for the channel once native returns are trusted.

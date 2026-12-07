@@ -193,10 +193,6 @@ class OmnichannelReturnsController extends Controller
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
-        if (! $eligibility->masterEnabled()) {
-            return back()->with('error', 'OMNICHANNEL_POST_RETURNS belum diaktifkan.');
-        }
-
         $result = $poster->postOrder($marketplaceChannelOrder, false);
 
         if ($result['posted']) {

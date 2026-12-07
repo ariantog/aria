@@ -3,8 +3,8 @@
 namespace App\Services\Marketplace;
 
 /**
- * Ops toggle for return auto-listing (webhook correct + verify all-channel listing).
- * Settings → Fulfillment is authoritative for ops; env OMNICHANNEL_RETURN_LISTING_SYNC is legacy fallback.
+ * Ops toggle for return marketplace listing auto-sync only (not RETURN stock — Verify always posts stock).
+ * Settings → Fulfillment is authoritative; env OMNICHANNEL_RETURN_LISTING_SYNC is legacy maintainer fallback.
  */
 class OmnichannelReturnVerifyBundleSettings
 {

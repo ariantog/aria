@@ -160,7 +160,9 @@ it('verify bundle posts return then pushes all channel listing when toggle on', 
         ->exists())->toBeTrue();
 });
 
-it('verify without listing toggle still posts return when post returns enabled', function () {
+it('verify without listing toggle still posts return when OMNICHANNEL_POST_RETURNS is false', function () {
+    config(['marketplace.post_return.enabled' => false]);
+
     $user = User::factory()->create(['id' => 1]);
     $fixture = seedReturnVerifyBundleFixture();
 

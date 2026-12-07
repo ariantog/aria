@@ -35,8 +35,9 @@ $cards = [
             <h1 class="text-2xl font-bold text-gray-900">Marketplace returns</h1>
             <p class="mt-1 max-w-3xl text-sm text-gray-600">
                 Shopee, TikTok Shop, dan Tokopedia.
-                <strong class="font-semibold text-gray-800">Verify</strong> mengonfirmasi barang fisik dan — saat <code class="rounded bg-gray-100 px-1 text-xs">OMNICHANNEL_POST_RETURNS=true</code> — membuat transaksi RETURN (stok gudang bertambah).
-                Opsional auto listing: <a href="{{ route('omnichannel.settings.index', ['tab' => 'fulfillment']) }}" class="text-blue-700 hover:underline">Settings → Fulfillment</a>.
+                <strong class="font-semibold text-gray-800">Verify</strong> mengonfirmasi barang fisik dan membuat transaksi RETURN (stok gudang bertambah).
+                Auto listing marketplace (opsional, default off):
+                <a href="{{ route('omnichannel.settings.index', ['tab' => 'fulfillment']) }}" class="text-blue-700 hover:underline">Settings → Fulfillment</a>.
                 <strong class="font-semibold text-gray-800">Push Shopee listing</strong> hanya sinkron qty marketplace (manual).
             </p>
         </div>
@@ -156,7 +157,7 @@ $cards = [
                         <div class="flex flex-wrap justify-end gap-1">
                             @if($verifyReady && $workflowStatus === 'pending_verification')
                             <form method="POST" action="{{ route('omnichannel.returns.verify', $row) }}" class="inline"
-                                  title="Konfirmasi fisik @if($eligibility->masterEnabled()) dan post RETURN (stok bertambah) @else (RETURN butuh OMNICHANNEL_POST_RETURNS) @endif">
+                                  title="Konfirmasi fisik dan post RETURN (stok bertambah)">
                                 @csrf
                                 <button type="submit"
                                         class="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100"
@@ -224,13 +225,7 @@ $cards = [
                             @endif
                         </div>
                         @if($verifyReady && $workflowStatus === 'pending_verification')
-                        <p class="mt-1 text-[10px] text-gray-400">
-                            @if($eligibility->masterEnabled())
-                                Verify = fisik + RETURN
-                            @else
-                                Verify = fisik saja (aktifkan OMNICHANNEL_POST_RETURNS untuk stok)
-                            @endif
-                        </p>
+                        <p class="mt-1 text-[10px] text-gray-400">Verify = fisik + RETURN (stok)</p>
                         @endif
                     </td>
                 </tr>
