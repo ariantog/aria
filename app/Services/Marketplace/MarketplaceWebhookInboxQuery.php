@@ -91,7 +91,7 @@ class MarketplaceWebhookInboxQuery
         $orderStatus = trim((string) $request->query('order_status', ''));
         $orderStatus = $orderStatus !== '' ? $orderStatus : null;
 
-        $defaultPerPage = $view === 'orders' ? 25 : 50;
+        $defaultPerPage = 50;
         $perPage = min(max((int) $request->query('per_page', $defaultPerPage), 10), 100);
 
         $opsBucket = null;

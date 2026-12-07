@@ -74,19 +74,19 @@ it('orders index avoids sync post sell rebuild and ops aggregate on http get', f
     Queue::assertPushed(WarmOmnichannelOpsBucketStatsJob::class);
 });
 
-it('orders index defaults to 25 rows per page when per_page is omitted', function () {
+it('orders index defaults to 50 rows per page when per_page is omitted', function () {
     $user = User::factory()->create();
     app(\App\Services\PermissionGenerator::class)->generateForModule('Omnichannel');
 
     $request = Request::create('/omnichannel/orders', 'GET', ['view' => 'orders']);
     $filters = app(MarketplaceWebhookInboxQuery::class)->parseFilters($request);
-    expect($filters['per_page'])->toBe(25);
+    expect($filters['per_page'])->toBe(50);
 
     $response = $this->actingAs($user)
         ->get(route('omnichannel.orders.index', ['view' => 'orders']));
 
     $response->assertOk();
-    expect($response->viewData('filters')['per_page'])->toBe(25);
+    expect($response->viewData('filters')['per_page'])->toBe(50);
 });
 
 it('compare index renders without running post sell stats query', function () {

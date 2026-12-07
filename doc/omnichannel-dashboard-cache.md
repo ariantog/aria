@@ -4,7 +4,7 @@ Performance model follows **Jubelio index** (`JubelioController@index`): one bou
 
 ## Current orders (`/omnichannel/orders?view=orders`)
 
-**Default URL (no query):** `ops_bucket=unprocessed` (Siap proses), **25** rows/page, **no** rolling 7-day date filter. **Semua** (`ops_bucket=all`) and explicit **From/To** dates use the 7-day default window unless the user sets dates. Order ref / resi search skips the date window as before.
+**Default URL (no query):** `ops_bucket=unprocessed` (Siap proses), **50** rows/page, **no** rolling 7-day date filter. **Semua** (`ops_bucket=all`) and explicit **From/To** dates use the 7-day default window unless the user sets dates. Order ref / resi search skips the date window as before.
 
 | Piece | Behavior |
 |-------|----------|
