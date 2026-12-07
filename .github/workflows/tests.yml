@@ -15,12 +15,36 @@ on:
       - workos
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            app:
+              - '**/*.php'
+              - 'composer.json'
+              - 'composer.lock'
+              - 'database/**'
+              - 'resources/**'
+              - 'routes/**'
+              - 'config/**'
+              - 'tests/**'
+              - '.github/workflows/tests.yml'
+
   ci:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        # phpoffice/phpspreadsheet (via maatwebsite/excel) requires php <8.5, so 8.5 is not supported yet.
-        php-version: ['8.3', '8.4']
+        # PRs: one matrix leg (8.4). Pushes to protected branches: 8.3 + 8.4.
+        php-version: ${{ github.event_name == 'pull_request' && fromJSON('["8.4"]') || fromJSON('["8.3", "8.4"]') }}
 
     steps:
       - name: Checkout code
@@ -31,7 +55,8 @@ jobs:
         with:
           php-version: ${{ matrix.php-version }}
           tools: composer:v2
-          coverage: xdebug
+          # Full suite does not publish coverage; xdebug slows every test run.
+          coverage: none
 
       - name: Install Dependencies
         run: composer install --no-interaction --prefer-dist --optimize-autoloader
@@ -43,4 +68,12 @@ jobs:
         run: php artisan key:generate
 
       - name: Tests
-        run: ./vendor/bin/pest
+        run: ./vendor/bin/pest --parallel
+
+  ci-skipped:
+    needs: changes
+    if: needs.changes.outputs.app != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Skip full suite (no application changes)
+        run: echo "No PHP/app/test/workflow changes — skipping pest."
