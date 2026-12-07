@@ -369,6 +369,53 @@ it('maps shop_ref to warehouse from marketplace_warehouse_syncs when shop has si
     ]);
 });
 
+it('maps tiktok shop_ref from marketplace_warehouse_syncs and resolves list labels without webhook payload', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Matrix CITOS']);
+    $shopRef = '7495540735365777507';
+    $platformWhId = '7392489215199020821';
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => $platformWhId,
+        'platform_location_id' => '',
+        'platform_warehouse_name' => 'TTS Hub CITOS',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    $event = MarketplaceWebhookEvent::query()->create([
+        'channel' => 'tiktok',
+        'idempotency_key' => 'tiktok:'.$shopRef.':1:TIKTOK-WH-LIST-1:1',
+        'event_type' => '1',
+        'shop_ref' => $shopRef,
+        'order_ref' => 'TIKTOK-WH-LIST-1',
+        'order_status' => 'AWAITING_SHIPMENT',
+        'signature_ok' => true,
+        'payload' => ['data' => ['warehouse_id' => $platformWhId]],
+        'received_at' => now(),
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'tiktok',
+        'order_ref' => 'TIKTOK-WH-LIST-1',
+        'shop_ref' => $shopRef,
+        'order_status' => 'AWAITING_SHIPMENT',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'last_webhook_event_id' => $event->id,
+    ]);
+
+    $order->load('lastWebhookEvent:id,channel,commerce_platform');
+
+    $resolver = app(MarketplaceWebhookShopWarehouseResolver::class);
+    $map = $resolver->shopRefToWarehouseMap();
+    $names = $resolver->warehouseOptions();
+
+    expect($map[$shopRef] ?? null)->toBe($warehouse->id)
+        ->and($resolver->warehouseNameForListRow($order, $map, $names))->toBe('Matrix CITOS')
+        ->and($resolver->platformWarehouseLabelForListRow($order))->toBe('TTS Hub CITOS');
+});
+
 it('does not map shop_ref when marketplace_warehouse_syncs has multiple gudang', function () {
     $warehouseA = Addrbook::factory()->warehouse()->create();
     $warehouseB = Addrbook::factory()->warehouse()->create();

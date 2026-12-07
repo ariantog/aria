@@ -807,6 +807,7 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                     @foreach($rows as $row)
                     @php
                         $gudangName = $shopResolver->warehouseNameForListRow($row, $shopRefToWarehouse, $warehouseNames);
+                        $platformWhLabel = $shopResolver->platformWarehouseLabelForListRow($row);
                         $gudangUnmapped = filled($row->shop_ref) && $gudangName === null;
                         $detailUrl = route('omnichannel.orders.show', ['channel' => $row->channel, 'orderRef' => $row->order_ref]);
                         $channelDetailPageUrl = OmnichannelChannelOrderDetailUrl::pageUrl(
@@ -995,6 +996,9 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             data-testid="omnichannel-order-gudang-{{ $row->id }}">
                             @if($gudangName)
                             <span class="font-medium">{{ $gudangName }}</span>
+                            @if(filled($platformWhLabel) && $platformWhLabel !== $gudangName)
+                            <span class="block text-[10px] text-gray-500">{{ $platformWhLabel }}</span>
+                            @endif
                             @elseif($gudangUnmapped)
                             <span title="Pickup/location belum terpetakan ke gudang Aria">—</span>
                             <span class="block text-[10px] text-gray-400">Not mapped</span>

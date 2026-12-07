@@ -173,9 +173,13 @@ class MarketplaceWebhookShopWarehouseResolver
                 });
         }
 
-        if (Schema::hasTable('marketplace_warehouse_syncs')) {
+        foreach ([MarketplaceWarehouseSync::CHANNEL_SHOPEE, MarketplaceWarehouseSync::CHANNEL_TIKTOK] as $matrixChannel) {
+            if (! Schema::hasTable('marketplace_warehouse_syncs')) {
+                break;
+            }
+
             MarketplaceWarehouseSync::query()
-                ->where('channel', MarketplaceWarehouseSync::CHANNEL_SHOPEE)
+                ->where('channel', $matrixChannel)
                 ->where('warehouse_id', '>', 0)
                 ->where('shop_ref', '!=', '')
                 ->orderBy('id')
@@ -323,6 +327,11 @@ class MarketplaceWebhookShopWarehouseResolver
                 return $this->ariaWarehouseNameById($warehouseId, $warehouseNames);
             }
 
+            $shopRefName = $this->warehouseNameForShopRef($row->shop_ref ?? null, $shopRefToWarehouse, $warehouseNames);
+            if ($shopRefName !== null) {
+                return $shopRefName;
+            }
+
             return null;
         }
 
@@ -424,9 +433,6 @@ class MarketplaceWebhookShopWarehouseResolver
                 ? $this->extractShopeePlatformLocationKey($payload)
                 : $this->extractPlatformWarehouseIdFromPayload($payload);
         }
-        if ($platformId === null) {
-            return null;
-        }
         $shopRef = $this->normalizeShopRef($row->shop_ref ?? null);
         $commercePlatform = isset($row->commerce_platform) ? (string) $row->commerce_platform : null;
 
@@ -436,12 +442,16 @@ class MarketplaceWebhookShopWarehouseResolver
                 $channel,
                 $shopRef !== '' ? $shopRef : null,
                 $warehouseId,
-                $platformId,
+                $platformId ?? '',
                 $commercePlatform,
             );
             if ($name !== null && $name !== '') {
                 return $name;
             }
+        }
+
+        if ($platformId === null) {
+            return null;
         }
 
         if ($shopRef !== '' && Schema::hasTable('marketplace_warehouse_syncs')) {
