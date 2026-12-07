@@ -17,7 +17,8 @@ class SellPaymentVariance
     ) {}
 
     /**
-     * Post bank-fee / potongan selisih as Adjust: counterparty → expense ledger.
+     * Post bank-fee / potongan selisih as Adjust: expense ledger (sender) → sell counterparty (receiver).
+     * Matches manual Adjust convention so customer balance moves like cash-in (+receiver) and expense grows (sender −).
      *
      * @param  array{variance_record_ppn?: bool, variance_record_pph?: bool, variance_ppn_dpp?: float|null, variance_ppn?: float|null, variance_pph?: float|null}  $varianceOptions
      */
@@ -66,10 +67,10 @@ class SellPaymentVariance
             $transaction = Transaction::create([
                 'date' => $postDate,
                 'type' => Transaction::TYPE_ADJUST,
-                'sender_type' => (int) $counterparty->type,
-                'sender_id' => $counterparty->id,
-                'receiver_type' => Addrbook::TYPE_ACCOUNT,
-                'receiver_id' => $expenseAccount->id,
+                'sender_type' => Addrbook::TYPE_ACCOUNT,
+                'sender_id' => $expenseAccount->id,
+                'receiver_type' => (int) $counterparty->type,
+                'receiver_id' => $counterparty->id,
                 'invoice' => $invoice,
                 'notes' => sprintf(
                     'Selisih pembayaran sell #%d (Rp %s)',
