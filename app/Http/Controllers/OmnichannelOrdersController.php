@@ -1568,8 +1568,10 @@ class OmnichannelOrdersController extends Controller
         $eligibility = app(OmnichannelPostSellEligibility::class);
         $poster = app(OmnichannelShippedOrderPoster::class);
         $stockPresenter = app(OmnichannelOrderStockPostPresenter::class);
+        $sellPostGuard = app(MarketplaceSellPostGuard::class);
 
-        $canOffer = $stockPresenter->shouldShow($order);
+        $canOffer = $stockPresenter->shouldShow($order)
+            && ! $sellPostGuard->nativeAlreadyPosted($order);
         $diagnose = $poster->diagnosePrimarySkipReason($order);
         $liveBlockReason = $diagnose !== '(would post)' ? $diagnose : null;
         $canPost = $eligibility->canOfferManualPost($order) && $diagnose === '(would post)';
