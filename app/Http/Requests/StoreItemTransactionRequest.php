@@ -3,9 +3,11 @@
 namespace App\Http\Requests;
 
 use App\Models\Addrbook;
+use App\Models\ReportingEntity;
 use App\Models\Transaction;
 use App\Services\Jubelio\JubelioUnlinkedSubmitGuard;
 use App\Support\ItemQuantityValidator;
+use App\Support\SellPaymentTotals;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -15,6 +17,8 @@ class StoreItemTransactionRequest extends FormRequest
     public function rules(): array
     {
         $creatingCashIn = $this->boolean('create_cash_in');
+        $creatingShipping = $creatingCashIn && $this->boolean('create_shipping_cash_in');
+        $feeAdjust = $creatingCashIn && $this->boolean('create_fee_adjust');
 
         return [
             'date' => ['required', 'date'],
@@ -37,6 +41,16 @@ class StoreItemTransactionRequest extends FormRequest
             'cash_in_amount' => [$creatingCashIn ? 'required' : 'nullable', 'numeric', 'min:0.01'],
             'cash_in_account_id' => [$creatingCashIn ? 'required' : 'nullable', 'integer', 'exists:customers,id'],
             'cash_in_date' => ['nullable', 'date'],
+            'cash_in_sell_remaining' => [$feeAdjust ? 'required' : 'nullable', 'numeric', 'min:0.01'],
+            'create_shipping_cash_in' => ['sometimes', 'boolean'],
+            'shipping_amount' => [$creatingShipping ? 'required' : 'nullable', 'numeric', 'min:0.01'],
+            'create_fee_adjust' => ['sometimes', 'boolean'],
+            'variance_expense_addrbook_id' => [$feeAdjust ? 'required' : 'nullable', 'integer', 'exists:customers,id'],
+            'variance_record_ppn' => ['sometimes', 'boolean'],
+            'variance_record_pph' => ['sometimes', 'boolean'],
+            'variance_ppn_dpp' => ['nullable', 'numeric', 'min:0'],
+            'variance_ppn' => ['nullable', 'numeric', 'min:0'],
+            'variance_pph' => ['nullable', 'numeric', 'min:0'],
         ];
     }
 
@@ -147,6 +161,44 @@ class StoreItemTransactionRequest extends FormRequest
             if (! $account || (int) $account->type !== Addrbook::TYPE_BANK) {
                 $validator->errors()->add('cash_in_account_id', 'Select a bank account.');
             }
+
+            $expenseId = (int) $this->input('variance_expense_addrbook_id');
+            if ($expenseId > 0) {
+                $expense = Addrbook::query()->find($expenseId);
+                if (! $expense || (int) $expense->type !== Addrbook::TYPE_ACCOUNT) {
+                    $validator->errors()->add('variance_expense_addrbook_id', 'Variance expense account must be a ledger account.');
+                }
+            }
+
+            if ($this->boolean('create_fee_adjust')) {
+                $user = $this->user();
+                if (! $user?->can(Transaction::getPermissions()['type-adjust'])) {
+                    $validator->errors()->add('create_fee_adjust', 'You do not have permission to create adjustment transactions.');
+                }
+
+                $remaining = round(max(0, abs((float) $this->input('cash_in_sell_remaining'))), 2);
+                $amount = round(abs((float) $this->input('cash_in_amount')), 2);
+                $selisih = SellPaymentTotals::resolveFeeAdjustSelisih($remaining, $amount);
+                if ($selisih === null || $selisih < 0.01) {
+                    $validator->errors()->add(
+                        'create_fee_adjust',
+                        'No selisih to post for this amount and remaining balance.',
+                    );
+                } elseif ($expenseId < 1) {
+                    $validator->errors()->add(
+                        'variance_expense_addrbook_id',
+                        'Choose an expense ledger account for the bank fee / potongan selisih.',
+                    );
+                }
+            }
+
+            $recordPpn = filter_var($this->input('variance_record_ppn', false), FILTER_VALIDATE_BOOLEAN);
+            if ($recordPpn && $accountId > 0) {
+                $entity = ReportingEntity::findActiveForBank($accountId);
+                if (! $entity?->is_pkp) {
+                    $validator->errors()->add('variance_record_ppn', 'PPN on variance is only for PKP reporting entities.');
+                }
+            }
         });
     }
 
@@ -156,7 +208,7 @@ class StoreItemTransactionRequest extends FormRequest
     }
 
     /**
-     * @return array{date: string|null, account_id: int, amount: float}|null
+     * @return array<string, mixed>|null
      */
     public function cashInPayload(): ?array
     {
@@ -170,6 +222,19 @@ class StoreItemTransactionRequest extends FormRequest
             'date' => $data['cash_in_date'] ?? null,
             'account_id' => (int) $data['cash_in_account_id'],
             'amount' => (float) $data['cash_in_amount'],
+            'shipping_amount' => $this->boolean('create_shipping_cash_in')
+                ? (float) ($data['shipping_amount'] ?? 0)
+                : 0,
+            'create_fee_adjust' => $this->boolean('create_fee_adjust'),
+            'sell_remaining' => isset($data['cash_in_sell_remaining'])
+                ? (float) $data['cash_in_sell_remaining']
+                : null,
+            'variance_expense_addrbook_id' => $data['variance_expense_addrbook_id'] ?? null,
+            'variance_record_ppn' => $this->boolean('variance_record_ppn'),
+            'variance_record_pph' => $this->boolean('variance_record_pph'),
+            'variance_ppn_dpp' => $data['variance_ppn_dpp'] ?? null,
+            'variance_ppn' => $data['variance_ppn'] ?? null,
+            'variance_pph' => $data['variance_pph'] ?? null,
         ];
     }
 

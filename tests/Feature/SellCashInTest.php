@@ -399,6 +399,70 @@ it('does not show the cash in switch on the buy create form', function () {
         ->assertDontSee('data-testid="sell-cash-in-switch"', false);
 });
 
+it('creates shipping and fee adjust cash ins from the sell create form', function () {
+    $item = Item::factory()->create(['price' => 100_000, 'cost' => 20_000]);
+    WarehouseItem::create([
+        'warehouse_id' => $this->warehouse->id,
+        'item_id' => $item->id,
+        'warehouse_type' => Addrbook::TYPE_WAREHOUSE,
+        'quantity' => 20,
+    ]);
+    $expense = Addrbook::factory()->create([
+        'type' => Addrbook::TYPE_ACCOUNT,
+        'name' => 'Bank Fee',
+    ]);
+
+    $this->actingAs($this->user)
+        ->post(route('transactions.store'), [
+            'date' => now()->toDateString(),
+            'type' => 'sell',
+            'sender_id' => $this->warehouse->id,
+            'receiver_id' => $this->customer->id,
+            'invoice' => 'INV/SELL/CASH/SPLIT',
+            'items' => [[
+                'item_id' => $item->id,
+                'quantity' => 1,
+                'price' => 100_000,
+                'discount' => 0,
+            ]],
+            'create_cash_in' => true,
+            'cash_in_amount' => 98_000,
+            'cash_in_sell_remaining' => 100_000,
+            'cash_in_account_id' => $this->bank->id,
+            'create_shipping_cash_in' => true,
+            'shipping_amount' => 25_000,
+            'create_fee_adjust' => true,
+            'variance_expense_addrbook_id' => $expense->id,
+        ])
+        ->assertRedirect();
+
+    $cashIns = Transaction::query()
+        ->where('type', Transaction::TYPE_CASH_IN)
+        ->where('invoice', 'INV/SELL/CASH/SPLIT')
+        ->orderBy('id')
+        ->get();
+
+    $adjust = Transaction::query()
+        ->where('type', Transaction::TYPE_ADJUST)
+        ->where('invoice', 'INV/SELL/CASH/SPLIT')
+        ->first();
+
+    expect($cashIns)->toHaveCount(2)
+        ->and((float) $cashIns[0]->total)->toBe(98_000.0)
+        ->and((float) $cashIns[1]->total)->toBe(25_000.0)
+        ->and($adjust)->not->toBeNull()
+        ->and((float) $adjust->total)->toBe(2_000.0);
+});
+
+it('shows shipping and fee adjust toggles on sell create page', function () {
+    $this->actingAs($this->user)
+        ->get(route('transactions.create', ['type' => 'sell']))
+        ->assertOk()
+        ->assertSee('data-testid="sell-cash-in-shipping-switch"', false)
+        ->assertSee('data-testid="sell-cash-in-fee-adjust-switch"', false)
+        ->assertSee('Invoice amount (Rp)', false);
+});
+
 it('creates a matching cash in when the sell form switch is on', function () {
     $item = Item::factory()->create(['price' => 50_000, 'cost' => 20_000]);
     WarehouseItem::create([
@@ -716,6 +780,99 @@ it('creates a separate shipping cash in with the same invoice', function () {
         ->and((float) $cashIns[0]->total)->toBe(1_450_000.0)
         ->and((float) $cashIns[1]->total)->toBe(50_000.0)
         ->and($cashIns[1]->notes)->toBe('Ongkir / biaya kirim');
+});
+
+it('allows fee adjust submit when invoice bank amount is below unsigned remaining', function () {
+    $expense = Addrbook::factory()->create(['type' => Addrbook::TYPE_ACCOUNT, 'name' => 'Biaya Bank']);
+
+    $html = $this->actingAs($this->user)
+        ->get(route('transactions.show', $this->sell))
+        ->assertOk()
+        ->getContent();
+
+    expect($html)->toContain('\u0022sellRemaining\u0022:1500000');
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_CASH_IN,
+        'invoice' => $this->sell->invoice,
+        'sender_type' => (string) Addrbook::TYPE_CUSTOMER,
+        'sender_id' => $this->customer->id,
+        'receiver_type' => (string) Addrbook::TYPE_BANK,
+        'receiver_id' => $this->bank->id,
+        'total' => 1_445_000,
+        'real_total' => 1_445_000,
+        'status' => Transaction::STATUS_COMPLETED,
+        'user_id' => $this->user->id,
+    ]);
+
+    $html = $this->actingAs($this->user)
+        ->get(route('transactions.show', $this->sell->fresh()))
+        ->assertOk()
+        ->getContent();
+
+    expect($html)->toContain('\u0022sellRemaining\u0022:55000');
+
+    $this->actingAs($this->user)
+        ->post(route('transactions.sell-cash-in.store', $this->sell), [
+            'amount' => 52_000,
+            'account_id' => $this->bank->id,
+            'create_fee_adjust' => true,
+            'variance_expense_addrbook_id' => $expense->id,
+            'date' => '2026-08-22',
+        ])
+        ->assertRedirect(route('transactions.show', $this->sell))
+        ->assertSessionHas('success', 'Cash In and fee adjustment created.');
+});
+
+it('posts selisih-only adjust when amount equals remaining after partial cash in', function () {
+    $expense = Addrbook::factory()->create(['type' => Addrbook::TYPE_ACCOUNT, 'name' => 'Biaya Bank']);
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_CASH_IN,
+        'invoice' => $this->sell->invoice,
+        'sender_type' => (string) Addrbook::TYPE_CUSTOMER,
+        'sender_id' => $this->customer->id,
+        'receiver_type' => (string) Addrbook::TYPE_BANK,
+        'receiver_id' => $this->bank->id,
+        'total' => 1_445_000,
+        'real_total' => 1_445_000,
+        'status' => Transaction::STATUS_COMPLETED,
+        'user_id' => $this->user->id,
+    ]);
+
+    $cashInCountBefore = Transaction::query()
+        ->where('type', Transaction::TYPE_CASH_IN)
+        ->where('invoice', $this->sell->invoice)
+        ->count();
+
+    expect($cashInCountBefore)->toBe(1);
+
+    $this->actingAs($this->user)
+        ->post(route('transactions.sell-cash-in.store', $this->sell), [
+            'amount' => 55_000,
+            'account_id' => $this->bank->id,
+            'create_fee_adjust' => true,
+            'variance_expense_addrbook_id' => $expense->id,
+            'date' => '2026-08-22',
+        ])
+        ->assertRedirect(route('transactions.show', $this->sell))
+        ->assertSessionHas('success', 'Fee adjustment (selisih) created.');
+
+    $cashInCountAfter = Transaction::query()
+        ->where('type', Transaction::TYPE_CASH_IN)
+        ->where('invoice', $this->sell->invoice)
+        ->count();
+
+    expect($cashInCountAfter)->toBe(1);
+
+    $adjust = Transaction::query()
+        ->where('type', Transaction::TYPE_ADJUST)
+        ->where('invoice', $this->sell->invoice)
+        ->first();
+
+    expect($adjust)->not->toBeNull()
+        ->and((float) $adjust->total)->toBe(55_000.0)
+        ->and((int) $adjust->receiver_id)->toBe($expense->id);
 });
 
 it('creates fee adjustment when bank invoice amount is below sell remaining', function () {

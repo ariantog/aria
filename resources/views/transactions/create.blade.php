@@ -554,7 +554,7 @@
                         <div class="flex items-start justify-between gap-3">
                             <div>
                                 <div class="text-sm font-medium text-gray-900">Cash In</div>
-                                <p class="text-xs text-gray-500">Create a cash in with the same invoice. Sender is this sell’s receiver.</p>
+                                <p class="text-xs text-gray-500">Same invoice as this sell. Split ongkir or post bank-fee selisih as Adjust.</p>
                             </div>
                             <label class="inline-flex cursor-pointer items-center gap-2">
                                 <span class="text-xs font-medium text-gray-600" x-text="form.cash_in_enabled ? 'On' : 'Off'">Off</span>
@@ -577,10 +577,10 @@
                                        :class="!cashInDateValid() ? 'border-red-400 bg-red-50' : 'border-gray-300'">
                             </div>
                             <div>
-                                <label for="create-cash-in-amount" class="mb-1 block text-xs font-medium text-gray-700">Amount (Rp)</label>
+                                <label for="create-cash-in-amount" class="mb-1 block text-xs font-medium text-gray-700">Invoice amount (Rp)</label>
                                 <input type="number" id="create-cash-in-amount" min="0.01" step="any"
                                        x-model.number="form.cash_in_amount"
-                                       @input="cashInAmountManual = true"
+                                       @input="cashInAmountManual = true; onCashInAmountInput()"
                                        data-testid="sell-cash-in-amount"
                                        class="w-full rounded-lg border px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                                        :class="!cashInAmountValid() ? 'border-red-400 bg-red-50' : 'border-gray-300'">
@@ -588,6 +588,7 @@
                             <div>
                                 <label for="create-cash-in-bank" class="mb-1 block text-xs font-medium text-gray-700">Bank</label>
                                 <select id="create-cash-in-bank" x-model="form.cash_in_account_id"
+                                        @change="onCashInBankChange()"
                                         data-testid="sell-cash-in-bank"
                                         class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500">
                                     <option value="">Select bank account…</option>
@@ -596,6 +597,81 @@
                                     @endforeach
                                 </select>
                             </div>
+                            <div class="rounded-lg border border-gray-200 bg-white/80 p-3 space-y-3">
+                                <div class="flex items-center justify-between gap-3">
+                                    <div>
+                                        <p class="text-xs font-medium text-gray-800">Separate ongkir cash-in</p>
+                                    </div>
+                                    <label class="inline-flex cursor-pointer items-center gap-2">
+                                        <span class="text-xs text-gray-600" x-text="form.cash_in_shipping_enabled ? 'On' : 'Off'"></span>
+                                        <span class="relative inline-flex h-5 w-9 shrink-0 items-center">
+                                            <input type="checkbox" x-model="form.cash_in_shipping_enabled"
+                                                   data-testid="sell-cash-in-shipping-switch"
+                                                   class="peer sr-only">
+                                            <span class="absolute inset-0 rounded-full bg-gray-300 peer-checked:bg-blue-600"></span>
+                                            <span class="absolute left-0.5 h-4 w-4 rounded-full bg-white shadow transition peer-checked:translate-x-4"></span>
+                                        </span>
+                                    </label>
+                                </div>
+                                <div x-show="form.cash_in_shipping_enabled" x-cloak>
+                                    <label for="create-cash-in-shipping-amount" class="mb-1 block text-xs font-medium text-gray-700">Ongkir amount (Rp)</label>
+                                    <input type="number" id="create-cash-in-shipping-amount" min="0.01" step="any"
+                                           x-model.number="form.cash_in_shipping_amount"
+                                           data-testid="sell-cash-in-shipping-amount"
+                                           class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+                                </div>
+                                <p x-show="form.cash_in_shipping_enabled && cashInAmountValid() && cashInShippingValid()" x-cloak
+                                   class="text-[10px] text-gray-600">
+                                    Bank total: <span class="font-medium tabular-nums" x-text="'Rp ' + formatAmountId(cashInBankTotal())"></span>
+                                </p>
+                            </div>
+                            @if($sellCashIn['can_create_fee_adjust'] ?? false)
+                            <div class="rounded-lg border border-amber-100 bg-amber-50/50 p-3 space-y-3">
+                                <div class="flex items-center justify-between gap-3">
+                                    <div>
+                                        <p class="text-xs font-medium text-gray-800">Balance selisih (bank fee)</p>
+                                    </div>
+                                    <label class="inline-flex cursor-pointer items-center gap-2">
+                                        <span class="text-xs text-gray-600" x-text="form.cash_in_fee_adjust_enabled ? 'On' : 'Off'"></span>
+                                        <span class="relative inline-flex h-5 w-9 shrink-0 items-center">
+                                            <input type="checkbox" x-model="form.cash_in_fee_adjust_enabled"
+                                                   @change="onCashInFeeAdjustToggle()"
+                                                   data-testid="sell-cash-in-fee-adjust-switch"
+                                                   class="peer sr-only">
+                                            <span class="absolute inset-0 rounded-full bg-gray-300 peer-checked:bg-amber-600"></span>
+                                            <span class="absolute left-0.5 h-4 w-4 rounded-full bg-white shadow transition peer-checked:translate-x-4"></span>
+                                        </span>
+                                    </label>
+                                </div>
+                                <div x-show="form.cash_in_fee_adjust_enabled" x-cloak class="space-y-2">
+                                    <div>
+                                        <label for="create-cash-in-variance" class="mb-1 block text-xs text-gray-600">Expense ledger</label>
+                                        <select id="create-cash-in-variance" x-model="form.cash_in_variance_expense_id"
+                                                @change="syncCashInVarianceTax()"
+                                                data-testid="sell-cash-in-variance-expense"
+                                                class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+                                            <option value="">Select expense account…</option>
+                                            @foreach(($sellCashIn['expense_accounts'] ?? []) as $account)
+                                            <option value="{{ $account->id }}">{{ $account->name }}</option>
+                                            @endforeach
+                                        </select>
+                                        <p x-show="cashInVarianceTaxBase() >= 0.01" x-cloak class="mt-1 text-[10px] text-amber-800">
+                                            Selisih: <span class="font-medium tabular-nums" x-text="'Rp ' + formatAmountId(cashInVarianceTaxBase())"></span>
+                                        </p>
+                                    </div>
+                                    <div class="rounded-lg border border-dashed border-gray-200 bg-white/80 px-3 py-2"
+                                         x-show="cashInVarianceEntityIsPkp && cashInVarianceTaxBase() >= 0.01" x-cloak>
+                                        <label class="inline-flex items-center gap-2 text-xs font-medium text-gray-700">
+                                            <input type="checkbox" x-model.boolean="cashInVarianceTax.record_ppn"
+                                                   @change="onCashInVarianceRecordPpnToggle()"
+                                                   class="rounded border-gray-300 text-blue-600"
+                                                   data-testid="sell-cash-in-variance-record-ppn">
+                                            Record PPN masukan (selisih)
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+                            @endif
                         </div>
                     </div>
                     @endif
@@ -682,6 +758,9 @@ const _CanSellCashIn = @js((bool) ($type === 'sell' && ($sellCashIn['can_create'
 const _CashInDefaultAccount = @js($sellCashIn['default_account'] ?? null);
 const _CashInDefaultDate = @js($sellCashIn['default_date'] ?? null);
 const _CashInMinDate = @js($sellCashIn['min_date'] ?? '');
+const _CashInPkpBankIds = @js($type === 'sell' ? ($sellCashIn['pkp_bank_ids'] ?? []) : []);
+const _CashInPpnRate = @js($type === 'sell' ? (float) ($sellCashIn['ppn_rate'] ?? 11) : 11);
+const _CashInPphRate = @js($type === 'sell' ? (float) ($sellCashIn['pph_rate'] ?? 10) : 10);
 const _SystemPpnIncludedDefault = @js((bool) ($ppn_included_system_default ?? true));
 
 function isFrontCameraLabel(label) {
@@ -779,9 +858,15 @@ function createTransaction() {
             cash_in_amount: null,
             cash_in_account_id: '',
             cash_in_date: _CashInDefaultDate || startDate,
+            cash_in_shipping_enabled: false,
+            cash_in_shipping_amount: null,
+            cash_in_fee_adjust_enabled: false,
+            cash_in_variance_expense_id: '',
             ppn_included: _SystemPpnIncludedDefault,
         },
         cashInAmountManual: false,
+        cashInVarianceEntityIsPkp: _CashInPkpBankIds.includes(Number(_CashInDefaultAccount?.id || 0)),
+        cashInVarianceTax: { record_ppn: false, record_pph: false, ppn_manual: false },
 
         init() {
             if (this._initialized) return;
@@ -1033,6 +1118,74 @@ function createTransaction() {
             if (!_CanSellCashIn || !this.form.cash_in_enabled) return true;
             return !!this.form.cash_in_account_id;
         },
+        cashInShippingValid() {
+            if (!_CanSellCashIn || !this.form.cash_in_enabled || !this.form.cash_in_shipping_enabled) return true;
+            return Number(this.form.cash_in_shipping_amount) >= 0.01;
+        },
+        cashInFeeAdjustValid() {
+            if (!_CanSellCashIn || !this.form.cash_in_enabled || !this.form.cash_in_fee_adjust_enabled) return true;
+            if (this.cashInVarianceTaxBase() < 0.01) return false;
+            return !!this.form.cash_in_variance_expense_id;
+        },
+        cashInUnsignedAmount(value) {
+            const n = Number(value);
+            if (!Number.isFinite(n)) return 0;
+            return Math.round(Math.abs(n) * 100) / 100;
+        },
+        cashInSellRemaining() {
+            return this.cashInUnsignedAmount(this.form.grand_total);
+        },
+        cashInVarianceTaxBase() {
+            if (!this.form.cash_in_fee_adjust_enabled) return 0;
+            const bank = this.cashInUnsignedAmount(this.form.cash_in_amount);
+            const remaining = this.cashInSellRemaining();
+            if (remaining < 0.01) return 0;
+            if (bank >= remaining - 0.01) {
+                return bank <= remaining + 0.01 ? remaining : 0;
+            }
+            return Math.round((remaining - bank) * 100) / 100;
+        },
+        cashInBankTotal() {
+            let t = Number(this.form.cash_in_amount || 0);
+            if (this.form.cash_in_shipping_enabled) t += Number(this.form.cash_in_shipping_amount || 0);
+            return Math.round(t * 100) / 100;
+        },
+        onCashInBankChange() {
+            const id = parseInt(this.form.cash_in_account_id, 10);
+            this.cashInVarianceEntityIsPkp = _CashInPkpBankIds.includes(id);
+            if (!this.cashInVarianceEntityIsPkp) {
+                this.cashInVarianceTax.record_ppn = false;
+            }
+        },
+        onCashInAmountInput() {
+            if (this.cashInVarianceTax.record_ppn && !this.cashInVarianceTax.ppn_manual) {
+                this.syncCashInVarianceTax();
+            }
+        },
+        onCashInFeeAdjustToggle() {
+            if (!this.form.cash_in_fee_adjust_enabled) {
+                this.form.cash_in_variance_expense_id = '';
+                this.cashInVarianceTax.record_ppn = false;
+            }
+        },
+        syncCashInVarianceTax() {
+            if (!this.cashInVarianceTax.record_ppn) return;
+            const payment = this.cashInVarianceTaxBase();
+            if (payment < 0.01) return;
+            const ppnRate = _CashInPpnRate / 100;
+            const pphRate = this.cashInVarianceTax.record_pph ? (_CashInPphRate / 100) : 0;
+            const divisor = 1 + ppnRate - pphRate;
+            this.cashInVarianceTax.ppn_dpp = Math.round(payment / divisor * 100) / 100;
+            this.cashInVarianceTax.ppn = Math.round(this.cashInVarianceTax.ppn_dpp * ppnRate * 100) / 100;
+        },
+        onCashInVarianceRecordPpnToggle() {
+            if (!this.cashInVarianceTax.record_ppn) {
+                this.cashInVarianceTax.record_pph = false;
+                this.cashInVarianceTax.ppn_manual = false;
+            } else {
+                this.syncCashInVarianceTax();
+            }
+        },
         onCashInToggle() {
             if (this.form.cash_in_enabled) {
                 this.syncCashInAmountFromTotal();
@@ -1054,6 +1207,8 @@ function createTransaction() {
                 && this.cashInDateValid()
                 && this.cashInAmountValid()
                 && this.cashInAccountValid()
+                && this.cashInShippingValid()
+                && this.cashInFeeAdjustValid()
                 && !this.jubelioUnlinkedSubmitBlocked();
         },
 
@@ -2082,6 +2237,19 @@ function createTransaction() {
                 cash_in_amount: _CanSellCashIn && this.form.cash_in_enabled ? Number(this.form.cash_in_amount || 0) : null,
                 cash_in_account_id: _CanSellCashIn && this.form.cash_in_enabled ? this.form.cash_in_account_id : null,
                 cash_in_date: _CanSellCashIn && this.form.cash_in_enabled ? (this.form.cash_in_date || null) : null,
+                cash_in_sell_remaining: _CanSellCashIn && this.form.cash_in_enabled && this.form.cash_in_fee_adjust_enabled
+                    ? this.cashInSellRemaining() : null,
+                create_shipping_cash_in: !!(_CanSellCashIn && this.form.cash_in_enabled && this.form.cash_in_shipping_enabled),
+                shipping_amount: _CanSellCashIn && this.form.cash_in_enabled && this.form.cash_in_shipping_enabled
+                    ? Number(this.form.cash_in_shipping_amount || 0) : null,
+                create_fee_adjust: !!(_CanSellCashIn && this.form.cash_in_enabled && this.form.cash_in_fee_adjust_enabled),
+                variance_expense_addrbook_id: _CanSellCashIn && this.form.cash_in_enabled && this.form.cash_in_fee_adjust_enabled
+                    ? (this.form.cash_in_variance_expense_id || null) : null,
+                variance_record_ppn: !!(this.cashInVarianceTax.record_ppn),
+                variance_record_pph: !!(this.cashInVarianceTax.record_pph),
+                variance_ppn_dpp: this.cashInVarianceTax.ppn_dpp,
+                variance_ppn: this.cashInVarianceTax.ppn,
+                variance_pph: this.cashInVarianceTax.pph,
             };
 
             try {

@@ -8,6 +8,7 @@ use App\Services\SellCashInPresenter;
 use App\Services\SellPaymentVariance;
 use App\Services\StandaloneInvoiceSettlement;
 use App\Services\TransactionService;
+use App\Support\SellPaymentTotals;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -54,17 +55,29 @@ class CreateCashInFromSell
             ]);
         }
 
-        $amount = (float) $data['amount'];
-        if ($amount < 0.01) {
+        $amount = round(abs((float) $data['amount']), 2);
+        $shippingAmount = round(max(0, (float) ($data['shipping_amount'] ?? 0)), 2);
+        $remaining = round(max(0, abs((float) ($data['sell_remaining'] ?? $sell->displayGrandTotal()))), 2);
+        $feeAdjust = filter_var($data['create_fee_adjust'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $selisihOnly = $feeAdjust && SellPaymentTotals::selisihOnlyClose($remaining, $amount);
+        $invoiceCashInAmount = $selisihOnly ? 0.0 : $amount;
+
+        if ($invoiceCashInAmount < 0.01 && $shippingAmount < 0.01 && ! $feeAdjust) {
             throw ValidationException::withMessages([
                 'amount' => ['Amount must be at least 0.01.'],
             ]);
         }
 
-        $shippingAmount = (float) ($data['shipping_amount'] ?? 0);
-        if ($shippingAmount < 0) {
+        if ($feeAdjust) {
+            $selisih = SellPaymentTotals::resolveFeeAdjustSelisih($remaining, $amount);
+            if ($selisih === null || $selisih < 0.01) {
+                throw ValidationException::withMessages([
+                    'create_fee_adjust' => 'No selisih to post — lower the amount below remaining or turn off fee adjust.',
+                ]);
+            }
+        } elseif ($invoiceCashInAmount < 0.01) {
             throw ValidationException::withMessages([
-                'shipping_amount' => ['Shipping amount cannot be negative.'],
+                'amount' => ['Amount must be at least 0.01.'],
             ]);
         }
 
@@ -73,18 +86,21 @@ class CreateCashInFromSell
             : Carbon::today()->toDateString();
 
         $invoice = $sell->invoice ?: (string) $sell->id;
-        $cashIns = [];
 
-        return DB::transaction(function () use ($sell, $contactId, $contactType, $account, $date, $amount, $shippingAmount, $invoice, $data, &$cashIns) {
-            $cashIns[] = $this->createCashInRow(
-                $contactId,
-                $contactType,
-                $account,
-                $date,
-                $amount,
-                $invoice,
-                null,
-            );
+        return DB::transaction(function () use ($sell, $contactId, $contactType, $account, $date, $invoiceCashInAmount, $shippingAmount, $invoice, $data, $remaining, $feeAdjust, $selisihOnly) {
+            $cashIns = [];
+
+            if ($invoiceCashInAmount >= 0.01) {
+                $cashIns[] = $this->createCashInRow(
+                    $contactId,
+                    $contactType,
+                    $account,
+                    $date,
+                    $invoiceCashInAmount,
+                    $invoice,
+                    null,
+                );
+            }
 
             if ($shippingAmount >= 0.01) {
                 $cashIns[] = $this->createCashInRow(
@@ -99,21 +115,25 @@ class CreateCashInFromSell
             }
 
             $variance = null;
-            if (filter_var($data['create_fee_adjust'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
-                $remaining = isset($data['sell_remaining'])
-                    ? (float) $data['sell_remaining']
-                    : $sell->displayGrandTotal();
+            if ($feeAdjust) {
                 $expenseId = (int) ($data['variance_expense_addrbook_id'] ?? 0);
                 if ($expenseId > 0) {
+                    $bankForVariance = $selisihOnly ? 0.0 : $invoiceCashInAmount;
                     $variance = app(SellPaymentVariance::class)->execute(
                         $sell,
                         $remaining,
-                        $amount,
+                        $bankForVariance,
                         $expenseId,
                         $date,
                         $data,
                     );
                 }
+            }
+
+            if ($cashIns === [] && $variance === null) {
+                throw ValidationException::withMessages([
+                    'amount' => ['Nothing to create — check amount, ongkir, or fee adjust settings.'],
+                ]);
             }
 
             app(StandaloneInvoiceSettlement::class)

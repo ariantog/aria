@@ -39,7 +39,7 @@
     $initialAmount = $hasCashInErrors && old('amount') !== null ? (float) old('amount') : $defaultAmount;
     $showCard = $sellCashIn && ($transaction || $invoiceOnly) && ($canCreate || $linked->isNotEmpty());
     $canCreateFeeAdjust = (bool) ($sellCashIn['can_create_fee_adjust'] ?? false);
-    $sellRemaining = (float) ($sellCashIn['remaining'] ?? $defaultAmount);
+    $sellRemaining = round(max(0, abs((float) ($sellCashIn['remaining'] ?? $defaultAmount))), 2);
     $expenseAccounts = $sellCashIn['expense_accounts'] ?? collect();
     $ppnRate = (float) ($sellCashIn['ppn_rate'] ?? 11);
     $pphRate = (float) ($sellCashIn['pph_rate'] ?? 10);
@@ -64,6 +64,7 @@
          'shippingEnabled' => (bool) old('create_shipping_cash_in'),
          'shippingAmount' => (float) old('shipping_amount', 0),
          'feeAdjustEnabled' => (bool) old('create_fee_adjust'),
+         'autoEnable' => (bool) $autoEnable,
          'canCreateFeeAdjust' => $canCreateFeeAdjust,
          'varianceExpenseId' => (string) old('variance_expense_addrbook_id', ''),
          'ppnRate' => $ppnRate,
@@ -177,7 +178,7 @@
             </div>
             @endif
             <div @class([
-                'grid grid-cols-1 gap-4',
+                'grid grid-cols-1 items-end gap-4',
                 'sm:grid-cols-2' => $hideDate || $invoiceOnly,
                 'sm:grid-cols-3' => ! $hideDate && ! $invoiceOnly,
             ])>
@@ -196,7 +197,6 @@
                 @endif
                 <div>
                     <label for="sell-cash-in-amount" class="mb-1 block text-sm font-medium text-gray-700">Invoice amount (Rp)</label>
-                    <p class="mb-1 text-[10px] text-gray-500">Portion applied to this sell (not ongkir).</p>
                     <input type="number" id="sell-cash-in-amount" name="amount" min="0.01" step="any"
                            x-model.number="amount"
                            @input="onAmountChange()"
@@ -259,7 +259,7 @@
                 <div class="flex items-center justify-between gap-3">
                     <div>
                         <p class="text-sm font-medium text-gray-800">Balance selisih (bank fee / potongan)</p>
-                        <p class="text-[11px] text-gray-600">When invoice amount &lt; remaining sell balance, post Adjust to expense.</p>
+                        <p class="text-[11px] text-gray-600">Post outstanding gap to expense. Match remaining with fee adjust on to close via Adjust only (no extra invoice cash-in).</p>
                     </div>
                     <label class="inline-flex cursor-pointer items-center gap-2">
                         <span class="text-xs font-medium text-gray-600" x-text="feeAdjustEnabled ? 'On' : 'Off'"></span>
@@ -284,15 +284,7 @@
             @endif
         </div>
         <div class="flex items-center justify-end gap-3">
-            <p x-show="!canSubmit()" x-cloak class="mr-auto text-xs text-gray-400">
-                @if($invoiceOnly)
-                    Choose customer, bank, and amount to create cash in.
-                @elseif($hideDate)
-                    Choose a bank and amount to create cash in.
-                @else
-                    Fill required fields; enable fee adjust only when invoice amount is below remaining balance.
-                @endif
-            </p>
+            <p x-show="!canSubmit()" x-cloak class="mr-auto text-xs text-gray-400" x-text="submitHint()"></p>
             <button type="submit" :disabled="!canSubmit()"
                     data-testid="sell-cash-in-submit"
                     class="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500">
@@ -319,6 +311,7 @@ document.addEventListener('alpine:init', () => {
         shippingEnabled: !!config.shippingEnabled,
         shippingAmount: Number(config.shippingAmount || 0),
         feeAdjustEnabled: !!config.feeAdjustEnabled,
+        autoEnable: !!config.autoEnable,
         canCreateFeeAdjust: !!config.canCreateFeeAdjust,
         varianceExpenseId: config.varianceExpenseId || '',
         ppnRate: Number(config.ppnRate || 11),
@@ -346,14 +339,41 @@ document.addEventListener('alpine:init', () => {
             if (this.invoiceOnly) return !!this.senderId;
             return true;
         },
+        formActive() {
+            return this.autoEnable || this.enabled;
+        },
+        unsignedAmount(value) {
+            const n = Number(value);
+            if (!Number.isFinite(n)) return 0;
+            return Math.round(Math.abs(n) * 100) / 100;
+        },
+        invoiceBankAmount() {
+            return this.unsignedAmount(this.amount);
+        },
+        sellRemainingAmount() {
+            return this.unsignedAmount(this.sellRemaining);
+        },
         feeAdjustValid() {
             if (!this.feeAdjustEnabled) return true;
-            if (this.varianceTaxBase() < 0.01) return false;
-            return !!this.varianceExpenseId;
+            if (!this.varianceExpenseId) return false;
+            return this.varianceTaxBase() >= 0.01;
         },
         canSubmit() {
-            return this.enabled && this.dateValid() && this.amountValid() && this.shippingValid()
+            return this.formActive() && this.dateValid() && this.amountValid() && this.shippingValid()
                 && this.accountValid() && this.senderValid() && this.feeAdjustValid();
+        },
+        submitHint() {
+            if (!this.formActive()) return 'Turn on Cash In to create a payment.';
+            if (!this.dateValid()) return 'Choose a valid date.';
+            if (!this.amountValid()) return 'Enter the invoice amount (bank received for this sell).';
+            if (!this.shippingValid()) return 'Enter the ongkir amount or turn off separate ongkir.';
+            if (!this.accountValid()) return 'Select a bank account.';
+            if (this.invoiceOnly && !this.senderValid()) return 'Choose who paid.';
+            if (this.feeAdjustEnabled && this.varianceTaxBase() < 0.01) {
+                return 'Fee adjust needs selisih — enter bank received below remaining, or match remaining to post full gap as Adjust only.';
+            }
+            if (this.feeAdjustEnabled && !this.varianceExpenseId) return 'Choose an expense ledger for the selisih.';
+            return 'Complete the required fields above.';
         },
         bankTotal() {
             let t = Number(this.amount || 0);
@@ -362,9 +382,13 @@ document.addEventListener('alpine:init', () => {
         },
         varianceTaxBase() {
             if (!this.feeAdjustEnabled) return 0;
-            const bank = Number(this.amount || 0);
-            const diff = bank - this.sellRemaining;
-            return diff < -0.01 ? Math.round(Math.abs(diff) * 100) / 100 : 0;
+            const bank = this.invoiceBankAmount();
+            const remaining = this.sellRemainingAmount();
+            if (remaining < 0.01) return 0;
+            if (bank >= remaining - 0.01) {
+                return bank <= remaining + 0.01 ? remaining : 0;
+            }
+            return Math.round((remaining - bank) * 100) / 100;
         },
         onAmountChange() {
             if (this.tax.record_ppn && !this.tax.ppn_manual) this.syncTaxFromVariance();
