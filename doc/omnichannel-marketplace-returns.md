@@ -48,7 +48,7 @@ When **on**:
 - `OmnichannelReturnShopeeListingCorrector` on Shopee return webhooks
 - After Verify: all-channel listing push (`OmnichannelReturnVerifyBundleFollowUp`)
 
-When **off** (aria3 default): manual row pushes only.
+When **off** (aria3 default): manual row pushes only. Keep **`OMNICHANNEL_RETURN_LISTING_SYNC` unset or `false`** and this Fulfillment switch off; use **Push Shopee listing** / **Push semua channel listing** on the Returns row. **Verify still posts RETURN stock** — listing auto-sync is separate.
 
 Ops must **not** use `.env` `OMNICHANNEL_RETURN_LISTING_SYNC` for cutover — legacy code fallback when UI toggle is off.
 

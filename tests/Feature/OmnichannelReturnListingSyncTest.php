@@ -14,6 +14,7 @@ use App\Services\Marketplace\MarketplaceListingStockPusher;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelReturnShopeeListingCorrector;
+use App\Services\Marketplace\OmnichannelReturnVerifyBundleSettings;
 use App\Services\Marketplace\OmnichannelReturnVerifyListingPush;
 use App\Services\Shopee\ShopeeListingStockReader;
 use App\Services\Shopee\ShopeeListingStockWriter;
@@ -286,4 +287,79 @@ it('verify controller chains listing push messaging when flag on', function () {
     $response->assertRedirect();
     expect($response->getSession()->has('success') || $response->getSession()->has('warning'))
         ->toBeTrue('flash: '.json_encode($response->getSession()->all()));
+});
+
+describe('automatic Shopee return listing defaults off', function () {
+    it('keeps auto listing off without env flag or fulfillment UI toggle', function () {
+        $settings = app(OmnichannelReturnVerifyBundleSettings::class);
+
+        expect(config('marketplace.listing_push.return_listing_sync'))->toBeFalse()
+            ->and($settings->bundleEnabled())->toBeFalse()
+            ->and($settings->autoListingEnabled())->toBeFalse()
+            ->and(app(OmnichannelReturnShopeeListingCorrector::class)->enabled())->toBeFalse()
+            ->and(app(OmnichannelReturnVerifyListingPush::class)->verifyPushEnabled())->toBeFalse();
+    });
+
+    it('no-ops shopee TO_RETURN code 3 webhook listing correct when auto listing is off', function () {
+        $this->mock(MarketplaceListingStockPusher::class, function ($mock) {
+            $mock->shouldNotReceive('pushShopeeShopSellableForItem');
+        });
+
+        $payload = [
+            'code' => 3,
+            'shop_id' => 7001,
+            'data' => [
+                'ordersn' => 'DEFOFF-RET',
+                'status' => 'TO_RETURN',
+                'item_list' => [
+                    ['model_sku' => 'ANY-SKU', 'model_quantity_purchased' => 1],
+                ],
+            ],
+        ];
+
+        $stats = app(OmnichannelReturnShopeeListingCorrector::class)->applyFromPush($payload);
+
+        expect($stats)->toBe(['pushed' => 0, 'skipped' => 0, 'errors' => []]);
+    });
+
+    it('verify HTTP posts RETURN but does not invoke listing stock pusher when auto listing is off', function () {
+        $user = User::factory()->create(['id' => 1]);
+        $fixture = seedReturnListingPilotItem();
+
+        \App\Models\MarketplaceOrderShadow::create([
+            'channel' => \App\Models\MarketplaceOrderShadow::CHANNEL_SHOPEE,
+            'shop_id' => 7001,
+            'external_order_sn' => 'LSTRET',
+            'channel_status' => 'TO_RETURN',
+            'compare_status' => \App\Models\MarketplaceOrderShadow::COMPARE_PENDING,
+            'line_summary' => [
+                'lines' => [[
+                    'sku' => 'LST-PILOT-M',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 88001,
+                    'shopee_model_id' => 99001,
+                ]],
+            ],
+            'last_event_at' => now(),
+        ]);
+
+        $this->mock(MarketplaceListingStockPusher::class, function ($mock) {
+            $mock->shouldNotReceive('pushShopeeShopSellableForItem');
+            $mock->shouldNotReceive('pushAllChannelsForReturnLines');
+            $mock->shouldNotReceive('pushManualShopeeForReturnLines');
+            $mock->shouldNotReceive('pushManualAllChannelsForReturnLines');
+        });
+
+        $response = actingAs($user)
+            ->post(route('omnichannel.returns.verify', $fixture['order']));
+
+        $response->assertRedirect();
+        expect($response->getSession()->has('success') || $response->getSession()->has('warning'))
+            ->toBeTrue('flash: '.json_encode($response->getSession()->all()));
+
+        expect($fixture['order']->fresh()->return_verified_at)->not->toBeNull();
+        expect(Transaction::query()->where('type', Transaction::TYPE_RETURN)->exists())->toBeTrue();
+        expect(MarketplaceListingStockPush::query()->exists())->toBeFalse();
+    });
 });
