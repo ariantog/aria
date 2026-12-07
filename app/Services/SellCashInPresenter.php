@@ -133,10 +133,15 @@ class SellCashInPresenter
         }
 
         $data = $this->formData($user, $defaultAmount);
+        $notCancelled = (int) $transaction->status !== Transaction::STATUS_CANCELLED;
+        $canPostSelisih = $notCancelled
+            && $this->userCanCreateFeeAdjust($user)
+            && $sellRemaining > 0.009;
+
         if ($invoiceSettlement) {
             $invoice = $invoiceSettlement['invoice'] ?? null;
-            $data['can_create'] = $data['can_create']
-                && (int) $transaction->status !== Transaction::STATUS_CANCELLED
+            $data['can_create_cash_in'] = $data['can_create']
+                && $notCancelled
                 && $invoiceRemaining > 0.009;
             $data['auto_enable'] = true;
             $data['hide_date'] = true;
@@ -145,12 +150,20 @@ class SellCashInPresenter
             $data['remaining'] = $invoiceRemaining;
             $data['sell_total'] = $invoiceAmount > 0.009 ? $invoiceAmount : $sellTotal;
         } else {
-            $data['can_create'] = $data['can_create']
-                && (int) $transaction->status !== Transaction::STATUS_CANCELLED
+            $data['can_create_cash_in'] = $data['can_create']
+                && $notCancelled
                 && ! $linkingComplete;
             $data['paid_total'] = $paidTotal;
             $data['remaining'] = round($defaultAmount, 2);
             $data['sell_total'] = $sellTotal;
+        }
+
+        $data['can_post_selisih'] = $canPostSelisih;
+        $data['can_create'] = ($data['can_create_cash_in'] ?? false) || $canPostSelisih;
+        $data['sell_remaining_for_selisih'] = $sellRemaining;
+        if ($canPostSelisih && ! ($data['can_create_cash_in'] ?? false)) {
+            $data['auto_enable'] = true;
+            $data['default_fee_adjust'] = true;
         }
         $data['linked'] = $linkedCashIns;
 
