@@ -129,7 +129,9 @@
     @if($canCreate)
     <form method="POST" action="{{ $formAction }}"
           @if(! $autoEnable) x-show="enabled" x-cloak @endif
-          class="space-y-4 px-4 py-4 sm:px-5">
+          @submit="guardSellCashInSubmit($event)"
+          class="space-y-4 px-4 py-4 sm:px-5"
+          data-testid="sell-cash-in-form">
         @csrf
         @if($returnInvoiceId && ! $invoiceOnly)
             <input type="hidden" name="return_invoice_id" value="{{ $returnInvoiceId }}">
@@ -240,7 +242,8 @@
                     <label class="inline-flex cursor-pointer items-center gap-2">
                         <span class="text-xs font-medium text-gray-600" x-text="shippingEnabled ? 'On' : 'Off'"></span>
                         <span class="relative inline-flex h-6 w-11 shrink-0 items-center">
-                            <input type="checkbox" x-model="shippingEnabled" name="create_shipping_cash_in" value="1"
+                            <input type="hidden" name="create_shipping_cash_in" :value="shippingEnabled ? '1' : '0'">
+                            <input type="checkbox" x-model="shippingEnabled"
                                    class="peer sr-only" data-testid="sell-cash-in-shipping-switch">
                             <span class="absolute inset-0 rounded-full bg-gray-300 peer-checked:bg-blue-600"></span>
                             <span class="absolute left-0.5 h-5 w-5 rounded-full bg-white shadow transition peer-checked:translate-x-5"></span>
@@ -251,6 +254,7 @@
                     <label for="sell-cash-in-shipping-amount" class="mb-1 block text-xs font-medium text-gray-700">Ongkir amount (Rp)</label>
                     <input type="number" id="sell-cash-in-shipping-amount" name="shipping_amount" min="0.01" step="any"
                            x-model.number="shippingAmount"
+                           :disabled="!shippingEnabled"
                            data-testid="sell-cash-in-shipping-amount"
                            class="w-full rounded-lg border border-gray-300 px-3 py-2 text-right text-sm font-mono tabular-nums">
                     @error('shipping_amount')
@@ -261,7 +265,8 @@
                     Bank total (both cash-ins): <span class="font-medium tabular-nums" x-text="'Rp ' + formatAmountId(bankTotal())"></span>
                 </p>
             </div>
-            @if($canCreateFeeAdjust && $canPostSelisih)
+            @endif
+            @if(! $invoiceOnly && $canCreateFeeAdjust && $canPostSelisih)
             <div class="rounded-lg border border-amber-100 bg-amber-50/50 p-3 space-y-3">
                 <div class="flex items-center justify-between gap-3">
                     <div>
@@ -271,7 +276,8 @@
                     <label class="inline-flex cursor-pointer items-center gap-2">
                         <span class="text-xs font-medium text-gray-600" x-text="feeAdjustEnabled ? 'On' : 'Off'"></span>
                         <span class="relative inline-flex h-6 w-11 shrink-0 items-center">
-                            <input type="checkbox" x-model="feeAdjustEnabled" name="create_fee_adjust" value="1"
+                            <input type="hidden" name="create_fee_adjust" :value="feeAdjustEnabled ? '1' : '0'">
+                            <input type="checkbox" x-model="feeAdjustEnabled"
                                    @change="onFeeAdjustToggle()"
                                    class="peer sr-only" data-testid="sell-cash-in-fee-adjust-switch">
                             <span class="absolute inset-0 rounded-full bg-gray-300 peer-checked:bg-amber-600"></span>
@@ -288,16 +294,16 @@
                 @enderror
             </div>
             @endif
-            @endif
         </div>
         <div class="flex flex-wrap items-center justify-end gap-3">
             <p x-show="!canShowCashInSubmit() && !canShowSelisihSubmit()" x-cloak class="mr-auto text-xs text-gray-400" x-text="submitHint()"></p>
-            <button type="submit" x-show="canShowCashInSubmit()" x-cloak :disabled="!canShowCashInSubmit()"
+            <button type="submit" x-show="canShowCashInSubmit()" x-cloak
                     data-testid="sell-cash-in-submit"
                     class="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500">
                 Create Cash In
             </button>
-            <button type="submit" x-show="canShowSelisihSubmit()" x-cloak :disabled="!canShowSelisihSubmit()"
+            <button type="button" x-show="canShowSelisihSubmit()" x-cloak
+                    @click="submitSelisih($event)"
                     data-testid="sell-selisih-submit"
                     class="rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500">
                 Post selisih (Adjust)
@@ -400,6 +406,43 @@ document.addEventListener('alpine:init', () => {
                 return this.invoiceBankAmount() < this.sellRemainingAmount() - 0.01;
             }
             return false;
+        },
+        prepareFormFieldsForSubmit(form) {
+            const shippingAmount = form.querySelector('[name="shipping_amount"]');
+            if (shippingAmount) {
+                shippingAmount.disabled = !this.shippingEnabled;
+            }
+        },
+        guardSellCashInSubmit(event) {
+            if (this.canShowSelisihSubmit() && !this.canShowCashInSubmit()) {
+                event.preventDefault();
+                return;
+            }
+            if (!this.canShowCashInSubmit()) {
+                event.preventDefault();
+                return;
+            }
+            this.prepareFormFieldsForSubmit(event.target);
+        },
+        submitSelisih(event) {
+            if (!this.canShowSelisihSubmit()) {
+                return;
+            }
+            const form = event.target.closest('form');
+            if (!form) {
+                return;
+            }
+            this.prepareFormFieldsForSubmit(form);
+            if (typeof form.requestSubmit === 'function') {
+                const proxy = document.createElement('button');
+                proxy.type = 'submit';
+                proxy.hidden = true;
+                form.appendChild(proxy);
+                form.requestSubmit(proxy);
+                proxy.remove();
+            } else {
+                form.submit();
+            }
         },
         submitHint() {
             if (!this.formActive()) return 'Turn on Cash In to create a payment.';
