@@ -116,6 +116,10 @@ class MarketplaceChannelOrderOpsBucket
      */
     public function aggregateBucketCounts(Builder $baseQuery, string $channelFilter = 'all'): array
     {
+        if ($this->opsBucketCodeColumnAvailable()) {
+            return $this->aggregateBucketCountsByColumn($baseQuery);
+        }
+
         $parts = ['COUNT(*) AS `'.self::BUCKET_ALL.'`'];
 
         foreach (self::ALLOWED as $bucket) {
@@ -355,8 +359,20 @@ class MarketplaceChannelOrderOpsBucket
      */
     public function applyAllBucketSort(Builder $query): void
     {
-        $priorityCase = $this->unprocessedPriorityCaseSql();
         $query->getQuery()->orders = [];
+
+        if ($this->opsBucketCodeColumnAvailable()) {
+            $unprocessed = addslashes(self::BUCKET_UNPROCESSED);
+            $query->orderBy(new Expression(
+                "CASE WHEN ops_bucket_code = '{$unprocessed}' THEN 0 ELSE 1 END"
+            ))
+                ->orderByDesc('last_event_at')
+                ->orderByDesc('id');
+
+            return;
+        }
+
+        $priorityCase = $this->unprocessedPriorityCaseSql();
         $query->orderBy(new Expression($priorityCase))
             ->orderByDesc('last_event_at')
             ->orderByDesc('id');
