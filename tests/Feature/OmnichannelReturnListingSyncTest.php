@@ -14,6 +14,7 @@ use App\Services\Marketplace\MarketplaceListingStockPusher;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelReturnShopeeListingCorrector;
+use App\Services\Marketplace\OmnichannelReturnVerifyBundleSettings;
 use App\Services\Marketplace\OmnichannelReturnVerifyListingPush;
 use App\Services\Shopee\ShopeeListingStockReader;
 use App\Services\Shopee\ShopeeListingStockWriter;
@@ -287,4 +288,68 @@ it('verify controller chains listing push messaging when flag on', function () {
         ->post(route('omnichannel.returns.verify', $fixture['order']))
         ->assertRedirect()
         ->assertSessionHas('success');
+});
+
+describe('automatic Shopee return listing defaults off', function () {
+    it('keeps return_listing_sync false and verify bundle off without explicit env or settings', function () {
+        expect(config('marketplace.listing_push.return_listing_sync'))->toBeFalse()
+            ->and(config('marketplace.listing_push.allowlist_item_ids'))->toBe([])
+            ->and(app(OmnichannelReturnVerifyBundleSettings::class)->bundleEnabled())->toBeFalse()
+            ->and(app(OmnichannelReturnShopeeListingCorrector::class)->enabled())->toBeFalse()
+            ->and(app(OmnichannelReturnVerifyListingPush::class)->verifyPushEnabled())->toBeFalse();
+    });
+
+    it('no-ops shopee TO_RETURN code 3 webhook listing correct when return_listing_sync is off', function () {
+        $this->mock(MarketplaceListingStockPusher::class, function ($mock) {
+            $mock->shouldNotReceive('pushShopeeShopSellableForItem');
+        });
+
+        $payload = [
+            'code' => 3,
+            'shop_id' => 7001,
+            'data' => [
+                'ordersn' => 'DEFOFF-RET',
+                'status' => 'TO_RETURN',
+                'item_list' => [
+                    ['model_sku' => 'ANY-SKU', 'model_quantity_purchased' => 1],
+                ],
+            ],
+        ];
+
+        $stats = app(OmnichannelReturnShopeeListingCorrector::class)->applyFromPush($payload);
+
+        expect($stats)->toBe(['pushed' => 0, 'skipped' => 0, 'errors' => []]);
+    });
+
+    it('verify HTTP does not invoke listing stock pusher when flags are off', function () {
+        $user = User::factory()->create(['id' => 1]);
+        $fixture = seedReturnListingPilotItem();
+
+        \App\Models\MarketplaceOrderShadow::create([
+            'channel' => \App\Models\MarketplaceOrderShadow::CHANNEL_SHOPEE,
+            'shop_id' => 7001,
+            'external_order_sn' => 'LSTRET',
+            'channel_status' => 'TO_RETURN',
+            'compare_status' => \App\Models\MarketplaceOrderShadow::COMPARE_PENDING,
+            'line_summary' => [
+                'lines' => [['sku' => 'LST-PILOT-M', 'qty' => 1, 'amount' => 50000]],
+            ],
+            'last_event_at' => now(),
+        ]);
+
+        $this->mock(MarketplaceListingStockPusher::class, function ($mock) {
+            $mock->shouldNotReceive('pushShopeeShopSellableForItem');
+            $mock->shouldNotReceive('pushAllChannelsForReturnLines');
+            $mock->shouldNotReceive('pushManualShopeeForReturnLines');
+            $mock->shouldNotReceive('pushManualAllChannelsForReturnLines');
+        });
+
+        actingAs($user)
+            ->post(route('omnichannel.returns.verify', $fixture['order']))
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        expect($fixture['order']->fresh()->return_verified_at)->not->toBeNull();
+        expect(MarketplaceListingStockPush::query()->exists())->toBeFalse();
+    });
 });

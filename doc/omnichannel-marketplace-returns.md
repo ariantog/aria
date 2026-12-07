@@ -29,6 +29,10 @@ Audit rows: `marketplace_listing_stock_pushes` (idempotent per trigger × SKU ×
 
 TikTok/Tokopedia listing writes use Partner **Update Inventory** (`TikTokShopOpenApiService::updateProductInventory` → `TikTokListingStockWriter`); routed through `MarketplaceListingStockPusher` on verify multi-channel push and transaction show manual push when mapping + SKU link exist.
 
+## Maintainer checklist (aria3 — manual Shopee listing only)
+
+Until ops explicitly opts into automation: keep **`OMNICHANNEL_RETURN_LISTING_SYNC` unset or `false`** and **Settings → Fulfillment → Return verify bundle** off. Automatic Shopee listing deduct on return webhooks and post-verify listing push stay disabled; use **Push Shopee listing** / **Push semua channel listing** on the Returns row.
+
 ## Maintainer flags (`.env`)
 
 | Variable | Default | Purpose |
