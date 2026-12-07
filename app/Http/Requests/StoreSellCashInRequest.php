@@ -78,7 +78,8 @@ class StoreSellCashInRequest extends FormRequest
 
                 $invoiceSettlement = app(StandaloneInvoiceSettlement::class)->snapshotForTransaction($sell);
                 $formContext = app(SellCashInPresenter::class)->forSell($sell, $user, $invoiceSettlement);
-                $remaining = (float) ($formContext['remaining'] ?? $sell->displayGrandTotal());
+                $remaining = round(max(0, abs((float) ($formContext['remaining'] ?? $sell->displayGrandTotal()))), 2);
+                $amount = round(abs($amount), 2);
 
                 if ($amount >= $remaining - 0.01) {
                     $validator->errors()->add(

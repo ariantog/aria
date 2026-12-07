@@ -176,8 +176,8 @@ class StoreItemTransactionRequest extends FormRequest
                     $validator->errors()->add('create_fee_adjust', 'You do not have permission to create adjustment transactions.');
                 }
 
-                $remaining = (float) $this->input('cash_in_sell_remaining');
-                $amount = (float) $this->input('cash_in_amount');
+                $remaining = round(max(0, abs((float) $this->input('cash_in_sell_remaining'))), 2);
+                $amount = round(abs((float) $this->input('cash_in_amount')), 2);
                 if ($amount >= $remaining - 0.01) {
                     $validator->errors()->add(
                         'create_fee_adjust',

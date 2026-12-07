@@ -11,8 +11,8 @@ class SellPaymentTotals
      */
     public static function selisihAmount(float $sellRemaining, float $invoiceBankAmount): ?float
     {
-        $sellRemaining = round(max(0, $sellRemaining), 2);
-        $invoiceBankAmount = round(max(0, $invoiceBankAmount), 2);
+        $sellRemaining = round(max(0, abs($sellRemaining)), 2);
+        $invoiceBankAmount = round(max(0, abs($invoiceBankAmount)), 2);
 
         if ($invoiceBankAmount >= $sellRemaining - 0.01) {
             return null;

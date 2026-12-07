@@ -782,6 +782,48 @@ it('creates a separate shipping cash in with the same invoice', function () {
         ->and($cashIns[1]->notes)->toBe('Ongkir / biaya kirim');
 });
 
+it('allows fee adjust submit when invoice bank amount is below unsigned remaining', function () {
+    $expense = Addrbook::factory()->create(['type' => Addrbook::TYPE_ACCOUNT, 'name' => 'Biaya Bank']);
+
+    $html = $this->actingAs($this->user)
+        ->get(route('transactions.show', $this->sell))
+        ->assertOk()
+        ->getContent();
+
+    expect($html)->toContain('\u0022sellRemaining\u0022:1500000');
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_CASH_IN,
+        'invoice' => $this->sell->invoice,
+        'sender_type' => (string) Addrbook::TYPE_CUSTOMER,
+        'sender_id' => $this->customer->id,
+        'receiver_type' => (string) Addrbook::TYPE_BANK,
+        'receiver_id' => $this->bank->id,
+        'total' => 1_445_000,
+        'real_total' => 1_445_000,
+        'status' => Transaction::STATUS_COMPLETED,
+        'user_id' => $this->user->id,
+    ]);
+
+    $html = $this->actingAs($this->user)
+        ->get(route('transactions.show', $this->sell->fresh()))
+        ->assertOk()
+        ->getContent();
+
+    expect($html)->toContain('\u0022sellRemaining\u0022:55000');
+
+    $this->actingAs($this->user)
+        ->post(route('transactions.sell-cash-in.store', $this->sell), [
+            'amount' => 52_000,
+            'account_id' => $this->bank->id,
+            'create_fee_adjust' => true,
+            'variance_expense_addrbook_id' => $expense->id,
+            'date' => '2026-08-22',
+        ])
+        ->assertRedirect(route('transactions.show', $this->sell))
+        ->assertSessionHas('success', 'Cash In and fee adjustment created.');
+});
+
 it('creates fee adjustment when bank invoice amount is below sell remaining', function () {
     $expense = Addrbook::factory()->create([
         'type' => Addrbook::TYPE_ACCOUNT,
