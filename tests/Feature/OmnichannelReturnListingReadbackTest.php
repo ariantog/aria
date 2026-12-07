@@ -11,10 +11,7 @@ use App\Services\Marketplace\OmnichannelReturnShopeeListingCorrector;
 use App\Services\Shopee\ShopeeListingStockReader;
 use App\Services\Shopee\ShopeeListingStockWriter;
 beforeEach(function () {
-    config([
-        'marketplace.listing_push.allowlist_item_ids' => [],
-        'marketplace.listing_push.return_listing_sync' => false,
-    ]);
+    config(['marketplace.listing_push.return_listing_sync' => false]);
 });
 
 function seedReadbackPilot(): array
@@ -55,10 +52,7 @@ function seedReadbackPilot(): array
 
 it('persists shopee qty before and after on return listing correct', function () {
     $fixture = seedReadbackPilot();
-    config([
-        'marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id],
-        'marketplace.listing_push.return_listing_sync' => true,
-    ]);
+    config(['marketplace.listing_push.return_listing_sync' => true]);
 
     $readCalls = 0;
     $this->mock(ShopeeListingStockReader::class, function ($mock) use (&$readCalls) {

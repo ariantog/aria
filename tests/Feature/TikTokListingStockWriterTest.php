@@ -124,8 +124,6 @@ it('counts tiktok push as success in marketplace listing stock pusher', function
         'commerce_platform' => 'TOKOPEDIA',
     ]);
 
-    config(['marketplace.listing_push.allowlist_item_ids' => [999_999]]);
-
     $stats = app(MarketplaceListingStockPusher::class)->pushAllChannelsForItemAtWarehouse(
         $item,
         $warehouse->id,

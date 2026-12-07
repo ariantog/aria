@@ -29,7 +29,6 @@ class MarketplaceListingStockPusher
     public const TRIGGER_ON_ORDER_CROSS_CHANNEL_RESERVE = 'on_order_cross_channel_reserve';
 
     public function __construct(
-        private MarketplaceListingPushAllowlist $allowlist,
         private MarketplaceListingSellableCalculator $sellable,
         private MarketplaceListingPushTargetResolver $targets,
         private ShopeeListingStockWriter $shopeeWriter,
@@ -38,7 +37,7 @@ class MarketplaceListingStockPusher
     ) {}
 
     /**
-     * Push Shopee listing qty for allowlisted SKUs on all mapped locations for the shop (no warehouse write).
+     * Push Shopee listing qty for one SKU on all mapped locations for the shop (no warehouse write).
      *
      * @return array{pushed: int, skipped: int, errors: list<string>}
      */
@@ -50,13 +49,6 @@ class MarketplaceListingStockPusher
         ?int $shopeePushCode = null,
     ): array {
         $stats = ['pushed' => 0, 'skipped' => 0, 'errors' => []];
-
-        if (! $this->allowlist->allowsItem($item)) {
-            $stats['skipped']++;
-            $stats['errors'][] = 'Item '.$item->id.' not on MARKETPLACE_STOCK_PUSH_ITEM_IDS.';
-
-            return $stats;
-        }
 
         foreach ($this->targets->shopeeTargetsForShop($shopId) as $target) {
             $result = $this->pushOne(
@@ -96,12 +88,6 @@ class MarketplaceListingStockPusher
             return $stats;
         }
 
-        if ($this->requiresPilotAllowlist($trigger) && ! $this->allowlist->allowsItem($item)) {
-            $stats['skipped']++;
-
-            return $stats;
-        }
-
         $channelFilter = $channelOnly !== null && $channelOnly !== ''
             ? [strtolower($channelOnly)]
             : null;
@@ -124,7 +110,7 @@ class MarketplaceListingStockPusher
     }
 
     /**
-     * Maintainer test UI: push explicit listing qty (no warehouse_item writes; no pilot allowlist).
+     * Maintainer test UI: push explicit listing qty (no warehouse_item writes).
      *
      * @return array{pushed: int, skipped: int, errors: list<string>, audit_ids: list<int>}
      */
@@ -236,12 +222,6 @@ class MarketplaceListingStockPusher
                 continue;
             }
 
-            if (! $this->allowlist->allowsItem($item)) {
-                $stats['skipped']++;
-
-                continue;
-            }
-
             foreach ($targets as $target) {
                 $result = $this->pushOne(
                     $item,
@@ -259,7 +239,7 @@ class MarketplaceListingStockPusher
     }
 
     /**
-     * Manual Returns UI: push Shopee listing sellable for every line SKU (no pilot allowlist).
+     * Manual Returns UI: push Shopee listing sellable for every line SKU.
      *
      * @param  list<array{sku: string, qty: float}>  $lines
      * @return array{pushed: int, skipped: int, errors: list<string>}
@@ -490,18 +470,6 @@ class MarketplaceListingStockPusher
         }
 
         return $stats;
-    }
-
-    private function requiresPilotAllowlist(string $trigger): bool
-    {
-        return ! in_array($trigger, [
-            self::TRIGGER_TRANSACTION_MANUAL,
-            self::TRIGGER_RETURN_MANUAL_SHOPEE,
-            self::TRIGGER_RETURN_MANUAL_ALL_CHANNELS,
-            self::TRIGGER_SETTINGS_PILOT,
-            self::TRIGGER_FLEXI_ON_ORDER_RESERVE,
-            self::TRIGGER_ON_ORDER_CROSS_CHANNEL_RESERVE,
-        ], true);
     }
 
     private function idempotencyKey(

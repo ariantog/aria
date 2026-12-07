@@ -20,7 +20,6 @@ use function Pest\Laravel\post;
 
 beforeEach(function () {
     config([
-        'marketplace.listing_push.allowlist_item_ids' => [],
         'marketplace.listing_push.return_listing_sync' => false,
     ]);
 });
@@ -97,9 +96,8 @@ function seedManualShopeeReturnPush(): array
     return compact('warehouse', 'item', 'order');
 }
 
-it('manual shopee listing push bypasses pilot allowlist', function () {
+it('manual shopee listing push sends all linked line skus', function () {
     $fixture = seedManualShopeeReturnPush();
-    config(['marketplace.listing_push.allowlist_item_ids' => [999_999]]);
 
     Http::fake([
         '*' => Http::response(['response' => []], 200),

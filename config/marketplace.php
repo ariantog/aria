@@ -191,10 +191,6 @@ return [
      * Pilot: push Aria-computed listing sellable to marketplaces (no warehouse_item writes).
      */
     'listing_push' => [
-        'allowlist_item_ids' => array_values(array_filter(array_map(
-            static fn (string $id) => (int) trim($id),
-            explode(',', (string) env('MARKETPLACE_STOCK_PUSH_ITEM_IDS', '')),
-        ))),
         'return_listing_sync' => filter_var(
             env('OMNICHANNEL_RETURN_LISTING_SYNC', false),
             FILTER_VALIDATE_BOOLEAN

@@ -22,7 +22,6 @@ use function Pest\Laravel\post;
 
 beforeEach(function () {
     config([
-        'marketplace.listing_push.allowlist_item_ids' => [],
         'marketplace.listing_push.return_listing_sync' => false,
         'marketplace.post_return.enabled' => true,
         'marketplace.post_return.dry_run' => false,
@@ -108,12 +107,9 @@ function seedReturnListingPilotItem(): array
     return compact('warehouse', 'customer', 'item', 'order', 'sell');
 }
 
-it('shopee return webhook listing correct calls update_stock without changing warehouse_item', function () {
+it('shopee return webhook listing correct pushes linked sku without stock push item allowlist', function () {
     $fixture = seedReturnListingPilotItem();
-    config([
-        'marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id],
-        'marketplace.listing_push.return_listing_sync' => true,
-    ]);
+    config(['marketplace.listing_push.return_listing_sync' => true]);
 
     $this->mock(ShopeeListingStockReader::class, function ($mock) {
         $mock->shouldReceive('locationSellable')->andReturn(null);
@@ -164,10 +160,7 @@ it('shopee return webhook listing correct calls update_stock without changing wa
 
 it('queues return listing correction from persist shopee push job', function () {
     $fixture = seedReturnListingPilotItem();
-    config([
-        'marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id],
-        'marketplace.listing_push.return_listing_sync' => true,
-    ]);
+    config(['marketplace.listing_push.return_listing_sync' => true]);
 
     $this->mock(ShopeeListingStockReader::class, function ($mock) {
         $mock->shouldReceive('locationSellable')->andReturn(null);
@@ -210,7 +203,6 @@ it('verify with listing sync pushes shopee listing without auto-posting return',
     $fixture = seedReturnListingPilotItem();
 
     config([
-        'marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id],
         'marketplace.listing_push.return_listing_sync' => true,
         'marketplace.post_return.require_physical_verify' => true,
     ]);
@@ -257,10 +249,7 @@ it('verify controller chains listing push messaging when flag on', function () {
     $user = User::factory()->create(['id' => 1]);
     $fixture = seedReturnListingPilotItem();
 
-    config([
-        'marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id],
-        'marketplace.listing_push.return_listing_sync' => true,
-    ]);
+    config(['marketplace.listing_push.return_listing_sync' => true]);
 
     \App\Models\MarketplaceOrderShadow::create([
         'channel' => \App\Models\MarketplaceOrderShadow::CHANNEL_SHOPEE,
