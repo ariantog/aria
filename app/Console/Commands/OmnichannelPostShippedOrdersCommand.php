@@ -26,7 +26,7 @@ class OmnichannelPostShippedOrdersCommand extends Command
                             {--max-per-run= : Maintainer cap on rows processed (overrides cron defaults)}
                             {--drain : Backlog mode — drain eligible queue up to config post_sell.max_per_run}
                             {--order-ref= : Post a single eligible order by marketplace order_ref (e.g. 261129JARSXSHP)}
-                            {--returns : Post RETURN transactions (cancelled / TO_RETURN gate) instead of SELL}';
+                            {--returns : Shadow-test RETURN eligibility (dry-run only; stock posts via Returns → Verify)}';
 
     protected $description = 'Post native marketplace SELL or RETURN transactions from marketplace_channel_orders.';
 
@@ -181,12 +181,10 @@ class OmnichannelPostShippedOrdersCommand extends Command
         OmnichannelPostReturnEligibility $eligibility,
         OmnichannelPostShippedCronRunService $cronRun,
     ): int {
-        $enabled = $eligibility->masterEnabled();
         $dryRun = (bool) $this->option('dry-run');
-        $effectiveDryRun = $dryRun || $eligibility->configDryRun();
 
-        if (! $enabled && ! $dryRun) {
-            $message = 'OMNICHANNEL_POST_RETURNS is false. Use --dry-run to shadow-test without posting.';
+        if (! $dryRun) {
+            $message = 'RETURN batch posting is disabled. Ops stock path: Omnichannel → Returns → Verify (OMNICHANNEL_POST_RETURNS=true). Use --returns --dry-run for shadow harness only.';
             $this->error($message);
             $this->recordTick($cronRun, 'return', 'failure', $message, [
                 'processed' => 0,
@@ -194,10 +192,13 @@ class OmnichannelPostShippedOrdersCommand extends Command
                 'skipped' => 0,
                 'dry_run' => 0,
                 'errors' => [],
-            ], null, 0, 'return-early-disabled', $this->normalizedChannelOption(), false);
+            ], null, 0, 'return-batch-disabled', $this->normalizedChannelOption(), false, true);
 
             return self::FAILURE;
         }
+
+        $enabled = $eligibility->masterEnabled();
+        $effectiveDryRun = true;
 
         $limit = $this->option('limit') !== null
             ? max(1, (int) $this->option('limit'))

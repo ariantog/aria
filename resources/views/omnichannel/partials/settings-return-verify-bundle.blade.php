@@ -1,12 +1,13 @@
 <section id="omnichannel-settings-return-verify-bundle" class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800/50"
          data-testid="omnichannel-settings-return-verify-bundle">
-    <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Return verify bundle (pilot)</h2>
+    <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Return auto listing — marketplace deduct (ops)</h2>
     <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">
-        Saat diaktifkan, tombol <strong>Verify</strong> pada antrian Returns juga mem-posting <strong>RETURN</strong> (butuh <code class="rounded bg-gray-100 px-1 text-xs dark:bg-gray-800">OMNICHANNEL_POST_RETURNS=true</code>) lalu push listing sellable ke <strong>semua channel terpetakan</strong> untuk baris SKU — tanpa allowlist pilot.
+        Satu-satunya saklar ops untuk mengurangi <strong>listing sellable</strong> di marketplace saat return (bukan stok gudang Aria).
+        Saat aktif: webhook Shopee return/cancel memperbarui listing, dan setelah <strong>Verify</strong> push sellable ke semua channel terpetakan per SKU terhubung.
+        <strong>Stok fisik</strong> selalu dari <strong>Verify</strong> (RETURN) — tidak dikontrol toggle ini.
     </p>
     <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-        Default off. Listing otomatis webhook (<code class="text-[11px]">OMNICHANNEL_RETURN_LISTING_SYNC</code>) tidak diperlukan untuk bundle ini.
-        Break-glass: aksi manual <strong>Push semua channel listing</strong> dan <strong>Post</strong> tetap tersedia terpisah.
+        Default <strong>off</strong> (aria3: listing manual per baris). Aktifkan di sini — bukan lewat <code class="text-[11px]">OMNICHANNEL_RETURN_LISTING_SYNC</code> di <code>.env</code>.
     </p>
 
     @if(! ($settingsTableExists ?? false))
@@ -23,7 +24,7 @@
                    @checked($returnVerifyBundlePostAndListing ?? false)
                    @disabled(! ($canEditLowStock ?? false))
                    data-testid="omnichannel-settings-return-verify-bundle-toggle">
-            <span>Setelah Verify: post RETURN lalu push listing semua channel</span>
+            <span>Aktifkan auto sync listing return (webhook + setelah Verify)</span>
         </label>
         @if($canEditLowStock ?? false)
         <button type="submit"

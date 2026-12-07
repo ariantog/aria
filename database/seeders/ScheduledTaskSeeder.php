@@ -317,10 +317,10 @@ class ScheduledTaskSeeder extends Seeder
         \App\Models\ScheduledTask::updateOrCreate(
             ['command' => 'omnichannel:post-shipped-orders --returns'],
             [
-                'name' => 'Omnichannel post marketplace returns',
+                'name' => 'Omnichannel post marketplace returns (disabled)',
                 'frequency' => 'everyFiveMinutes',
                 'active' => false,
-                'description' => 'Posts RETURN from marketplace_channel_orders when OMNICHANNEL_POST_RETURNS=true. Shadow with OMNICHANNEL_POST_RETURN_DRY_RUN first; disable Jubelio RETURN queue per channel after validation.',
+                'description' => 'Deprecated — do not enable. RETURN stock posts only via Omnichannel → Returns → Verify. CLI: omnichannel:post-shipped-orders --returns --dry-run for shadow harness.',
             ]
         );
     }

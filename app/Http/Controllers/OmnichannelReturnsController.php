@@ -11,6 +11,7 @@ use App\Services\Marketplace\OmnichannelReturnManualAllChannelsListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualShopeeListingPush;
 use App\Services\Marketplace\OmnichannelReturnVerifyBundleFollowUp;
 use App\Services\Marketplace\OmnichannelReturnVerifyListingPush;
+use App\Services\Marketplace\OmnichannelReturnVerifyPostFollowUp;
 use App\Services\Marketplace\OmnichannelReturnQueueReconciler;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -141,6 +142,7 @@ class OmnichannelReturnsController extends Controller
         Request $request,
         MarketplaceChannelOrder $marketplaceChannelOrder,
         OmnichannelMarketplaceReturnWorkflow $workflow,
+        OmnichannelReturnVerifyPostFollowUp $verifyPostFollowUp,
         OmnichannelReturnVerifyListingPush $verifyListingPush,
         OmnichannelReturnVerifyBundleFollowUp $verifyBundle,
     ): RedirectResponse {
@@ -160,28 +162,27 @@ class OmnichannelReturnsController extends Controller
             return back()->with('error', $e->getMessage());
         }
 
-        if ($verifyBundle->shouldRun()) {
-            $bundle = $verifyBundle->afterVerify($marketplaceChannelOrder);
+        $orderRef = (string) $marketplaceChannelOrder->order_ref;
+        $parts = ['Return '.$orderRef.' diverifikasi.'];
 
-            return back()->with(
-                $verifyBundle->flashLevel($bundle),
-                $verifyBundle->flashMessage($bundle, (string) $marketplaceChannelOrder->order_ref),
-            );
-        }
+        $postResult = $verifyPostFollowUp->afterVerify($marketplaceChannelOrder);
+        $parts = $verifyPostFollowUp->appendFlashParts($postResult, $parts);
+        $level = $verifyPostFollowUp->flashLevel($postResult, 'success');
 
-        $followUp = $verifyListingPush->afterVerify($marketplaceChannelOrder, $request->user());
-
-        if ($verifyListingPush->verifyPushEnabled()) {
-            $parts = ['Return '.$marketplaceChannelOrder->order_ref.' diverifikasi.'];
-            $listing = $followUp['listing'];
-            if (($listing['pushed'] ?? 0) > 0) {
-                $parts[] = 'Listing push: '.$listing['pushed'].' lokasi.';
+        if ($verifyBundle->shouldRunListing()) {
+            $bundle = $verifyBundle->afterVerifyListing($marketplaceChannelOrder);
+            $parts = $verifyBundle->appendListingFlashParts($bundle, $parts);
+            if (($bundle['listing']['pushed'] ?? 0) === 0 && ($bundle['listing']['errors'] ?? []) !== []) {
+                $level = $level === 'success' ? 'warning' : $level;
             }
-
-            return back()->with('success', implode(' ', $parts));
+        } elseif ($verifyListingPush->verifyPushEnabled()) {
+            $followUp = $verifyListingPush->afterVerify($marketplaceChannelOrder, $request->user());
+            if (($followUp['listing']['pushed'] ?? 0) > 0) {
+                $parts[] = 'Listing push: '.$followUp['listing']['pushed'].' lokasi.';
+            }
         }
 
-        return back()->with('success', 'Return '.$marketplaceChannelOrder->order_ref.' diverifikasi — siap posting.');
+        return back()->with($level, implode(' ', $parts));
     }
 
     public function post(
@@ -191,10 +192,6 @@ class OmnichannelReturnsController extends Controller
         OmnichannelPostReturnEligibility $eligibility,
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
-
-        if (! $eligibility->masterEnabled()) {
-            return back()->with('error', 'OMNICHANNEL_POST_RETURNS belum diaktifkan.');
-        }
 
         $result = $poster->postOrder($marketplaceChannelOrder, false);
 

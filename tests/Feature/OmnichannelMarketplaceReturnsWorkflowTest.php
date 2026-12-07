@@ -144,27 +144,23 @@ it('verify then post return from workflow', function () {
     expect(Transaction::query()->where('invoice', 'RT-SP-241128RET')->exists())->toBeTrue();
 });
 
-it('verify button on returns page then manual post', function () {
+it('verify button on returns page posts return in one step', function () {
     $user = User::factory()->create(['id' => 1]);
     ['order' => $order] = seedMarketplaceReturnVerifyFixture();
 
     actingAs($user)
         ->get(route('omnichannel.returns.index', ['status' => 'pending_verification']))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-returns-verify-'.$order->id.'"', false);
+        ->assertSee('data-testid="omnichannel-returns-verify-'.$order->id.'"', false)
+        ->assertDontSee('data-testid="omnichannel-returns-post-'.$order->id.'"', false);
 
     post(route('omnichannel.returns.verify', $order))
         ->assertRedirect()
         ->assertSessionHas('success');
 
     $order->refresh();
-    expect($order->return_verified_at)->not->toBeNull();
-
-    post(route('omnichannel.returns.post', $order))
-        ->assertRedirect()
-        ->assertSessionHas('success');
-
-    expect(Transaction::query()->where('invoice', 'RT-SP-241128RET')->exists())->toBeTrue();
+    expect($order->return_verified_at)->not->toBeNull()
+        ->and(Transaction::query()->where('invoice', 'RT-SP-241128RET')->exists())->toBeTrue();
 });
 
 it('detects shopee TO_RETURN and tiktok cancel as return signals', function () {

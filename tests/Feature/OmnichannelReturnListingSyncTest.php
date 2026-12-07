@@ -63,6 +63,7 @@ function seedReturnListingPilotItem(): array
         'platform_location_id' => 'IDZ',
         'platform_warehouse_id' => '1',
         'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
     ]);
 
     MarketplaceWarehouseSync::query()->create([
@@ -198,7 +199,7 @@ it('queues return listing correction from persist shopee push job', function () 
         ->exists())->toBeTrue();
 });
 
-it('verify with listing sync pushes shopee listing without auto-posting return', function () {
+it('verify with listing sync pushes shopee listing and posts return when enabled', function () {
     $user = User::factory()->create(['id' => 1]);
     $fixture = seedReturnListingPilotItem();
 
@@ -215,7 +216,13 @@ it('verify with listing sync pushes shopee listing without auto-posting return',
         'compare_status' => \App\Models\MarketplaceOrderShadow::COMPARE_PENDING,
         'line_summary' => [
             'lines' => [
-                ['sku' => 'LST-PILOT-M', 'qty' => 1, 'amount' => 50000],
+                [
+                    'sku' => 'LST-PILOT-M',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 88001,
+                    'shopee_model_id' => 99001,
+                ],
             ],
         ],
         'last_event_at' => now(),
@@ -230,13 +237,14 @@ it('verify with listing sync pushes shopee listing without auto-posting return',
             ->andReturn(['ok' => true, 'http_status' => 200, 'snippet' => 'ok', 'error' => null]);
     });
 
-    $workflow = app(OmnichannelMarketplaceReturnWorkflow::class);
-    $workflow->verify($fixture['order'], $user, 'QC ok');
+    $response = actingAs($user)
+        ->post(route('omnichannel.returns.verify', $fixture['order']));
 
-    $followUp = app(OmnichannelReturnVerifyListingPush::class)->afterVerify($fixture['order']->fresh(), $user);
+    $response->assertRedirect();
+    expect($response->getSession()->has('success') || $response->getSession()->has('warning'))
+        ->toBeTrue('flash: '.json_encode($response->getSession()->all()));
 
-    expect($followUp['listing']['pushed'])->toBeGreaterThanOrEqual(1)
-        ->and(Transaction::query()->where('invoice', 'RT-SP-LSTRET')->exists())->toBeFalse();
+    expect(Transaction::query()->where('invoice', 'RT-SP-LSTRET')->exists())->toBeTrue();
 
     expect(MarketplaceListingStockPush::query()
         ->where('trigger', MarketplaceListingStockPusher::TRIGGER_RETURN_VERIFY_ALL_CHANNELS)
@@ -272,8 +280,10 @@ it('verify controller chains listing push messaging when flag on', function () {
             ->andReturn(['ok' => true, 'http_status' => 200, 'snippet' => 'ok', 'error' => null]);
     });
 
-    actingAs($user)
-        ->post(route('omnichannel.returns.verify', $fixture['order']))
-        ->assertRedirect()
-        ->assertSessionHas('success');
+    $response = actingAs($user)
+        ->post(route('omnichannel.returns.verify', $fixture['order']));
+
+    $response->assertRedirect();
+    expect($response->getSession()->has('success') || $response->getSession()->has('warning'))
+        ->toBeTrue('flash: '.json_encode($response->getSession()->all()));
 });

@@ -17,7 +17,9 @@ class OmnichannelReturnVerifyListingPush
 
     public function verifyPushEnabled(): bool
     {
-        return (bool) config('marketplace.listing_push.return_listing_sync', false);
+        $settings = app(OmnichannelReturnVerifyBundleSettings::class);
+
+        return $settings->autoListingEnabled() && ! $settings->bundleEnabled();
     }
 
     /**
