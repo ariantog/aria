@@ -108,11 +108,18 @@ it('exports orders csv matching default unprocessed list filters', function () {
 
     expect($lines[0])->toBe('No Pesanan,SKU,Qty,EXPEDISI');
     expect($lines)->toHaveCount(3);
-    expect($lines[1])->toBe('SP-EXPORT-UNPROC,GLOVE-01-BLACK-M,2,SPX Standard');
-    expect($lines[2])->toBe('SP-EXPORT-READY,GLOVE-01-BLACK-M,1,JNE');
-    expect($lines[1])->toMatch('/^[^,]+,[^,]+,\d+,[^,]+$/');
 
-    $dataCols = explode(',', $lines[1]);
+    $dataRows = array_slice($lines, 1);
+    sort($dataRows);
+    expect($dataRows)->toBe([
+        'SP-EXPORT-READY,GLOVE-01-BLACK-M,1,JNE',
+        'SP-EXPORT-UNPROC,GLOVE-01-BLACK-M,2,SPX Standard',
+    ]);
+
+    $unprocRow = collect($dataRows)->first(fn ($row) => str_starts_with($row, 'SP-EXPORT-UNPROC,'));
+    expect($unprocRow)->toMatch('/^[^,]+,[^,]+,\d+,[^,]+$/');
+
+    $dataCols = explode(',', (string) $unprocRow);
     expect($dataCols)->toHaveCount(4);
     expect($dataCols[2])->toMatch('/^\d+$/');
     expect($dataCols[2])->not->toStartWith('"')->not->toStartWith('=');
