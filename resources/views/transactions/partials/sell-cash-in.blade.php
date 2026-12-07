@@ -4,6 +4,8 @@
     $transaction = $transaction ?? null;
     $invoiceOnly = (bool) ($sellCashIn['invoice_only'] ?? false);
     $canCreate = (bool) ($sellCashIn['can_create'] ?? false);
+    $canCreateCashIn = (bool) ($sellCashIn['can_create_cash_in'] ?? $canCreate);
+    $canPostSelisih = (bool) ($sellCashIn['can_post_selisih'] ?? false);
     $banks = $sellCashIn['banks'] ?? collect();
     $cashPartyLookupUrl = route('transactions.lookup', [
         'type' => 'cash-in',
@@ -36,6 +38,8 @@
     $hasCashInErrors = $errors->has('amount') || $errors->has('account_id') || $errors->has('date') || $errors->has('sender_id');
     $fmt = fn ($n) => format_table_amount($n);
     $initialEnabled = ($autoEnable || $hasCashInErrors) ? 'true' : 'false';
+    $defaultFeeAdjust = (bool) ($sellCashIn['default_fee_adjust'] ?? false);
+    $hasLinkedCashIn = $linked->isNotEmpty();
     $initialAmount = $hasCashInErrors && old('amount') !== null ? (float) old('amount') : $defaultAmount;
     $showCard = $sellCashIn && ($transaction || $invoiceOnly) && ($canCreate || $linked->isNotEmpty());
     $canCreateFeeAdjust = (bool) ($sellCashIn['can_create_fee_adjust'] ?? false);
@@ -63,8 +67,11 @@
          'invoiceOnly' => $invoiceOnlyPanel,
          'shippingEnabled' => (bool) old('create_shipping_cash_in'),
          'shippingAmount' => (float) old('shipping_amount', 0),
-         'feeAdjustEnabled' => (bool) old('create_fee_adjust'),
+         'feeAdjustEnabled' => (bool) old('create_fee_adjust', $defaultFeeAdjust),
          'autoEnable' => (bool) $autoEnable,
+         'canCreateCashIn' => $canCreateCashIn,
+         'canPostSelisih' => $canPostSelisih,
+         'hasLinkedCashIn' => $hasLinkedCashIn,
          'canCreateFeeAdjust' => $canCreateFeeAdjust,
          'varianceExpenseId' => (string) old('variance_expense_addrbook_id', ''),
          'ppnRate' => $ppnRate,
@@ -89,7 +96,7 @@
             </p>
             @endif
         </div>
-        @if($canCreate && ! $autoEnable)
+        @if(($canCreateCashIn || $canPostSelisih) && ! $autoEnable)
         <label class="inline-flex cursor-pointer items-center gap-2" title="Create cash in">
             <span class="text-xs font-medium text-gray-600" x-text="enabled ? 'On' : 'Off'">Off</span>
             <span class="relative inline-flex h-6 w-11 shrink-0 items-center">
@@ -223,7 +230,7 @@
                     @enderror
                 </div>
             </div>
-            @if(! $invoiceOnly)
+            @if(! $invoiceOnly && $canCreateCashIn)
             <div class="rounded-lg border border-gray-100 bg-gray-50/80 p-3 space-y-3">
                 <div class="flex items-center justify-between gap-3">
                     <div>
@@ -254,7 +261,7 @@
                     Bank total (both cash-ins): <span class="font-medium tabular-nums" x-text="'Rp ' + formatAmountId(bankTotal())"></span>
                 </p>
             </div>
-            @if($canCreateFeeAdjust)
+            @if($canCreateFeeAdjust && $canPostSelisih)
             <div class="rounded-lg border border-amber-100 bg-amber-50/50 p-3 space-y-3">
                 <div class="flex items-center justify-between gap-3">
                     <div>
@@ -283,12 +290,17 @@
             @endif
             @endif
         </div>
-        <div class="flex items-center justify-end gap-3">
-            <p x-show="!canSubmit()" x-cloak class="mr-auto text-xs text-gray-400" x-text="submitHint()"></p>
-            <button type="submit" :disabled="!canSubmit()"
+        <div class="flex flex-wrap items-center justify-end gap-3">
+            <p x-show="!canShowCashInSubmit() && !canShowSelisihSubmit()" x-cloak class="mr-auto text-xs text-gray-400" x-text="submitHint()"></p>
+            <button type="submit" x-show="canShowCashInSubmit()" x-cloak :disabled="!canShowCashInSubmit()"
                     data-testid="sell-cash-in-submit"
                     class="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500">
                 Create Cash In
+            </button>
+            <button type="submit" x-show="canShowSelisihSubmit()" x-cloak :disabled="!canShowSelisihSubmit()"
+                    data-testid="sell-selisih-submit"
+                    class="rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500">
+                Post selisih (Adjust)
             </button>
         </div>
     </form>
@@ -312,6 +324,9 @@ document.addEventListener('alpine:init', () => {
         shippingAmount: Number(config.shippingAmount || 0),
         feeAdjustEnabled: !!config.feeAdjustEnabled,
         autoEnable: !!config.autoEnable,
+        canCreateCashIn: config.canCreateCashIn !== false,
+        canPostSelisih: !!config.canPostSelisih,
+        hasLinkedCashIn: !!config.hasLinkedCashIn,
         canCreateFeeAdjust: !!config.canCreateFeeAdjust,
         varianceExpenseId: config.varianceExpenseId || '',
         ppnRate: Number(config.ppnRate || 11),
@@ -358,9 +373,33 @@ document.addEventListener('alpine:init', () => {
             if (!this.varianceExpenseId) return false;
             return this.varianceTaxBase() >= 0.01;
         },
+        selisihOnlyClose() {
+            if (!this.feeAdjustEnabled) return false;
+            const bank = this.invoiceBankAmount();
+            const remaining = this.sellRemainingAmount();
+            return remaining >= 0.01
+                && bank >= remaining - 0.01
+                && bank <= remaining + 0.01;
+        },
         canSubmit() {
             return this.formActive() && this.dateValid() && this.amountValid() && this.shippingValid()
                 && this.accountValid() && this.senderValid() && this.feeAdjustValid();
+        },
+        canShowCashInSubmit() {
+            if (!this.canCreateCashIn) return false;
+            if (this.selisihOnlyClose() && this.hasLinkedCashIn) return false;
+            return this.canSubmit();
+        },
+        canShowSelisihSubmit() {
+            if (!this.canPostSelisih || !this.formActive()) return false;
+            if (!this.dateValid() || !this.accountValid() || !this.senderValid()) return false;
+            if (!this.feeAdjustEnabled || !this.feeAdjustValid()) return false;
+            if (!this.amountValid()) return false;
+            if (this.selisihOnlyClose() && this.hasLinkedCashIn) return true;
+            if (this.hasLinkedCashIn && this.varianceTaxBase() >= 0.01 && !this.shippingEnabled) {
+                return this.invoiceBankAmount() < this.sellRemainingAmount() - 0.01;
+            }
+            return false;
         },
         submitHint() {
             if (!this.formActive()) return 'Turn on Cash In to create a payment.';

@@ -824,6 +824,28 @@ it('allows fee adjust submit when invoice bank amount is below unsigned remainin
         ->assertSessionHas('success', 'Cash In and fee adjustment created.');
 });
 
+it('shows post selisih submit button when linked cash-in and fee adjust can close remaining', function () {
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_CASH_IN,
+        'invoice' => $this->sell->invoice,
+        'sender_type' => (string) Addrbook::TYPE_CUSTOMER,
+        'sender_id' => $this->customer->id,
+        'receiver_type' => (string) Addrbook::TYPE_BANK,
+        'receiver_id' => $this->bank->id,
+        'total' => 1_445_000,
+        'real_total' => 1_445_000,
+        'status' => Transaction::STATUS_COMPLETED,
+        'user_id' => $this->user->id,
+    ]);
+
+    $this->actingAs($this->user)
+        ->get(route('transactions.show', $this->sell))
+        ->assertOk()
+        ->assertSee('Linked cash-in (1)', false)
+        ->assertSee('data-testid="sell-selisih-submit"', false)
+        ->assertSee('canPostSelisih', false);
+});
+
 it('posts selisih-only adjust when amount equals remaining after partial cash in', function () {
     $expense = Addrbook::factory()->create(['type' => Addrbook::TYPE_ACCOUNT, 'name' => 'Biaya Bank']);
 
