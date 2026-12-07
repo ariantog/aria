@@ -39,32 +39,6 @@ class MarketplaceWebhookInboxQuery
             $view = 'events';
         }
 
-        $dateTo = $this->parseDate($request->query('date_to'), Carbon::now()->endOfDay());
-        $dateFrom = $this->parseDate(
-            $request->query('date_from'),
-            Carbon::now()->subDays(7)->startOfDay(),
-        );
-
-        if (is_string($request->query('date_to')) && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($request->query('date_to')))) {
-            $dateTo = $dateTo->copy()->endOfDay();
-        }
-
-        if (is_string($request->query('date_from')) && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($request->query('date_from')))) {
-            $dateFrom = $dateFrom->copy()->startOfDay();
-        }
-
-        if ($dateFrom->gt($dateTo)) {
-            [$dateFrom, $dateTo] = [$dateTo->copy()->startOfDay(), $dateFrom->copy()->endOfDay()];
-        }
-
-        $shopRef = trim((string) $request->query('shop_ref', ''));
-        $shopRef = $shopRef !== '' ? $shopRef : null;
-
-        $warehouseId = (int) $request->query('warehouse_id', 0);
-
-        $orderStatus = trim((string) $request->query('order_status', ''));
-        $orderStatus = $orderStatus !== '' ? $orderStatus : null;
-
         $orderRef = trim((string) $request->query('order_ref', ''));
         $orderRef = $orderRef !== '' ? $orderRef : null;
 
@@ -75,13 +49,58 @@ class MarketplaceWebhookInboxQuery
             $tracking = $trackingRaw !== '' ? $trackingRaw : null;
         }
 
-        $perPage = min(max((int) $request->query('per_page', 50), 10), 100);
+        $dateRangeExplicit = $request->query->has('date_from') || $request->query->has('date_to');
+
+        $hasOpsParam = $view === 'orders' && $request->query->has('ops_bucket');
+        $rawOpsForDate = $hasOpsParam ? strtolower(trim((string) $request->query('ops_bucket', ''))) : '';
+        $ordersDateWindow = $view !== 'orders'
+            || $dateRangeExplicit
+            || filled($orderRef)
+            || filled($tracking)
+            || ($hasOpsParam && ($rawOpsForDate === '' || $rawOpsForDate === MarketplaceChannelOrderOpsBucket::BUCKET_ALL));
+
+        $dateTo = $ordersDateWindow || $view === 'events'
+            ? $this->parseDate($request->query('date_to'), Carbon::now()->endOfDay())
+            : null;
+        $dateFrom = $ordersDateWindow || $view === 'events'
+            ? $this->parseDate(
+                $request->query('date_from'),
+                Carbon::now()->subDays(7)->startOfDay(),
+            )
+            : null;
+
+        if ($dateFrom !== null && $dateTo !== null) {
+            if (is_string($request->query('date_to')) && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($request->query('date_to')))) {
+                $dateTo = $dateTo->copy()->endOfDay();
+            }
+
+            if (is_string($request->query('date_from')) && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($request->query('date_from')))) {
+                $dateFrom = $dateFrom->copy()->startOfDay();
+            }
+
+            if ($dateFrom->gt($dateTo)) {
+                [$dateFrom, $dateTo] = [$dateTo->copy()->startOfDay(), $dateFrom->copy()->endOfDay()];
+            }
+        }
+
+        $shopRef = trim((string) $request->query('shop_ref', ''));
+        $shopRef = $shopRef !== '' ? $shopRef : null;
+
+        $warehouseId = (int) $request->query('warehouse_id', 0);
+
+        $orderStatus = trim((string) $request->query('order_status', ''));
+        $orderStatus = $orderStatus !== '' ? $orderStatus : null;
+
+        $defaultPerPage = $view === 'orders' ? 25 : 50;
+        $perPage = min(max((int) $request->query('per_page', $defaultPerPage), 10), 100);
 
         $opsBucket = null;
         if ($view === 'orders') {
             $hasOpsParam = $request->query->has('ops_bucket');
             $rawOps = $hasOpsParam ? (string) $request->query('ops_bucket', '') : '';
-            if (! $hasOpsParam || trim($rawOps) === '' || strtolower(trim($rawOps)) === MarketplaceChannelOrderOpsBucket::BUCKET_ALL) {
+            if (! $hasOpsParam) {
+                $opsBucket = MarketplaceChannelOrderOpsBucket::DEFAULT_ORDERS_VIEW;
+            } elseif (trim($rawOps) === '' || strtolower(trim($rawOps)) === MarketplaceChannelOrderOpsBucket::BUCKET_ALL) {
                 $opsBucket = MarketplaceChannelOrderOpsBucket::BUCKET_ALL;
             } else {
                 $opsBucket = MarketplaceChannelOrderOpsBucket::normalize($rawOps, $view);
@@ -113,6 +132,7 @@ class MarketplaceWebhookInboxQuery
             'view' => $view,
             'date_from' => $dateFrom,
             'date_to' => $dateTo,
+            'apply_date_window' => $view === 'events' || $ordersDateWindow,
             'shop_ref' => $shopRef,
             'warehouse_id' => $warehouseId,
             'order_status' => $orderStatus,
@@ -394,7 +414,17 @@ class MarketplaceWebhookInboxQuery
             return;
         }
 
-        $query->whereBetween($column, [$filters['date_from'], $filters['date_to']]);
+        if (! ($filters['apply_date_window'] ?? true)) {
+            return;
+        }
+
+        $dateFrom = $filters['date_from'] ?? null;
+        $dateTo = $filters['date_to'] ?? null;
+        if ($dateFrom === null || $dateTo === null) {
+            return;
+        }
+
+        $query->whereBetween($column, [$dateFrom, $dateTo]);
     }
 
     /**

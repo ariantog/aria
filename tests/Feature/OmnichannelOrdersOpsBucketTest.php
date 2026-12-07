@@ -44,39 +44,58 @@ function seedOpsBucketFixtureOrders(): void
     }
 }
 
-it('defaults current orders view to all ops buckets when no query params', function () {
+it('defaults current orders view to siap proses when no query params', function () {
     seedOpsBucketFixtureOrders();
 
     $inbox = app(MarketplaceWebhookInboxQuery::class);
     $filters = $inbox->parseFilters(Request::create('/', 'GET', ['view' => 'orders']));
-    expect($filters['ops_bucket'])->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_ALL);
+    expect($filters['ops_bucket'])->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
+    expect($filters['apply_date_window'])->toBeFalse();
     expect($filters['list_status']['ops_buckets'] ?? [])->toBe([]);
 
     $this->actingAs($this->admin)
         ->get(route('omnichannel.orders.index', ['view' => 'orders']))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-ops-bucket-cards"', false)
-        ->assertSee('data-testid="omnichannel-ops-bucket-all"', false)
+        ->assertSee('data-testid="omnichannel-ops-bucket-unprocessed"', false)
         ->assertSee('OPS-UNPROC-S', false)
         ->assertSee('OPS-UNPROC-T', false)
-        ->assertSee('OPS-SHIP-S', false)
-        ->assertSee('OPS-DONE-TK', false)
-        ->assertSee('OPS-READY-S', false);
+        ->assertDontSee('OPS-SHIP-S', false)
+        ->assertDontSee('OPS-DONE-TK', false)
+        ->assertDontSee('OPS-READY-S', false);
 });
 
-it('shows in_transit and completed orders to permissioned users on default list url', function () {
+it('shows in_transit and completed orders on semua tab only', function () {
     seedOpsBucketFixtureOrders();
 
     $viewer = User::factory()->create();
     $viewer->givePermissionTo(Permission::findByName('omnichannel-orders', 'web'));
 
     $this->actingAs($viewer)
-        ->get(route('omnichannel.orders.index', ['view' => 'orders']))
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ALL,
+        ]))
         ->assertOk()
         ->assertSee('OPS-SHIP-S', false)
         ->assertSee('OPS-DONE-TK', false)
         ->assertSee('OPS-UNPROC-S', false)
         ->assertSee('OPS-UNPROC-T', false);
+});
+
+it('applies the seven day window on semua tab but not on default siap proses', function () {
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+
+    $default = $inbox->parseFilters(Request::create('/', 'GET', ['view' => 'orders']));
+    expect($default['apply_date_window'])->toBeFalse()
+        ->and($default['date_from'])->toBeNull();
+
+    $all = $inbox->parseFilters(Request::create('/', 'GET', [
+        'view' => 'orders',
+        'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ALL,
+    ]));
+    expect($all['apply_date_window'])->toBeTrue()
+        ->and($all['date_from'])->not->toBeNull();
 });
 
 it('filters current orders by ops bucket query param', function () {
