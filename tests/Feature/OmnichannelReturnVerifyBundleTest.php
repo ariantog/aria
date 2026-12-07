@@ -5,7 +5,6 @@ use App\Models\Item;
 use App\Models\Jubeliosync;
 use App\Models\MarketplaceListingStockPush;
 use App\Models\MarketplaceOrderShadow;
-use App\Models\MarketplaceWarehouseSync;
 use App\Models\Shopeesync;
 use App\Models\Transaction;
 use App\Models\User;
@@ -58,13 +57,16 @@ function seedReturnVerifyBundleFixture(): array
         'shopee_warehouse_name' => 'Online',
     ]);
 
-    MarketplaceWarehouseSync::query()->create([
-        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
-        'shop_ref' => '7030',
-        'platform_location_id' => 'IDZ',
-        'platform_warehouse_id' => '1',
-        'warehouse_id' => $warehouse->id,
-    ]);
+    seedNativeShopCustomerMapping(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        '7030',
+        (int) $warehouse->id,
+        (int) $customer->id,
+        [
+            'platform_location_id' => 'IDZ',
+            'platform_warehouse_id' => '1',
+        ],
+    );
 
     Jubeliosync::create([
         'warehouse_id' => $warehouse->id,
