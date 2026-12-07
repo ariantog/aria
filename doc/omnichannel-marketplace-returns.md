@@ -26,9 +26,18 @@ Env (maintainer / shadow only):
 
 Break-glass: `OmnichannelReturnsController@post` (not in Returns UI).
 
-### Per-line exclusions (#4)
+### Per-line exclusions (Jubelio-handled lines)
 
-**Not shipped.** Partial returns (hide/clear Jubelio-handled lines) need a follow-up PR — today RETURN posts all matched linked lines.
+On **Omnichannel → Returns**, before **Verify**, ops can **exclude** individual line items from the native RETURN post. Use this when part of the return is processed in **Jubelio** (Verify / RETURN in Aria should not include those lines).
+
+| Piece | Behavior |
+|-------|----------|
+| Storage | `marketplace_channel_orders.return_excluded_line_keys` — JSON array of stable line keys (`shopee:item:model`, `tiktok:product:sku`, or `sku:…`) |
+| UI | Pending-verify rows with resolvable lines: check **Exclude (Jubelio)**, then **Save line exclusions** (English labels). At least one line must stay included. |
+| Verify / poster | `OmnichannelReturnOrderPoster` filters excluded lines before `OmnichannelPostSellItemMatcher`; warehouse stock moves only for included lines. |
+| Listing push | Manual / auto listing pushes still use full shadow lines (not filtered by exclusions) unless changed in a later task. |
+
+Service: `OmnichannelReturnLineExclusions`. Route: `POST …/line-exclusions` (`OmnichannelReturnsController@updateLineExclusions`).
 
 ## Listing auto-sync (UI switch only)
 

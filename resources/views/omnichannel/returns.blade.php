@@ -229,6 +229,59 @@ $cards = [
                         @endif
                     </td>
                 </tr>
+                @if(($lineExclusionsReady ?? false) && $workflowStatus === 'pending_verification' && !empty($returnLinesByOrderId[$row->id] ?? []))
+                <tr data-testid="omnichannel-returns-lines-row-{{ $row->id }}">
+                    <td colspan="7" class="border-t border-gray-100 bg-gray-50/80 px-3 py-3">
+                        <form method="POST" action="{{ route('omnichannel.returns.line-exclusions', $row) }}" class="space-y-2"
+                              data-testid="omnichannel-returns-line-exclusions-form-{{ $row->id }}">
+                            @csrf
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <p class="text-xs font-medium text-gray-700">Line items — Verify RETURN</p>
+                                <p class="text-[10px] text-gray-500">Excluded lines are not posted on Verify; process them in Jubelio.</p>
+                            </div>
+                            <div class="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+                                <table class="w-full min-w-[32rem] text-left text-xs">
+                                    <thead class="border-b border-gray-100 bg-gray-50 text-[10px] uppercase text-gray-500">
+                                        <tr>
+                                            <th class="px-2 py-1.5">SKU</th>
+                                            <th class="px-2 py-1.5">Aria code</th>
+                                            <th class="px-2 py-1.5 text-right">Qty</th>
+                                            <th class="px-2 py-1.5 text-right">Exclude (Jubelio)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-gray-100">
+                                        @foreach($returnLinesByOrderId[$row->id] as $lineRow)
+                                        <tr data-testid="omnichannel-returns-line-{{ $row->id }}-{{ $loop->index }}">
+                                            <td class="px-2 py-1.5 font-mono">{{ $lineRow['sku'] }}</td>
+                                            <td class="px-2 py-1.5 font-mono text-gray-600">{{ $lineRow['item_code'] ?? '—' }}</td>
+                                            <td class="px-2 py-1.5 text-right tabular-nums">{{ rtrim(rtrim(number_format((float) $lineRow['qty'], 2, '.', ''), '0'), '.') }}</td>
+                                            <td class="px-2 py-1.5 text-right">
+                                                <label class="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-gray-700">
+                                                    <input type="checkbox"
+                                                           name="excluded_keys[]"
+                                                           value="{{ $lineRow['key'] }}"
+                                                           @checked($lineRow['excluded'] ?? false)
+                                                           class="rounded border-gray-300 text-amber-600 focus:ring-amber-500"
+                                                           data-testid="omnichannel-returns-line-exclude-{{ $row->id }}-{{ $loop->index }}">
+                                                    @if($lineRow['excluded'] ?? false)
+                                                    <span class="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">Excluded</span>
+                                                    @endif
+                                                </label>
+                                            </td>
+                                        </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                            <button type="submit"
+                                    class="h-8 rounded-lg border border-gray-300 bg-white px-3 text-xs font-medium text-gray-800 hover:bg-gray-50"
+                                    data-testid="omnichannel-returns-save-line-exclusions-{{ $row->id }}">
+                                Save line exclusions
+                            </button>
+                        </form>
+                    </td>
+                </tr>
+                @endif
                 @empty
                 <tr>
                     <td colspan="7" class="px-4 py-10 text-center text-sm text-gray-500">Tidak ada return pada filter ini.</td>

@@ -155,6 +155,8 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
         ->name('omnichannel.returns.link-existing');
     Route::post('omnichannel/returns/{marketplaceChannelOrder}/dismiss', [App\Http\Controllers\OmnichannelReturnsController::class, 'dismiss'])
         ->name('omnichannel.returns.dismiss');
+    Route::post('omnichannel/returns/{marketplaceChannelOrder}/line-exclusions', [App\Http\Controllers\OmnichannelReturnsController::class, 'updateLineExclusions'])
+        ->name('omnichannel.returns.line-exclusions');
     Route::post('omnichannel/returns/{marketplaceChannelOrder}/push-shopee-listing', [App\Http\Controllers\OmnichannelReturnsController::class, 'pushShopeeListing'])
         ->name('omnichannel.returns.push-shopee-listing');
     Route::post('omnichannel/returns/{marketplaceChannelOrder}/push-all-channels-listing', [App\Http\Controllers\OmnichannelReturnsController::class, 'pushAllChannelsListing'])
