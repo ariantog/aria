@@ -665,13 +665,23 @@ class Item extends Model
             return $byLegacy;
         }
 
+        if (Schema::hasColumn((new static)->getTable(), 'alias')) {
+            $byAlias = static::query()
+                ->whereRaw('UPPER(alias) = ?', [$normalized])
+                ->first();
+
+            if ($byAlias) {
+                return $byAlias;
+            }
+        }
+
         return static::query()
             ->whereRaw('UPPER(code) = ?', [$normalized])
             ->first();
     }
 
     /**
-     * Resolve an item by SKU (code / legacy_code), then exact name when SKU misses.
+     * Resolve an item by SKU (code / legacy_code / alias), then exact name when SKU misses.
      * Name match requires a single row — ambiguous duplicates return null.
      */
     public static function findBySkuOrName(string $value): ?self
