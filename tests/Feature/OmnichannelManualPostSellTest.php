@@ -363,6 +363,111 @@ it('allows instant manual post override when shopee order_status is processed af
         ->assertSessionHas('success');
 });
 
+it('hides manual post actions on shopee detail when native sell invoice exists with stale posted_transaction_id', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Shopee Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
+    $orderRef = '261203VMQCD2KR';
+    $invoice = 'SP-'.$orderRef;
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'COMPLETED',
+        'aria_warehouse_id' => $warehouse->id,
+        'expected_sell_invoice' => $invoice,
+        'posted_transaction_id' => 0,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+        'post_sell_kpi_error' => true,
+        'post_sell_block_reason' => 'Transaction sudah ada.',
+    ]);
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $invoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    $admin = omnichannelOrdersUser();
+
+    $this->actingAs($admin)
+        ->get(route('omnichannel.shopee.show', $orderRef))
+        ->assertOk()
+        ->assertDontSee('data-testid="omnichannel-order-manual-post-actions"', false)
+        ->assertDontSee('Buat Transaksi Manual', false);
+});
+
+it('hides manual post actions in order drawer when shopee sell exists but posted_transaction_id is unset', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Shopee Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $orderRef = 'DRAWER-NATIVE-SELL-1';
+    $invoice = 'SP-'.$orderRef;
+
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $invoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'expected_sell_invoice' => $invoice,
+        'posted_transaction_id' => $txn->id,
+        'posted_at' => now(),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+        'post_sell_block_reason' => 'Transaction sudah ada.',
+    ]);
+
+    $admin = omnichannelOrdersUser();
+
+    $this->actingAs($admin)
+        ->get(route('omnichannel.orders.show', ['channel' => 'shopee', 'orderRef' => $orderRef]))
+        ->assertOk()
+        ->assertDontSee('data-testid="omnichannel-order-manual-post-actions"', false)
+        ->assertDontSee('Buat Transaksi Manual', false);
+});
+
 it('refuses manual post when already posted', function () {
     ['order' => $order, 'warehouse' => $warehouse, 'customer' => $customer] = seedManualPostFixture();
 
