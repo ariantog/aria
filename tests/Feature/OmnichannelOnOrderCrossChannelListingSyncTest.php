@@ -19,7 +19,6 @@ beforeEach(function () {
     config([
         'marketplace.on_order.enabled' => true,
         'marketplace.on_order.cross_channel_listing_sync' => false,
-        'marketplace.listing_push.allowlist_item_ids' => [],
     ]);
 });
 

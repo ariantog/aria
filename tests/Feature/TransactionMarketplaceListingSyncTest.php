@@ -29,7 +29,6 @@ beforeEach(function () {
     config([
         'services.shopee_admin.partner_id' => '2053195',
         'services.shopee_admin.partner_key' => 'test-admin-key',
-        'marketplace.listing_push.allowlist_item_ids' => [],
     ]);
 });
 
@@ -406,9 +405,8 @@ describe('transaction marketplace listing sync line cases', function () {
 });
 
 describe('transaction marketplace listing sync POST', function () {
-    it('pushes sell lines without pilot allowlist via shopee http without changing warehouse_item', function () {
+    it('pushes sell lines via shopee http without changing warehouse_item', function () {
         $fixture = seedTxListingWarehousePair();
-        config(['marketplace.listing_push.allowlist_item_ids' => [999_999]]);
         $user = seedTxListingUser();
         fakeShopeeListingHttp();
 

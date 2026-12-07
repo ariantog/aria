@@ -11,7 +11,11 @@ use App\Services\Marketplace\OmnichannelReturnManualAllChannelsListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualShopeeListingPush;
 use App\Services\Marketplace\OmnichannelReturnVerifyBundleFollowUp;
 use App\Services\Marketplace\OmnichannelReturnVerifyListingPush;
+use App\Services\Marketplace\OmnichannelReturnVerifyPostFollowUp;
 use App\Services\Marketplace\OmnichannelReturnQueueReconciler;
+use App\Services\Marketplace\OmnichannelReturnLineExclusions;
+use App\Services\Marketplace\OmnichannelPostSellLineResolver;
+use App\Services\Marketplace\OmnichannelPostSellItemMatcher;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -52,6 +56,8 @@ class OmnichannelReturnsController extends Controller
         $canPushShopeeListingByOrderId = [];
         $canPushAllChannelsListingByOrderId = [];
         $shopeeListingStatusByOrderId = [];
+        $returnLinesByOrderId = [];
+        $lineExclusionsReady = false;
 
         if ($tableReady) {
             $stats = $workflow->statsCounts();
@@ -65,6 +71,11 @@ class OmnichannelReturnsController extends Controller
             if ($workflow->dismissColumnsReady()) {
                 $rows->load('returnDismissedBy:id,username');
             }
+
+            $lineExclusions = app(OmnichannelReturnLineExclusions::class);
+            $lineResolver = app(OmnichannelPostSellLineResolver::class);
+            $itemMatcher = app(OmnichannelPostSellItemMatcher::class);
+            $lineExclusionsReady = $lineExclusions->columnReady();
 
             foreach ($rows as $row) {
                 $rejectByOrderId[$row->id] = $eligibility->rejectReason($row);
@@ -80,6 +91,10 @@ class OmnichannelReturnsController extends Controller
                         \App\Services\Marketplace\MarketplaceListingStockPusher::TRIGGER_RETURN_MANUAL_SHOPEE,
                         'shopee',
                     );
+                }
+
+                if ($lineExclusionsReady && $workflow->workflowStatus($row) === OmnichannelMarketplaceReturnWorkflow::STATUS_PENDING_VERIFICATION) {
+                    $returnLinesByOrderId[$row->id] = $lineExclusions->previewLines($row, $lineResolver, $itemMatcher);
                 }
             }
         }
@@ -98,7 +113,61 @@ class OmnichannelReturnsController extends Controller
             'canPushShopeeListingByOrderId' => $canPushShopeeListingByOrderId,
             'canPushAllChannelsListingByOrderId' => $canPushAllChannelsListingByOrderId,
             'shopeeListingStatusByOrderId' => $shopeeListingStatusByOrderId,
+            'returnLinesByOrderId' => $returnLinesByOrderId,
+            'lineExclusionsReady' => $lineExclusionsReady,
         ]);
+    }
+
+    public function updateLineExclusions(
+        Request $request,
+        MarketplaceChannelOrder $marketplaceChannelOrder,
+        OmnichannelMarketplaceReturnWorkflow $workflow,
+        OmnichannelReturnLineExclusions $lineExclusions,
+        OmnichannelPostSellLineResolver $lineResolver,
+        OmnichannelPostSellItemMatcher $itemMatcher,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        if ($workflow->workflowStatus($marketplaceChannelOrder) !== OmnichannelMarketplaceReturnWorkflow::STATUS_PENDING_VERIFICATION) {
+            return back()->with('error', 'Line exclusions can only be edited before Verify.');
+        }
+
+        if (! $lineExclusions->columnReady()) {
+            return back()->with('error', 'Line exclusions are not available (run migrations).');
+        }
+
+        $validated = $request->validate([
+            'excluded_keys' => ['nullable', 'array'],
+            'excluded_keys.*' => ['string', 'max:191'],
+        ]);
+
+        $preview = $lineExclusions->previewLines($marketplaceChannelOrder, $lineResolver, $itemMatcher);
+        $allowed = array_column($preview, 'key');
+        $requested = array_values(array_unique(array_map(
+            static fn ($key) => trim((string) $key),
+            $validated['excluded_keys'] ?? [],
+        )));
+
+        $invalid = array_diff($requested, $allowed);
+        if ($invalid !== []) {
+            return back()->with('error', 'One or more line keys are invalid for this return.');
+        }
+
+        if ($allowed !== [] && count($requested) >= count($allowed)) {
+            return back()->with('error', 'At least one line must remain included for Verify RETURN.');
+        }
+
+        try {
+            $lineExclusions->saveExcludedKeys($marketplaceChannelOrder, $requested);
+        } catch (\Throwable $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        $count = count($requested);
+
+        return back()->with('success', $count === 0
+            ? 'All lines included for Verify RETURN.'
+            : $count.' line(s) excluded from Verify (handle via Jubelio).');
     }
 
     public function pushAllChannelsListing(
@@ -141,6 +210,7 @@ class OmnichannelReturnsController extends Controller
         Request $request,
         MarketplaceChannelOrder $marketplaceChannelOrder,
         OmnichannelMarketplaceReturnWorkflow $workflow,
+        OmnichannelReturnVerifyPostFollowUp $verifyPostFollowUp,
         OmnichannelReturnVerifyListingPush $verifyListingPush,
         OmnichannelReturnVerifyBundleFollowUp $verifyBundle,
     ): RedirectResponse {
@@ -160,31 +230,27 @@ class OmnichannelReturnsController extends Controller
             return back()->with('error', $e->getMessage());
         }
 
-        if ($verifyBundle->shouldRun()) {
-            $bundle = $verifyBundle->afterVerify($marketplaceChannelOrder);
+        $orderRef = (string) $marketplaceChannelOrder->order_ref;
+        $parts = ['Return '.$orderRef.' diverifikasi.'];
 
-            return back()->with(
-                $verifyBundle->flashLevel($bundle),
-                $verifyBundle->flashMessage($bundle, (string) $marketplaceChannelOrder->order_ref),
-            );
+        $postResult = $verifyPostFollowUp->afterVerify($marketplaceChannelOrder);
+        $parts = $verifyPostFollowUp->appendFlashParts($postResult, $parts);
+        $level = $verifyPostFollowUp->flashLevel($postResult, 'success');
+
+        if ($verifyBundle->shouldRunListing()) {
+            $bundle = $verifyBundle->afterVerifyListing($marketplaceChannelOrder);
+            $parts = $verifyBundle->appendListingFlashParts($bundle, $parts);
+            if (($bundle['listing']['pushed'] ?? 0) === 0 && ($bundle['listing']['errors'] ?? []) !== []) {
+                $level = $level === 'success' ? 'warning' : $level;
+            }
+        } elseif ($verifyListingPush->verifyPushEnabled()) {
+            $followUp = $verifyListingPush->afterVerify($marketplaceChannelOrder, $request->user());
+            if (($followUp['listing']['pushed'] ?? 0) > 0) {
+                $parts[] = 'Listing push: '.$followUp['listing']['pushed'].' lokasi.';
+            }
         }
 
-        $followUp = $verifyListingPush->afterVerify($marketplaceChannelOrder, $request->user());
-
-        if ($verifyListingPush->verifyPushEnabled()) {
-            $parts = ['Return '.$marketplaceChannelOrder->order_ref.' diverifikasi.'];
-            $listing = $followUp['listing'];
-            if (($listing['pushed'] ?? 0) > 0) {
-                $parts[] = 'Listing push: '.$listing['pushed'].' lokasi.';
-            }
-            if (($listing['skipped'] ?? 0) > 0 && ($listing['pushed'] ?? 0) === 0) {
-                $parts[] = 'Listing push dilewati (pilot allowlist).';
-            }
-
-            return back()->with('success', implode(' ', $parts));
-        }
-
-        return back()->with('success', 'Return '.$marketplaceChannelOrder->order_ref.' diverifikasi — siap posting.');
+        return back()->with($level, implode(' ', $parts));
     }
 
     public function post(
@@ -194,10 +260,6 @@ class OmnichannelReturnsController extends Controller
         OmnichannelPostReturnEligibility $eligibility,
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
-
-        if (! $eligibility->masterEnabled()) {
-            return back()->with('error', 'OMNICHANNEL_POST_RETURNS belum diaktifkan.');
-        }
 
         $result = $poster->postOrder($marketplaceChannelOrder, false);
 

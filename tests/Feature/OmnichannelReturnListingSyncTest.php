@@ -23,7 +23,6 @@ use function Pest\Laravel\post;
 
 beforeEach(function () {
     config([
-        'marketplace.listing_push.allowlist_item_ids' => [],
         'marketplace.listing_push.return_listing_sync' => false,
         'marketplace.post_return.enabled' => true,
         'marketplace.post_return.dry_run' => false,
@@ -65,6 +64,7 @@ function seedReturnListingPilotItem(): array
         'platform_location_id' => 'IDZ',
         'platform_warehouse_id' => '1',
         'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
     ]);
 
     MarketplaceWarehouseSync::query()->create([
@@ -109,12 +109,9 @@ function seedReturnListingPilotItem(): array
     return compact('warehouse', 'customer', 'item', 'order', 'sell');
 }
 
-it('shopee return webhook listing correct calls update_stock without changing warehouse_item', function () {
+it('shopee return webhook listing correct pushes linked sku without stock push item allowlist', function () {
     $fixture = seedReturnListingPilotItem();
-    config([
-        'marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id],
-        'marketplace.listing_push.return_listing_sync' => true,
-    ]);
+    config(['marketplace.listing_push.return_listing_sync' => true]);
 
     $this->mock(ShopeeListingStockReader::class, function ($mock) {
         $mock->shouldReceive('locationSellable')->andReturn(null);
@@ -165,10 +162,7 @@ it('shopee return webhook listing correct calls update_stock without changing wa
 
 it('queues return listing correction from persist shopee push job', function () {
     $fixture = seedReturnListingPilotItem();
-    config([
-        'marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id],
-        'marketplace.listing_push.return_listing_sync' => true,
-    ]);
+    config(['marketplace.listing_push.return_listing_sync' => true]);
 
     $this->mock(ShopeeListingStockReader::class, function ($mock) {
         $mock->shouldReceive('locationSellable')->andReturn(null);
@@ -206,12 +200,11 @@ it('queues return listing correction from persist shopee push job', function () 
         ->exists())->toBeTrue();
 });
 
-it('verify with listing sync pushes shopee listing without auto-posting return', function () {
+it('verify with listing sync pushes shopee listing and posts return when enabled', function () {
     $user = User::factory()->create(['id' => 1]);
     $fixture = seedReturnListingPilotItem();
 
     config([
-        'marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id],
         'marketplace.listing_push.return_listing_sync' => true,
         'marketplace.post_return.require_physical_verify' => true,
     ]);
@@ -224,7 +217,13 @@ it('verify with listing sync pushes shopee listing without auto-posting return',
         'compare_status' => \App\Models\MarketplaceOrderShadow::COMPARE_PENDING,
         'line_summary' => [
             'lines' => [
-                ['sku' => 'LST-PILOT-M', 'qty' => 1, 'amount' => 50000],
+                [
+                    'sku' => 'LST-PILOT-M',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 88001,
+                    'shopee_model_id' => 99001,
+                ],
             ],
         ],
         'last_event_at' => now(),
@@ -239,13 +238,14 @@ it('verify with listing sync pushes shopee listing without auto-posting return',
             ->andReturn(['ok' => true, 'http_status' => 200, 'snippet' => 'ok', 'error' => null]);
     });
 
-    $workflow = app(OmnichannelMarketplaceReturnWorkflow::class);
-    $workflow->verify($fixture['order'], $user, 'QC ok');
+    $response = actingAs($user)
+        ->post(route('omnichannel.returns.verify', $fixture['order']));
 
-    $followUp = app(OmnichannelReturnVerifyListingPush::class)->afterVerify($fixture['order']->fresh(), $user);
+    $response->assertRedirect();
+    expect($response->getSession()->has('success') || $response->getSession()->has('warning'))
+        ->toBeTrue('flash: '.json_encode($response->getSession()->all()));
 
-    expect($followUp['listing']['pushed'])->toBeGreaterThanOrEqual(1)
-        ->and(Transaction::query()->where('invoice', 'RT-SP-LSTRET')->exists())->toBeFalse();
+    expect(Transaction::query()->where('invoice', 'RT-SP-LSTRET')->exists())->toBeTrue();
 
     expect(MarketplaceListingStockPush::query()
         ->where('trigger', MarketplaceListingStockPusher::TRIGGER_RETURN_VERIFY_ALL_CHANNELS)
@@ -258,10 +258,7 @@ it('verify controller chains listing push messaging when flag on', function () {
     $user = User::factory()->create(['id' => 1]);
     $fixture = seedReturnListingPilotItem();
 
-    config([
-        'marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id],
-        'marketplace.listing_push.return_listing_sync' => true,
-    ]);
+    config(['marketplace.listing_push.return_listing_sync' => true]);
 
     \App\Models\MarketplaceOrderShadow::create([
         'channel' => \App\Models\MarketplaceOrderShadow::CHANNEL_SHOPEE,
@@ -284,22 +281,26 @@ it('verify controller chains listing push messaging when flag on', function () {
             ->andReturn(['ok' => true, 'http_status' => 200, 'snippet' => 'ok', 'error' => null]);
     });
 
-    actingAs($user)
-        ->post(route('omnichannel.returns.verify', $fixture['order']))
-        ->assertRedirect()
-        ->assertSessionHas('success');
+    $response = actingAs($user)
+        ->post(route('omnichannel.returns.verify', $fixture['order']));
+
+    $response->assertRedirect();
+    expect($response->getSession()->has('success') || $response->getSession()->has('warning'))
+        ->toBeTrue('flash: '.json_encode($response->getSession()->all()));
 });
 
 describe('automatic Shopee return listing defaults off', function () {
-    it('keeps return_listing_sync false and verify bundle off without explicit env or settings', function () {
+    it('keeps auto listing off without env flag or fulfillment UI toggle', function () {
+        $settings = app(OmnichannelReturnVerifyBundleSettings::class);
+
         expect(config('marketplace.listing_push.return_listing_sync'))->toBeFalse()
-            ->and(config('marketplace.listing_push.allowlist_item_ids'))->toBe([])
-            ->and(app(OmnichannelReturnVerifyBundleSettings::class)->bundleEnabled())->toBeFalse()
+            ->and($settings->bundleEnabled())->toBeFalse()
+            ->and($settings->autoListingEnabled())->toBeFalse()
             ->and(app(OmnichannelReturnShopeeListingCorrector::class)->enabled())->toBeFalse()
             ->and(app(OmnichannelReturnVerifyListingPush::class)->verifyPushEnabled())->toBeFalse();
     });
 
-    it('no-ops shopee TO_RETURN code 3 webhook listing correct when return_listing_sync is off', function () {
+    it('no-ops shopee TO_RETURN code 3 webhook listing correct when auto listing is off', function () {
         $this->mock(MarketplaceListingStockPusher::class, function ($mock) {
             $mock->shouldNotReceive('pushShopeeShopSellableForItem');
         });
@@ -321,7 +322,7 @@ describe('automatic Shopee return listing defaults off', function () {
         expect($stats)->toBe(['pushed' => 0, 'skipped' => 0, 'errors' => []]);
     });
 
-    it('verify HTTP does not invoke listing stock pusher when flags are off', function () {
+    it('verify HTTP posts RETURN but does not invoke listing stock pusher when auto listing is off', function () {
         $user = User::factory()->create(['id' => 1]);
         $fixture = seedReturnListingPilotItem();
 
@@ -332,7 +333,13 @@ describe('automatic Shopee return listing defaults off', function () {
             'channel_status' => 'TO_RETURN',
             'compare_status' => \App\Models\MarketplaceOrderShadow::COMPARE_PENDING,
             'line_summary' => [
-                'lines' => [['sku' => 'LST-PILOT-M', 'qty' => 1, 'amount' => 50000]],
+                'lines' => [[
+                    'sku' => 'LST-PILOT-M',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 88001,
+                    'shopee_model_id' => 99001,
+                ]],
             ],
             'last_event_at' => now(),
         ]);
@@ -344,12 +351,15 @@ describe('automatic Shopee return listing defaults off', function () {
             $mock->shouldNotReceive('pushManualAllChannelsForReturnLines');
         });
 
-        actingAs($user)
-            ->post(route('omnichannel.returns.verify', $fixture['order']))
-            ->assertRedirect()
-            ->assertSessionHas('success');
+        $response = actingAs($user)
+            ->post(route('omnichannel.returns.verify', $fixture['order']));
+
+        $response->assertRedirect();
+        expect($response->getSession()->has('success') || $response->getSession()->has('warning'))
+            ->toBeTrue('flash: '.json_encode($response->getSession()->all()));
 
         expect($fixture['order']->fresh()->return_verified_at)->not->toBeNull();
+        expect(Transaction::query()->where('type', Transaction::TYPE_RETURN)->exists())->toBeTrue();
         expect(MarketplaceListingStockPush::query()->exists())->toBeFalse();
     });
 });

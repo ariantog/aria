@@ -17,7 +17,6 @@ class MarketplaceTransactionListingSyncPresenter
 {
     public function __construct(
         private MarketplaceListingPushTargetResolver $targets,
-        private MarketplaceListingPushAllowlist $allowlist,
         private MarketplaceListingPushAuditSummary $auditSummary,
         private TransactionMarketplaceListingItemChannels $itemChannels,
     ) {}
@@ -40,7 +39,6 @@ class MarketplaceTransactionListingSyncPresenter
             ->all();
 
         return array_merge($this->computeSyncState($transaction), [
-            'allowlist_missing' => $this->allowlistMissingCount($transaction),
             'wh_a_name' => $transaction->sender->name ?? '',
             'wh_b_name' => $transaction->receiver->name ?? '',
             'target_count_a' => $this->targetCountForSide($transaction, JubelioStockSync::SIDE_SENDER),
@@ -108,19 +106,6 @@ class MarketplaceTransactionListingSyncPresenter
         }
 
         return null;
-    }
-
-    private function allowlistMissingCount(Transaction $transaction): int
-    {
-        if (! $transaction->relationLoaded('details')) {
-            return 0;
-        }
-
-        return $transaction->details->filter(function ($detail) {
-            $item = $detail->item;
-
-            return ! $item instanceof Item || ! $this->allowlist->allowsItem($item);
-        })->count();
     }
 
     private function targetCountForSide(Transaction $transaction, int $side): int

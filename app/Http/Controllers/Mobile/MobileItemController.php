@@ -99,7 +99,11 @@ class MobileItemController extends Controller
     private function authorizeBarcodeLookup(Request $request): void
     {
         $user = $request->user();
-        if (Transaction::userCanAccessType($user, 'sell') || Transaction::userCanAccessType($user, 'buy')) {
+        if (
+            Transaction::userCanAccessType($user, 'sell')
+            || Transaction::userCanAccessType($user, 'buy')
+            || Transaction::userCanAccessType($user, 'move')
+        ) {
             return;
         }
 

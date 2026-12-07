@@ -251,6 +251,27 @@ order matching still finds the item after `items.code` is rewritten.
   is a **temporary migration tool**. **`items.legacy_code` is permanent** — do not remove the
   column or row values when conversion work finishes. See **Item group & item identity** below.
 
+### Do NOT regress mobile barcode scanning
+
+Printed labels and exports often encode **`items.alias`**, not `items.code`. Warehouse staff with
+**move-only** transaction permissions must still resolve scans from the Aria Mobile app. These bugs
+have regressed before (fixed in PR **#1452**); do not narrow lookup or auth when refactoring.
+
+- **`Item::findBySku()`** (and **`Item::findBySkuOrName()`** used by mobile + transaction barcode
+  fields) must match **all** of: `legacy_code`, then **`alias`** (when the `items.alias` column exists),
+  then `code` — case-insensitive. Do not drop the alias branch because “mobile uses code” or because
+  imports only need `legacy_code` + `code`.
+- **Mobile item lookup endpoints** (`GET /api/mobile/v1/items/barcode-lookup`, `by-code`, `by-id`)
+  use **`MobileItemController::authorizeBarcodeLookup()`**. It must allow users who can access at least
+  one of **`sell`**, **`buy`**, or **`move`** (`Transaction::userCanAccessType`) — not sell/buy only,
+  and not a separate full **items-view** permission gate.
+- **Before merging** PRs that touch `Item::findBySku` / `findBySkuOrName`, `MobileItemController`,
+  mobile `routes/api.php` barcode routes, or mobile transaction-type authorization: run
+  **`./vendor/bin/pest tests/Feature/MobileApiTest.php`** (alias + move-only cases live there). Extend
+  that file when adding new mobile scan behavior — do not rely on web-only item lookup tests alone.
+- **Key files:** `app/Models/Item.php`, `app/Http/Controllers/Mobile/MobileItemController.php`,
+  `doc/mobile-api.md`, `tests/Feature/MobileApiTest.php`.
+
 ### Do NOT regress item_group / item identity
 
 Settled rules live in **Item group & item identity** below. In particular:

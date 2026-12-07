@@ -147,6 +147,46 @@ test('mobile barcode lookup finds item by code', function () {
         ->assertJsonPath('item.code', 'MOBILE-LOOKUP-01');
 });
 
+test('mobile barcode lookup finds item by items alias used on printed labels', function () {
+    if (! \Illuminate\Support\Facades\Schema::hasColumn('items', 'alias')) {
+        $this->markTestSkipped('items.alias column not present');
+    }
+
+    Permission::findOrCreate('transactions-type-sell', 'web');
+    $user = User::factory()->create();
+    $user->givePermissionTo('transactions-type-sell');
+
+    $item = Item::factory()->create([
+        'code' => 'MOBILE-ALIAS-CODE',
+        'alias' => 'MOBILE-LABEL-ALIAS',
+        'name' => 'Alias Label Item',
+    ]);
+
+    $response = $this->actingAs($user, 'sanctum')
+        ->getJson('/api/mobile/v1/items/barcode-lookup?barcode='.urlencode('MOBILE-LABEL-ALIAS'));
+
+    $response->assertOk()
+        ->assertJsonPath('item.id', $item->id)
+        ->assertJsonPath('item.code', 'MOBILE-ALIAS-CODE');
+});
+
+test('mobile barcode lookup allows move-only users', function () {
+    Permission::findOrCreate('transactions-type-move', 'web');
+    $user = User::factory()->create();
+    $user->givePermissionTo('transactions-type-move');
+
+    $item = Item::factory()->create([
+        'code' => 'MOBILE-MOVE-SCAN',
+        'name' => 'Move Scan Item',
+    ]);
+
+    $response = $this->actingAs($user, 'sanctum')
+        ->getJson('/api/mobile/v1/items/barcode-lookup?barcode='.urlencode('MOBILE-MOVE-SCAN'));
+
+    $response->assertOk()
+        ->assertJsonPath('item.id', $item->id);
+});
+
 test('mobile sell creates transaction', function () {
     Gate::before(fn () => true);
 

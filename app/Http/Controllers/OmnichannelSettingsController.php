@@ -53,22 +53,15 @@ class OmnichannelSettingsController extends Controller
         $listingSyncPushes = collect();
         $shopeePushInboxForOrders = collect();
         $listingPushTableExists = Schema::hasTable('marketplace_listing_stock_pushes');
-        $allowlistItemIds = array_values(array_filter(
-            config('marketplace.listing_push.allowlist_item_ids', []),
-            static fn ($id) => (int) $id > 0,
-        ));
 
         $canListingQtyTest = Omnichannel::userCanListingPush($request->user());
 
         if ($tab === 'listing-sync' && $listingPushTableExists) {
-            $pushQuery = MarketplaceListingStockPush::query()
+            $listingSyncPushes = MarketplaceListingStockPush::query()
                 ->with(['item:id,code,name'])
                 ->orderByDesc('id')
-                ->limit(50);
-            if ($allowlistItemIds !== []) {
-                $pushQuery->whereIn('item_id', $allowlistItemIds);
-            }
-            $listingSyncPushes = $pushQuery->get();
+                ->limit(50)
+                ->get();
 
             $orderRefs = $listingSyncPushes
                 ->pluck('order_ref')
@@ -171,8 +164,8 @@ class OmnichannelSettingsController extends Controller
             'listingSyncPushes' => $listingSyncPushes,
             'shopeePushInboxForOrders' => $shopeePushInboxForOrders,
             'listingPushTableExists' => $listingPushTableExists,
-            'allowlistItemIds' => $allowlistItemIds,
-            'returnListingSyncEnabled' => (bool) config('marketplace.listing_push.return_listing_sync', false),
+            'returnAutoListingOpsEnabled' => app(OmnichannelReturnVerifyBundleSettings::class)->autoListingEnabled(),
+            'returnListingSyncEnvFallback' => (bool) config('marketplace.listing_push.return_listing_sync', false),
             'canListingQtyTest' => $canListingQtyTest,
             'postSellEnabled' => $postSellEligibility->masterEnabled(),
             'postSellEnvDryRun' => $postSellEligibility->configDryRun(),
@@ -320,7 +313,7 @@ class OmnichannelSettingsController extends Controller
 
         return redirect()
             ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
-            ->with('success', 'Return verify bundle (post + listing) disimpan.');
+            ->with('success', 'Return auto listing marketplace disimpan.');
     }
 
     public function cutoverChecklistPdf(Request $request, OmnichannelCutoverChecklistPdfService $pdf): Response

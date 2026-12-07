@@ -35,9 +35,10 @@ $cards = [
             <h1 class="text-2xl font-bold text-gray-900">Marketplace returns</h1>
             <p class="mt-1 max-w-3xl text-sm text-gray-600">
                 Shopee, TikTok Shop, dan Tokopedia.
-                <strong class="font-semibold text-gray-800">Verify</strong> hanya konfirmasi barang fisik diterima di gudang — tidak menambah stok.
-                <strong class="font-semibold text-gray-800">Post</strong> baru membuat transaksi RETURN di Aria.
-                <strong class="font-semibold text-gray-800">Push Shopee listing</strong> syncs marketplace qty only (any workflow step).
+                <strong class="font-semibold text-gray-800">Verify</strong> mengonfirmasi barang fisik dan membuat transaksi RETURN (stok gudang bertambah).
+                Auto listing marketplace (opsional, default off):
+                <a href="{{ route('omnichannel.settings.index', ['tab' => 'fulfillment']) }}" class="text-blue-700 hover:underline">Settings → Fulfillment</a>.
+                <strong class="font-semibold text-gray-800">Push Shopee listing</strong> hanya sinkron qty marketplace (manual).
             </p>
         </div>
 
@@ -155,7 +156,8 @@ $cards = [
                     <td class="{{ $td }} text-right">
                         <div class="flex flex-wrap justify-end gap-1">
                             @if($verifyReady && $workflowStatus === 'pending_verification')
-                            <form method="POST" action="{{ route('omnichannel.returns.verify', $row) }}" class="inline" title="Konfirmasi fisik saja — tidak mengubah stok">
+                            <form method="POST" action="{{ route('omnichannel.returns.verify', $row) }}" class="inline"
+                                  title="Konfirmasi fisik dan post RETURN (stok bertambah)">
                                 @csrf
                                 <button type="submit"
                                         class="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100"
@@ -221,24 +223,65 @@ $cards = [
                                 @endif
                             </form>
                             @endif
-                            @if($workflowStatus === 'verified' && $eligibility->masterEnabled())
-                            <form method="POST" action="{{ route('omnichannel.returns.post', $row) }}" class="inline"
-                                  onsubmit="return confirm('Post RETURN baru untuk order ini? Stok gudang akan bertambah.');"
-                                  title="Buat transaksi RETURN — menambah stok gudang">
-                                @csrf
-                                <button type="submit"
-                                        class="rounded border border-green-300 bg-green-50 px-2 py-1 text-xs font-medium text-green-800 hover:bg-green-100"
-                                        data-testid="omnichannel-returns-post-{{ $row->id }}">
-                                    Post
-                                </button>
-                            </form>
-                            @endif
                         </div>
                         @if($verifyReady && $workflowStatus === 'pending_verification')
-                        <p class="mt-1 text-[10px] text-gray-400">Verify = fisik saja · Post = buat RETURN</p>
+                        <p class="mt-1 text-[10px] text-gray-400">Verify = fisik + RETURN (stok)</p>
                         @endif
                     </td>
                 </tr>
+                @if(($lineExclusionsReady ?? false) && $workflowStatus === 'pending_verification' && !empty($returnLinesByOrderId[$row->id] ?? []))
+                <tr data-testid="omnichannel-returns-lines-row-{{ $row->id }}">
+                    <td colspan="7" class="border-t border-gray-100 bg-gray-50/80 px-3 py-3">
+                        <form method="POST" action="{{ route('omnichannel.returns.line-exclusions', $row) }}" class="space-y-2"
+                              data-testid="omnichannel-returns-line-exclusions-form-{{ $row->id }}">
+                            @csrf
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <p class="text-xs font-medium text-gray-700">Line items — Verify RETURN</p>
+                                <p class="text-[10px] text-gray-500">Excluded lines are not posted on Verify; process them in Jubelio.</p>
+                            </div>
+                            <div class="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+                                <table class="w-full min-w-[32rem] text-left text-xs">
+                                    <thead class="border-b border-gray-100 bg-gray-50 text-[10px] uppercase text-gray-500">
+                                        <tr>
+                                            <th class="px-2 py-1.5">SKU</th>
+                                            <th class="px-2 py-1.5">Aria code</th>
+                                            <th class="px-2 py-1.5 text-right">Qty</th>
+                                            <th class="px-2 py-1.5 text-right">Exclude (Jubelio)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-gray-100">
+                                        @foreach($returnLinesByOrderId[$row->id] as $lineRow)
+                                        <tr data-testid="omnichannel-returns-line-{{ $row->id }}-{{ $loop->index }}">
+                                            <td class="px-2 py-1.5 font-mono">{{ $lineRow['sku'] }}</td>
+                                            <td class="px-2 py-1.5 font-mono text-gray-600">{{ $lineRow['item_code'] ?? '—' }}</td>
+                                            <td class="px-2 py-1.5 text-right tabular-nums">{{ rtrim(rtrim(number_format((float) $lineRow['qty'], 2, '.', ''), '0'), '.') }}</td>
+                                            <td class="px-2 py-1.5 text-right">
+                                                <label class="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-gray-700">
+                                                    <input type="checkbox"
+                                                           name="excluded_keys[]"
+                                                           value="{{ $lineRow['key'] }}"
+                                                           @checked($lineRow['excluded'] ?? false)
+                                                           class="rounded border-gray-300 text-amber-600 focus:ring-amber-500"
+                                                           data-testid="omnichannel-returns-line-exclude-{{ $row->id }}-{{ $loop->index }}">
+                                                    @if($lineRow['excluded'] ?? false)
+                                                    <span class="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">Excluded</span>
+                                                    @endif
+                                                </label>
+                                            </td>
+                                        </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                            <button type="submit"
+                                    class="h-8 rounded-lg border border-gray-300 bg-white px-3 text-xs font-medium text-gray-800 hover:bg-gray-50"
+                                    data-testid="omnichannel-returns-save-line-exclusions-{{ $row->id }}">
+                                Save line exclusions
+                            </button>
+                        </form>
+                    </td>
+                </tr>
+                @endif
                 @empty
                 <tr>
                     <td colspan="7" class="px-4 py-10 text-center text-sm text-gray-500">Tidak ada return pada filter ini.</td>

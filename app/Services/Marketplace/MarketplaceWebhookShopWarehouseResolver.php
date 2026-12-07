@@ -857,6 +857,17 @@ class MarketplaceWebhookShopWarehouseResolver
      */
     public function distinctShopRefsForChannel(?string $channel): Collection
     {
+        $ttl = max(30, (int) config('marketplace.dashboard_cache.shop_warehouse_resolver_ttl_seconds', 120));
+        $cacheKey = 'omnichannel.webhook.webhook_shop_refs.'.$this->shopRefsCacheChannelKey($channel);
+
+        return Cache::remember($cacheKey, $ttl, fn () => $this->uncachedDistinctShopRefsForChannel($channel));
+    }
+
+    /**
+     * @return Collection<int, string>
+     */
+    private function uncachedDistinctShopRefsForChannel(?string $channel): Collection
+    {
         if (! Schema::hasTable('marketplace_webhook_events')) {
             return collect();
         }
@@ -882,6 +893,17 @@ class MarketplaceWebhookShopWarehouseResolver
      * @return Collection<int, string>
      */
     public function distinctMappedShopRefsForChannel(?string $channel): Collection
+    {
+        $ttl = max(30, (int) config('marketplace.dashboard_cache.shop_warehouse_resolver_ttl_seconds', 120));
+        $cacheKey = 'omnichannel.webhook.mapped_shop_refs.'.$this->shopRefsCacheChannelKey($channel);
+
+        return Cache::remember($cacheKey, $ttl, fn () => $this->uncachedDistinctMappedShopRefsForChannel($channel));
+    }
+
+    /**
+     * @return Collection<int, string>
+     */
+    private function uncachedDistinctMappedShopRefsForChannel(?string $channel): Collection
     {
         $channel = $channel === null || $channel === '' ? null : strtolower($channel);
         $refs = collect();
@@ -933,6 +955,15 @@ class MarketplaceWebhookShopWarehouseResolver
         }
 
         return $refs->unique()->sort()->values();
+    }
+
+    private function shopRefsCacheChannelKey(?string $channel): string
+    {
+        if ($channel === null || $channel === '' || $channel === 'all') {
+            return 'all';
+        }
+
+        return strtolower($channel);
     }
 
     /**

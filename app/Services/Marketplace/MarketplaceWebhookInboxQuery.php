@@ -8,10 +8,12 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 
 class MarketplaceWebhookInboxQuery
 {
+    private const SHIPPING_AGENTS_CACHE_PREFIX = 'omnichannel.webhook.shipping_agents.';
     public function __construct(
         protected MarketplaceWebhookShopWarehouseResolver $shopResolver,
         protected MarketplaceChannelOrderOpsBucket $opsBucket,
@@ -149,7 +151,8 @@ class MarketplaceWebhookInboxQuery
     {
         $query = MarketplaceChannelOrder::query()
             ->with([
-                'lastWebhookEvent:id,channel,payload,commerce_platform',
+                // List rows use persisted warehouse keys + shop map; full webhook JSON loads on detail/hydration only.
+                'lastWebhookEvent:id,channel,commerce_platform',
             ]);
 
         $this->warehouseScope->applyOrdersScope($query, $viewer);
@@ -228,27 +231,50 @@ class MarketplaceWebhookInboxQuery
             return [];
         }
 
-        $scoped = $filters;
-        $scoped['shipping_agent'] = null;
-        $scoped['ops_bucket'] = null;
-        $scoped['sell_post'] = null;
+        $ttl = max(30, (int) config('marketplace.dashboard_cache.shop_warehouse_resolver_ttl_seconds', 120));
+        $cacheKey = self::SHIPPING_AGENTS_CACHE_PREFIX.$this->shippingAgentsFingerprint($filters);
 
-        $query = $this->ordersQueryForStats($scoped, $viewer);
-        $query->getQuery()->orders = null;
-        $query->reorder();
+        return Cache::remember($cacheKey, $ttl, function () use ($filters, $viewer): array {
+            $scoped = $filters;
+            $scoped['shipping_agent'] = null;
+            $scoped['ops_bucket'] = null;
+            $scoped['sell_post'] = null;
 
-        return $query
-            ->whereNotNull('shipping_agent')
-            ->where('shipping_agent', '!=', '')
-            ->select('shipping_agent')
-            ->distinct()
-            ->orderBy('shipping_agent')
-            ->limit(50)
-            ->pluck('shipping_agent')
-            ->map(fn ($v) => (string) $v)
-            ->filter()
-            ->values()
-            ->all();
+            $query = $this->ordersQueryForStats($scoped, $viewer);
+            $query->getQuery()->orders = null;
+            $query->reorder();
+
+            return $query
+                ->whereNotNull('shipping_agent')
+                ->where('shipping_agent', '!=', '')
+                ->select('shipping_agent')
+                ->distinct()
+                ->orderBy('shipping_agent')
+                ->limit(50)
+                ->pluck('shipping_agent')
+                ->map(fn ($v) => (string) $v)
+                ->filter()
+                ->values()
+                ->all();
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     */
+    private function shippingAgentsFingerprint(array $filters): string
+    {
+        $payload = [
+            'channel' => (string) ($filters['channel'] ?? 'all'),
+            'date_from' => (string) ($filters['date_from'] ?? ''),
+            'date_to' => (string) ($filters['date_to'] ?? ''),
+            'warehouse_id' => (string) ($filters['warehouse_id'] ?? ''),
+            'shop_ref' => (string) ($filters['shop_ref'] ?? ''),
+            'order_ref' => (string) ($filters['order_ref'] ?? ''),
+            'awb_state' => (string) ($filters['awb_state'] ?? ''),
+        ];
+
+        return hash('xxh128', json_encode($payload, JSON_THROW_ON_ERROR));
     }
 
     /**

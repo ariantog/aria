@@ -13,6 +13,7 @@ class OmnichannelReturnShopeeListingCorrector
 {
     public function __construct(
         private OmnichannelPostReturnEligibility $returnEligibility,
+        private OmnichannelReturnVerifyBundleSettings $autoListingSettings,
         private ShopeeOrderLineSummary $lineSummary,
         private ShopeeSyncInvoicePrefix $invoicePrefix,
         private MarketplaceListingStockPusher $pusher,
@@ -20,7 +21,7 @@ class OmnichannelReturnShopeeListingCorrector
 
     public function enabled(): bool
     {
-        return (bool) config('marketplace.listing_push.return_listing_sync', false);
+        return $this->autoListingSettings->autoListingEnabled();
     }
 
     /**

@@ -77,7 +77,7 @@ Detail returns `transaction` with header amounts from `total` only, unsigned `gr
 |--------|------|--------|
 | GET | `/items/by-code` | `code` |
 | GET | `/items/by-id` | `id` |
-| GET | `/items/barcode-lookup` | `barcode` (SKU, legacy_code, name, or numeric item id) |
+| GET | `/items/barcode-lookup` | `barcode` (`items.alias` when set on labels, legacy_code, code, name, or numeric item id) |
 | GET | `/addrbook/{type}` | `search` (min 3 chars), optional `addrbook_type` (comma-separated type ids) |
 
 `{type}` is a transaction slug used for permission checks, e.g. `sell`, `move`, `cash-in`, `cash-out`, `transfer`.

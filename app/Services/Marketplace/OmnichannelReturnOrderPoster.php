@@ -24,6 +24,7 @@ class OmnichannelReturnOrderPoster
         private TransactionService $transactionService,
         private LocationAccessService $locationAccessService,
         private OmnichannelPostSellItemMatcher $itemMatcher,
+        private OmnichannelReturnLineExclusions $lineExclusions,
     ) {}
 
     /**
@@ -93,6 +94,11 @@ class OmnichannelReturnOrderPoster
         $rawLines = $this->lineResolver->linesForOrder($order);
         if ($rawLines === []) {
             return ['posted' => false, 'skipped' => false, 'dry_run' => false, 'error' => 'Baris item tidak ditemukan (shadow/reservasi).'];
+        }
+
+        $rawLines = $this->lineExclusions->filterRawLines($order, $rawLines);
+        if ($rawLines === []) {
+            return ['posted' => false, 'skipped' => false, 'dry_run' => false, 'error' => 'Tidak ada baris untuk RETURN (semua baris dikecualikan atau kosong).'];
         }
 
         $matched = $this->itemMatcher->match((string) $order->channel, $rawLines, (string) ($order->shop_ref ?? ''));

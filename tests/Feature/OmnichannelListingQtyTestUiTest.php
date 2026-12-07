@@ -21,7 +21,6 @@ beforeEach(function () {
     foreach (['omnichannel-view', 'omnichannel-settings', 'omnichannel-listing-push'] as $perm) {
         Permission::firstOrCreate(['name' => $perm, 'guard_name' => 'web']);
     }
-    config(['marketplace.listing_push.allowlist_item_ids' => []]);
 });
 
 function seedListingQtyPilotFixture(): array
@@ -85,44 +84,6 @@ it('forbids listing qty test without permission', function () {
         ->assertForbidden();
 });
 
-it('pushes linked SKU even when allowlist excludes item', function () {
-    $fixture = seedListingQtyPilotFixture();
-    config(['marketplace.listing_push.allowlist_item_ids' => [999_999]]);
-
-    $this->mock(ShopeeListingStockReader::class, function ($mock) {
-        $mock->shouldReceive('locationSellable')->andReturn(3);
-    });
-
-    $this->mock(ShopeeListingStockWriter::class, function ($mock) {
-        $mock->shouldReceive('pushLocationStock')->once()->andReturn([
-            'ok' => true,
-            'http_status' => 200,
-            'snippet' => '{"ok":true}',
-            'error' => null,
-        ]);
-    });
-
-    User::factory()->create();
-    $user = User::factory()->create();
-    $user->givePermissionTo('omnichannel-listing-push');
-
-    actingAs($user)
-        ->post(route('omnichannel.listing-qty-push.store'), [
-            'item_id' => $fixture['item']->id,
-            'warehouse_id' => $fixture['warehouse']->id,
-            'mode' => 'set',
-            'qty' => 9,
-        ])
-        ->assertRedirect(route('omnichannel.listing-qty-push.index'))
-        ->assertSessionHas('success');
-
-    expect(MarketplaceListingStockPush::query()
-        ->where('item_id', $fixture['item']->id)
-        ->where('trigger', MarketplaceListingStockPusher::TRIGGER_SETTINGS_PILOT)
-        ->where('outcome', 'success')
-        ->exists())->toBeTrue();
-});
-
 it('rejects SKU without marketplace link', function () {
     $fixture = seedListingQtyPilotFixture();
     $fixture['item']->update(['shopee_item_id' => 0, 'shopee_model_id' => 0]);
@@ -144,9 +105,8 @@ it('rejects SKU without marketplace link', function () {
     expect(MarketplaceListingStockPush::query()->count())->toBe(0);
 });
 
-it('pushes explicit listing qty for pilot SKU and records audit', function () {
+it('pushes explicit listing qty for linked SKU and records audit', function () {
     $fixture = seedListingQtyPilotFixture();
-    config(['marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id]]);
 
     $this->mock(ShopeeListingStockReader::class, function ($mock) {
         $mock->shouldReceive('locationSellable')->andReturn(3);
@@ -199,7 +159,6 @@ it('pushes explicit listing qty for pilot SKU and records audit', function () {
 
 it('computes add mode from sellable hint', function () {
     $fixture = seedListingQtyPilotFixture();
-    config(['marketplace.listing_push.allowlist_item_ids' => [$fixture['item']->id]]);
 
     $pushedQty = null;
 
@@ -243,9 +202,8 @@ it('listing qty item search requires permission', function () {
         ->assertForbidden();
 });
 
-it('shows listing qty push page without allowlist env', function () {
+it('shows listing qty push page with linked sku search', function () {
     seedListingQtyPilotFixture();
-    config(['marketplace.listing_push.allowlist_item_ids' => []]);
 
     User::factory()->create();
     $user = User::factory()->create();

@@ -15,7 +15,6 @@ class OmnichannelOnOrderCrossChannelListingSync
         private OmnichannelOnOrderListingSyncSettings $syncSettings,
         private MarketplaceListingPushTargetResolver $targets,
         private MarketplaceListingStockPusher $pusher,
-        private MarketplaceListingPushAllowlist $allowlist,
         private ShopeeFlexiOnOrderListingSync $flexiListingHelpers,
         private ShopeeSyncInvoicePrefix $invoicePrefix,
     ) {}
@@ -57,12 +56,6 @@ class OmnichannelOnOrderCrossChannelListingSync
             if ($item === null) {
                 $stats['skipped']++;
                 $stats['errors'][] = 'Item #'.$itemId.' tidak ditemukan.';
-
-                continue;
-            }
-
-            if (! $this->itemAllowedForPilot($item)) {
-                $stats['skipped']++;
 
                 continue;
             }
@@ -120,12 +113,4 @@ class OmnichannelOnOrderCrossChannelListingSync
         ));
     }
 
-    private function itemAllowedForPilot(Item $item): bool
-    {
-        if ($this->allowlist->allowedItemIds() === []) {
-            return true;
-        }
-
-        return $this->allowlist->allowsItem($item);
-    }
 }
