@@ -578,7 +578,6 @@
                             </div>
                             <div>
                                 <label for="create-cash-in-amount" class="mb-1 block text-xs font-medium text-gray-700">Invoice amount (Rp)</label>
-                                <p class="mb-1 text-[10px] text-gray-500">Portion applied to this sell (not ongkir).</p>
                                 <input type="number" id="create-cash-in-amount" min="0.01" step="any"
                                        x-model.number="form.cash_in_amount"
                                        @input="cashInAmountManual = true; onCashInAmountInput()"
@@ -1128,13 +1127,20 @@ function createTransaction() {
             if (this.cashInVarianceTaxBase() < 0.01) return false;
             return !!this.form.cash_in_variance_expense_id;
         },
+        cashInUnsignedAmount(value) {
+            const n = Number(value);
+            if (!Number.isFinite(n)) return 0;
+            return Math.round(Math.abs(n) * 100) / 100;
+        },
         cashInSellRemaining() {
-            return Number(this.form.grand_total || 0);
+            return this.cashInUnsignedAmount(this.form.grand_total);
         },
         cashInVarianceTaxBase() {
             if (!this.form.cash_in_fee_adjust_enabled) return 0;
-            const diff = Number(this.form.cash_in_amount || 0) - this.cashInSellRemaining();
-            return diff < -0.01 ? Math.round(Math.abs(diff) * 100) / 100 : 0;
+            const bank = this.cashInUnsignedAmount(this.form.cash_in_amount);
+            const remaining = this.cashInSellRemaining();
+            if (bank >= remaining - 0.01) return 0;
+            return Math.round((remaining - bank) * 100) / 100;
         },
         cashInBankTotal() {
             let t = Number(this.form.cash_in_amount || 0);
