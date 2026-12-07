@@ -150,6 +150,10 @@ class OmnichannelOrdersController extends Controller
         $initialWarehouseLabels = [];
         $incompleteRefreshOrderIds = [];
         if ($filters['view'] === 'orders' && $rows !== null) {
+            $shopResolver->primeListWebhookPayloads(
+                $warehousePersist->webhookWarehousePayloadHintsForList($rows->getCollection()),
+            );
+
             foreach ($rows as $row) {
                 $ariaName = $shopResolver->warehouseNameForListRow($row, $shopRefToWarehouse, $warehouseOptions);
                 if ($ariaName !== null) {

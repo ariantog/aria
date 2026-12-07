@@ -21,6 +21,21 @@ class MarketplaceWebhookShopWarehouseResolver
     /** @var array<string, ?string> */
     private array $platformWarehouseLabelCache = [];
 
+    /** @var array<string, array<string, mixed>> order_ref => webhook payload (list page, read-only) */
+    private array $listWebhookPayloadByOrderRef = [];
+
+    /**
+     * @param  array<string, array<string, mixed>>  $payloadByOrderRef
+     */
+    public function primeListWebhookPayloads(array $payloadByOrderRef): void
+    {
+        if ($payloadByOrderRef === []) {
+            return;
+        }
+
+        $this->listWebhookPayloadByOrderRef = array_merge($this->listWebhookPayloadByOrderRef, $payloadByOrderRef);
+    }
+
     public function __construct(
         private MarketplaceWarehouseSyncResolver $warehouseSyncResolver,
         private ShopeeSyncWarehouseResolver $shopeeSyncWarehouseResolver,
@@ -467,6 +482,13 @@ class MarketplaceWebhookShopWarehouseResolver
     public function payloadForListRow(object $row): ?array
     {
         $payload = is_array($row->payload ?? null) ? $row->payload : null;
+
+        if ($payload === null && $row instanceof MarketplaceChannelOrder) {
+            $ref = trim((string) $row->order_ref);
+            if ($ref !== '' && isset($this->listWebhookPayloadByOrderRef[$ref])) {
+                $payload = $this->listWebhookPayloadByOrderRef[$ref];
+            }
+        }
 
         $event = null;
         if ($row instanceof MarketplaceChannelOrder && $row->relationLoaded('lastWebhookEvent')) {

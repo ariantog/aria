@@ -107,6 +107,20 @@ class MarketplaceChannelOrderWarehousePersist
         return true;
     }
 
+    /**
+     * Latest webhook payloads that carry warehouse hints for list rendering (read-only; no persist).
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public function webhookWarehousePayloadHintsForList(Collection $orders): array
+    {
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return [];
+        }
+
+        return $this->loadWebhookPayloadsWithWarehouseHint($orders);
+    }
+
     public function hydrateListPage(EloquentCollection|Collection $orders): void
     {
         if (! Schema::hasTable('marketplace_channel_orders')) {
