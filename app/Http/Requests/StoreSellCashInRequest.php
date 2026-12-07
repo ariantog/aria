@@ -81,15 +81,13 @@ class StoreSellCashInRequest extends FormRequest
                 $remaining = round(max(0, abs((float) ($formContext['remaining'] ?? $sell->displayGrandTotal()))), 2);
                 $amount = round(abs($amount), 2);
 
-                if ($amount >= $remaining - 0.01) {
+                $selisih = SellPaymentTotals::resolveFeeAdjustSelisih($remaining, $amount);
+                if ($selisih === null || $selisih < 0.01) {
                     $validator->errors()->add(
                         'create_fee_adjust',
-                        'Fee adjustment is only needed when the invoice cash-in amount is less than the remaining sell balance.',
+                        'No selisih to post for this amount and remaining balance.',
                     );
-                }
-
-                $selisih = SellPaymentTotals::selisihAmount($remaining, $amount);
-                if ($selisih !== null && $selisih >= 0.01 && $expenseId < 1) {
+                } elseif ($expenseId < 1) {
                     $validator->errors()->add(
                         'variance_expense_addrbook_id',
                         'Choose an expense ledger account for the bank fee / potongan selisih.',

@@ -331,6 +331,8 @@ class TransactionsController extends Controller
             $message = 'Cash In records and fee adjustment created.';
         } elseif ($cashInCount > 1) {
             $message = 'Cash In records created (invoice + shipping).';
+        } elseif ($result['variance'] && $cashInCount === 0) {
+            $message = 'Fee adjustment (selisih) created.';
         } elseif ($result['variance']) {
             $message = 'Cash In and fee adjustment created.';
         }

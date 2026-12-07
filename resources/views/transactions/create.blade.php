@@ -1139,7 +1139,10 @@ function createTransaction() {
             if (!this.form.cash_in_fee_adjust_enabled) return 0;
             const bank = this.cashInUnsignedAmount(this.form.cash_in_amount);
             const remaining = this.cashInSellRemaining();
-            if (bank >= remaining - 0.01) return 0;
+            if (remaining < 0.01) return 0;
+            if (bank >= remaining - 0.01) {
+                return bank <= remaining + 0.01 ? remaining : 0;
+            }
             return Math.round((remaining - bank) * 100) / 100;
         },
         cashInBankTotal() {

@@ -259,7 +259,7 @@
                 <div class="flex items-center justify-between gap-3">
                     <div>
                         <p class="text-sm font-medium text-gray-800">Balance selisih (bank fee / potongan)</p>
-                        <p class="text-[11px] text-gray-600">When invoice amount &lt; remaining sell balance, post Adjust to expense.</p>
+                        <p class="text-[11px] text-gray-600">Post outstanding gap to expense. Match remaining with fee adjust on to close via Adjust only (no extra invoice cash-in).</p>
                     </div>
                     <label class="inline-flex cursor-pointer items-center gap-2">
                         <span class="text-xs font-medium text-gray-600" x-text="feeAdjustEnabled ? 'On' : 'Off'"></span>
@@ -370,8 +370,7 @@ document.addEventListener('alpine:init', () => {
             if (!this.accountValid()) return 'Select a bank account.';
             if (this.invoiceOnly && !this.senderValid()) return 'Choose who paid.';
             if (this.feeAdjustEnabled && this.varianceTaxBase() < 0.01) {
-                return 'Fee adjust needs invoice amount below remaining (Rp '
-                    + this.formatAmountId(this.sellRemainingAmount()) + '). Enter what hit the bank, not the full remaining.';
+                return 'Fee adjust needs selisih — enter bank received below remaining, or match remaining to post full gap as Adjust only.';
             }
             if (this.feeAdjustEnabled && !this.varianceExpenseId) return 'Choose an expense ledger for the selisih.';
             return 'Complete the required fields above.';
@@ -385,7 +384,10 @@ document.addEventListener('alpine:init', () => {
             if (!this.feeAdjustEnabled) return 0;
             const bank = this.invoiceBankAmount();
             const remaining = this.sellRemainingAmount();
-            if (bank >= remaining - 0.01) return 0;
+            if (remaining < 0.01) return 0;
+            if (bank >= remaining - 0.01) {
+                return bank <= remaining + 0.01 ? remaining : 0;
+            }
             return Math.round((remaining - bank) * 100) / 100;
         },
         onAmountChange() {

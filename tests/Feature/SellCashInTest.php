@@ -824,6 +824,57 @@ it('allows fee adjust submit when invoice bank amount is below unsigned remainin
         ->assertSessionHas('success', 'Cash In and fee adjustment created.');
 });
 
+it('posts selisih-only adjust when amount equals remaining after partial cash in', function () {
+    $expense = Addrbook::factory()->create(['type' => Addrbook::TYPE_ACCOUNT, 'name' => 'Biaya Bank']);
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_CASH_IN,
+        'invoice' => $this->sell->invoice,
+        'sender_type' => (string) Addrbook::TYPE_CUSTOMER,
+        'sender_id' => $this->customer->id,
+        'receiver_type' => (string) Addrbook::TYPE_BANK,
+        'receiver_id' => $this->bank->id,
+        'total' => 1_445_000,
+        'real_total' => 1_445_000,
+        'status' => Transaction::STATUS_COMPLETED,
+        'user_id' => $this->user->id,
+    ]);
+
+    $cashInCountBefore = Transaction::query()
+        ->where('type', Transaction::TYPE_CASH_IN)
+        ->where('invoice', $this->sell->invoice)
+        ->count();
+
+    expect($cashInCountBefore)->toBe(1);
+
+    $this->actingAs($this->user)
+        ->post(route('transactions.sell-cash-in.store', $this->sell), [
+            'amount' => 55_000,
+            'account_id' => $this->bank->id,
+            'create_fee_adjust' => true,
+            'variance_expense_addrbook_id' => $expense->id,
+            'date' => '2026-08-22',
+        ])
+        ->assertRedirect(route('transactions.show', $this->sell))
+        ->assertSessionHas('success', 'Fee adjustment (selisih) created.');
+
+    $cashInCountAfter = Transaction::query()
+        ->where('type', Transaction::TYPE_CASH_IN)
+        ->where('invoice', $this->sell->invoice)
+        ->count();
+
+    expect($cashInCountAfter)->toBe(1);
+
+    $adjust = Transaction::query()
+        ->where('type', Transaction::TYPE_ADJUST)
+        ->where('invoice', $this->sell->invoice)
+        ->first();
+
+    expect($adjust)->not->toBeNull()
+        ->and((float) $adjust->total)->toBe(55_000.0)
+        ->and((int) $adjust->receiver_id)->toBe($expense->id);
+});
+
 it('creates fee adjustment when bank invoice amount is below sell remaining', function () {
     $expense = Addrbook::factory()->create([
         'type' => Addrbook::TYPE_ACCOUNT,
