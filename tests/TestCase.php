@@ -3,9 +3,11 @@
 namespace Tests;
 
 use App\Models\Jubelioorder;
+use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use App\Support\ItemPricing;
 use App\Support\ItemProductTitle;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+use Illuminate\Support\Facades\Cache;
 
 abstract class TestCase extends BaseTestCase
 {
@@ -24,6 +26,11 @@ abstract class TestCase extends BaseTestCase
         Jubelioorder::clearPayloadCache();
         ItemPricing::flushRequestCache();
         ItemProductTitle::flushRequestCache();
+
+        // Paratest workers reuse one PHP process; resolver caches shop maps + in-memory platform labels.
+        Cache::forget('omnichannel.webhook.warehouse_options');
+        Cache::forget('omnichannel.webhook.shop_ref_warehouse_map');
+        $this->app->forgetInstance(MarketplaceWebhookShopWarehouseResolver::class);
 
         parent::tearDown();
     }
