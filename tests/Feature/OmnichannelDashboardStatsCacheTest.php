@@ -307,13 +307,16 @@ it('persists expected_sell_invoice on channel order save when column exists', fu
     expect($order->expected_sell_invoice)->toBe('SP-INV-COL-PERSIST');
 });
 
-it('returns zeros on async miss when no db snapshot and queues refresh', function () {
+it('runs one-shot aggregate on async miss when no db snapshot', function () {
     Queue::fake();
     config(['marketplace.dashboard_cache.ops_bucket_sync_warm' => false]);
     Cache::flush();
 
-    $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock): void {
-        $mock->shouldNotReceive('aggregateBucketCounts');
+    $empty = app(MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts();
+    $empty[MarketplaceChannelOrderOpsBucket::BUCKET_ALL] = 5;
+
+    $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock) use ($empty): void {
+        $mock->shouldReceive('aggregateBucketCounts')->once()->andReturn($empty);
         $mock->shouldReceive('emptyBucketCounts')->andReturn(app(MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts());
     });
 
@@ -321,17 +324,17 @@ it('returns zeros on async miss when no db snapshot and queues refresh', functio
         'channel' => 'all',
         'date_from' => null,
         'date_to' => null,
-        'warehouse_id' => null,
+        'warehouse_id' => 0,
         'shop_ref' => null,
         'order_ref' => null,
     ];
     $cache = app(OmnichannelOpsBucketStatsCache::class);
     $counts = $cache->countBuckets(MarketplaceChannelOrder::query(), $filters);
 
-    expect($counts[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(0)
-        ->and($cache->lastCountsWereStale())->toBeTrue();
+    expect($counts[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(5)
+        ->and($cache->lastCountsWereStale())->toBeFalse();
 
-    Queue::assertPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
+    Queue::assertNotPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
     Queue::assertNotPushed(WarmOmnichannelOpsBucketStatsJob::class);
 });
 

@@ -16,7 +16,7 @@ class OmnichannelOrdersStatsFingerprint
             'channel' => (string) ($filters['channel'] ?? 'all'),
             'date_from' => self::dateComponent($filters['date_from'] ?? null),
             'date_to' => self::dateComponent($filters['date_to'] ?? null),
-            'warehouse_id' => (string) ($filters['warehouse_id'] ?? ''),
+            'warehouse_id' => self::warehouseIdComponent($filters['warehouse_id'] ?? null),
             'shop_ref' => (string) ($filters['shop_ref'] ?? ''),
             'order_ref' => (string) ($filters['order_ref'] ?? ''),
         ];
@@ -35,5 +35,21 @@ class OmnichannelOrdersStatsFingerprint
         }
 
         return (string) $value;
+    }
+
+    /**
+     * HTTP parseFilters uses warehouse_id 0; scheduled snapshots use null — same "no warehouse" filter.
+     */
+    private static function warehouseIdComponent(mixed $value): string
+    {
+        if ($value === null || $value === '') {
+            return '';
+        }
+
+        if (is_numeric($value) && (int) $value <= 0) {
+            return '';
+        }
+
+        return (string) (int) $value;
     }
 }

@@ -69,7 +69,30 @@ class OmnichannelOpsBucketStatsCache
             return $this->normalizeCounts($legacyStale);
         }
 
+        return $this->refreshOnSnapshotMiss($warmable, $viewer);
+    }
+
+    /**
+     * @param  array<string, mixed>  $warmable
+     * @return array<string, int>
+     */
+    private function refreshOnSnapshotMiss(array $warmable, ?User $viewer): array
+    {
         $this->lastCountsWereStale = true;
+
+        if ($this->shouldWarmSynchronously() || ! $this->snapshotStore->tableReady()) {
+            return $this->snapshotRefresher->refreshForFilters($warmable, $viewer);
+        }
+
+        $fingerprint = $this->fingerprint($warmable);
+        $lockKey = RefreshOmnichannelOrdersDashboardSnapshotJob::WARM_LOCK_PREFIX.$fingerprint;
+        if (Cache::add($lockKey, 1, 45)) {
+            $counts = $this->snapshotRefresher->refreshForFilters($warmable, $viewer);
+            $this->lastCountsWereStale = false;
+
+            return $counts;
+        }
+
         $this->queueSnapshotRefresh($warmable, $viewer);
 
         return $this->opsBucket->emptyBucketCounts();
