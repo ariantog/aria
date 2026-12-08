@@ -159,6 +159,9 @@ return [
     'ready_to_ship_clear' => [
         /** No AWB trail + age ≥ N days → allow Sudah diserahkan kurir outside Siap kirim tab. */
         'legacy_handoff_min_age_days' => (int) env('OMNICHANNEL_LEGACY_COURIER_HANDOFF_MIN_AGE_DAYS', 14),
+        /** Return / request-batal without material AWB — skip min-age (e.g. Shopee TO_RETURN from order ref date). */
+        'legacy_handoff_skip_age_shopee_statuses' => ['TO_RETURN', 'IN_CANCEL'],
+        'legacy_handoff_skip_age_tiktok_statuses' => ['CANCEL', 'CANCELLED', 'CANCELED'],
     ],
 
     'post_return' => [

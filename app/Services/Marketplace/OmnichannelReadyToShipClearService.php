@@ -87,10 +87,19 @@ class OmnichannelReadyToShipClearService
         return $code !== '' ? $code : null;
     }
 
+    public function clearRejectionMessage(MarketplaceChannelOrder $order): string
+    {
+        if ($this->columnsReady() && filled($order->ready_to_ship_cleared_at ?? null)) {
+            return 'Order sudah diserahkan kurir sebelumnya.';
+        }
+
+        return 'Order tidak ada di tab Siap kirim.';
+    }
+
     public function clear(User $user, MarketplaceChannelOrder $order): void
     {
         if (! $this->qualifiesForClear($order)) {
-            throw new \InvalidArgumentException('Order tidak ada di tab Siap kirim atau sudah dikeluarkan.');
+            throw new \InvalidArgumentException($this->clearRejectionMessage($order));
         }
 
         $wasLegacyHandoff = $this->qualifiesForLegacyCourierHandoff($order);
