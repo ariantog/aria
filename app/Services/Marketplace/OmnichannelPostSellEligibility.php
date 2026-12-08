@@ -22,6 +22,7 @@ class OmnichannelPostSellEligibility
         private MarketplaceSellPostGuard $sellPostGuard,
         private MarketplaceShippingAgentResolver $shippingAgentResolver,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
+        private OmnichannelLegacyCourierHandoffPolicy $legacyHandoff,
     ) {}
 
     public function masterEnabled(): bool
@@ -148,7 +149,9 @@ class OmnichannelPostSellEligibility
         if ($this->isCancelled($order)) {
             return false;
         }
-        if (! $this->passesShippedGate($order) && ! $this->passesReadyToShipInstantManualOverride($order)) {
+        if (! $this->passesShippedGate($order)
+            && ! $this->passesReadyToShipInstantManualOverride($order)
+            && ! $this->legacyHandoff->bypassesShippedGate($order)) {
             return false;
         }
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
@@ -193,6 +196,10 @@ class OmnichannelPostSellEligibility
 
     private function passesShippedGate(MarketplaceChannelOrder $order): bool
     {
+        if ($this->legacyHandoff->bypassesShippedGate($order)) {
+            return true;
+        }
+
         $bucket = $this->opsBucket->opsBucketForOrderStatus(
             (string) $order->channel,
             $order->commerce_platform,

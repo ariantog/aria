@@ -15,6 +15,7 @@ class OmnichannelPostSellStatsScope
     public function __construct(
         private OmnichannelPostSellEligibility $eligibility,
         private MarketplaceChannelOrderOpsBucket $opsBucket,
+        private OmnichannelLegacyCourierHandoffPolicy $legacyHandoff,
     ) {}
 
     public function orderInScope(MarketplaceChannelOrder $order): bool
@@ -29,6 +30,10 @@ class OmnichannelPostSellStatsScope
 
         if (! $this->eligibility->passesRollingWindow($order)) {
             return false;
+        }
+
+        if ($this->legacyHandoff->bypassesShippedGate($order)) {
+            return true;
         }
 
         $bucket = $this->opsBucket->opsBucketForOrderStatus(

@@ -307,6 +307,93 @@ it('clears legacy old order without awb outside ready_to_ship tab', function () 
     expect($order->ready_to_ship_cleared_at)->not->toBeNull();
 });
 
+it('qualifies legacy handoff when minta awb was requested but no resi or label', function () {
+    config(['marketplace.ready_to_ship_clear.legacy_handoff_min_age_days' => 7]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => '261203UPN7XP6R-MINTA',
+        'order_status' => 'TO_RETURN',
+        'marketplace_ordered_at' => now()->subDays(30),
+        'last_event_at' => now()->subDays(5),
+        'first_received_at' => now()->subDays(30),
+        'awb_document_requested_at' => now()->subDays(20),
+        'awb_document_ready_at' => null,
+        'awb_printed_at' => null,
+        'tracking_number' => null,
+    ]);
+
+    $policy = app(\App\Services\Marketplace\OmnichannelLegacyCourierHandoffPolicy::class);
+    expect($policy->orderHasMaterialAwbTrail($order))->toBeFalse()
+        ->and(app(OmnichannelReadyToShipClearService::class)->qualifiesForLegacyCourierHandoff($order))->toBeTrue();
+});
+
+it('bulk clears legacy TO_RETURN row like 261203UPN7XP6R', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    config(['marketplace.ready_to_ship_clear.legacy_handoff_min_age_days' => 7]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => '261203UPN7XP6R',
+        'shop_ref' => '88002',
+        'order_status' => 'TO_RETURN',
+        'marketplace_ordered_at' => now()->subDays(30),
+        'last_event_at' => now()->subDays(5),
+        'awb_document_requested_at' => now()->subDays(25),
+        'first_received_at' => now()->subDays(30),
+    ]);
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.bulk-clear-ready-to-ship'), [
+            'rows' => [
+                ['channel' => 'shopee', 'order_ref' => '261203UPN7XP6R', 'shop_ref' => '88002'],
+            ],
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    expect(MarketplaceChannelOrder::query()->where('order_ref', '261203UPN7XP6R')->value('ready_to_ship_cleared_at'))
+        ->not->toBeNull();
+});
+
+it('sets post_sell_shipped after legacy handoff on TO_RETURN', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $paths = [
+        'database/migrations/2026_12_03_120000_add_post_sell_flags_to_marketplace_channel_orders.php',
+        'database/migrations/2026_12_03_140000_add_ops_bucket_and_kpi_flags_to_marketplace_channel_orders.php',
+    ];
+    foreach ($paths as $path) {
+        $this->artisan('migrate', ['--path' => $path]);
+    }
+
+    config(['marketplace.ready_to_ship_clear.legacy_handoff_min_age_days' => 7]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'LEGACY-POST-SELL-1',
+        'order_status' => 'TO_RETURN',
+        'marketplace_ordered_at' => now()->subDays(30),
+        'last_event_at' => now()->subDays(5),
+        'first_received_at' => now()->subDays(30),
+        'post_sell_shipped' => false,
+    ]);
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.clear-ready-to-ship', [
+            'channel' => 'shopee',
+            'orderRef' => 'LEGACY-POST-SELL-1',
+        ]))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    $order->refresh();
+    expect((bool) $order->post_sell_shipped)->toBeTrue();
+});
+
 it('rejects legacy handoff when order has awb printed', function () {
     $order = createMarketplaceChannelOrder([
         'channel' => 'shopee',
@@ -316,6 +403,20 @@ it('rejects legacy handoff when order has awb printed', function () {
         'awb_printed_at' => now()->subDays(20),
         'last_event_at' => now(),
         'first_received_at' => now()->subDays(30),
+    ]);
+
+    expect(app(OmnichannelReadyToShipClearService::class)->qualifiesForLegacyCourierHandoff($order))->toBeFalse();
+});
+
+it('rejects legacy handoff when tracking number exists', function () {
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'LEGACY-WITH-RESI',
+        'order_status' => 'TO_RETURN',
+        'marketplace_ordered_at' => now()->subDays(30),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(30),
+        'tracking_number' => 'SPX123456789',
     ]);
 
     expect(app(OmnichannelReadyToShipClearService::class)->qualifiesForLegacyCourierHandoff($order))->toBeFalse();
