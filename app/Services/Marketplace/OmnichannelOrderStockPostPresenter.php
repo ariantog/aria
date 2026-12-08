@@ -24,6 +24,7 @@ class OmnichannelOrderStockPostPresenter
         private OmnichannelOrderPostFixActions $fixActions,
         private MarketplaceSellPostGuard $sellPostGuard,
         private OmnichannelMarkOrderFinishedService $markFinishedService,
+        private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
     ) {}
 
     /**
@@ -57,7 +58,7 @@ class OmnichannelOrderStockPostPresenter
             return $empty;
         }
 
-        $warehouseId = (int) ($order->aria_warehouse_id ?? 0);
+        $warehouseId = $this->flexiSellWarehouseResolver->resolveSellWarehouseId($order);
         $warehouseName = null;
         if ($warehouseId > 0) {
             $warehouseName = Addrbook::query()->whereKey($warehouseId)->value('name');

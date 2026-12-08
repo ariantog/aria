@@ -21,6 +21,7 @@ class OmnichannelPostSellEligibility
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
         private MarketplaceSellPostGuard $sellPostGuard,
         private MarketplaceShippingAgentResolver $shippingAgentResolver,
+        private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
     ) {}
 
     public function masterEnabled(): bool
@@ -131,6 +132,10 @@ class OmnichannelPostSellEligibility
      */
     public function canOfferManualPost(MarketplaceChannelOrder $order): bool
     {
+        if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
+            return false;
+        }
+
         if ($this->sellPostGuard->nativeAlreadyPosted($order)) {
             return false;
         }

@@ -18,6 +18,7 @@ class OmnichannelPostSellBlockEvaluator
         private OmnichannelMarketplaceCustomerResolver $customerResolver,
         private MarketplaceSellPostGuard $sellPostGuard,
         private OmnichannelPostSellItemMatcher $itemMatcher,
+        private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
     ) {}
 
     /**
@@ -52,7 +53,7 @@ class OmnichannelPostSellBlockEvaluator
             return 'Transaction sudah ada.';
         }
 
-        $warehouseId = (int) $order->aria_warehouse_id;
+        $warehouseId = $this->flexiSellWarehouseResolver->resolveSellWarehouseId($order);
         if ($warehouseId <= 0) {
             return 'Gudang belum dipetakan.';
         }

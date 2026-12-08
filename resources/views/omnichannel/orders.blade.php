@@ -40,6 +40,7 @@ $omnichannelChannelLabel = static function (object $row) use ($channelLabels): s
 $resetQuery = ['view' => $filters['view'] ?? 'events'];
 $currentOrdersUrl = route('omnichannel.orders.index', array_merge(request()->query(), ['view' => 'orders']));
 $markFinishedService = app(\App\Services\Marketplace\OmnichannelMarkOrderFinishedService::class);
+$readyToShipClearService = app(\App\Services\Marketplace\OmnichannelReadyToShipClearService::class);
 $pageOrderRows = [];
 if (! $isEventsView && isset($rows) && $rows !== null) {
     foreach ($rows as $orderRow) {
@@ -55,6 +56,7 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
             'awb_requested' => filled($orderRow->awb_document_requested_at ?? null)
                 || filled($orderRow->awb_document_ready_at ?? null),
             'ready_to_ship_cleared' => filled($orderRow->ready_to_ship_cleared_at ?? null),
+            'legacy_courier_handoff_eligible' => $readyToShipClearService->qualifiesForLegacyCourierHandoff($orderRow),
             'ops_bucket_code' => (string) ($orderRow->ops_bucket_code ?? ''),
             'mark_finished_eligible' => $markFinishedService->canMarkFinished($orderRow),
             'ops_manually_finished' => filled($orderRow->ops_manually_finished_at ?? null),
@@ -111,7 +113,13 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
              return row.channel === 'shopee' && row.awb_requested && !row.awb_scanned;
          },
          rowClearReadyToShipEligible(row) {
-             return row.ops_bucket_code === 'ready_to_ship' && !row.ready_to_ship_cleared;
+             if (row.ready_to_ship_cleared) {
+                 return false;
+             }
+             if (row.ops_bucket_code === 'ready_to_ship') {
+                 return true;
+             }
+             return !!row.legacy_courier_handoff_eligible;
          },
          rowMarkFinishedEligible(row) {
              return this.canMarkFinished && row.mark_finished_eligible && !row.ops_manually_finished;

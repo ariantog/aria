@@ -3,6 +3,8 @@
 $stockPost = $stockPost ?? null;
 /** @var array<string, mixed>|null $manualPost */
 $manualPost = $manualPost ?? null;
+/** @var array<string, mixed>|null $flexiManualPost */
+$flexiManualPost = $flexiManualPost ?? null;
 $canMarkFinished = $canMarkFinished ?? false;
 @endphp
 @if(is_array($stockPost) && !empty($stockPost['show']))
@@ -192,6 +194,24 @@ $canMarkFinished = $canMarkFinished ?? false;
                 Tandai selesai
             </button>
         </form>
+    </div>
+    @endif
+
+    @if(is_array($flexiManualPost) && !empty($flexiManualPost['can_offer']))
+    <div class="mt-3 border-t border-orange-100 pt-3 dark:border-orange-900/40" data-testid="omnichannel-order-flexi-manual-post-actions">
+        @if(!empty($flexiManualPost['can_post']) && !empty($flexiManualPost['post_url']))
+        <form method="POST"
+              action="{{ $flexiManualPost['post_url'] }}"
+              onsubmit="return confirm('Buka form SELL FLEXI dari gudang staging dengan data escrow Shopee?')">
+            @csrf
+            <button type="submit"
+                    class="inline-flex h-9 items-center gap-1.5 rounded-lg bg-orange-700 px-4 text-[11px] font-medium text-white hover:bg-orange-800"
+                    data-testid="omnichannel-flexi-manual-post-sell">
+                Buat Transaksi Manual (FLEXI)
+            </button>
+        </form>
+        <p class="mt-1 text-[10px] text-gray-600">Stok &amp; sender = gudang staging FLEXI (bukan gudang online pickup).</p>
+        @endif
     </div>
     @endif
 
