@@ -171,11 +171,17 @@ class OmnichannelShippedOrderPoster
     /**
      * @return array{posted: bool, skipped: bool, dry_run: bool, error: ?string}
      */
-    public function postOrder(MarketplaceChannelOrder $order, ?bool $dryRunOverride = null): array
-    {
+    public function postOrder(
+        MarketplaceChannelOrder $order,
+        ?bool $dryRunOverride = null,
+        bool $returnVerifySellBackfill = false,
+    ): array {
         $dryRun = $dryRunOverride ?? $this->eligibility->configDryRun();
 
         $reject = $this->eligibility->rejectReason($order);
+        if ($returnVerifySellBackfill && $reject === OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE) {
+            $reject = null;
+        }
         if ($reject === OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE
             && $this->eligibility->passesReadyToShipInstantManualOverride($order)) {
             $reject = null;
