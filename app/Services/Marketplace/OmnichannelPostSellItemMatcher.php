@@ -12,6 +12,7 @@ class OmnichannelPostSellItemMatcher
 {
     public function __construct(
         private ItemMarketplaceLinkResolver $marketplaceLinkResolver,
+        private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
     ) {}
     /**
      * @param  list<array<string, mixed>>  $rawLines
@@ -154,6 +155,10 @@ class OmnichannelPostSellItemMatcher
         $shopeeItemId = isset($line['shopee_item_id']) ? (int) $line['shopee_item_id'] : 0;
         $shopeeModelId = isset($line['shopee_model_id']) ? (int) $line['shopee_model_id'] : 0;
 
+        if ($this->flexiSellWarehouseResolver->isFlexiExportShopRef($shopRef)) {
+            return $this->resolveShopeeFlexiBySku($line, $itemId);
+        }
+
         if ($shopeeItemId > 0 && $shopeeModelId > 0) {
             $item = $this->marketplaceLinkResolver->resolveItemForLine(
                 MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
@@ -221,6 +226,48 @@ class OmnichannelPostSellItemMatcher
         }
 
         return ['error' => 'Baris order Shopee tanpa item_id/model_id — tidak bisa diposting.', 'item' => null];
+    }
+
+    /**
+     * FLEXI export shops: match seller SKU to Aria code/legacy_code (no Shopee catalog link required).
+     *
+     * @param  array<string, mixed>  $line
+     * @return array{error: ?string, item: ?Item}
+     */
+    private function resolveShopeeFlexiBySku(array $line, int $reservationItemId): array
+    {
+        $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
+
+        if ($sku === '' && $reservationItemId > 0) {
+            $item = Item::query()->find($reservationItemId);
+            if ($item === null) {
+                return ['error' => 'Item tidak ditemukan (reservasi item_id '.$reservationItemId.').', 'item' => null];
+            }
+
+            return ['error' => null, 'item' => $item];
+        }
+
+        if ($sku === '') {
+            return ['error' => 'Baris order Shopee FLEXI tanpa seller SKU — tidak bisa diposting.', 'item' => null];
+        }
+
+        $item = Item::query()
+            ->where(function ($q) use ($sku) {
+                $q->whereRaw('UPPER(code) = ?', [$sku])
+                    ->orWhereRaw('UPPER(legacy_code) = ?', [$sku]);
+            })
+            ->orderBy('id')
+            ->first();
+
+        if ($item === null) {
+            return ['error' => 'SKU Shopee tidak ditemukan di Aria: '.$sku.' (belum ada di code/legacy_code).', 'item' => null];
+        }
+
+        if ($reservationItemId > 0 && (int) $item->id !== $reservationItemId) {
+            return ['error' => 'SKU FLEXI '.$sku.' tidak cocok dengan reservasi item_id '.$reservationItemId.'.', 'item' => null];
+        }
+
+        return ['error' => null, 'item' => $item];
     }
 
     /**

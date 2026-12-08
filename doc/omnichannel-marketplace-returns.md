@@ -7,7 +7,7 @@ Native returns: **`marketplace_channel_orders`** + **Omnichannel → Returns** (
 | # | Step | Toggle? | Effect |
 |---|------|---------|--------|
 | 1 | Marketplace return/cancel signal | No | Queue row only — no stock, no listing API (default) |
-| 2 | Auto marketplace listing deduct | **Yes — UI only, default off** | Webhook + post-verify listing push (not `warehouse_item`) |
+| 2 | Auto marketplace listing push after Verify | **Yes — UI only, default off** | Post-verify listing push only (not `warehouse_item`; no Shopee return webhook deduct) |
 | 3 | **Verify** (physical receipt) | No — always | **RETURN transaction** — stock back in Aria |
 | — | Manual listing row actions | Manual | Push Shopee / semua channel anytime |
 
@@ -45,8 +45,9 @@ Service: `OmnichannelReturnLineExclusions`. Route: `POST …/line-exclusions` (`
 
 When **on**:
 
-- `OmnichannelReturnShopeeListingCorrector` on Shopee return webhooks
-- After Verify: all-channel listing push (`OmnichannelReturnVerifyBundleFollowUp`)
+- After **Verify**: all-channel listing push (`OmnichannelReturnVerifyBundleFollowUp`)
+
+Shopee return/cancel webhooks **do not** push listing (Shopee does not auto-restock on return; `OmnichannelReturnShopeeListingCorrector` is disabled).
 
 When **off** (aria3 default): manual row pushes only. Keep **`OMNICHANNEL_RETURN_LISTING_SYNC` unset or `false`** and this Fulfillment switch off; use **Push Shopee listing** / **Push semua channel listing** on the Returns row. **Verify still posts RETURN stock** — listing auto-sync is separate.
 
@@ -57,6 +58,6 @@ Sellable formula, audit, read-back: `doc/omnichannel-return-listing-readback.md`
 ## Code map
 
 - `OmnichannelReturnVerifyPostFollowUp` — RETURN on Verify
-- `OmnichannelReturnVerifyBundleSettings::autoListingEnabled()` — UI toggle OR legacy env
+- `OmnichannelReturnVerifyBundleSettings::postVerifyListingEnabled()` — UI toggle OR legacy env (`OMNICHANNEL_RETURN_LISTING_SYNC`) for post-verify only; webhooks always off
 - `OmnichannelReturnOrderPoster::postOrder` — single-order post; `runBatch` for dry-run harness
 - `doc/omnichannel-native-sell-post.md` — SELL posting + RETURN env legacy notes

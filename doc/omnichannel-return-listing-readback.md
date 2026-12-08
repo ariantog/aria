@@ -1,10 +1,10 @@
 # Return listing observability — Shopee read-back & push types
 
-**Pilot flag:** `OMNICHANNEL_RETURN_LISTING_SYNC` (default off) — when on, automatic return webhook correct and post-verify push include **all linked line SKUs** (same coverage as manual Returns push and transaction show).
+**Pilot flag:** `OMNICHANNEL_RETURN_LISTING_SYNC` (default off) — when on (or Settings → Fulfillment bundle toggle), **post-verify** listing push includes **all linked line SKUs**. Shopee return webhooks do not auto-push listing.
 
 ## What Aria records
 
-On Shopee listing **write** (return webhook correct + verify multi-channel push), `MarketplaceListingStockPusher`:
+On Shopee listing **write** (post-verify multi-channel push and manual Returns push), `MarketplaceListingStockPusher`:
 
 1. **Read** marketplace sellable at `platform_location_id` via Stock Open API `get_model_list` → `marketplace_qty_before`
 2. **Write** `update_stock` with Aria-computed sellable → `requested_qty`
@@ -21,7 +21,7 @@ Audit table: `marketplace_listing_stock_pushes`. UI: **Omnichannel → Settings 
 |-----------|------------------------|-------|------------------------|----------|-------------------------|
 | **0** | URL verify | Yes | No | No | No |
 | **1** | Shop authorization | Yes | No | No | No |
-| **3** | **Order status update** | Yes | Yes | If `MARKETPLACE_ON_ORDER_ENABLED` | If `OMNICHANNEL_RETURN_LISTING_SYNC` + return status |
+| **3** | **Order status update** | Yes | Yes | If `MARKETPLACE_ON_ORDER_ENABLED` | No (return listing webhook deduct removed) |
 | **4** | Tracking number | Yes | No | No | No |
 | **7** | Reserved stock | Yes | No | No | No (observability — correlate with listing bumps) |
 | **8** | Item promotion / stock-related* | Yes | No | No | No |
@@ -33,7 +33,7 @@ Audit table: `marketplace_listing_stock_pushes`. UI: **Omnichannel → Settings 
 **Recommended for step-3 timeline:** **3 + 7** (and **8** if shown in your app's Push Mechanism checklist).  
 Reference: [Shopee Push Mechanism guide](https://open.shopee.com/developer-guide/18).
 
-Only **code 3** runs `ShopeeOrderStatusIngest`, `ShopeePushWebhookOnOrderApplicator`, and `OmnichannelReturnShopeeListingCorrector` inside `PersistShopeePushInboxJob`.
+Only **code 3** runs `ShopeeOrderStatusIngest` and `ShopeePushWebhookOnOrderApplicator` inside `PersistShopeePushInboxJob` (not return listing correct).
 
 ## Migration (prod)
 

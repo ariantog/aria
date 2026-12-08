@@ -20,7 +20,12 @@ class OmnichannelFlexiSellWarehouseResolver
             return false;
         }
 
-        $shopId = (int) ($order->shop_ref ?? 0);
+        return $this->isFlexiExportShopRef((string) ($order->shop_ref ?? ''));
+    }
+
+    public function isFlexiExportShopRef(?string $shopRef): bool
+    {
+        $shopId = (int) trim((string) ($shopRef ?? ''));
 
         return $shopId > 0 && $this->invoicePrefix->isFlexiExportShop($shopId);
     }

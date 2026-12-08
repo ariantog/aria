@@ -7,7 +7,6 @@ use App\Models\MarketplaceWarehouseSync;
 use App\Models\Shopeesync;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceListingStockPusher;
-use App\Services\Marketplace\OmnichannelReturnShopeeListingCorrector;
 use App\Services\Shopee\ShopeeListingStockReader;
 use App\Services\Shopee\ShopeeListingStockWriter;
 beforeEach(function () {
@@ -50,9 +49,8 @@ function seedReadbackPilot(): array
     return compact('warehouse', 'item');
 }
 
-it('persists shopee qty before and after on return listing correct', function () {
+it('persists shopee qty before and after on return listing push', function () {
     $fixture = seedReadbackPilot();
-    config(['marketplace.listing_push.return_listing_sync' => true]);
 
     $readCalls = 0;
     $this->mock(ShopeeListingStockReader::class, function ($mock) use (&$readCalls) {
@@ -70,30 +68,23 @@ it('persists shopee qty before and after on return listing correct', function ()
             ->andReturn(['ok' => true, 'http_status' => 200, 'snippet' => 'ok', 'error' => null]);
     });
 
-    $payload = [
-        'code' => 3,
-        'shop_id' => 7002,
-        'data' => [
-            'ordersn' => 'RB-ORD-1',
-            'status' => 'TO_RETURN',
-            'item_list' => [
-                ['model_sku' => 'RB-PILOT-M', 'model_quantity_purchased' => 1],
-            ],
-        ],
-    ];
-
-    app(OmnichannelReturnShopeeListingCorrector::class)->applyFromPush($payload);
+    app(MarketplaceListingStockPusher::class)->pushShopeeShopSellableForItem(
+        $fixture['item'],
+        7002,
+        MarketplaceListingStockPusher::TRIGGER_RETURN_VERIFY_ALL_CHANNELS,
+        'RB-ORD-1',
+        null,
+    );
 
     $row = MarketplaceListingStockPush::query()
         ->where('item_id', $fixture['item']->id)
-        ->where('trigger', MarketplaceListingStockPusher::TRIGGER_RETURN_WEBHOPEE_CORRECT)
+        ->where('trigger', MarketplaceListingStockPusher::TRIGGER_RETURN_VERIFY_ALL_CHANNELS)
         ->first();
 
     expect($row)->not->toBeNull()
         ->and($row->marketplace_qty_before)->toBe(18)
         ->and($row->requested_qty)->toBe(10)
         ->and($row->marketplace_qty_after)->toBe(10)
-        ->and($row->shopee_push_code)->toBe(3)
         ->and($row->read_at)->not->toBeNull();
 });
 

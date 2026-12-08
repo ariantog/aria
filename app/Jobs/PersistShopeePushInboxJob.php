@@ -6,7 +6,6 @@ use App\Models\ShopeePushInbox;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\ShopeeOrderStatusIngest;
-use App\Services\Marketplace\OmnichannelReturnShopeeListingCorrector;
 use App\Services\Marketplace\ShopeeFlexiEscrowSellPoster;
 use App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator;
 use App\Services\Marketplace\ShopeeSyncInvoicePrefix;
@@ -34,7 +33,6 @@ class PersistShopeePushInboxJob implements ShouldQueue
         MarketplaceWebhookRecorder $webhookRecorder,
         MarketplaceWebhookStatusPresenter $statusPresenter,
         ShopeePushWebhookOnOrderApplicator $onOrderApplicator,
-        OmnichannelReturnShopeeListingCorrector $returnListingCorrector,
         ShopeeFlexiEscrowSellPoster $flexiEscrowSellPoster,
         ShopeeSyncInvoicePrefix $invoicePrefix,
     ): void {
@@ -69,15 +67,6 @@ class PersistShopeePushInboxJob implements ShouldQueue
                 $onOrderApplicator->applyFromPush($this->payload);
             } catch (Throwable $e) {
                 Log::warning('Shopee push on_order applicator failed (queued)', [
-                    'ordersn' => $ordersn,
-                    'message' => $e->getMessage(),
-                ]);
-            }
-
-            try {
-                $returnListingCorrector->applyFromPush($this->payload);
-            } catch (Throwable $e) {
-                Log::warning('Shopee return listing correction failed (queued)', [
                     'ordersn' => $ordersn,
                     'message' => $e->getMessage(),
                 ]);

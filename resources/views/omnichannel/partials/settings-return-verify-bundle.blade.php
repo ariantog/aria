@@ -2,8 +2,8 @@
          data-testid="omnichannel-settings-return-verify-bundle">
     <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Return auto listing — marketplace deduct (ops)</h2>
     <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">
-        Satu-satunya saklar ops untuk mengurangi <strong>listing sellable</strong> di marketplace saat return (bukan stok gudang Aria).
-        Saat aktif: webhook Shopee return/cancel memperbarui listing, dan setelah <strong>Verify</strong> push sellable ke semua channel terpetakan per SKU terhubung.
+        Saklar ops untuk push <strong>listing sellable</strong> ke marketplace setelah <strong>Verify</strong> (bukan stok gudang Aria).
+        Shopee <strong>tidak</strong> mengembalikan stok listing otomatis saat return — Aria <strong>tidak</strong> memotong listing dari webhook return/cancel.
         <strong>Stok fisik</strong> selalu dari <strong>Verify</strong> (RETURN) — tidak dikontrol toggle ini.
     </p>
     <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
@@ -24,7 +24,7 @@
                    @checked($returnVerifyBundlePostAndListing ?? false)
                    @disabled(! ($canEditLowStock ?? false))
                    data-testid="omnichannel-settings-return-verify-bundle-toggle">
-            <span>Aktifkan auto sync listing return (webhook + setelah Verify)</span>
+            <span>Aktifkan auto push listing setelah Verify return</span>
         </label>
         @if($canEditLowStock ?? false)
         <button type="submit"

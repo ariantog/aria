@@ -4,6 +4,7 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubeliosync;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOrderShadow;
 use App\Models\Setting;
 use App\Models\ShopeeFlexiShop;
 use App\Models\Shopeesync;
@@ -11,6 +12,9 @@ use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\OmnichannelFlexiSellWarehouseResolver;
 use App\Services\Marketplace\OmnichannelOrderStockPostPresenter;
+use App\Services\Marketplace\OmnichannelPostSellBlockEvaluator;
+use App\Services\Marketplace\OmnichannelPostSellLineResolver;
+use App\Services\Marketplace\OmnichannelPostSellItemMatcher;
 use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\PermissionGenerator;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
@@ -108,6 +112,81 @@ it('resolves flexi sell warehouse to staging gudang', function () {
 
     expect($resolver->isFlexiExportOrder($setup['order']))->toBeTrue()
         ->and($resolver->resolveSellWarehouseId($setup['order']->fresh()))->toBe($setup['staging']->id);
+});
+
+it('matches flexi native post by seller sku without shopee catalog link', function () {
+    $pickup = Addrbook::factory()->warehouse()->create(['name' => 'MY Online Pickup']);
+    $staging = Addrbook::factory()->warehouse()->create(['name' => 'Gudang Shopee Flexi']);
+    $customer = Addrbook::factory()->create(['type' => Addrbook::TYPE_CUSTOMER]);
+
+    $item = Item::factory()->create([
+        'code' => 'HOOKSTRAP-01-GREEN',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $staging->id,
+        'warehouse_type' => $staging->type,
+        'item_id' => $item->id,
+        'quantity' => 10,
+    ]);
+
+    ShopeeFlexiShop::query()->create([
+        'shop_id' => 7777,
+        'invoice_prefix' => 'SPMY',
+        'direct_order_ingest' => true,
+    ]);
+
+    app(OmnichannelSettingStore::class)->set(
+        OmnichannelSettingStore::KEY_FLEXI_STAGING_WAREHOUSE_ID,
+        (string) $staging->id,
+    );
+
+    seedNativeShopCustomerMapping('shopee', '7777', (int) $pickup->id, (int) $customer->id);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => '26120531NKNBKX',
+        'shop_ref' => '7777',
+        'order_status' => 'COMPLETED',
+        'aria_warehouse_id' => $pickup->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 7777,
+        'external_order_sn' => '26120531NKNBKX',
+        'channel_status' => 'COMPLETED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [[
+                'sku' => 'HOOKSTRAP-01-GREEN',
+                'qty' => 1,
+                'amount' => 10000,
+                'shopee_item_id' => 123456,
+                'shopee_model_id' => 789012,
+            ]],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $fresh = $order->fresh();
+    $rawLines = app(OmnichannelPostSellLineResolver::class)->linesForOrder($fresh);
+    expect($rawLines)->not->toBeEmpty();
+
+    $matched = app(OmnichannelPostSellItemMatcher::class)->match('shopee', $rawLines, '7777');
+    expect($matched['error'])->toBeNull()
+        ->and($matched['items'][0]['code'])->toBe('HOOKSTRAP-01-GREEN');
+
+    $panel = app(OmnichannelOrderStockPostPresenter::class)->forOrder($fresh, 'shopee', null);
+    expect($panel['show'])->toBeTrue()
+        ->and($panel['lines'][0]['match_error'])->toBeNull()
+        ->and($panel['lines'][0]['item_code'])->toBe('HOOKSTRAP-01-GREEN');
+
+    expect(app(OmnichannelPostSellBlockEvaluator::class)->primaryBlockReason($fresh))->toBeNull();
 });
 
 it('uses staging warehouse qty on omnichannel stock panel for flexi order', function () {

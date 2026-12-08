@@ -21,7 +21,7 @@ class OmnichannelReturnShopeeListingCorrector
 
     public function enabled(): bool
     {
-        return $this->autoListingSettings->autoListingEnabled();
+        return $this->autoListingSettings->webhookReturnListingEnabled();
     }
 
     /**
