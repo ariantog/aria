@@ -81,6 +81,7 @@ $breadcrumbs = [
             'statusPresenter' => $statusPresenter,
             'stockPost' => $stockPost ?? null,
             'manualPost' => $manualPost ?? null,
+            'flexiManualPost' => $flexiManualPost ?? null,
             'showDetailLink' => false,
             'canMarkFinished' => $canMarkFinished ?? false,
         ])

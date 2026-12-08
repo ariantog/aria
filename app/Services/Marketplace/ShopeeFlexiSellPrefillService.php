@@ -184,6 +184,16 @@ class ShopeeFlexiSellPrefillService
             $quantity = (float) $row['quantity'];
             $price = (float) $row['price'];
 
+            $sellWarehouseId = (int) $warehouse->id;
+            $warehouseItems = $item->warehouseItems
+                ->filter(fn ($wi) => (int) $wi->warehouse_id === $sellWarehouseId)
+                ->map(fn ($wi) => [
+                    'warehouse_id' => (string) $wi->warehouse_id,
+                    'quantity' => (float) $wi->quantity,
+                ])
+                ->values()
+                ->all();
+
             $out[] = [
                 'item_id' => (string) $item->id,
                 'code' => $item->code,
@@ -193,10 +203,7 @@ class ShopeeFlexiSellPrefillService
                 'price' => $price,
                 'discount' => 0,
                 'subtotal' => (float) $row['subtotal'],
-                'warehouse_item' => $item->warehouseItems->map(fn ($wi) => [
-                    'warehouse_id' => (string) $wi->warehouse_id,
-                    'quantity' => (float) $wi->quantity,
-                ])->values()->all(),
+                'warehouse_item' => $warehouseItems,
             ];
         }
 

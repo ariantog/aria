@@ -156,6 +156,11 @@ return [
         'tokopedia_statuses' => [],
     ],
 
+    'ready_to_ship_clear' => [
+        /** No AWB trail + age ≥ N days → allow Sudah diserahkan kurir outside Siap kirim tab. */
+        'legacy_handoff_min_age_days' => (int) env('OMNICHANNEL_LEGACY_COURIER_HANDOFF_MIN_AGE_DAYS', 14),
+    ],
+
     'post_return' => [
         'enabled' => filter_var(
             env('OMNICHANNEL_POST_RETURNS', false),

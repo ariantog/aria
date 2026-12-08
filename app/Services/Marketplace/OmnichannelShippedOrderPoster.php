@@ -35,6 +35,7 @@ class OmnichannelShippedOrderPoster
         private OmnichannelPostSellLinePrefetcher $linePrefetcher,
         private OmnichannelPostSellBlockEvaluator $blockEvaluator,
         private OmnichannelPostSellPlatformTotalResolver $platformTotalResolver,
+        private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
     ) {}
 
     /**
@@ -198,7 +199,7 @@ class OmnichannelShippedOrderPoster
 
         $invoice = $this->eligibility->resolveInvoice($order);
 
-        $warehouseId = (int) $order->aria_warehouse_id;
+        $warehouseId = $this->flexiSellWarehouseResolver->resolveSellWarehouseId($order);
         $customerId = $this->customerResolver->customerIdForOrder($order);
         if ($customerId <= 0) {
             return ['posted' => false, 'skipped' => false, 'dry_run' => false, 'error' => 'Customer channel tidak ditemukan untuk gudang.'];

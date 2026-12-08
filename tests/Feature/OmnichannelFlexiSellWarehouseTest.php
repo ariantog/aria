@@ -1,0 +1,166 @@
+<?php
+
+use App\Models\Addrbook;
+use App\Models\Item;
+use App\Models\Jubeliosync;
+use App\Models\MarketplaceChannelOrder;
+use App\Models\Setting;
+use App\Models\ShopeeFlexiShop;
+use App\Models\User;
+use App\Models\WarehouseItem;
+use App\Services\Marketplace\OmnichannelFlexiSellWarehouseResolver;
+use App\Services\Marketplace\OmnichannelOrderStockPostPresenter;
+use App\Services\Marketplace\OmnichannelSettingStore;
+use App\Services\PermissionGenerator;
+use App\Services\Shopee\ShopeeAdminOpenApiService;
+use Illuminate\Support\Facades\Http;
+use Spatie\Permission\Models\Permission;
+
+beforeEach(function () {
+    app(PermissionGenerator::class)->generateForModule('Omnichannel');
+    Permission::findOrCreate('transactions-type-sell', 'web');
+    Permission::findOrCreate('transactions-create', 'web');
+    $this->artisan('migrate', ['--path' => 'database/migrations/2026_11_23_120000_install_omnichannel_settings_table.php']);
+    config([
+        'marketplace.post_sell.enabled' => true,
+        'services.shopee_admin.partner_id' => '2053195',
+        'services.shopee_admin.partner_key' => 'test-key',
+        'services.shopee_admin.base_url' => 'https://partner.shopeemobile.com',
+    ]);
+});
+
+function flexiStockPanelWarehouses(): array
+{
+    $pickup = Addrbook::factory()->warehouse()->create(['name' => 'MY Online Pickup']);
+    $staging = Addrbook::factory()->warehouse()->create(['name' => 'FLEXI Staging']);
+    $customer = Addrbook::factory()->create(['type' => Addrbook::TYPE_CUSTOMER]);
+    $item = Item::factory()->create([
+        'code' => 'SKU-FLEXI-STG',
+        'shopee_item_id' => 90001,
+        'shopee_model_id' => 90002,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $pickup->id,
+        'warehouse_type' => $pickup->type,
+        'item_id' => $item->id,
+        'quantity' => 99,
+    ]);
+    WarehouseItem::create([
+        'warehouse_id' => $staging->id,
+        'warehouse_type' => $staging->type,
+        'item_id' => $item->id,
+        'quantity' => 5,
+    ]);
+
+    ShopeeFlexiShop::query()->create([
+        'shop_id' => 7777,
+        'invoice_prefix' => 'SPMY',
+        'direct_order_ingest' => true,
+    ]);
+
+    app(OmnichannelSettingStore::class)->set(
+        OmnichannelSettingStore::KEY_FLEXI_STAGING_WAREHOUSE_ID,
+        (string) $staging->id,
+    );
+
+    Jubeliosync::create([
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'MY',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'warehouse_id' => $pickup->id,
+        'customer_id' => $customer->id,
+        'bin_id' => 0,
+    ]);
+
+    seedNativeShopCustomerMapping('shopee', '7777', (int) $pickup->id, (int) $customer->id);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'FLEXI-OMNI-STG-1',
+        'shop_ref' => '7777',
+        'order_status' => 'COMPLETED',
+        'aria_warehouse_id' => $pickup->id,
+        'line_summary' => [
+            ['sku' => 'SKU-FLEXI-STG', 'qty' => 2, 'shopee_item_id' => 90001, 'shopee_model_id' => 90002],
+        ],
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    return compact('pickup', 'staging', 'item', 'order');
+}
+
+it('resolves flexi sell warehouse to staging gudang', function () {
+    $setup = flexiStockPanelWarehouses();
+    $resolver = app(OmnichannelFlexiSellWarehouseResolver::class);
+
+    expect($resolver->isFlexiExportOrder($setup['order']))->toBeTrue()
+        ->and($resolver->resolveSellWarehouseId($setup['order']->fresh()))->toBe($setup['staging']->id);
+});
+
+it('uses staging warehouse qty on omnichannel stock panel for flexi order', function () {
+    $setup = flexiStockPanelWarehouses();
+    $panel = app(OmnichannelOrderStockPostPresenter::class)->forOrder($setup['order']->fresh(), 'shopee', null);
+
+    expect($panel['show'])->toBeTrue()
+        ->and($panel['warehouse']['id'])->toBe($setup['staging']->id)
+        ->and($panel['warehouse']['id'])->not->toBe($setup['pickup']->id);
+});
+
+it('offers flexi manual sell from omnichannel shopee show', function () {
+    $setup = flexiStockPanelWarehouses();
+    $user = User::factory()->create();
+    $user->givePermissionTo(['omnichannel-orders', 'transactions-type-sell', 'transactions-create']);
+
+    Setting::query()->updateOrCreate(
+        ['slug' => ShopeeAdminOpenApiService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'shopee_admin',
+            'name' => 'OAuth',
+            'value' => [
+                'shop_id' => 100,
+                'access_token' => 'tok',
+                'refresh_token' => 'ref',
+                'expires_at' => now()->addHour()->toIso8601String(),
+                'shops' => [
+                    '7777' => [
+                        'shop_id' => 7777,
+                        'access_token' => 'tok-flexi',
+                        'refresh_token' => 'ref-flexi',
+                        'expires_at' => now()->addHour()->toIso8601String(),
+                    ],
+                ],
+            ],
+        ]
+    );
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [[
+                    'order_sn' => 'FLEXI-OMNI-STG-1',
+                    'order_status' => 'COMPLETED',
+                    'item_list' => [[
+                        'model_sku' => 'SKU-FLEXI-STG',
+                        'model_quantity_purchased' => 2,
+                        'model_discounted_price' => 50000,
+                        'product_location_id' => ['LOC-1'],
+                    ]],
+                ]],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/payment/get_escrow_detail*' => Http::response([
+            'error' => '',
+            'response' => ['order_income' => ['escrow_amount' => 100000, 'currency' => 'IDR']],
+        ]),
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.shopee.show', ['ordersn' => 'FLEXI-OMNI-STG-1']))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-flexi-manual-post-sell"', false)
+        ->assertSee('gudang staging FLEXI', false);
+});

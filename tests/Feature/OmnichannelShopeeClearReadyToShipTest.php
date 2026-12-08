@@ -271,6 +271,56 @@ it('clears tiktok row with stale ready_to_ship ops bucket and in_transit status'
         ->assertSessionHas('success');
 });
 
+it('clears legacy old order without awb outside ready_to_ship tab', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    config(['marketplace.ready_to_ship_clear.legacy_handoff_min_age_days' => 7]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => '261203UPN7XP6R',
+        'shop_ref' => '88002',
+        'order_status' => 'TO_RETURN',
+        'marketplace_ordered_at' => now()->subDays(30),
+        'last_event_at' => now()->subDays(5),
+        'first_received_at' => now()->subDays(30),
+    ]);
+
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update([
+        'ops_bucket_code' => 'other',
+    ]);
+
+    $clearService = app(OmnichannelReadyToShipClearService::class);
+    expect($clearService->qualifiesForLegacyCourierHandoff($order->fresh()))->toBeTrue()
+        ->and($clearService->qualifiesForClear($order->fresh()))->toBeTrue();
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.clear-ready-to-ship', [
+            'channel' => 'shopee',
+            'orderRef' => '261203UPN7XP6R',
+        ]))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    $order->refresh();
+    expect($order->ready_to_ship_cleared_at)->not->toBeNull();
+});
+
+it('rejects legacy handoff when order has awb printed', function () {
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'LEGACY-WITH-AWB',
+        'order_status' => 'SHIPPED',
+        'marketplace_ordered_at' => now()->subDays(30),
+        'awb_printed_at' => now()->subDays(20),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(30),
+    ]);
+
+    expect(app(OmnichannelReadyToShipClearService::class)->qualifiesForLegacyCourierHandoff($order))->toBeFalse();
+});
+
 it('rejects clear when order not in siap kirim bucket', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('omnichannel-orders');

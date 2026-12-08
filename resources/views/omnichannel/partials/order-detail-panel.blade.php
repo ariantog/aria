@@ -89,6 +89,7 @@ $apiDetail = $detail['api_detail'] ?? null;
     @include('omnichannel.partials.order-stock-post-panel', [
         'stockPost' => $stockPost ?? null,
         'manualPost' => $manualPost ?? null,
+        'flexiManualPost' => $flexiManualPost ?? null,
         'canMarkFinished' => $canMarkFinished ?? false,
     ])
 

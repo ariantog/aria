@@ -35,7 +35,12 @@ use App\Services\Marketplace\OmnichannelMarkOrderFinishedService;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
+use App\Services\Marketplace\ShopeeFlexiOrderLookupService;
+use App\Services\Marketplace\ShopeeFlexiSellPrefillService;
+use App\Services\Marketplace\ShopeeSyncInvoicePrefix;
+use App\Services\Jubelio\JubelioSellInvoiceGuard;
 use App\Services\Marketplace\ShopeeOrderShadowRecorder;
+use Illuminate\Support\Facades\Session;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelSiapProsesOrdersExport;
 use App\Models\MarketplaceMissedPushGap;
@@ -477,6 +482,7 @@ class OmnichannelOrdersController extends Controller
         }
 
         $manualPost = $this->manualSellPostViewState($channel, $orderRef, $channel, $request->user());
+        $flexiManualPost = $this->flexiManualPostViewState($channel, $orderRef, $channel, $request->user());
         $stockPost = $this->stockPostPanelForDetail($channel, $orderRef, $channel, $request->user());
 
         return view('omnichannel.partials.order-detail-panel', [
@@ -484,6 +490,7 @@ class OmnichannelOrdersController extends Controller
             'statusPresenter' => $statusPresenter,
             'stockPost' => $stockPost,
             'manualPost' => $manualPost,
+            'flexiManualPost' => $flexiManualPost,
             'canMarkFinished' => Omnichannel::userCanMarkFinished($request->user()),
         ]);
     }
@@ -626,6 +633,7 @@ class OmnichannelOrdersController extends Controller
         $detail = $detailReader->build($storageChannel, $orderRef);
 
         $manualPost = $this->manualSellPostViewState($storageChannel, $orderRef, $channel, $request->user());
+        $flexiManualPost = $this->flexiManualPostViewState($storageChannel, $orderRef, $channel, $request->user());
         $stockPost = $this->stockPostPanelForDetail($storageChannel, $orderRef, $channel, $request->user());
 
         $awbScanSkip = $this->awbScanSkipViewState($storageChannel, $orderRef, $channel);
@@ -640,6 +648,7 @@ class OmnichannelOrdersController extends Controller
             'detail' => $detail,
             'statusPresenter' => $statusPresenter,
             'manualPost' => $manualPost,
+            'flexiManualPost' => $flexiManualPost,
             'stockPost' => $stockPost,
             'liveUpdateUrl' => $this->channelOrderLiveUpdateRoute($urlChannel, $orderRef),
             'awbScanSkip' => $awbScanSkip,
@@ -1264,6 +1273,56 @@ class OmnichannelOrdersController extends Controller
             ->with('error', $result['error'] ?? 'Posting gagal.');
     }
 
+    public function createFlexiSell(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        ShopeeFlexiOrderLookupService $lookup,
+        ShopeeFlexiSellPrefillService $prefillService,
+        ShopeeSyncInvoicePrefix $invoicePrefix,
+        JubelioSellInvoiceGuard $sellInvoiceGuard,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        $urlChannel = strtolower($channel);
+        if ($urlChannel !== 'shopee') {
+            abort(404);
+        }
+
+        if (! Transaction::userCanAccessType($request->user(), 'sell')) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Anda tidak punya izin membuat transaksi SELL.');
+        }
+
+        $shopId = (int) (MarketplaceChannelOrder::query()
+            ->where('channel', 'shopee')
+            ->where('order_ref', $orderRef)
+            ->value('shop_ref') ?? 0);
+
+        if ($shopId <= 0 || ! $invoicePrefix->isFlexiExportShop($shopId)) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order ini bukan shop FLEXI export.');
+        }
+
+        $orderSn = $lookup->normalizeOrderSn($orderRef);
+        $invoice = $invoicePrefix->invoiceForOrderSn($shopId, $orderSn);
+
+        if ($sellInvoiceGuard->sellInvoiceInTransactions($invoice)) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Invoice sudah ada di Transaksi.');
+        }
+
+        $result = $prefillService->build($shopId, $orderSn);
+        if (! ($result['success'] ?? false) || empty($result['prefill'])) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', $result['message'] ?? 'Gagal membangun prefill SELL FLEXI.');
+        }
+
+        Session::put('transaction_sell_prefill', $result['prefill']);
+
+        return redirect()->route('transactions.create', ['type' => 'sell']);
+    }
+
     public function refreshPostSellStatus(
         Request $request,
         string $channel,
@@ -1537,6 +1596,55 @@ class OmnichannelOrdersController extends Controller
                 'channel' => 'shopee',
                 'orderRef' => $orderRef,
             ]),
+        ];
+    }
+
+    private function flexiManualPostViewState(
+        string $storageChannel,
+        string $orderRef,
+        string $urlChannel,
+        ?\App\Models\User $viewer = null,
+    ): array {
+        $empty = [
+            'can_offer' => false,
+            'can_post' => false,
+            'post_url' => null,
+            'block_reason' => null,
+        ];
+
+        if (strtolower($urlChannel) !== 'shopee'
+            || ! Schema::hasTable('marketplace_channel_orders')) {
+            return $empty;
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $empty;
+        }
+
+        $invoicePrefix = app(ShopeeSyncInvoicePrefix::class);
+        $shopId = (int) ($order->shop_ref ?? 0);
+        if ($shopId <= 0 || ! $invoicePrefix->isFlexiExportShop($shopId)) {
+            return $empty;
+        }
+
+        if (! Omnichannel::userCanOrders($viewer) || ! Transaction::userCanAccessType($viewer, 'sell')) {
+            return $empty;
+        }
+
+        if (app(MarketplaceSellPostGuard::class)->nativeAlreadyPosted($order)) {
+            return $empty;
+        }
+
+        return [
+            'can_offer' => true,
+            'can_post' => true,
+            'post_url' => route('omnichannel.orders.flexi-create-sell', ['channel' => 'shopee', 'orderRef' => $orderRef]),
+            'block_reason' => null,
         ];
     }
 
