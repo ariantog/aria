@@ -183,8 +183,7 @@ class MarketplaceWebhookInboxQuery
         $this->applyOrderRef($query, $filters);
         $this->applyTracking($query, $filters);
 
-        $skipOpsBucket = filled($filters['tracking'] ?? null)
-            || filled($filters['order_ref'] ?? null);
+        $skipOpsBucket = $this->shouldSkipOpsBucketForOrdersList($filters);
         if (! $skipOpsBucket) {
             $this->listStatusFilter->applyToOrdersQuery($query, $filters, $filters['channel'], false);
         }
@@ -400,6 +399,42 @@ class MarketplaceWebhookInboxQuery
         }
 
         $query->where($column, 'like', '%'.$orderStatus.'%');
+    }
+
+    /**
+     * Order-ref search normally bypasses ops/sell list filters so ops can find any order by id.
+     * When the user also picked status[] or ops_bucket, keep those constraints (intersection).
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    protected function shouldSkipOpsBucketForOrdersList(array $filters): bool
+    {
+        if (filled($filters['tracking'] ?? null)) {
+            return true;
+        }
+
+        if (! filled($filters['order_ref'] ?? null)) {
+            return false;
+        }
+
+        $resolution = $filters['list_status'] ?? null;
+        if (! is_array($resolution)) {
+            return true;
+        }
+
+        $mode = (string) ($resolution['mode'] ?? 'default');
+        if ($mode === 'union' && ($resolution['tokens'] ?? []) !== []) {
+            return false;
+        }
+
+        if ($mode === 'legacy_and' && (
+            ($resolution['ops_buckets'] ?? []) !== []
+            || ($resolution['sell_posts'] ?? []) !== []
+        )) {
+            return false;
+        }
+
+        return true;
     }
 
     /**
