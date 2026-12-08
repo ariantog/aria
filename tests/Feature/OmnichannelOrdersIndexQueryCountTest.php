@@ -2,7 +2,9 @@
 
 use App\Models\OmnichannelPostSellStat;
 use App\Models\User;
+use App\Models\OmnichannelOrdersDashboardSnapshot;
 use App\Services\Marketplace\OmnichannelOpsBucketStatsCache;
+use App\Services\Marketplace\OmnichannelOrdersDashboardSnapshotStore;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +18,15 @@ beforeEach(function () {
         ]);
     }
 
+    if (! Schema::hasTable('omnichannel_orders_dashboard_snapshots')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_08_120000_create_omnichannel_orders_dashboard_snapshots_table.php',
+            '--force' => true,
+        ]);
+    }
+
     OmnichannelPostSellStat::query()->where('id', OmnichannelPostSellStat::ROW_ID)->delete();
+    OmnichannelOrdersDashboardSnapshot::query()->delete();
 });
 
 function omnichannelOrdersIndexQueryCount(bool $warmCaches): int
@@ -29,12 +39,19 @@ function omnichannelOrdersIndexQueryCount(bool $warmCaches): int
         $request = \Illuminate\Http\Request::create('/omnichannel/orders', 'GET', ['view' => 'orders', 'ops_bucket' => 'all']);
         $request->setUserResolver(fn () => $user);
         $filters = app(\App\Services\Marketplace\MarketplaceWebhookInboxQuery::class)->parseFilters($request);
-        $cache = app(OmnichannelOpsBucketStatsCache::class);
         $counts = app(\App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts();
         unset($counts['native_posted']);
+        app(OmnichannelOrdersDashboardSnapshotStore::class)->upsertForFilters([
+            'channel' => $filters['channel'],
+            'date_from' => $filters['date_from'],
+            'date_to' => $filters['date_to'],
+            'warehouse_id' => $filters['warehouse_id'],
+            'shop_ref' => $filters['shop_ref'],
+            'order_ref' => $filters['order_ref'],
+        ], $counts);
+        $cache = app(OmnichannelOpsBucketStatsCache::class);
         $fp = $cache->fingerprint($filters);
         Cache::put('omnichannel.ops_buckets.v1.'.$fp, $counts, 90);
-        Cache::put(OmnichannelOpsBucketStatsCache::STALE_KEY_PREFIX.$fp, $counts, 300);
         Cache::put('omnichannel.webhook.warehouse_options', [], 120);
         Cache::put('omnichannel.webhook.shop_ref_warehouse_map', [], 120);
         Cache::put('omnichannel.webhook.mapped_shop_refs.all', collect(['1']), 120);

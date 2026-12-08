@@ -178,6 +178,8 @@ return [
      */
     'dashboard_cache' => [
         'post_sell_fresh_seconds' => 180,
+        /** Ops tab counts read from omnichannel_orders_dashboard_snapshots; refresh cron every 5 min. */
+        'ops_snapshot_fresh_seconds' => 300,
         'ops_bucket_ttl_seconds' => 90,
         /** Max one ops tab version bump per window (webhook bursts share one invalidation). */
         'ops_bucket_bust_debounce_seconds' => (int) env('OMNICHANNEL_OPS_BUCKET_BUST_DEBOUNCE', 15),

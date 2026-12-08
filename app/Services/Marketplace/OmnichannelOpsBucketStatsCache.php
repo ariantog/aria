@@ -2,7 +2,7 @@
 
 namespace App\Services\Marketplace;
 
-use App\Jobs\WarmOmnichannelOpsBucketStatsJob;
+use App\Jobs\RefreshOmnichannelOrdersDashboardSnapshotJob;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
@@ -18,6 +18,8 @@ class OmnichannelOpsBucketStatsCache
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private OmnichannelDashboardCacheBuster $buster,
+        private OmnichannelOrdersDashboardSnapshotStore $snapshotStore,
+        private OmnichannelOrdersDashboardSnapshotRefresher $snapshotRefresher,
     ) {}
 
     /**
@@ -29,33 +31,48 @@ class OmnichannelOpsBucketStatsCache
     {
         $this->lastCountsWereStale = false;
 
+        $warmable = $this->warmableFilters($filters);
+        $fingerprint = $this->fingerprint($warmable);
+
+        if ($this->shouldWarmSynchronously()) {
+            return $this->snapshotRefresher->refreshForFilters($warmable, $viewer);
+        }
+
         $ttl = max(30, (int) config('marketplace.dashboard_cache.ops_bucket_ttl_seconds', 90));
-        $fingerprint = $this->fingerprint($filters);
         $version = $this->buster->opsBucketVersion();
         $cacheKey = "omnichannel.ops_buckets.v{$version}.{$fingerprint}";
-        $staleKey = self::STALE_KEY_PREFIX.$fingerprint;
-        $channelFilter = (string) ($filters['channel'] ?? 'all');
 
         $cached = Cache::get($cacheKey);
         if (is_array($cached)) {
-            return $cached;
+            return $this->normalizeCounts($cached);
         }
 
-        if ($this->shouldWarmSynchronously()) {
-            return Cache::remember($cacheKey, $ttl, function () use ($baseQuery, $channelFilter) {
-                return $this->aggregateCounts($baseQuery, $channelFilter);
-            });
+        $freshSeconds = max(60, (int) config('marketplace.dashboard_cache.ops_snapshot_fresh_seconds', 300));
+        $snapshot = $this->snapshotStore->readForFilters($warmable);
+
+        if ($snapshot !== null) {
+            $counts = $snapshot['counts'];
+            $stale = $snapshot['computed_at']->lt(now()->subSeconds($freshSeconds));
+            if ($stale) {
+                $this->lastCountsWereStale = true;
+                $this->queueSnapshotRefresh($warmable, $viewer);
+            }
+
+            return $counts;
         }
 
-        $stale = Cache::get($staleKey);
-        if (is_array($stale)) {
+        $legacyStale = Cache::get(self::STALE_KEY_PREFIX.$fingerprint);
+        if (is_array($legacyStale)) {
             $this->lastCountsWereStale = true;
-            $this->queueWarmJob($filters, $viewer, $version, $cacheKey, $staleKey);
+            $this->queueSnapshotRefresh($warmable, $viewer);
 
-            return $stale;
+            return $this->normalizeCounts($legacyStale);
         }
 
-        return $this->warmAndStore($baseQuery, $channelFilter, $cacheKey, $staleKey, $ttl);
+        $this->lastCountsWereStale = true;
+        $this->queueSnapshotRefresh($warmable, $viewer);
+
+        return $this->opsBucket->emptyBucketCounts();
     }
 
     public function lastCountsWereStale(): bool
@@ -64,58 +81,28 @@ class OmnichannelOpsBucketStatsCache
     }
 
     /**
-     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $baseQuery
-     * @return array<string, int>
+     * @param  array<string, mixed>  $filters
      */
-    private function aggregateCounts(Builder $baseQuery, string $channelFilter): array
+    public function fingerprint(array $filters): string
     {
-        $counts = $this->opsBucket->aggregateBucketCounts(clone $baseQuery, $channelFilter);
-        unset($counts['native_posted']);
-
-        return $counts;
-    }
-
-    /**
-     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $baseQuery
-     * @return array<string, int>
-     */
-    private function warmAndStore(
-        Builder $baseQuery,
-        string $channelFilter,
-        string $cacheKey,
-        string $staleKey,
-        int $ttl,
-    ): array {
-        $counts = $this->aggregateCounts($baseQuery, $channelFilter);
-        Cache::put($cacheKey, $counts, $ttl);
-        Cache::put($staleKey, $counts, max($ttl * 4, 300));
-
-        return $counts;
+        return OmnichannelOrdersStatsFingerprint::fromFilters($filters);
     }
 
     /**
      * @param  array<string, mixed>  $filters
      */
-    private function queueWarmJob(
-        array $filters,
-        ?User $viewer,
-        int $version,
-        string $cacheKey,
-        string $staleKey,
-    ): void {
+    private function queueSnapshotRefresh(array $filters, ?User $viewer): void
+    {
         $fingerprint = $this->fingerprint($filters);
-        $lockKey = self::WARM_LOCK_PREFIX.$fingerprint;
+        $lockKey = RefreshOmnichannelOrdersDashboardSnapshotJob::WARM_LOCK_PREFIX.$fingerprint;
 
         if (! Cache::add($lockKey, 1, 45)) {
             return;
         }
 
-        WarmOmnichannelOpsBucketStatsJob::dispatch(
-            $this->warmableFilters($filters),
+        RefreshOmnichannelOrdersDashboardSnapshotJob::dispatch(
+            $this->serializeWarmableFilters($filters),
             $viewer?->id,
-            $version,
-            $cacheKey,
-            $staleKey,
         );
     }
 
@@ -132,8 +119,28 @@ class OmnichannelOpsBucketStatsCache
      */
     private function warmableFilters(array $filters): array
     {
-        $copy = $filters;
-        unset($copy['ops_bucket'], $copy['sell_post'], $copy['per_page']);
+        $copy = array_merge([
+            'channel' => 'all',
+            'date_from' => null,
+            'date_to' => null,
+            'shop_ref' => null,
+            'warehouse_id' => 0,
+            'order_ref' => null,
+            'order_status' => null,
+            'tracking' => null,
+            'shipping_agent' => null,
+            'awb_state' => null,
+        ], $filters);
+
+        unset(
+            $copy['ops_bucket'],
+            $copy['sell_post'],
+            $copy['per_page'],
+            $copy['view'],
+            $copy['list_status'],
+            $copy['list_status_tokens'],
+            $copy['apply_date_window'],
+        );
 
         foreach (['date_from', 'date_to'] as $key) {
             $value = $copy[$key] ?? null;
@@ -147,18 +154,26 @@ class OmnichannelOpsBucketStatsCache
 
     /**
      * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
      */
-    public function fingerprint(array $filters): string
+    private function serializeWarmableFilters(array $filters): array
     {
-        $payload = [
-            'channel' => (string) ($filters['channel'] ?? 'all'),
-            'date_from' => (string) ($filters['date_from'] ?? ''),
-            'date_to' => (string) ($filters['date_to'] ?? ''),
-            'warehouse_id' => (string) ($filters['warehouse_id'] ?? ''),
-            'shop_ref' => (string) ($filters['shop_ref'] ?? ''),
-            'order_ref' => (string) ($filters['order_ref'] ?? ''),
-        ];
+        return $this->warmableFilters($filters);
+    }
 
-        return hash('xxh128', json_encode($payload, JSON_THROW_ON_ERROR));
+    /**
+     * @param  array<string, mixed>  $raw
+     * @return array<string, int>
+     */
+    private function normalizeCounts(array $raw): array
+    {
+        $counts = $this->opsBucket->emptyBucketCounts();
+        foreach (MarketplaceChannelOrderOpsBucket::ALLOWED as $bucket) {
+            if (array_key_exists($bucket, $raw)) {
+                $counts[$bucket] = max(0, (int) $raw[$bucket]);
+            }
+        }
+
+        return $counts;
     }
 }

@@ -1,6 +1,6 @@
 <?php
 
-use App\Jobs\WarmOmnichannelOpsBucketStatsJob;
+use App\Jobs\RefreshOmnichannelOrdersDashboardSnapshotJob;
 use App\Models\OmnichannelPostSellStat;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
@@ -71,7 +71,7 @@ it('orders index avoids sync post sell rebuild and ops aggregate on http get', f
         ->assertOk()
         ->assertSee('data-testid="omnichannel-orders-page"', false);
 
-    Queue::assertPushed(WarmOmnichannelOpsBucketStatsJob::class);
+    Queue::assertPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
 });
 
 it('orders index defaults to 50 rows per page when per_page is omitted', function () {

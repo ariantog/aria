@@ -16,7 +16,9 @@ use App\Services\Marketplace\OmnichannelPostSellStatsQuery;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use Illuminate\Support\Carbon;
 use App\Jobs\RefreshOmnichannelPostSellStatsJob;
+use App\Jobs\RefreshOmnichannelOrdersDashboardSnapshotJob;
 use App\Jobs\WarmOmnichannelOpsBucketStatsJob;
+use App\Models\OmnichannelOrdersDashboardSnapshot;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
@@ -42,7 +44,15 @@ beforeEach(function () {
         ]);
     }
 
+    if (! Schema::hasTable('omnichannel_orders_dashboard_snapshots')) {
+        Artisan::call('migrate', [
+            '--path' => 'database/migrations/2026_12_08_120000_create_omnichannel_orders_dashboard_snapshots_table.php',
+            '--force' => true,
+        ]);
+    }
+
     OmnichannelPostSellStat::query()->where('id', OmnichannelPostSellStat::ROW_ID)->delete();
+    OmnichannelOrdersDashboardSnapshot::query()->delete();
     Cache::flush();
 });
 
@@ -117,7 +127,9 @@ it('refreshes post sell stats via artisan reconcile command', function () {
 });
 
 it('ops bucket stats cache uses single-scan aggregate on miss', function () {
-    $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock): void {
+    $empty = app(MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts();
+
+    $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock) use ($empty): void {
         $mock->shouldReceive('aggregateBucketCounts')
             ->once()
             ->andReturn([
@@ -130,6 +142,7 @@ it('ops bucket stats cache uses single-scan aggregate on miss', function () {
                 MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT => 0,
                 MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL => 0,
             ]);
+        $mock->shouldReceive('emptyBucketCounts')->andReturn($empty);
         $mock->shouldNotReceive('countBuckets');
     });
 
@@ -294,25 +307,14 @@ it('persists expected_sell_invoice on channel order save when column exists', fu
     expect($order->expected_sell_invoice)->toBe('SP-INV-COL-PERSIST');
 });
 
-it('syncs ops bucket aggregate on async miss when no stale snapshot', function () {
+it('returns zeros on async miss when no db snapshot and queues refresh', function () {
     Queue::fake();
     config(['marketplace.dashboard_cache.ops_bucket_sync_warm' => false]);
     Cache::flush();
 
     $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock): void {
-        $mock->shouldReceive('aggregateBucketCounts')
-            ->once()
-            ->andReturn([
-                MarketplaceChannelOrderOpsBucket::BUCKET_ALL => 2,
-                MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED => 1,
-                MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP => 0,
-                MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT => 1,
-                MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED => 0,
-                MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED => 0,
-                MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT => 0,
-                MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL => 0,
-            ]);
-        $mock->shouldNotReceive('countBuckets');
+        $mock->shouldNotReceive('aggregateBucketCounts');
+        $mock->shouldReceive('emptyBucketCounts')->andReturn(app(MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts());
     });
 
     $filters = [
@@ -326,9 +328,10 @@ it('syncs ops bucket aggregate on async miss when no stale snapshot', function (
     $cache = app(OmnichannelOpsBucketStatsCache::class);
     $counts = $cache->countBuckets(MarketplaceChannelOrder::query(), $filters);
 
-    expect($counts[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(2)
-        ->and($cache->lastCountsWereStale())->toBeFalse();
+    expect($counts[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(0)
+        ->and($cache->lastCountsWereStale())->toBeTrue();
 
+    Queue::assertPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
     Queue::assertNotPushed(WarmOmnichannelOpsBucketStatsJob::class);
 });
 
@@ -367,7 +370,7 @@ it('queues ops bucket warm and marks stale when snapshot exists on cache miss', 
     expect($counts[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(12)
         ->and($cache->lastCountsWereStale())->toBeTrue();
 
-    Queue::assertPushed(WarmOmnichannelOpsBucketStatsJob::class);
+    Queue::assertPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
 });
 
 it('orders index shows ops stale hint when serving snapshot on cache miss', function () {
