@@ -19,7 +19,7 @@ class OmnichannelReturnVerifyListingPush
     {
         $settings = app(OmnichannelReturnVerifyBundleSettings::class);
 
-        return $settings->autoListingEnabled() && ! $settings->bundleEnabled();
+        return $settings->postVerifyListingEnabled() && ! $settings->bundleEnabled();
     }
 
     /**

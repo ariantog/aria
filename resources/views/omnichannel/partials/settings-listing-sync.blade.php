@@ -7,7 +7,7 @@
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
             Auto return listing (ops): <a href="{{ route('omnichannel.settings.index', ['tab' => 'fulfillment']) }}#omnichannel-settings-return-verify-bundle" class="text-blue-700 hover:underline">Settings → Fulfillment</a>
             toggle <strong>{{ ($returnAutoListingOpsEnabled ?? false) ? 'on' : 'off' }}</strong>
-            — webhook + post-verify push untuk semua SKU terhubung. Legacy env <code class="text-[10px]">OMNICHANNEL_RETURN_LISTING_SYNC</code>
+            — post-verify push untuk semua SKU terhubung (bukan webhook return). Legacy env <code class="text-[10px]">OMNICHANNEL_RETURN_LISTING_SYNC</code>
             <strong>{{ ($returnListingSyncEnvFallback ?? false) ? 'on' : 'off' }}</strong> hanya fallback maintainer.
         </p>
     </div>

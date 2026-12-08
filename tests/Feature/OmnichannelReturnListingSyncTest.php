@@ -109,26 +109,13 @@ function seedReturnListingPilotItem(): array
     return compact('warehouse', 'customer', 'item', 'order', 'sell');
 }
 
-it('shopee return webhook listing correct pushes linked sku without stock push item allowlist', function () {
-    $fixture = seedReturnListingPilotItem();
+it('never pushes listing from shopee return webhook listing corrector even when legacy env is on', function () {
+    seedReturnListingPilotItem();
     config(['marketplace.listing_push.return_listing_sync' => true]);
 
-    $this->mock(ShopeeListingStockReader::class, function ($mock) {
-        $mock->shouldReceive('locationSellable')->andReturn(null);
+    $this->mock(MarketplaceListingStockPusher::class, function ($mock) {
+        $mock->shouldNotReceive('pushShopeeShopSellableForItem');
     });
-
-    $this->mock(ShopeeListingStockWriter::class, function ($mock) {
-        $mock->shouldReceive('pushLocationStock')
-            ->andReturn(['ok' => true, 'http_status' => 200, 'snippet' => 'ok', 'error' => null]);
-    });
-
-    $whRow = WarehouseItem::query()
-        ->where('item_id', $fixture['item']->id)
-        ->where('warehouse_id', $fixture['warehouse']->id)
-        ->first();
-
-    $beforeQty = (int) $whRow->quantity;
-    $beforeOnOrder = (int) $whRow->on_order;
 
     $payload = [
         'code' => 3,
@@ -147,30 +134,16 @@ it('shopee return webhook listing correct pushes linked sku without stock push i
 
     $stats = app(OmnichannelReturnShopeeListingCorrector::class)->applyFromPush($payload);
 
-    expect($stats['pushed'])->toBeGreaterThanOrEqual(1);
-
-    $whRow->refresh();
-    expect((int) $whRow->quantity)->toBe($beforeQty)
-        ->and((int) $whRow->on_order)->toBe($beforeOnOrder);
-
-    expect(MarketplaceListingStockPush::query()
-        ->where('item_id', $fixture['item']->id)
-        ->where('trigger', MarketplaceListingStockPusher::TRIGGER_RETURN_WEBHOPEE_CORRECT)
-        ->where('outcome', 'success')
-        ->exists())->toBeTrue();
+    expect($stats)->toBe(['pushed' => 0, 'skipped' => 0, 'errors' => []])
+        ->and(app(OmnichannelReturnShopeeListingCorrector::class)->enabled())->toBeFalse();
 });
 
-it('queues return listing correction from persist shopee push job', function () {
-    $fixture = seedReturnListingPilotItem();
+it('does not run return listing correction from persist shopee push job', function () {
+    seedReturnListingPilotItem();
     config(['marketplace.listing_push.return_listing_sync' => true]);
 
-    $this->mock(ShopeeListingStockReader::class, function ($mock) {
-        $mock->shouldReceive('locationSellable')->andReturn(null);
-    });
-
-    $this->mock(ShopeeListingStockWriter::class, function ($mock) {
-        $mock->shouldReceive('pushLocationStock')
-            ->andReturn(['ok' => true, 'http_status' => 200, 'snippet' => 'ok', 'error' => null]);
+    $this->mock(MarketplaceListingStockPusher::class, function ($mock) {
+        $mock->shouldNotReceive('pushShopeeShopSellableForItem');
     });
 
     $job = new PersistShopeePushInboxJob([
@@ -190,14 +163,13 @@ it('queues return listing correction from persist shopee push job', function () 
         app(\App\Services\Marketplace\MarketplaceWebhookRecorder::class),
         app(\App\Services\Marketplace\MarketplaceWebhookStatusPresenter::class),
         app(\App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator::class),
-        app(OmnichannelReturnShopeeListingCorrector::class),
         app(\App\Services\Marketplace\ShopeeFlexiEscrowSellPoster::class),
         app(\App\Services\Marketplace\ShopeeSyncInvoicePrefix::class),
     );
 
     expect(MarketplaceListingStockPush::query()
         ->where('trigger', MarketplaceListingStockPusher::TRIGGER_RETURN_WEBHOPEE_CORRECT)
-        ->exists())->toBeTrue();
+        ->exists())->toBeFalse();
 });
 
 it('verify with listing sync pushes shopee listing and posts return when enabled', function () {
