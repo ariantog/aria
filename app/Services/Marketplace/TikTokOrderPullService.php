@@ -46,6 +46,8 @@ class TikTokOrderPullService
             'ingested' => false,
             'webhook_event' => false,
             'inbox_event' => false,
+            'skipped_duplicate' => false,
+            'repaired' => false,
             'commerce_platform' => null,
             'error' => null,
         ];
@@ -107,22 +109,55 @@ class TikTokOrderPullService
             'source' => 'tiktok_pull',
         ];
 
+        $idempotencyKey = MarketplaceWebhookRecorder::tikTokIdempotencyKey($notificationId);
+        $channel = MarketplaceWebhookRecorder::CHANNEL_TIKTOK;
+
+        $result['order_status'] = $status;
+
+        if ($this->webhookRecorder->pullSnapshotFullyIngested($channel, $idempotencyKey, $orderRef)) {
+            $result['skipped_duplicate'] = true;
+            $result['ingested'] = true;
+            $enriched = $this->commercePlatformEnricher->enrichOrder($orderRef);
+            if (filled($enriched)) {
+                $result['commerce_platform'] = strtoupper($enriched);
+            }
+
+            return $result;
+        }
+
+        $eventAlreadyStored = $this->webhookRecorder->pullSnapshotIdempotencyExists($idempotencyKey);
+
         try {
-            if ($this->persistLegacyInbox($payload, $notificationId)) {
-                $result['inbox_event'] = true;
-            }
+            if ($eventAlreadyStored) {
+                if (config('marketplace.webhook.unified_storage', false)) {
+                    $this->webhookRecorder->repairChannelOrderFromPullSnapshot($channel, $idempotencyKey, [
+                        'event_type' => (string) self::PULL_EVENT_TYPE,
+                        'shop_ref' => $shopRef,
+                        'order_ref' => $orderRef,
+                        'order_status' => $status,
+                        'signature_ok' => true,
+                        'payload' => $payload,
+                    ]);
+                }
+                $result['repaired'] = true;
+                $result['ingested'] = true;
+            } else {
+                if ($this->persistLegacyInbox($payload, $notificationId)) {
+                    $result['inbox_event'] = true;
+                }
 
-            if (config('marketplace.webhook.unified_storage', false)) {
-                $this->webhookRecorder->recordTikTok($payload, true);
-                $result['webhook_event'] = true;
-            }
+                if (config('marketplace.webhook.unified_storage', false)) {
+                    $this->webhookRecorder->recordTikTok($payload, true);
+                    $result['webhook_event'] = true;
+                }
 
-            $this->onOrderApplicator->applyFromWebhook($payload);
+                $this->onOrderApplicator->applyFromWebhook($payload);
+            }
 
             $platform = $this->openApi->extractCommercePlatform($detailResponse);
-            if (filled($platform)) {
+            if (filled($platform) && ! $eventAlreadyStored) {
                 $this->commercePlatformEnricher->persistCommercePlatform(
-                    MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+                    $channel,
                     $orderRef,
                     $platform,
                     null,
@@ -145,8 +180,7 @@ class TikTokOrderPullService
             return $result;
         }
 
-        $result['order_status'] = $status;
-        $result['ingested'] = $result['webhook_event'] || $result['inbox_event'];
+        $result['ingested'] = $result['webhook_event'] || $result['inbox_event'] || $result['skipped_duplicate'] || $result['repaired'];
 
         return $result;
     }

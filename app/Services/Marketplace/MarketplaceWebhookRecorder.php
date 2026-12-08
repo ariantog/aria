@@ -148,6 +148,76 @@ class MarketplaceWebhookRecorder
     /**
      * @param  array<string, mixed>  $attributes
      */
+    public function pullSnapshotIdempotencyExists(string $idempotencyKey): bool
+    {
+        if (! Schema::hasTable('marketplace_webhook_events')) {
+            return false;
+        }
+
+        return MarketplaceWebhookEvent::query()
+            ->where('idempotency_key', $idempotencyKey)
+            ->exists();
+    }
+
+    /**
+     * True when this pull snapshot was already stored as a webhook event and the channel order summary exists.
+     */
+    public function pullSnapshotFullyIngested(string $channel, string $idempotencyKey, string $orderRef): bool
+    {
+        if (! $this->pullSnapshotIdempotencyExists($idempotencyKey)) {
+            return false;
+        }
+
+        $orderRef = trim($orderRef);
+        if ($orderRef === '') {
+            return true;
+        }
+
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return false;
+        }
+
+        return MarketplaceChannelOrder::query()
+            ->where('channel', $channel)
+            ->where('order_ref', $orderRef)
+            ->exists();
+    }
+
+    /**
+     * Repair channel order summary from an existing webhook idempotency row (no duplicate event insert).
+     */
+    public function repairChannelOrderFromPullSnapshot(
+        string $channel,
+        string $idempotencyKey,
+        array $attributes,
+    ): bool {
+        if (! Schema::hasTable('marketplace_webhook_events') || ! Schema::hasTable('marketplace_channel_orders')) {
+            return false;
+        }
+
+        if ($this->pullSnapshotFullyIngested($channel, $idempotencyKey, (string) ($attributes['order_ref'] ?? ''))) {
+            return false;
+        }
+
+        $event = MarketplaceWebhookEvent::query()
+            ->where('idempotency_key', $idempotencyKey)
+            ->first();
+
+        if ($event === null) {
+            $this->recordEvent($channel, $idempotencyKey, $attributes);
+
+            return true;
+        }
+
+        if (! filled($event->order_ref)) {
+            return false;
+        }
+
+        $this->upsertChannelOrder($event, now());
+
+        return true;
+    }
+
     protected function recordEvent(string $channel, string $idempotencyKey, array $attributes): void
     {
         if (! Schema::hasTable('marketplace_webhook_events')) {

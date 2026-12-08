@@ -86,19 +86,28 @@ class ShopeeOrderStatusIngest
 
         if ($recordWebhookWhenUnified) {
             try {
+                $resolvedStatus = $orderStatus ?? $this->statusPresenter->resolveIngestStatus(
+                    MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                    $pushCode,
+                    $fullPayload,
+                );
+                $idempotencyKey = MarketplaceWebhookRecorder::shopeeIdempotencyKey(
+                    $shopId,
+                    $pushCode,
+                    $orderSn,
+                    $fullPayload,
+                    $resolvedStatus,
+                );
+                $webhookCreated = ! $this->webhookRecorder->pullSnapshotIdempotencyExists($idempotencyKey);
                 $this->webhookRecorder->recordShopee(
                     $fullPayload,
                     true,
                     $shopId,
                     $pushCode,
                     $orderSn,
-                    $orderStatus ?? $this->statusPresenter->resolveIngestStatus(
-                        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-                        $pushCode,
-                        $fullPayload,
-                    ),
+                    $resolvedStatus,
                 );
-                $result['webhook_event'] = true;
+                $result['webhook_event'] = $webhookCreated;
             } catch (Throwable $e) {
                 Log::warning('Shopee order ingest unified webhook failed', [
                     'ordersn' => $orderSn,

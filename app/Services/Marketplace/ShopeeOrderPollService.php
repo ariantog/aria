@@ -20,6 +20,7 @@ class ShopeeOrderPollService
       private ShopeeAdminOpenApiService $shopeeApi,
       private ShopeeOrderStatusIngest $ingest,
       private ShopeeFlexiEscrowSellPoster $flexiEscrowSellPoster,
+      private MarketplaceWebhookRecorder $webhookRecorder,
   ) {}
 
   /**
@@ -174,6 +175,8 @@ class ShopeeOrderPollService
    *   shadow: bool,
    *   jubelio_placeholder: bool,
    *   webhook_event: bool,
+   *   skipped_duplicate: bool,
+   *   repaired: bool,
    *   error: string|null,
    * }
    */
@@ -188,6 +191,8 @@ class ShopeeOrderPollService
           'shadow' => false,
           'jubelio_placeholder' => false,
           'webhook_event' => false,
+          'skipped_duplicate' => false,
+          'repaired' => false,
           'error' => null,
       ];
 
@@ -246,6 +251,46 @@ class ShopeeOrderPollService
           'source' => 'shopee_pull',
       ];
 
+      $idempotencyKey = MarketplaceWebhookRecorder::shopeeIdempotencyKey(
+          $shopId,
+          self::POLL_PUSH_CODE,
+          $orderSn,
+          $fullPayload,
+          $status,
+      );
+
+      $result['order_status'] = $status;
+
+      if ($this->webhookRecorder->pullSnapshotFullyIngested(
+          MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+          $idempotencyKey,
+          $orderSn,
+      )) {
+          $result['skipped_duplicate'] = true;
+          $result['ingested'] = true;
+
+          return $result;
+      }
+
+      if ($this->webhookRecorder->pullSnapshotIdempotencyExists($idempotencyKey)) {
+          $this->webhookRecorder->repairChannelOrderFromPullSnapshot(
+              MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+              $idempotencyKey,
+              [
+                  'event_type' => (string) self::POLL_PUSH_CODE,
+                  'shop_ref' => (string) $shopId,
+                  'order_ref' => $orderSn,
+                  'order_status' => $status,
+                  'signature_ok' => true,
+                  'payload' => $fullPayload,
+              ],
+          );
+          $result['repaired'] = true;
+          $result['ingested'] = true;
+
+          return $result;
+      }
+
       $ingestResult = $this->ingest->ingest(
           $shopId,
           $orderSn,
@@ -256,7 +301,6 @@ class ShopeeOrderPollService
           recordWebhookWhenUnified: true,
       );
 
-      $result['order_status'] = $status;
       $result['shadow'] = (bool) $ingestResult['shadow'];
       $result['jubelio_placeholder'] = (bool) $ingestResult['jubelio_placeholder'];
       $result['webhook_event'] = (bool) $ingestResult['webhook_event'];

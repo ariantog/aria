@@ -51,6 +51,7 @@ if ($shopSelectOptions === []) {
         </div>
     </div>
 
+    @include('omnichannel.partials.fetch-order-batch-result', ['fetchResult' => $fetchResult ?? session('fetch_result')])
     @include('omnichannel.partials.fetch-order-result', ['fetchResult' => $fetchResult ?? session('fetch_result')])
 
     @if(session('error'))
@@ -76,11 +77,33 @@ if ($shopSelectOptions === []) {
               data-testid="omnichannel-fetch-order-form"
               x-data="{
                   channelIndexUrl: @js(route('omnichannel.fetch-order.index')),
+                  mode: @js(old('mode', 'single')),
                   onChannelPickerChange(event) {
                       window.location = this.channelIndexUrl + '?channel=' + encodeURIComponent(event.target.value);
                   },
+                  isBatch() {
+                      return this.mode === 'batch';
+                  },
               }">
             @csrf
+            <input type="hidden" name="mode" :value="mode">
+
+            <div class="mb-3 flex flex-wrap gap-2" data-testid="fetch-order-mode-toggle">
+                <button type="button"
+                        class="h-8 rounded-lg px-3 text-xs font-medium"
+                        :class="!isBatch() ? 'bg-blue-700 text-white' : 'border border-gray-300 bg-white text-gray-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200'"
+                        @click="mode = 'single'"
+                        data-testid="fetch-order-mode-single">
+                    Satu order
+                </button>
+                <button type="button"
+                        class="h-8 rounded-lg px-3 text-xs font-medium"
+                        :class="isBatch() ? 'bg-blue-700 text-white' : 'border border-gray-300 bg-white text-gray-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200'"
+                        @click="mode = 'batch'"
+                        data-testid="fetch-order-mode-batch">
+                    Batch (daftar ref)
+                </button>
+            </div>
 
             <div class="flex flex-wrap items-end gap-2">
                 <div class="flex min-w-[10rem] flex-col gap-1" data-testid="fetch-order-channel-field">
@@ -95,19 +118,33 @@ if ($shopSelectOptions === []) {
                     @error('channel')<p class="text-[10px] text-red-600">{{ $message }}</p>@enderror
                 </div>
 
-                @include('omnichannel.partials.form-field', [
-                    'name' => 'order_ref',
-                    'id' => 'fetch-order-ref',
-                    'label' => 'Order ref',
-                    'type' => 'text',
-                    'value' => old('order_ref'),
-                    'required' => true,
-                    'mono' => true,
-                    'placeholder' => $isTikTokFamily ? 'order_id TikTok' : 'ordersn Shopee',
-                    'testid' => 'fetch-order-ref-input',
-                    'extraClass' => 'min-w-[12rem] md:min-w-[16rem]',
-                    'attributes' => 'maxlength="128"',
-                ])
+                <div class="flex min-w-[12rem] flex-col gap-1 md:min-w-[16rem]" x-show="!isBatch()" data-testid="fetch-order-single-ref-field">
+                    @include('omnichannel.partials.form-field', [
+                        'name' => 'order_ref',
+                        'id' => 'fetch-order-ref',
+                        'label' => 'Order ref',
+                        'type' => 'text',
+                        'value' => old('order_ref'),
+                        'required' => false,
+                        'mono' => true,
+                        'placeholder' => $isTikTokFamily ? 'order_id TikTok' : 'ordersn Shopee',
+                        'testid' => 'fetch-order-ref-input',
+                        'extraClass' => 'w-full',
+                        'attributes' => 'maxlength="128"',
+                    ])
+                </div>
+
+                <div class="flex w-full min-w-[16rem] flex-col gap-1 sm:max-w-xl" x-show="isBatch()" x-cloak data-testid="fetch-order-batch-refs-field">
+                    <label for="fetch-order-refs" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Daftar order ref</label>
+                    <textarea id="fetch-order-refs"
+                              name="order_refs"
+                              rows="6"
+                              class="w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 font-mono text-xs text-gray-900 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+                              placeholder="Satu ref per baris, atau pisah dengan koma / spasi"
+                              data-testid="fetch-order-refs-textarea">{{ old('order_refs') }}</textarea>
+                    @error('order_refs')<p class="text-[10px] text-red-600">{{ $message }}</p>@enderror
+                    <p class="text-[10px] text-gray-500 dark:text-gray-400">Maks. {{ (int) ($batchMaxRefs ?? 50) }} ref per submit · jeda {{ (int) config('marketplace.fetch_order.batch_delay_ms', 250) }} ms antar panggilan API.</p>
+                </div>
 
                 @if($shopSelectOptions === [])
                     @include('omnichannel.partials.form-field', [

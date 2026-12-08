@@ -94,6 +94,14 @@ return [
     ],
 
     /**
+     * Maintainer Fetch order UI / marketplace:pull-order batch pacing.
+     */
+    'fetch_order' => [
+        'batch_max_refs' => max(1, (int) env('MARKETPLACE_FETCH_ORDER_BATCH_MAX', 50)),
+        'batch_delay_ms' => max(0, (int) env('MARKETPLACE_FETCH_ORDER_BATCH_DELAY_MS', 250)),
+    ],
+
+    /**
      * Map platform-native order_status strings to coarse ops buckets (UI chips).
      * Tokopedia rows use TikTok vocabulary via commerce_platform=TOKOPEDIA.
      */
