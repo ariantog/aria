@@ -216,11 +216,11 @@ class ShopeeFlexiSellPrefillService
     private function resolveHeaderAdjustment(array $summary, array $matchedItems): float
     {
         $itemsTotal = (float) collect($matchedItems)->sum('subtotal');
-        $headerTotal = $summary['total_amount'] ?? null;
+        $headerTotal = $this->amountResolver->resolvedHeaderPayableIdr($summary);
         if ($headerTotal === null) {
             return 0.0;
         }
 
-        return round((float) $headerTotal - $itemsTotal, 2);
+        return round($headerTotal - $itemsTotal, 2);
     }
 }

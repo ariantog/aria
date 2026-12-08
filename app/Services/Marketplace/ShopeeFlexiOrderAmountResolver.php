@@ -58,6 +58,8 @@ class ShopeeFlexiOrderAmountResolver
     ): array {
         $rawSummary = $this->lineSummary->fromOrderRow($orderRow);
         $orderCurrency = $this->orderCurrency($orderRow);
+        $inferredAffiliateCurrency = $this->invoicePrefix->flexiAffiliateCurrencyForShop($shopId);
+        $effectiveOrderCurrency = $orderCurrency ?? $inferredAffiliateCurrency;
         $orderTotalOriginal = $rawSummary['total_amount'];
 
         $escrowFetchMeta = null;
@@ -88,10 +90,11 @@ class ShopeeFlexiOrderAmountResolver
 
         $escrowUsable = $this->isUsableOrderIncome($orderIncome);
 
-        $needsConversion = $this->orderNeedsIdrConversion($orderCurrency, $orderIncome);
+        $needsConversion = $this->orderNeedsIdrConversion($effectiveOrderCurrency, $orderIncome);
 
         $baseTail = [
             'order_currency' => $orderCurrency,
+            'inferred_affiliate_currency' => $inferredAffiliateCurrency,
             'order_total_original' => $orderTotalOriginal,
             'escrow_snippet' => $escrowSnippet,
             'escrow_loaded' => $escrowLoaded,
@@ -102,9 +105,11 @@ class ShopeeFlexiOrderAmountResolver
 
         if ($needsConversion && $exchangeRate !== null && $exchangeRate > 0) {
             $lines = $this->convertLinesByRate($rawSummary['lines'], $exchangeRate);
-            $totalIdr = $orderTotalOriginal !== null
-                ? round((float) $orderTotalOriginal * $exchangeRate, 2)
-                : round((float) collect($lines)->sum('amount'), 2);
+            $totalIdr = $idrEscrowTotal !== null
+                ? round((float) $idrEscrowTotal, 2)
+                : ($orderTotalOriginal !== null
+                    ? round((float) $orderTotalOriginal * $exchangeRate, 2)
+                    : round((float) collect($lines)->sum('amount'), 2));
 
             $priCurrency = strtoupper(trim((string) ($orderIncome['pri_currency'] ?? 'IDR')));
             $affCurrency = strtoupper(trim((string) ($orderIncome['aff_currency'] ?? $orderCurrency ?? 'MYR')));
@@ -142,7 +147,7 @@ class ShopeeFlexiOrderAmountResolver
             return array_merge([
                 'lines' => $lines,
                 'line_count' => count($lines),
-                'total_amount' => round((float) collect($lines)->sum('amount'), 2),
+                'total_amount' => round((float) $idrEscrowTotal, 2),
                 'price_source' => self::PRICE_SOURCE_ESCROW_IDR,
                 'exchange_rate' => null,
                 'banner' => $banner,
@@ -539,17 +544,36 @@ class ShopeeFlexiOrderAmountResolver
             return false;
         }
 
+        if (! ($amounts['escrow_usable'] ?? false)) {
+            return false;
+        }
+
         $source = (string) ($amounts['price_source'] ?? '');
+        $effectiveCurrency = $this->effectiveOrderCurrencyFromAmounts($amounts);
+        $foreignCheckout = $effectiveCurrency !== null && $effectiveCurrency !== '' && $effectiveCurrency !== 'IDR';
+
+        if ($foreignCheckout) {
+            if (! in_array($source, [self::PRICE_SOURCE_ESCROW_FX, self::PRICE_SOURCE_ESCROW_IDR], true)) {
+                return false;
+            }
+        }
+
         if ($source === self::PRICE_SOURCE_ESCROW_FX) {
             $rate = $amounts['exchange_rate'] ?? null;
+            if (! is_numeric($rate) || (float) $rate <= 0) {
+                return false;
+            }
 
-            return is_numeric($rate) && (float) $rate > 0;
+            return $this->resolvedHeaderPayableIdr($amounts) !== null;
         }
 
         if ($source === self::PRICE_SOURCE_ESCROW_IDR) {
-            $idrTotal = $amounts['idr_escrow_total'] ?? null;
-            if ($idrTotal !== null && (float) $idrTotal > 0) {
-                return true;
+            return $this->resolvedHeaderPayableIdr($amounts) !== null;
+        }
+
+        if ($source === self::PRICE_SOURCE_SHOPEE_IDR) {
+            if ($foreignCheckout) {
+                return false;
             }
 
             $lines = $amounts['lines'] ?? [];
@@ -557,13 +581,45 @@ class ShopeeFlexiOrderAmountResolver
             return $lines !== [] && (float) collect($lines)->sum('amount') > 0;
         }
 
-        if ($source === self::PRICE_SOURCE_SHOPEE_IDR) {
-            $lines = $amounts['lines'] ?? [];
+        return false;
+    }
 
-            return $lines !== [] && (float) collect($lines)->sum('amount') > 0;
+    /**
+     * @param  array<string, mixed>  $amounts
+     */
+    public function resolvedHeaderPayableIdr(array $amounts): ?float
+    {
+        $idrEscrow = $amounts['idr_escrow_total'] ?? null;
+        if ($idrEscrow !== null && (float) $idrEscrow > 0) {
+            return round((float) $idrEscrow, 2);
         }
 
-        return false;
+        $headerTotal = $amounts['total_amount'] ?? null;
+        if ($headerTotal !== null && (float) $headerTotal > 0) {
+            $source = (string) ($amounts['price_source'] ?? '');
+            if (in_array($source, [self::PRICE_SOURCE_ESCROW_FX, self::PRICE_SOURCE_ESCROW_IDR, self::PRICE_SOURCE_SHOPEE_IDR], true)) {
+                return round((float) $headerTotal, 2);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $amounts
+     */
+    private function effectiveOrderCurrencyFromAmounts(array $amounts): ?string
+    {
+        $orderCurrency = $amounts['order_currency'] ?? null;
+        if (is_string($orderCurrency) && trim($orderCurrency) !== '') {
+            return strtoupper(trim($orderCurrency));
+        }
+
+        $inferred = $amounts['inferred_affiliate_currency'] ?? null;
+
+        return is_string($inferred) && trim($inferred) !== ''
+            ? strtoupper(trim($inferred))
+            : null;
     }
 
     private function positiveFloat(mixed $value): ?float

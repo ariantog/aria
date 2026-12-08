@@ -12,5 +12,13 @@ return [
         'SPPH' => 'Philippines',
     ],
 
+    /** Affiliate checkout currency for export shops (invoice prefix → ISO code). */
+    'flexi_affiliate_currencies' => [
+        'SPMY' => 'MYR',
+        'SPSG' => 'SGD',
+        'SPTH' => 'THB',
+        'SPPH' => 'PHP',
+    ],
+
     'domestic_prefix' => 'SP',
 ];
