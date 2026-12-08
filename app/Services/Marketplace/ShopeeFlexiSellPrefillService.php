@@ -113,7 +113,7 @@ class ShopeeFlexiSellPrefillService
         $warehouse = $staging ?? $pickupWarehouse;
 
         $adjustment = $this->resolveHeaderAdjustment($amounts, $matched['items']);
-        $prefillItems = $this->buildPrefillItems($matched['items']);
+        $prefillItems = $this->buildPrefillItems($matched['items'], $warehouse);
 
         $note = filled($amounts['note_reference'] ?? null)
             ? (string) $amounts['note_reference']
@@ -165,7 +165,7 @@ class ShopeeFlexiSellPrefillService
      * @param  list<array<string, mixed>>  $matchedItems
      * @return list<array<string, mixed>>
      */
-    private function buildPrefillItems(array $matchedItems): array
+    private function buildPrefillItems(array $matchedItems, Addrbook $warehouse): array
     {
         $itemIds = collect($matchedItems)->pluck('itemId')->map(fn ($id) => (int) $id)->all();
         $loadedItems = Item::query()
