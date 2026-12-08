@@ -432,7 +432,8 @@ class MarketplaceChannelOrderWarehousePersist
         $shopeePickupAuthoritative = false;
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-            $pickup = app(ShopeeOrderPickupLocation::class)->extract($payload);
+            [$shopeePushData, $shopeeOrderRow] = ShopeeOrderPickupLocation::payloadSlices($payload);
+            $pickup = app(ShopeeOrderPickupLocation::class)->extract($shopeePushData, $shopeeOrderRow);
             if ($pickup !== null) {
                 $shopeePickupAuthoritative = true;
                 $loc = strtoupper(trim((string) ($pickup['shopee_location_id'] ?? '')));
@@ -445,7 +446,8 @@ class MarketplaceChannelOrderWarehousePersist
                 }
                 $warehouseId = $this->shopeeSyncWarehouseResolver->ariaWarehouseIdFromPickupPayload(
                     $this->shopRefToPositiveInt($shopRef),
-                    $payload,
+                    $shopeePushData,
+                    $shopeeOrderRow,
                 );
             }
         } else {
@@ -780,12 +782,23 @@ class MarketplaceChannelOrderWarehousePersist
     private function extractTrackingFromChannelPayload(string $channel, array $payload): string
     {
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-            $tracking = trim((string) ($payload['tracking_number'] ?? ''));
-            if ($tracking !== '') {
-                return $tracking;
+            [$shopeePushData, $shopeeOrderRow] = ShopeeOrderPickupLocation::payloadSlices($payload);
+            $rows = array_filter([$shopeeOrderRow, $shopeePushData], fn ($row) => is_array($row) && $row !== []);
+
+            foreach ($rows as $row) {
+                $tracking = trim((string) ($row['tracking_number'] ?? ''));
+                if ($tracking !== '') {
+                    return $tracking;
+                }
             }
 
-            $packages = is_array($payload['package_list'] ?? null) ? $payload['package_list'] : [];
+            $packages = [];
+            foreach ($rows as $row) {
+                if (is_array($row['package_list'] ?? null)) {
+                    $packages = $row['package_list'];
+                    break;
+                }
+            }
             foreach ($packages as $package) {
                 if (! is_array($package)) {
                     continue;
@@ -831,7 +844,12 @@ class MarketplaceChannelOrderWarehousePersist
             return $payload['order'];
         }
 
-        $orders = $payload['data']['orders'] ?? null;
+        $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
+        if (is_array($data['order_detail'] ?? null)) {
+            return $data['order_detail'];
+        }
+
+        $orders = $data['orders'] ?? $payload['data']['orders'] ?? null;
         if (is_array($orders)) {
             foreach ($orders as $row) {
                 if (is_array($row)) {

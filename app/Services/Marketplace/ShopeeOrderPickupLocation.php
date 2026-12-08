@@ -8,6 +8,19 @@ namespace App\Services\Marketplace;
 class ShopeeOrderPickupLocation
 {
     /**
+     * Shopee push envelope (code/shop_id/data) or bare push `data` object.
+     *
+     * @return array{0: array<string, mixed>, 1: array<string, mixed>|null}
+     */
+    public static function payloadSlices(array $payload): array
+    {
+        $pushData = is_array($payload['data'] ?? null) ? $payload['data'] : $payload;
+        $orderRow = is_array($pushData['order_detail'] ?? null) ? $pushData['order_detail'] : null;
+
+        return [$pushData, $orderRow];
+    }
+
+    /**
      * @param  array<string, mixed>  $pushData
      * @param  array<string, mixed>|null  $orderRow  get_order_detail order_list[0]
      * @return array{shopee_location_id: string, shopee_warehouse_id: int}|null

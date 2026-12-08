@@ -78,6 +78,14 @@ class MarketplaceShippingAgentResolver
             if ($fromData !== null) {
                 return $this->normalizeForFilter($fromData);
             }
+
+            $orderDetail = $data['order_detail'] ?? null;
+            if (is_array($orderDetail)) {
+                $fromDetail = $this->extractFromShopeeDetail($orderDetail);
+                if ($fromDetail !== null) {
+                    return $fromDetail;
+                }
+            }
         }
 
         return $this->extractFromShopeePayload($payload);

@@ -1167,7 +1167,8 @@ class MarketplaceWebhookShopWarehouseResolver
             return null;
         }
 
-        $pickup = $this->shopeeOrderPickupLocation->extract($payload);
+        [$pushData, $orderRow] = ShopeeOrderPickupLocation::payloadSlices($payload);
+        $pickup = $this->shopeeOrderPickupLocation->extract($pushData, $orderRow);
         if ($pickup === null) {
             return null;
         }
