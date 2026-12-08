@@ -184,7 +184,7 @@ class MarketplaceWebhookInboxQuery
         $this->applyTracking($query, $filters);
 
         $skipOpsBucket = filled($filters['tracking'] ?? null)
-            || filled($filters['order_ref'] ?? null);
+            || $this->orderRefSearchSkipsOpsBucket($filters);
         if (! $skipOpsBucket) {
             $this->listStatusFilter->applyToOrdersQuery($query, $filters, $filters['channel'], false);
         }
@@ -277,6 +277,27 @@ class MarketplaceWebhookInboxQuery
                 ->values()
                 ->all();
         });
+    }
+
+    /**
+     * Jubelio-style invoice search: order_ref only → skip ops tab. Explicit ops_bucket / status[] → keep ops filter.
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    private function orderRefSearchSkipsOpsBucket(array $filters): bool
+    {
+        if (! filled($filters['order_ref'] ?? null)) {
+            return false;
+        }
+
+        $resolution = $filters['list_status'] ?? null;
+        if (! is_array($resolution)) {
+            return true;
+        }
+
+        $mode = (string) ($resolution['mode'] ?? 'default');
+
+        return $mode === 'default';
     }
 
     /**
