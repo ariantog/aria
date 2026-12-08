@@ -25,11 +25,12 @@ class MobileTransactionReceiptController extends Controller
 
         $invoiceService->createReceiptPdf($transaction, regenerate: false);
         $fileName = $invoiceService->receiptFileName($transaction);
-        $filePath = $invoiceService->invoiceDiskPath($fileName);
+        $filePath = $invoiceService->resolveReceiptPdfPath($transaction);
+        abort_unless($filePath !== null, 404);
 
-        return response()->file($filePath, [
+        return response()->file($filePath, array_merge($invoiceService->noStoreResponseHeaders(), [
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => 'inline; filename="'.$fileName.'"',
-        ]);
+        ]));
     }
 }

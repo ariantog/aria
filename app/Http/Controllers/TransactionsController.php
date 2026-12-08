@@ -607,12 +607,13 @@ class TransactionsController extends Controller
         $this->authorizeTransactionView($transaction);
         abort_unless($invoiceService->invoicePdfExists($transaction), 404);
 
-        $filePath = $invoiceService->invoiceDiskPath($invoiceService->invoiceFileName($transaction));
+        $fileName = $invoiceService->invoiceFileName($transaction);
+        $filePath = $invoiceService->resolveInvoicePdfPath($transaction);
 
-        return response()->file($filePath, [
+        return response()->file($filePath, array_merge($invoiceService->noStoreResponseHeaders(), [
             'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'inline; filename="'.$invoiceService->invoiceFileName($transaction).'"',
-        ]);
+            'Content-Disposition' => 'inline; filename="'.$fileName.'"',
+        ]));
     }
 
     public function storePdf(Request $request, Transaction $transaction, TransactionInvoiceService $invoiceService)
@@ -637,13 +638,13 @@ class TransactionsController extends Controller
         $fileName = $invoiceService->receiptFileName($transaction);
         $filePath = $invoiceService->invoiceDiskPath($fileName);
 
-        return response()->file($filePath, [
+        return response()->file($filePath, array_merge($invoiceService->noStoreResponseHeaders(), [
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => 'inline; filename="'.$fileName.'"',
-        ]);
+        ]));
     }
 
-    public function printInvoice(Request $request, Transaction $transaction, \App\Services\InvoiceBrandingService $brandingService)
+    public function printInvoice(Request $request, Transaction $transaction, \App\Services\InvoiceBrandingService $brandingService, TransactionInvoiceService $invoiceService)
     {
         $this->authorizeTransactionView($transaction);
         $transaction->load(['details.item.group', 'sender', 'receiver']);
@@ -653,7 +654,9 @@ class TransactionsController extends Controller
         $branding = $brandingService->forTransaction($transaction);
         $itemView = \App\Support\TransactionItemViewOptions::fromRequest($request);
 
-        return view('transactions.print', compact('transaction', 'typeLabel', 'branding', 'itemView'));
+        return response()
+            ->view('transactions.print', compact('transaction', 'typeLabel', 'branding', 'itemView'))
+            ->withHeaders($invoiceService->noStoreResponseHeaders());
     }
 
     public function sendWhatsapp(Request $request, Transaction $transaction, TransactionInvoiceService $invoiceService)

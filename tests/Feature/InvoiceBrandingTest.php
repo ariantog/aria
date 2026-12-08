@@ -144,6 +144,7 @@ it('generates pdf with sender branding', function () {
 
     app(TransactionInvoiceService::class)->createInvoicePdf($transaction);
 
-    $filePath = app(TransactionInvoiceService::class)->invoiceDiskPath('invoice_'.$transaction->id.'.pdf');
+    $service = app(TransactionInvoiceService::class);
+    $filePath = $service->invoiceDiskPath($service->invoiceFileName($transaction));
     expect(File::exists($filePath))->toBeTrue();
 });
