@@ -57,18 +57,35 @@ class OmnichannelLegacyCourierHandoffPolicy
         return Carbon::parse($anchor)->lessThanOrEqualTo($cutoff);
     }
 
-    /**
-     * Eligible for Sudah diserahkan kurir outside the Siap kirim tab (ops position gates skipped).
-     */
-    public function qualifiesForHandoff(
-        MarketplaceChannelOrder $order,
-        bool $alreadyReadyToShipTabClear,
-    ): bool {
-        if (! $this->supportsChannel($order)) {
+    public function orderSkipsLegacyHandoffAgeGate(MarketplaceChannelOrder $order): bool
+    {
+        $status = strtoupper(trim((string) ($order->order_status ?? '')));
+        if ($status === '') {
             return false;
         }
 
-        if ($alreadyReadyToShipTabClear) {
+        $channel = strtolower((string) $order->channel);
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $allowed = (array) config('marketplace.ready_to_ship_clear.legacy_handoff_skip_age_shopee_statuses', []);
+
+            return in_array($status, array_map('strtoupper', $allowed), true);
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            $allowed = (array) config('marketplace.ready_to_ship_clear.legacy_handoff_skip_age_tiktok_statuses', []);
+
+            return in_array($status, array_map('strtoupper', $allowed), true);
+        }
+
+        return false;
+    }
+
+    /**
+     * Shared: no material AWB and (return/cancel status or min-age).
+     */
+    public function legacyHandoffAgeEligible(MarketplaceChannelOrder $order): bool
+    {
+        if (! $this->supportsChannel($order)) {
             return false;
         }
 
@@ -76,7 +93,21 @@ class OmnichannelLegacyCourierHandoffPolicy
             return false;
         }
 
-        return $this->orderIsOldEnough($order);
+        return $this->orderSkipsLegacyHandoffAgeGate($order) || $this->orderIsOldEnough($order);
+    }
+
+    /**
+     * Eligible for Sudah diserahkan kurir outside the Siap kirim tab (ops position gates skipped).
+     */
+    public function qualifiesForHandoff(
+        MarketplaceChannelOrder $order,
+        bool $alreadyReadyToShipTabClear,
+    ): bool {
+        if ($alreadyReadyToShipTabClear) {
+            return false;
+        }
+
+        return $this->legacyHandoffAgeEligible($order);
     }
 
     /**
@@ -92,14 +123,6 @@ class OmnichannelLegacyCourierHandoffPolicy
             return false;
         }
 
-        if (! $this->supportsChannel($order)) {
-            return false;
-        }
-
-        if ($this->orderHasMaterialAwbTrail($order)) {
-            return false;
-        }
-
-        return $this->orderIsOldEnough($order);
+        return $this->legacyHandoffAgeEligible($order);
     }
 }

@@ -358,6 +358,84 @@ it('bulk clears legacy TO_RETURN row like 261203UPN7XP6R', function () {
         ->not->toBeNull();
 });
 
+it('qualifies TO_RETURN 261203UPN7XP6R without 14 day wait when no material awb', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    config(['marketplace.ready_to_ship_clear.legacy_handoff_min_age_days' => 14]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => '261203UPN7XP6R',
+        'shop_ref' => '88002',
+        'order_status' => 'TO_RETURN',
+        'marketplace_ordered_at' => now()->subDays(5),
+        'last_event_at' => now()->subDays(2),
+        'first_received_at' => now()->subDays(5),
+        'awb_document_requested_at' => now()->subDays(4),
+    ]);
+
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update([
+        'ops_bucket_code' => 'other',
+    ]);
+    $order->refresh();
+
+    $clearService = app(OmnichannelReadyToShipClearService::class);
+    expect($clearService->qualifiesForLegacyCourierHandoff($order))->toBeTrue()
+        ->and($clearService->qualifiesForClear($order))->toBeTrue();
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.bulk-clear-ready-to-ship'), [
+            'rows' => [
+                ['channel' => 'shopee', 'order_ref' => '261203UPN7XP6R', 'shop_ref' => '88002'],
+            ],
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    expect($order->fresh()->ready_to_ship_cleared_at)->not->toBeNull();
+});
+
+it('reports distinct error when order already handoff cleared', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'RTS-ALREADY-HANDOFF',
+        'order_status' => 'TO_RETURN',
+        'ready_to_ship_cleared_at' => now()->subDay(),
+        'ready_to_ship_cleared_by' => $user->id,
+        'marketplace_ordered_at' => now()->subDays(5),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(5),
+    ]);
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.bulk-clear-ready-to-ship'), [
+            'rows' => [
+                ['channel' => 'shopee', 'order_ref' => 'RTS-ALREADY-HANDOFF'],
+            ],
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('warning', 'RTS-ALREADY-HANDOFF: Order sudah diserahkan kurir sebelumnya.');
+});
+
+it('still requires min age for young processed shopee without return status', function () {
+    config(['marketplace.ready_to_ship_clear.legacy_handoff_min_age_days' => 14]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'YOUNG-PROCESSED',
+        'order_status' => 'PROCESSED',
+        'marketplace_ordered_at' => now()->subDays(3),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(3),
+    ]);
+
+    expect(app(OmnichannelReadyToShipClearService::class)->qualifiesForLegacyCourierHandoff($order))->toBeFalse();
+});
+
 it('sets post_sell_shipped after legacy handoff on TO_RETURN', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('omnichannel-orders');
