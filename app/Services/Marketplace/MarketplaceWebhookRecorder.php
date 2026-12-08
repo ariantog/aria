@@ -167,10 +167,6 @@ class MarketplaceWebhookRecorder
             ]),
         );
 
-        if (! $event->wasRecentlyCreated) {
-            return;
-        }
-
         if (! filled($event->order_ref)) {
             return;
         }
@@ -179,6 +175,16 @@ class MarketplaceWebhookRecorder
             Log::warning('marketplace_channel_orders table missing — run migration');
 
             return;
+        }
+
+        if (! $event->wasRecentlyCreated) {
+            $orderExists = MarketplaceChannelOrder::query()
+                ->where('channel', $channel)
+                ->where('order_ref', $event->order_ref)
+                ->exists();
+            if ($orderExists) {
+                return;
+            }
         }
 
         $this->upsertChannelOrder($event, $receivedAt);
@@ -286,10 +292,18 @@ class MarketplaceWebhookRecorder
      */
     protected function extractPaidAtUnix(string $channel, array $payload): ?\Carbon\CarbonInterface
     {
-        $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
+        [$shopeeData, $shopeeDetail] = ShopeeOrderPickupLocation::payloadSlices($payload);
+        $tikTokData = is_array($payload['data'] ?? null) ? $payload['data'] : [];
+        $tikTokDetail = is_array($tikTokData['order_detail'] ?? null) ? $tikTokData['order_detail'] : [];
         $raw = match (strtolower($channel)) {
-            self::CHANNEL_SHOPEE => $data['pay_time'] ?? null,
-            self::CHANNEL_TIKTOK => $data['paid_time'] ?? $data['pay_time'] ?? $data['payment_time'] ?? null,
+            self::CHANNEL_SHOPEE => $shopeeData['pay_time'] ?? $shopeeDetail['pay_time'] ?? null,
+            self::CHANNEL_TIKTOK => $tikTokData['paid_time']
+                ?? $tikTokData['pay_time']
+                ?? $tikTokData['payment_time']
+                ?? $tikTokDetail['paid_time']
+                ?? $tikTokDetail['pay_time']
+                ?? $tikTokDetail['payment_time']
+                ?? null,
             default => null,
         };
 

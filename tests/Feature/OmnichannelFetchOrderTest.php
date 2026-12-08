@@ -2,6 +2,7 @@
 
 use App\Models\Addrbook;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceWarehouseSync;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\Setting;
 use App\Models\Shopeesync;
@@ -57,13 +58,22 @@ it('renders fetch order page for omnichannel orders permission', function () {
 });
 
 it('pulls shopee order by ref via service and records unified webhook', function () {
-  if (! Schema::hasTable('shopee_syncs')) {
-    $this->markTestSkipped('shopee_syncs missing');
-  }
+    if (! Schema::hasTable('shopee_syncs')) {
+        $this->markTestSkipped('shopee_syncs missing');
+    }
 
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Fetch Shopee WH']);
     Shopeesync::query()->create([
         'shop_id' => 501,
-        'warehouse_id' => 1,
+        'warehouse_id' => $warehouse->id,
+    ]);
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => '501',
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDPICK',
+        'platform_warehouse_name' => 'Pickup',
+        'warehouse_id' => $warehouse->id,
     ]);
 
     Http::fake([
@@ -74,8 +84,12 @@ it('pulls shopee order by ref via service and records unified webhook', function
                     [
                         'order_sn' => 'FETCH-SHP-001',
                         'order_status' => 'PROCESSED',
+                        'create_time' => 1_700_000_100,
+                        'pay_time' => 1_700_000_150,
                         'update_time' => 1_700_000_200,
-                        'item_list' => [],
+                        'item_list' => [
+                            ['product_location_id' => ['IDPICK']],
+                        ],
                     ],
                 ],
             ],
@@ -85,17 +99,98 @@ it('pulls shopee order by ref via service and records unified webhook', function
     $result = app(MarketplaceOrderRefPullService::class)->pull('shopee', 'FETCH-SHP-001', '501');
 
     expect($result['ok'])->toBeTrue()
-        ->and($result['webhook_event'])->toBeTrue();
+        ->and($result['webhook_event'])->toBeTrue()
+        ->and($result['shop_ref'])->toBe('501');
 
     expect(MarketplaceWebhookEvent::query()
         ->where('channel', 'shopee')
         ->where('order_ref', 'FETCH-SHP-001')
         ->exists())->toBeTrue();
 
-    expect(MarketplaceChannelOrder::query()
+    $order = MarketplaceChannelOrder::query()
         ->where('channel', 'shopee')
         ->where('order_ref', 'FETCH-SHP-001')
-        ->value('order_status'))->toBe('PROCESSED');
+        ->first();
+
+    expect($order)->not->toBeNull()
+        ->and($order->shop_ref)->toBe('501')
+        ->and($order->order_status)->toBe('PROCESSED')
+        ->and($order->platform_location_id)->toBe('IDPICK')
+        ->and((int) $order->aria_warehouse_id)->toBe($warehouse->id)
+        ->and($order->marketplace_ordered_at)->not->toBeNull()
+        ->and($order->last_event_at)->not->toBeNull()
+        ->and($order->first_received_at)->not->toBeNull();
+});
+
+it('repairs missing marketplace_channel_orders row when fetch repeats same webhook idempotency key', function () {
+    if (! Schema::hasTable('shopee_syncs')) {
+        $this->markTestSkipped('shopee_syncs missing');
+    }
+
+    Shopeesync::query()->create([
+        'shop_id' => 501,
+        'warehouse_id' => 1,
+    ]);
+
+    $updateTime = 1_700_000_250;
+    $payload = [
+        'code' => 3,
+        'shop_id' => 501,
+        'timestamp' => $updateTime,
+        'data' => [
+            'order_sn' => 'FETCH-REPAIR-001',
+            'ordersn' => 'FETCH-REPAIR-001',
+            'status' => 'SHIPPED',
+            'update_time' => $updateTime,
+            'create_time' => 1_700_000_240,
+        ],
+        'source' => 'shopee_pull',
+    ];
+    $idempotencyKey = MarketplaceWebhookRecorder::shopeeIdempotencyKey(501, 3, 'FETCH-REPAIR-001', $payload, 'SHIPPED');
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => 'shopee',
+        'idempotency_key' => $idempotencyKey,
+        'event_type' => '3',
+        'shop_ref' => '501',
+        'order_ref' => 'FETCH-REPAIR-001',
+        'order_status' => 'SHIPPED',
+        'signature_ok' => true,
+        'payload' => $payload,
+        'received_at' => now()->subHour(),
+    ]);
+
+    expect(MarketplaceChannelOrder::query()->where('order_ref', 'FETCH-REPAIR-001')->exists())->toBeFalse();
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => 'FETCH-REPAIR-001',
+                        'order_status' => 'SHIPPED',
+                        'create_time' => 1_700_000_240,
+                        'update_time' => $updateTime,
+                    ],
+                ],
+            ],
+        ]),
+    ]);
+
+    $result = app(MarketplaceOrderRefPullService::class)->pull('shopee', 'FETCH-REPAIR-001', '501');
+
+    expect($result['ok'])->toBeTrue();
+
+    $order = MarketplaceChannelOrder::query()
+        ->where('channel', 'shopee')
+        ->where('order_ref', 'FETCH-REPAIR-001')
+        ->first();
+
+    expect($order)->not->toBeNull()
+        ->and($order->shop_ref)->toBe('501')
+        ->and($order->order_status)->toBe('SHIPPED')
+        ->and($order->marketplace_ordered_at)->not->toBeNull();
 });
 
 it('pulls tiktok order by ref via mock api', function () {

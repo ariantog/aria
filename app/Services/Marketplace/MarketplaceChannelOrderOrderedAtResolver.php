@@ -71,11 +71,15 @@ class MarketplaceChannelOrderOrderedAtResolver
      */
     protected function resolveShopee(string $orderRef, array $payload): ?CarbonInterface
     {
-        $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
+        [$data, $orderDetail] = ShopeeOrderPickupLocation::payloadSlices($payload);
         $isCod = $this->statusPresenter->isCodWebhookPayload(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $payload);
 
-        $createTime = $this->unixToCarbon($data['create_time'] ?? null);
-        $payTime = $this->unixToCarbon($data['pay_time'] ?? null);
+        $createTime = $this->unixToCarbon(
+            $data['create_time'] ?? $orderDetail['create_time'] ?? null,
+        );
+        $payTime = $this->unixToCarbon(
+            $data['pay_time'] ?? $orderDetail['pay_time'] ?? null,
+        );
         $snDate = $this->parseShopeeOrderSnDate($orderRef);
 
         if ($isCod) {
@@ -91,13 +95,24 @@ class MarketplaceChannelOrderOrderedAtResolver
     protected function resolveTikTok(string $channel, array $payload, ?string $orderStatus): ?CarbonInterface
     {
         $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
+        $orderDetail = is_array($data['order_detail'] ?? null) ? $data['order_detail'] : [];
         $isCod = $this->statusPresenter->isCodWebhookPayload($channel, $payload);
 
         $createTime = $this->unixToCarbon(
-            $data['create_time'] ?? $data['order_create_time'] ?? null,
+            $data['create_time']
+                ?? $data['order_create_time']
+                ?? $orderDetail['create_time']
+                ?? $orderDetail['order_create_time']
+                ?? null,
         );
         $paidTime = $this->unixToCarbon(
-            $data['paid_time'] ?? $data['pay_time'] ?? $data['payment_time'] ?? null,
+            $data['paid_time']
+                ?? $data['pay_time']
+                ?? $data['payment_time']
+                ?? $orderDetail['paid_time']
+                ?? $orderDetail['pay_time']
+                ?? $orderDetail['payment_time']
+                ?? null,
         );
         $updateTime = $this->unixToCarbon($data['update_time'] ?? null);
         $webhookTs = $this->unixToCarbon($payload['timestamp'] ?? null);
