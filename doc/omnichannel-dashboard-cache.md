@@ -14,7 +14,7 @@ Performance model follows **Jubelio index** (`JubelioController@index`): one bou
 | **Post-sell KPI pills** | `sell_post=eligible` / `blocked` / `native_posted` use denormalized columns (`post_sell_kpi_*` or `post_sell_shipped` + `has_sell_invoice` + `expected_sell_invoice`) — no `constrainShippedGate` or correlated `transactions` exists on list. With `ops_bucket=all`, **no** `applyAllBucketSort` (simple `last_event_at` order). |
 | **Status filter hints** | Static list from ops-bucket status maps (`knownOrderStatusHints`) — no `DISTINCT order_status` on each request. |
 | **Shop / warehouse dropdowns** | Short TTL cache on `MarketplaceWebhookShopWarehouseResolver` (default **120s**): `warehouseOptions`, `shopRefToWarehouseMap`, `distinctMappedShopRefsForChannel` / webhook `distinctShopRefsForChannel`, and `MarketplaceWebhookInboxQuery::distinctShippingAgentOptions` (scoped by list date/channel filters). |
-| **Orders list eager load** | `lastWebhookEvent` loads `id,channel,commerce_platform` only — no webhook `payload` on Current orders (detail/hydration paths fetch JSON when needed). |
+| **Orders list eager load** | `lastWebhookEvent` loads `id,channel,commerce_platform` only — no webhook `payload` on Current orders. Rows with `aria_warehouse_id` or denormalized platform warehouse keys skip `webhookWarehousePayloadHintsForList`; remaining hydration-needed rows get a bounded webhook JSON scan. Detail/hydration paths fetch full payload when needed. |
 | **Ops aggregate / default sort** | When `ops_bucket_code` exists, `aggregateBucketCounts` and `applyAllBucketSort` use the indexed column instead of long status `CASE` SQL. |
 
 ## Native post-sell KPIs (eligible / errors / gate)
