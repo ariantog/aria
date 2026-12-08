@@ -5,7 +5,7 @@ namespace App\Services\Marketplace;
 use App\Models\User;
 use Illuminate\Support\Carbon;
 
-class OmnichannelOrdersDashboardSnapshotRefresher
+class OmnichannelOpsBucketStatsRefresher
 {
     public function __construct(
         private MarketplaceWebhookInboxQuery $inboxQuery,

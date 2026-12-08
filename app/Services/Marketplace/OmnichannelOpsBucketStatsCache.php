@@ -2,7 +2,7 @@
 
 namespace App\Services\Marketplace;
 
-use App\Jobs\RefreshOmnichannelOrdersDashboardSnapshotJob;
+use App\Jobs\RefreshOmnichannelOpsBucketStatsJob;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
@@ -19,7 +19,7 @@ class OmnichannelOpsBucketStatsCache
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private OmnichannelDashboardCacheBuster $buster,
         private OmnichannelStatsStore $statsStore,
-        private OmnichannelOrdersDashboardSnapshotRefresher $snapshotRefresher,
+        private OmnichannelOpsBucketStatsRefresher $statsRefresher,
     ) {}
 
     /**
@@ -34,7 +34,7 @@ class OmnichannelOpsBucketStatsCache
         $warmable = $this->warmableFilters($filters);
 
         if ($this->shouldWarmSynchronously()) {
-            return $this->snapshotRefresher->refreshForFilters($warmable, $viewer);
+            return $this->statsRefresher->refreshForFilters($warmable, $viewer);
         }
 
         $ttl = max(30, (int) config('marketplace.dashboard_cache.ops_bucket_ttl_seconds', 90));
@@ -47,7 +47,7 @@ class OmnichannelOpsBucketStatsCache
             return $this->normalizeCounts($cached);
         }
 
-        $freshSeconds = max(60, (int) config('marketplace.dashboard_cache.ops_snapshot_fresh_seconds', 300));
+        $freshSeconds = max(60, (int) config('marketplace.dashboard_cache.ops_stats_fresh_seconds', 300));
         $stats = $this->statsStore->readForFilters($warmable);
 
         if ($stats !== null) {
@@ -55,7 +55,7 @@ class OmnichannelOpsBucketStatsCache
             $stale = $stats['refreshed_at']->lt(now()->subSeconds($freshSeconds));
             if ($stale) {
                 $this->lastCountsWereStale = true;
-                $this->queueSnapshotRefresh($warmable, $viewer);
+                $this->queueStatsRefresh($warmable, $viewer);
             }
 
             return $counts;
@@ -64,7 +64,7 @@ class OmnichannelOpsBucketStatsCache
         $legacyStale = Cache::get(self::STALE_KEY_PREFIX.$scopeKey);
         if (is_array($legacyStale)) {
             $this->lastCountsWereStale = true;
-            $this->queueSnapshotRefresh($warmable, $viewer);
+            $this->queueStatsRefresh($warmable, $viewer);
 
             return $this->normalizeCounts($legacyStale);
         }
@@ -81,19 +81,19 @@ class OmnichannelOpsBucketStatsCache
         $this->lastCountsWereStale = true;
 
         if ($this->shouldWarmSynchronously() || ! $this->statsStore->tableReady()) {
-            return $this->snapshotRefresher->refreshForFilters($warmable, $viewer);
+            return $this->statsRefresher->refreshForFilters($warmable, $viewer);
         }
 
         $scopeKey = $this->fingerprint($warmable);
-        $lockKey = RefreshOmnichannelOrdersDashboardSnapshotJob::WARM_LOCK_PREFIX.$scopeKey;
+        $lockKey = RefreshOmnichannelOpsBucketStatsJob::WARM_LOCK_PREFIX.$scopeKey;
         if (Cache::add($lockKey, 1, 45)) {
-            $counts = $this->snapshotRefresher->refreshForFilters($warmable, $viewer);
+            $counts = $this->statsRefresher->refreshForFilters($warmable, $viewer);
             $this->lastCountsWereStale = false;
 
             return $counts;
         }
 
-        $this->queueSnapshotRefresh($warmable, $viewer);
+        $this->queueStatsRefresh($warmable, $viewer);
 
         return $this->opsBucket->emptyBucketCounts();
     }
@@ -116,16 +116,16 @@ class OmnichannelOpsBucketStatsCache
     /**
      * @param  array<string, mixed>  $filters
      */
-    private function queueSnapshotRefresh(array $filters, ?User $viewer): void
+    private function queueStatsRefresh(array $filters, ?User $viewer): void
     {
         $scopeKey = $this->fingerprint($filters);
-        $lockKey = RefreshOmnichannelOrdersDashboardSnapshotJob::WARM_LOCK_PREFIX.$scopeKey;
+        $lockKey = RefreshOmnichannelOpsBucketStatsJob::WARM_LOCK_PREFIX.$scopeKey;
 
         if (! Cache::add($lockKey, 1, 45)) {
             return;
         }
 
-        RefreshOmnichannelOrdersDashboardSnapshotJob::dispatch(
+        RefreshOmnichannelOpsBucketStatsJob::dispatch(
             $this->serializeWarmableFilters($filters),
             $viewer?->id,
         );

@@ -2,14 +2,14 @@
 
 namespace App\Console\Commands;
 
-use App\Services\Marketplace\OmnichannelOrdersDashboardSnapshotCatalog;
-use App\Services\Marketplace\OmnichannelOrdersDashboardSnapshotRefresher;
+use App\Services\Marketplace\OmnichannelOpsBucketStatsRefresher;
+use App\Services\Marketplace\OmnichannelStatsRefreshCatalog;
 use App\Services\Marketplace\OmnichannelStatsScope;
 use App\Services\Marketplace\OmnichannelStatsStore;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
-class OmnichannelRefreshDashboardSnapshotsCommand extends Command
+class OmnichannelRefreshOpsBucketStatsCommand extends Command
 {
     protected $signature = 'omnichannel:refresh-dashboard-snapshots
                             {--channel=all : Limit refresh to one channel (all, shopee, tiktok, tokopedia)}
@@ -18,8 +18,8 @@ class OmnichannelRefreshDashboardSnapshotsCommand extends Command
     protected $description = 'Recompute omnichannel_stats ops-bucket counts for scheduled scopes (flat rows per stat_code).';
 
     public function handle(
-        OmnichannelOrdersDashboardSnapshotCatalog $catalog,
-        OmnichannelOrdersDashboardSnapshotRefresher $refresher,
+        OmnichannelStatsRefreshCatalog $catalog,
+        OmnichannelOpsBucketStatsRefresher $refresher,
         OmnichannelStatsStore $store,
     ): int {
         if (! $store->tableReady()) {

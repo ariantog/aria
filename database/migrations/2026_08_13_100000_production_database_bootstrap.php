@@ -129,8 +129,8 @@ return new class extends Migration
         (require __DIR__.'/2026_12_05_180000_add_awb_scan_columns_to_marketplace_channel_orders.php')->up();
         (require __DIR__.'/2026_12_05_200000_add_ready_to_ship_cleared_columns_to_marketplace_channel_orders.php')->up();
         (require __DIR__.'/2026_12_05_210000_add_ops_manually_finished_columns_to_marketplace_channel_orders.php')->up();
-        (require __DIR__.'/2026_12_08_120000_create_omnichannel_orders_dashboard_snapshots_table.php')->up();
         (require __DIR__.'/2026_12_08_130000_create_omnichannel_stats_table.php')->up();
+        (require __DIR__.'/2026_12_08_140000_drop_omnichannel_orders_dashboard_snapshots_table.php')->up();
     }
 
     public function down(): void

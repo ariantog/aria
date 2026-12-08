@@ -178,12 +178,12 @@ return [
      */
     'dashboard_cache' => [
         'post_sell_fresh_seconds' => 180,
-        /** Ops tab counts read from omnichannel_orders_dashboard_snapshots; refresh cron every 5 min. */
-        'ops_snapshot_fresh_seconds' => 300,
+        /** Ops tab counts read from omnichannel_stats; refresh cron every 5 min. */
+        'ops_stats_fresh_seconds' => (int) env('OMNICHANNEL_OPS_STATS_FRESH_SECONDS', env('OMNICHANNEL_OPS_SNAPSHOT_FRESH_SECONDS', 300)),
         'ops_bucket_ttl_seconds' => 90,
         /** Max one ops tab version bump per window (webhook bursts share one invalidation). */
         'ops_bucket_bust_debounce_seconds' => (int) env('OMNICHANNEL_OPS_BUCKET_BUST_DEBOUNCE', 15),
-        /** When true, HTTP cache miss runs aggregate inline (tests/legacy); default queues WarmOmnichannelOpsBucketStatsJob. */
+        /** When true, HTTP cache miss runs aggregate inline (tests); default queues RefreshOmnichannelOpsBucketStatsJob on lock contention. */
         'ops_bucket_sync_warm' => filter_var(env('OMNICHANNEL_OPS_BUCKET_SYNC_WARM', false), FILTER_VALIDATE_BOOL),
         'compare_stats_ttl_seconds' => 120,
         'shop_warehouse_resolver_ttl_seconds' => 120,
