@@ -108,6 +108,26 @@ class MarketplaceChannelOrderWarehousePersist
     }
 
     /**
+     * Whether the orders list must load webhook JSON for warehouse labels (vs denormalized columns + shop map).
+     */
+    public function orderNeedsWebhookPayloadHintsForList(MarketplaceChannelOrder $order): bool
+    {
+        if (! $this->orderNeedsWarehouseHydration($order)) {
+            return false;
+        }
+
+        if ($this->hasPlatformLocationColumn() && filled($order->platform_location_id)) {
+            return false;
+        }
+
+        if ($this->hasPlatformWarehouseColumn() && filled($order->platform_warehouse_id)) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
      * Latest webhook payloads that carry warehouse hints for list rendering (read-only; no persist).
      *
      * @return array<string, array<string, mixed>>
@@ -118,7 +138,14 @@ class MarketplaceChannelOrderWarehousePersist
             return [];
         }
 
-        return $this->loadWebhookPayloadsWithWarehouseHint($orders);
+        $needing = $orders->filter(
+            fn (MarketplaceChannelOrder $order) => $this->orderNeedsWebhookPayloadHintsForList($order),
+        );
+        if ($needing->isEmpty()) {
+            return [];
+        }
+
+        return $this->loadWebhookPayloadsWithWarehouseHint($needing);
     }
 
     public function hydrateListPage(EloquentCollection|Collection $orders): void

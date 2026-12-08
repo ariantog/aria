@@ -171,8 +171,7 @@ class MarketplaceWebhookInboxQuery
     {
         $query = MarketplaceChannelOrder::query()
             ->with([
-                // Payload needed on list rows for platform warehouse_id → matrix name (Aria gudang still from persist/map).
-                'lastWebhookEvent:id,channel,commerce_platform,payload',
+                'lastWebhookEvent:id,channel,commerce_platform',
             ]);
 
         $this->warehouseScope->applyOrdersScope($query, $viewer);
