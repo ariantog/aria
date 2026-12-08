@@ -143,14 +143,16 @@ it('renders the dot matrix print page with item view columns and signature block
         'total' => 90_000,
     ]);
 
-    $this->actingAs($this->user)
+    $response = $this->actingAs($this->user)
         ->get(route('transactions.print', [
             'transaction' => $transaction,
             'image' => 0,
             'barcode' => 1,
             'sku' => 1,
             'name' => 1,
-        ]))
+        ]));
+
+    $response
         ->assertOk()
         ->assertSee('Printed Shirt', false)
         ->assertSee('SKU-PRINT-01', false)
@@ -161,6 +163,43 @@ it('renders the dot matrix print page with item view columns and signature block
         ->assertSee('Warehouse Staff', false)
         ->assertSee('Customer One', false)
         ->assertSee('css/print.css', false);
+
+    expect($response->headers->get('cache-control'))->toContain('no-store');
+});
+
+it('does not treat a legacy invoice pdf filename as current after the transaction row changes', function () {
+    $transaction = Transaction::factory()->create(['invoice' => 'RESTORED-INV']);
+    $service = app(TransactionInvoiceService::class);
+    File::put($service->invoiceDiskPath('invoice_'.$transaction->id.'.pdf'), '%PDF-1.4 stale');
+
+    expect($service->invoicePdfExists($transaction))->toBeFalse();
+
+    $this->actingAs($this->user)
+        ->get(route('transactions.show', $transaction))
+        ->assertOk()
+        ->assertSee('Save to PDF', false)
+        ->assertDontSee('View PDF', false);
+});
+
+it('renders the dot matrix print page for the current transaction after stale browser cache keys', function () {
+    $transaction = Transaction::factory()->create(['invoice' => 'CURRENT-PRINT']);
+    $item = Item::factory()->create(['name' => 'Current Restore Shirt', 'code' => 'CUR-RESTORE']);
+    TransactionDetail::factory()->create([
+        'transaction_id' => $transaction->id,
+        'item_id' => $item->id,
+        'quantity' => 1,
+        'price' => 10_000,
+        'total' => 10_000,
+    ]);
+
+    $this->actingAs($this->user)
+        ->get(route('transactions.print', [
+            'transaction' => $transaction,
+            'v' => $transaction->updated_at?->timestamp,
+        ]))
+        ->assertOk()
+        ->assertSee('CURRENT-PRINT', false)
+        ->assertSee('Current Restore Shirt', false);
 });
 
 it('shows grand total below subtotal on print invoice instead of header meta', function () {
@@ -252,8 +291,8 @@ it('shows save to pdf on transaction detail when no pdf exists', function () {
 
 it('shows view pdf on transaction detail when pdf already exists', function () {
     $transaction = Transaction::factory()->create(['invoice' => 'PDF-EXISTS']);
-    $filePath = app(TransactionInvoiceService::class)->invoiceDiskPath('invoice_'.$transaction->id.'.pdf');
-    File::put($filePath, '%PDF-1.4 fake');
+    $service = app(TransactionInvoiceService::class);
+    File::put($service->invoiceDiskPath($service->invoiceFileName($transaction)), '%PDF-1.4 fake');
 
     $this->actingAs($this->user)
         ->get(route('transactions.show', $transaction))
@@ -266,13 +305,17 @@ it('shows view pdf on transaction detail when pdf already exists', function () {
 
 it('serves invoice pdf via app route', function () {
     $transaction = Transaction::factory()->create(['invoice' => 'PDF-SERVE']);
-    $filePath = app(TransactionInvoiceService::class)->invoiceDiskPath('invoice_'.$transaction->id.'.pdf');
-    File::put($filePath, '%PDF-1.4 fake');
+    $service = app(TransactionInvoiceService::class);
+    File::put($service->invoiceDiskPath($service->invoiceFileName($transaction)), '%PDF-1.4 fake');
 
-    $this->actingAs($this->user)
-        ->get(route('transactions.pdf.show', $transaction))
+    $response = $this->actingAs($this->user)
+        ->get(route('transactions.pdf.show', $transaction));
+
+    $response
         ->assertOk()
         ->assertHeader('content-type', 'application/pdf');
+
+    expect($response->headers->get('cache-control'))->toContain('no-store');
 });
 
 it('regenerates an existing invoice pdf', function () {
@@ -289,7 +332,7 @@ it('regenerates an existing invoice pdf', function () {
     ]);
     $service = app(TransactionInvoiceService::class);
     $service->createInvoicePdf($transaction);
-    $filePath = $service->invoiceDiskPath('invoice_'.$transaction->id.'.pdf');
+    $filePath = $service->invoiceDiskPath($service->invoiceFileName($transaction));
     $mtimeBefore = File::lastModified($filePath);
 
     sleep(1);
@@ -319,7 +362,8 @@ it('creates invoice pdf via save to pdf and shows view pdf', function () {
         ->post(route('transactions.pdf.store', $transaction))
         ->assertRedirect(route('transactions.show', $transaction));
 
-    $filePath = app(TransactionInvoiceService::class)->invoiceDiskPath('invoice_'.$transaction->id.'.pdf');
+    $service = app(TransactionInvoiceService::class);
+    $filePath = $service->invoiceDiskPath($service->invoiceFileName($transaction));
     expect(File::exists($filePath))->toBeTrue();
 
     $this->actingAs($this->user)
@@ -346,18 +390,19 @@ it('generates invoice pdf and redirects to whatsapp with cdn link', function () 
         'phone' => '62812244226656',
     ]);
 
+    $service = app(TransactionInvoiceService::class);
     $response->assertRedirect();
     expect($response->headers->get('Location'))
         ->toContain('https://wa.me/62812244226656')
-        ->toContain(urlencode('https://invoice.test/invoice_'.$transaction->id.'.pdf'));
+        ->toContain(urlencode($service->invoicePublicUrl($service->invoiceFileName($transaction))));
 
-    expect(File::exists(app(TransactionInvoiceService::class)->invoiceDiskPath('invoice_'.$transaction->id.'.pdf')))->toBeTrue();
+    expect($service->invoicePdfExists($transaction))->toBeTrue();
 });
 
 it('reuses existing pdf for whatsapp without regenerating', function () {
     $transaction = Transaction::factory()->create(['invoice' => 'WA-EXIST']);
     $service = app(TransactionInvoiceService::class);
-    $filePath = $service->invoiceDiskPath('invoice_'.$transaction->id.'.pdf');
+    $filePath = $service->invoiceDiskPath($service->invoiceFileName($transaction));
     File::put($filePath, '%PDF-1.4 existing');
     $mtimeBefore = File::lastModified($filePath);
 
@@ -524,6 +569,7 @@ it('transaction show page builds print invoice href from view checkboxes', funct
         ->get(route('transactions.show', $transaction))
         ->assertOk()
         ->assertSee('itemViewQuery()', false)
+        ->assertSee('?v='.$transaction->updated_at?->timestamp.'&', false)
         ->assertSee("params.set('sort_col', this.sortCol)", false)
         ->assertSee('name="desc"', false)
         ->assertSee('x-model="showLegacyCode"', false);

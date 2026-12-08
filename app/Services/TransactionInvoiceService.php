@@ -12,9 +12,16 @@ class TransactionInvoiceService
         protected InvoiceBrandingService $brandingService,
     ) {}
 
+    public function invoiceCacheVersion(Transaction $transaction): int
+    {
+        return (int) ($transaction->updated_at?->timestamp
+            ?? $transaction->created_at?->timestamp
+            ?? time());
+    }
+
     public function invoiceFileName(Transaction $transaction): string
     {
-        return 'invoice_'.$transaction->id.'.pdf';
+        return 'invoice_'.$transaction->id.'_'.$this->invoiceCacheVersion($transaction).'.pdf';
     }
 
     public function invoiceDiskPath(string $fileName): string
@@ -27,9 +34,29 @@ class TransactionInvoiceService
         return $path.$fileName;
     }
 
+    public function invoiceDirectory(): string
+    {
+        $path = rtrim((string) config('core-nation.invoice_path'), DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR;
+        if (! File::isDirectory($path)) {
+            File::makeDirectory($path, 0755, true);
+        }
+
+        return $path;
+    }
+
     public function invoicePublicUrl(string $fileName): string
     {
         return rtrim((string) config('core-nation.invoice_url'), '/').'/'.$fileName;
+    }
+
+    public function resolveInvoicePdfPath(Transaction $transaction): ?string
+    {
+        $expected = $this->invoiceDiskPath($this->invoiceFileName($transaction));
+        if (File::exists($expected)) {
+            return $expected;
+        }
+
+        return null;
     }
 
     public function invoicePdfUrl(Transaction $transaction): ?string
@@ -38,19 +65,27 @@ class TransactionInvoiceService
             return null;
         }
 
-        return route('transactions.pdf.show', $transaction);
+        return route('transactions.pdf.show', $transaction).'?v='.$this->invoiceCacheVersion($transaction);
     }
 
     public function invoicePdfExists(Transaction $transaction): bool
     {
-        return File::exists($this->invoiceDiskPath($this->invoiceFileName($transaction)));
+        return $this->resolveInvoicePdfPath($transaction) !== null;
     }
 
     public function deleteInvoicePdf(Transaction $transaction): void
     {
-        $filePath = $this->invoiceDiskPath($this->invoiceFileName($transaction));
-        if (File::exists($filePath)) {
-            File::delete($filePath);
+        $this->deleteInvoicePdfs($transaction);
+    }
+
+    public function deleteInvoicePdfs(Transaction $transaction): void
+    {
+        $pattern = $this->invoiceDirectory().'invoice_'.$transaction->id.'*.pdf';
+
+        foreach (glob($pattern) ?: [] as $file) {
+            if (File::isFile($file)) {
+                File::delete($file);
+            }
         }
     }
 
@@ -61,6 +96,8 @@ class TransactionInvoiceService
 
     public function createInvoicePdf(Transaction $transaction, bool $regenerate = true, ?array $itemView = null): string
     {
+        $transaction->refresh();
+
         $fileName = $this->invoiceFileName($transaction);
         $filePath = $this->invoiceDiskPath($fileName);
 
@@ -70,7 +107,9 @@ class TransactionInvoiceService
 
         $transaction->loadMissing(['details.item.group', 'sender', 'receiver', 'user']);
 
-        if (File::exists($filePath)) {
+        if ($regenerate) {
+            $this->deleteInvoicePdfs($transaction);
+        } elseif (File::exists($filePath)) {
             File::delete($filePath);
         }
 
@@ -92,16 +131,39 @@ class TransactionInvoiceService
 
     public function receiptFileName(Transaction $transaction): string
     {
-        return 'receipt_'.$transaction->id.'.pdf';
+        return 'receipt_'.$transaction->id.'_'.$this->invoiceCacheVersion($transaction).'.pdf';
+    }
+
+    public function resolveReceiptPdfPath(Transaction $transaction): ?string
+    {
+        $expected = $this->invoiceDiskPath($this->receiptFileName($transaction));
+        if (File::exists($expected)) {
+            return $expected;
+        }
+
+        return null;
     }
 
     public function receiptPdfExists(Transaction $transaction): bool
     {
-        return File::exists($this->invoiceDiskPath($this->receiptFileName($transaction)));
+        return $this->resolveReceiptPdfPath($transaction) !== null;
+    }
+
+    public function deleteReceiptPdfs(Transaction $transaction): void
+    {
+        $pattern = $this->invoiceDirectory().'receipt_'.$transaction->id.'*.pdf';
+
+        foreach (glob($pattern) ?: [] as $file) {
+            if (File::isFile($file)) {
+                File::delete($file);
+            }
+        }
     }
 
     public function createReceiptPdf(Transaction $transaction, bool $regenerate = true): string
     {
+        $transaction->refresh();
+
         $fileName = $this->receiptFileName($transaction);
         $filePath = $this->invoiceDiskPath($fileName);
 
@@ -112,7 +174,9 @@ class TransactionInvoiceService
         $transaction->loadMissing(['details.item.group', 'sender', 'receiver', 'user']);
         $branding = $this->brandingService->forTransaction($transaction);
 
-        if (File::exists($filePath)) {
+        if ($regenerate) {
+            $this->deleteReceiptPdfs($transaction);
+        } elseif (File::exists($filePath)) {
             File::delete($filePath);
         }
 
@@ -128,5 +192,16 @@ class TransactionInvoiceService
             ->save($filePath);
 
         return $this->invoicePublicUrl($fileName);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function noStoreResponseHeaders(): array
+    {
+        return [
+            'Cache-Control' => 'no-store, no-cache, must-revalidate, max-age=0',
+            'Pragma' => 'no-cache',
+        ];
     }
 }
