@@ -83,13 +83,15 @@
             </div>
             <div class="flex flex-col gap-1">
                 <label for="date_from" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">From</label>
-                <input type="date" name="date_from" id="date_from" value="{{ $filters['date_from']->format('Y-m-d') }}"
-                       class="{{ $formControlClassSm }}">
+                <input type="date" name="date_from" id="date_from" value="{{ $filters['date_from']?->format('Y-m-d') ?? '' }}"
+                       class="{{ $formControlClassSm }}"
+                       placeholder="All dates">
             </div>
             <div class="flex flex-col gap-1">
                 <label for="date_to" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">To</label>
-                <input type="date" name="date_to" id="date_to" value="{{ $filters['date_to']->format('Y-m-d') }}"
-                       class="{{ $formControlClassSm }}">
+                <input type="date" name="date_to" id="date_to" value="{{ $filters['date_to']?->format('Y-m-d') ?? '' }}"
+                       class="{{ $formControlClassSm }}"
+                       placeholder="All dates">
             </div>
             <div class="flex flex-col gap-1">
                 <label for="order_ref" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Order ref</label>

@@ -205,6 +205,13 @@ class OmnichannelOrdersListStatusFilter
             $this->opsBucket->applyOpsBucketFilter($query, $bucket, $channelFilter, false);
         }
 
+        if ($mode === 'default' && $opsBuckets === []) {
+            $legacyBucket = $filters['ops_bucket'] ?? null;
+            if ($legacyBucket !== null && $legacyBucket !== MarketplaceChannelOrderOpsBucket::BUCKET_ALL) {
+                $this->opsBucket->applyOpsBucketFilter($query, (string) $legacyBucket, $channelFilter, false);
+            }
+        }
+
         $fastPath = $this->sellPostOrderFilter->usesExpectedSellInvoiceFastPath();
         foreach ($sellPosts as $sellPost) {
             $this->sellPostOrderFilter->apply($query, $sellPost, $fastPath);

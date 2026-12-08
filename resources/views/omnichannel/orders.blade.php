@@ -420,9 +420,13 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
             $isActive = in_array($bucket, $listStatusTokens, true)
                 || ($listStatusMode !== 'union'
                     && $activeOpsBucket === $bucket)
-                || ($bucket === \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_ALL
+                || ($bucket === \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED
                     && $listStatusMode === 'default'
                     && ! request()->query->has('ops_bucket')
+                    && ! request()->query->has('status'))
+                || ($bucket === \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_ALL
+                    && $listStatusMode === 'default'
+                    && request()->query('ops_bucket') === \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_ALL
                     && ! request()->query->has('status'));
             $cardHref = route('omnichannel.orders.index', array_merge($opsCardQueryBase, ['ops_bucket' => $bucket]));
         @endphp

@@ -4,6 +4,8 @@ Performance model follows **Jubelio index** (`JubelioController@index`): one bou
 
 ## Current orders (`/omnichannel/orders?view=orders`)
 
+**Default URL (no query):** `ops_bucket=unprocessed` (Siap proses), **50** rows/page, **no** rolling 7-day date filter. **Semua** (`ops_bucket=all`) and explicit **From/To** dates use the 7-day default window unless the user sets dates. Order ref / resi search skips the date window as before.
+
 | Piece | Behavior |
 |-------|----------|
 | **Ops tab cards** | `OmnichannelOpsBucketStatsCache::countBuckets()` — cached per-filter counts on `ordersQueryForStats()`. **HTTP cache miss:** if a stale snapshot exists for the filter fingerprint, return it (UI “refreshing…” hint) and queue `WarmOmnichannelOpsBucketStatsJob`; **otherwise** run the aggregate inline once (cold start / new filters) and fill live + stale keys — avoids all-zero cards while the list has rows. CLI/tests can force sync via `ops_bucket_sync_warm`. When `ops_bucket_code` is backfilled, aggregate uses indexed `COUNT(CASE ops_bucket_code …)` instead of status `OR` predicates. TTL default **90s** (`ops_bucket_ttl_seconds`). |
