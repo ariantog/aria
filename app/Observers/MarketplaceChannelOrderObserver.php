@@ -4,7 +4,9 @@ namespace App\Observers;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
+use App\Services\Marketplace\MarketplaceOnOrderCancelRelease;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
+use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\OmnichannelDashboardCacheBuster;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use Illuminate\Support\Facades\Schema;
@@ -16,6 +18,8 @@ class MarketplaceChannelOrderObserver
         private OmnichannelDashboardCacheBuster $cacheBuster,
         private MarketplaceSellPostGuard $sellPostGuard,
         private MarketplaceChannelOrderPostSellFlags $postSellFlags,
+        private MarketplaceWebhookStatusPresenter $statusPresenter,
+        private MarketplaceOnOrderCancelRelease $onOrderCancelRelease,
     ) {}
 
     public function saving(MarketplaceChannelOrder $order): void
@@ -38,6 +42,30 @@ class MarketplaceChannelOrderObserver
         if ($order->wasRecentlyCreated || $this->opsBucketStatsDirty($order, $original)) {
             $this->cacheBuster->bumpOpsBucketVersion();
         }
+
+        $this->releaseOnOrderWhenTerminalCancelled($order);
+    }
+
+    private function releaseOnOrderWhenTerminalCancelled(MarketplaceChannelOrder $order): void
+    {
+        if (! $order->wasChanged('order_status')) {
+            return;
+        }
+
+        $channel = strtolower((string) $order->channel);
+        $newStatus = strtoupper(trim((string) ($order->order_status ?? '')));
+        if ($newStatus === ''
+            || ! $this->statusPresenter->isTerminalCancelledStatus($channel, $newStatus)) {
+            return;
+        }
+
+        $previousStatus = strtoupper(trim((string) ($order->getOriginal('order_status') ?? '')));
+        if ($previousStatus !== ''
+            && $this->statusPresenter->isTerminalCancelledStatus($channel, $previousStatus)) {
+            return;
+        }
+
+        $this->onOrderCancelRelease->releaseForOrder($channel, (string) $order->order_ref);
     }
 
     public function deleted(MarketplaceChannelOrder $order): void

@@ -50,7 +50,7 @@ Production registers the **Cron enrich** task in Cron Manager via migration `202
 
 After a successful **Cetak AWB (Shopee)** (`POST /omnichannel/orders/shipping-documents`), Aria upserts a **`jubelioorders` SELL** row per printed order (`SP-{ordersn}`, `source = 4` shopee push placeholder) when the row does not already exist — same invoice key as resi scan / optional push pre-create. **No SELL transaction** is posted.
 
-When Jubelio cron posts that sell (`submit_type = 2`), `TransactionService` deducts physical stock and **releases matching `warehouse_item.on_order`** only when the queue row used **`shopee-push-on-order:{ordersn}`** (new ingress while `MARKETPLACE_ON_ORDER_ENABLED=true`) or when **`marketplace_on_order_reservations`** exist for the order ref after the webhook replaced the placeholder. **Legacy `shopee-push:{ordersn}` rows do not release** on_order on sell. Safe to enable `MARKETPLACE_ON_ORDER_ENABLED=true` once this ships on production.
+When Jubelio cron posts that sell (`submit_type = 2`), `TransactionService` deducts physical stock and **releases matching `warehouse_item.on_order`** when the queue row used **`shopee-push-on-order:{ordersn}`** (new ingress while `MARKETPLACE_ON_ORDER_ENABLED=true`) or when **`marketplace_on_order_reservations`** exist for the order ref (including legacy **`shopee-push:{ordersn}`** placeholders that never reserved at queue create time).
 
 ### Bulk AWB print (Shopee + TikTok / Tokopedia)
 
@@ -170,7 +170,8 @@ Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_
 |-------|------------|
 | Schema | `warehouse_item.on_order` decimal, default `0` — migrate `2026_11_22_150000_add_on_order_to_warehouse_item.php` |
 | Reserve (Shopee + TikTok) | `MARKETPLACE_ON_ORDER_ENABLED` (default **true**) — reserve when `MarketplaceOnOrderReserveEligibility` says ops must pack/print AWB (`MarketplaceChannelOrderOpsBucket` Siap proses / Perlu cetak AWB; Shopee COD `UNPAID` via `resolveSummaryStatusForChannelOrder`; not unpaid waiting payment). SKU match: Shopee ids then `code`/`legacy_code`; no Jubelio |
-| Release | Physical deduct path in `InventoryService` (Jubelio SELL post) |
+| Release (sell) | Physical deduct path in `InventoryService` (native + Jubelio SELL post) — paired with reservation ledger consume |
+| Release (cancel) | Terminal cancel on `marketplace_channel_orders` (Shopee `CANCELLED`/`CANCELED`, TikTok `CANCEL`/`CANCELLED`; not `IN_CANCEL`) decrements `on_order` and removes `marketplace_on_order_reservations` for that order ref (`MarketplaceOnOrderCancelRelease`, idempotent) |
 | UI | Gudang **Items**, global **/items** & **/assetlancar** index, item show warehouse grid, and warehouse stock export show **Aria on order** when `warehouse_item.on_order` exists (distinct from Jubelio on order) |
 
 **Shopee push HTTP path:** `POST /shopee/push` verifies signature, returns **200** immediately, then `PersistShopeePushInboxJob` (queue worker required) runs shadow stub, optional inbox/unified storage, warehouse snapshot on channel orders, status ingest, and on_order. Disable on_order: `MARKETPLACE_ON_ORDER_ENABLED=false`.

@@ -127,6 +127,67 @@ it('releases on_order when placeholder was replaced but reservations exist', fun
         ->and((float) $reservation->qty)->toBe(2.0);
 });
 
+it('releases on_order for legacy shopee-push placeholder when reservations exist', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create();
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 5,
+    ]);
+
+    Jubelioorder::create([
+        'jubelio_order_id' => ShopeeJubelioQueuePrecreator::PLACEHOLDER_PREFIX.'LEGACY-RES',
+        'source' => Jubelioorder::SOURCE_SHOPEE_PUSH,
+        'invoice' => 'SP-LEGACY-RES',
+        'type' => 'SELL',
+        'order_status' => 'SHIPPED',
+        'status' => 0,
+    ]);
+
+    MarketplaceOnOrderReservation::create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'LEGACY-RES',
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 5,
+    ]);
+
+    $transaction = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'submit_type' => Transaction::SUBMIT_TYPE_JUBELIO,
+        'invoice' => 'SP-LEGACY-RES',
+        'sender_id' => $warehouse->id,
+        'sender_type' => $warehouse->type,
+        'receiver_id' => $customer->id,
+        'receiver_type' => $customer->type,
+        'status' => Transaction::STATUS_COMPLETED,
+    ]);
+
+    TransactionDetail::factory()->create([
+        'transaction_id' => $transaction->id,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+        'item_id' => $item->id,
+        'quantity' => 2,
+        'transaction_type' => Transaction::TYPE_SELL,
+    ]);
+
+    expect(app(ShopeeJubelioSellOnOrderRelease::class)->shouldReleaseForTransaction($transaction))->toBeTrue();
+
+    app(TransactionService::class)->handleTransaction($transaction->fresh('details'));
+
+    $row = WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->first();
+
+    expect((float) $row->on_order)->toBe(3.0);
+});
+
 it('does not release on_order for legacy shopee-push placeholder without reservations', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $customer = Addrbook::factory()->customer()->create();

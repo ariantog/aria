@@ -81,7 +81,7 @@ class ShopeeJubelioSellOnOrderRelease
                 }
 
                 if (ShopeeJubelioQueuePrecreator::isLegacyPlaceholderJubelioOrderId($queue->jubelio_order_id)) {
-                    return false;
+                    return $this->hasOnOrderReservationForInvoice($invoice);
                 }
 
                 if ((int) $queue->source === Jubelioorder::SOURCE_SHOPEE_PUSH) {
