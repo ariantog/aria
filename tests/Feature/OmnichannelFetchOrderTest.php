@@ -266,6 +266,130 @@ it('posts fetch order form and shows result panel on fetch page', function () {
         ->assertSee('Shopee · Pickup BSD · shop 501', false);
 });
 
+it('skips duplicate shopee fetch when webhook snapshot and channel order already exist', function () {
+    if (! Schema::hasTable('shopee_syncs')) {
+        $this->markTestSkipped('shopee_syncs missing');
+    }
+
+    Shopeesync::query()->create([
+        'shop_id' => 501,
+        'warehouse_id' => 1,
+    ]);
+
+    $updateTime = 1_700_001_000;
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => 'FETCH-DEDUP-001',
+                        'order_status' => 'SHIPPED',
+                        'update_time' => $updateTime,
+                    ],
+                ],
+            ],
+        ]),
+    ]);
+
+    $service = app(MarketplaceOrderRefPullService::class);
+    $first = $service->pull('shopee', 'FETCH-DEDUP-001', '501');
+    $second = $service->pull('shopee', 'FETCH-DEDUP-001', '501');
+
+    expect($first['ok'])->toBeTrue()
+        ->and($first['skipped_duplicate'])->toBeFalse()
+        ->and($second['ok'])->toBeTrue()
+        ->and($second['skipped_duplicate'])->toBeTrue()
+        ->and($second['outcome'])->toBe('skipped_duplicate')
+        ->and($second['webhook_event'])->toBeFalse();
+
+    expect(MarketplaceWebhookEvent::query()->where('order_ref', 'FETCH-DEDUP-001')->count())->toBe(1);
+});
+
+it('batch pull normalizes refs and returns per-row summary', function () {
+    if (! Schema::hasTable('shopee_syncs')) {
+        $this->markTestSkipped('shopee_syncs missing');
+    }
+
+    config(['marketplace.fetch_order.batch_delay_ms' => 0]);
+
+    Shopeesync::query()->create([
+        'shop_id' => 501,
+        'warehouse_id' => 1,
+    ]);
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => 'BATCH-A',
+                        'order_status' => 'PROCESSED',
+                        'update_time' => 1_700_002_000,
+                    ],
+                ],
+            ],
+        ]),
+    ]);
+
+    $service = app(MarketplaceOrderRefPullService::class);
+    $batch = $service->pullBatch('shopee', "BATCH-A\nBATCH-A, BATCH-A", '501');
+
+    expect($batch['ok'])->toBeTrue()
+        ->and($batch['summary']['total'])->toBe(1)
+        ->and(collect($batch['results'])->first()['outcome'] ?? null)->toBe('ok');
+
+    $batchSkipped = $service->pullBatch('shopee', 'BATCH-A', '501');
+
+    expect($batchSkipped['summary']['skipped_duplicate'])->toBe(1)
+        ->and(collect($batchSkipped['results'])->first()['outcome'] ?? null)->toBe('skipped_duplicate');
+});
+
+it('posts batch fetch order form and shows batch result table', function () {
+    if (! Schema::hasTable('shopee_syncs')) {
+        $this->markTestSkipped('shopee_syncs missing');
+    }
+
+    config(['marketplace.fetch_order.batch_delay_ms' => 0]);
+
+    Shopeesync::query()->create([
+        'shop_id' => 501,
+        'warehouse_id' => 1,
+    ]);
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => 'FORM-BATCH-1',
+                        'order_status' => 'SHIPPED',
+                        'update_time' => 1_700_003_000,
+                    ],
+                ],
+            ],
+        ]),
+    ]);
+
+    $this->actingAs($this->user)
+        ->post(route('omnichannel.fetch-order.store'), [
+            'mode' => 'batch',
+            'channel' => 'shopee',
+            'shop_ref' => '501',
+            'order_refs' => "FORM-BATCH-1\nFORM-BATCH-1",
+        ])
+        ->assertRedirect(route('omnichannel.fetch-order.index', ['channel' => 'shopee']))
+        ->assertSessionHas('fetch_result.batch', true);
+
+    $this->actingAs($this->user)
+        ->get(route('omnichannel.fetch-order.index', ['channel' => 'shopee']))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-fetch-order-batch-result"', false)
+        ->assertSee('data-testid="fetch-order-batch-result-table"', false);
+});
+
 it('labels mapped shops on fetch order form', function () {
     if (! Schema::hasTable('shopee_syncs')) {
         $this->markTestSkipped('shopee_syncs missing');
