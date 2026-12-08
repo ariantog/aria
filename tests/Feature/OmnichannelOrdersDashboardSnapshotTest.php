@@ -101,7 +101,7 @@ it('marks stale and queues refresh when snapshot is older than fresh window', fu
     Queue::assertPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
 });
 
-it('returns zeros and queues refresh when no snapshot exists', function () {
+it('cold miss runs one aggregate refresh instead of serving all zeros', function () {
     Queue::fake();
 
     $filters = [
@@ -113,18 +113,56 @@ it('returns zeros and queues refresh when no snapshot exists', function () {
         'order_ref' => null,
     ];
 
-    $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock): void {
-        $mock->shouldNotReceive('aggregateBucketCounts');
+    $empty = app(MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts();
+    $empty[MarketplaceChannelOrderOpsBucket::BUCKET_ALL] = 4;
+
+    $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock) use ($empty): void {
+        $mock->shouldReceive('aggregateBucketCounts')->once()->andReturn($empty);
         $mock->shouldReceive('emptyBucketCounts')->andReturn(app(MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts());
     });
 
     $cache = app(OmnichannelOpsBucketStatsCache::class);
     $read = $cache->countBuckets(MarketplaceChannelOrder::query(), $filters);
 
-    expect($read[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(0)
-        ->and($cache->lastCountsWereStale())->toBeTrue();
+    expect($read[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(4)
+        ->and($cache->lastCountsWereStale())->toBeFalse();
 
-    Queue::assertPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
+    Queue::assertNotPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
+});
+
+it('http warehouse_id zero matches scheduled snapshot fingerprint', function () {
+    Queue::fake();
+
+    $catalogFilters = [
+        'channel' => 'all',
+        'date_from' => null,
+        'date_to' => null,
+        'warehouse_id' => null,
+        'shop_ref' => null,
+        'order_ref' => null,
+    ];
+
+    $counts = app(MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts();
+    $counts[MarketplaceChannelOrderOpsBucket::BUCKET_ALL] = 11;
+    app(OmnichannelOrdersDashboardSnapshotStore::class)->upsertForFilters($catalogFilters, $counts);
+
+    $httpFilters = array_merge($catalogFilters, ['warehouse_id' => 0]);
+
+    expect(OmnichannelOrdersStatsFingerprint::fromFilters($catalogFilters))
+        ->toBe(OmnichannelOrdersStatsFingerprint::fromFilters($httpFilters));
+
+    $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock): void {
+        $mock->shouldNotReceive('aggregateBucketCounts');
+        $mock->shouldReceive('emptyBucketCounts')->andReturn(app(MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts());
+    });
+
+    $cache = app(OmnichannelOpsBucketStatsCache::class);
+    $read = $cache->countBuckets(MarketplaceChannelOrder::query(), $httpFilters);
+
+    expect($read[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(11)
+        ->and($cache->lastCountsWereStale())->toBeFalse();
+
+    Queue::assertNotPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
 });
 
 it('refresher persists aggregate counts for filters', function () {
