@@ -6,6 +6,7 @@ use App\Models\Jubeliosync;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\Setting;
 use App\Models\ShopeeFlexiShop;
+use App\Models\Shopeesync;
 use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\OmnichannelFlexiSellWarehouseResolver;
@@ -14,6 +15,7 @@ use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\PermissionGenerator;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Route;
 use Spatie\Permission\Models\Permission;
 
 beforeEach(function () {
@@ -64,6 +66,14 @@ function flexiStockPanelWarehouses(): array
         (string) $staging->id,
     );
 
+    Shopeesync::create([
+        'warehouse_id' => $pickup->id,
+        'shop_id' => 7777,
+        'shopee_location_id' => 'LOC-1',
+        'shopee_warehouse_id' => 701,
+        'shopee_warehouse_name' => 'MY',
+    ]);
+
     Jubeliosync::create([
         'jubelio_store_id' => 1,
         'jubelio_store_name' => 'MY',
@@ -109,6 +119,98 @@ it('uses staging warehouse qty on omnichannel stock panel for flexi order', func
         ->and($panel['warehouse']['id'])->not->toBe($setup['pickup']->id);
 });
 
+it('registers the omnichannel flexi create sell route', function () {
+    expect(Route::has('omnichannel.orders.flexi-create-sell'))->toBeTrue();
+});
+
+it('redirects omnichannel flexi create sell to prefilled sell form', function () {
+    $setup = flexiStockPanelWarehouses();
+    $user = User::factory()->create();
+    $user->givePermissionTo(['omnichannel-orders', 'transactions-type-sell', 'transactions-create']);
+
+    Setting::query()->updateOrCreate(
+        ['slug' => ShopeeAdminOpenApiService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'shopee_admin',
+            'name' => 'OAuth',
+            'value' => [
+                'shop_id' => 100,
+                'access_token' => 'tok',
+                'refresh_token' => 'ref',
+                'expires_at' => now()->addHour()->toIso8601String(),
+                'shops' => [
+                    '7777' => [
+                        'shop_id' => 7777,
+                        'access_token' => 'tok-flexi',
+                        'refresh_token' => 'ref-flexi',
+                        'expires_at' => now()->addHour()->toIso8601String(),
+                    ],
+                ],
+            ],
+        ]
+    );
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [[
+                    'order_sn' => 'FLEXI-OMNI-STG-1',
+                    'order_status' => 'COMPLETED',
+                    'currency' => 'MYR',
+                    'total_amount' => 200,
+                    'item_list' => [[
+                        'model_sku' => 'SKU-FLEXI-STG',
+                        'model_quantity_purchased' => 2,
+                        'model_discounted_price' => 100,
+                        'product_location_id' => ['LOC-1'],
+                    ]],
+                ]],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/payment/get_escrow_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_income' => [
+                    'currency' => 'MYR',
+                    'aff_currency' => 'MYR',
+                    'pri_currency' => 'IDR',
+                    'exchange_rate' => 3600,
+                    'escrow_amount' => 200,
+                ],
+            ],
+        ]),
+    ]);
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.flexi-create-sell', [
+            'channel' => 'shopee',
+            'orderRef' => 'FLEXI-OMNI-STG-1',
+        ]))
+        ->assertRedirect(route('transactions.create', ['type' => 'sell']));
+});
+
+it('does not offer flexi manual sell when flexi create sell route is not registered', function () {
+    flexiStockPanelWarehouses();
+    $user = User::factory()->create();
+    $user->givePermissionTo(['omnichannel-orders', 'transactions-type-sell', 'transactions-create']);
+
+    Route::partialMock()
+        ->shouldReceive('has')
+        ->with('omnichannel.orders.flexi-create-sell')
+        ->andReturn(false);
+
+    $controller = app(\App\Http\Controllers\OmnichannelOrdersController::class);
+    $method = new ReflectionMethod($controller, 'flexiManualPostViewState');
+    $method->setAccessible(true);
+
+    $state = $method->invoke($controller, 'shopee', 'FLEXI-OMNI-STG-1', 'shopee', $user);
+
+    expect($state['can_post'])->toBeFalse()
+        ->and($state['can_offer'])->toBeFalse()
+        ->and($state['post_url'])->toBeNull();
+});
+
 it('offers flexi manual sell from omnichannel shopee show', function () {
     $setup = flexiStockPanelWarehouses();
     $user = User::factory()->create();
@@ -143,10 +245,12 @@ it('offers flexi manual sell from omnichannel shopee show', function () {
                 'order_list' => [[
                     'order_sn' => 'FLEXI-OMNI-STG-1',
                     'order_status' => 'COMPLETED',
+                    'currency' => 'MYR',
+                    'total_amount' => 200,
                     'item_list' => [[
                         'model_sku' => 'SKU-FLEXI-STG',
                         'model_quantity_purchased' => 2,
-                        'model_discounted_price' => 50000,
+                        'model_discounted_price' => 100,
                         'product_location_id' => ['LOC-1'],
                     ]],
                 ]],

@@ -54,6 +54,7 @@ use App\Services\TikTokShop\TikTokShopShippingDocumentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\Response;
@@ -1637,6 +1638,10 @@ class OmnichannelOrdersController extends Controller
         }
 
         if (app(MarketplaceSellPostGuard::class)->nativeAlreadyPosted($order)) {
+            return $empty;
+        }
+
+        if (! Route::has('omnichannel.orders.flexi-create-sell')) {
             return $empty;
         }
 
