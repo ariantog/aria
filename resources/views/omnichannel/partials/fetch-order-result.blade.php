@@ -2,9 +2,20 @@
     use App\Support\OmnichannelChannelOrderDetailUrl;
 
     $result = is_array($fetchResult ?? null) ? $fetchResult : [];
-    if ($result === [] || ! ($result['ok'] ?? false)) {
+    if ($result === [] || ($result['batch'] ?? false) || ! ($result['ok'] ?? false)) {
         return;
     }
+    $skippedDuplicate = (bool) ($result['skipped_duplicate'] ?? false);
+    $repaired = (bool) ($result['repaired'] ?? false);
+    $panelBorder = $skippedDuplicate ? 'border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-900/40' : ($repaired ? 'border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30' : 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950/30');
+    $titleClass = $skippedDuplicate ? 'text-gray-900 dark:text-gray-100' : ($repaired ? 'text-amber-900 dark:text-amber-100' : 'text-green-900 dark:text-green-100');
+    $title = $skippedDuplicate
+        ? 'Snapshot sudah ada — tidak ada duplikat'
+        : ($repaired ? 'Channel order diperbaiki dari event yang ada' : 'Order berhasil ditarik dari API');
+    $subtitle = $skippedDuplicate
+        ? 'API dicek; webhook + Current orders untuk snapshot ini sudah lengkap.'
+        : ($repaired ? 'Webhook event tidak diduplikasi; baris summary dibuat/ diperbarui.'
+        : 'Baris unified diperbarui — sama seperti webhook masuk.');
     $channel = (string) ($result['channel'] ?? '');
     $orderRef = (string) ($result['order_ref'] ?? '');
     $status = (string) ($result['order_status'] ?? '—');
@@ -30,10 +41,10 @@
         : null;
 @endphp
 
-<div class="rounded-xl border border-green-200 bg-green-50 shadow-sm dark:border-green-800 dark:bg-green-950/30" data-testid="omnichannel-fetch-order-result">
-    <div class="border-b border-green-200/80 px-4 py-3 dark:border-green-800/80">
-        <p class="text-sm font-semibold text-green-900 dark:text-green-100">Order berhasil ditarik dari API</p>
-        <p class="mt-0.5 text-xs text-green-800/90 dark:text-green-200/90">Baris unified diperbarui — sama seperti webhook masuk.</p>
+<div class="rounded-xl border shadow-sm {{ $panelBorder }}" data-testid="omnichannel-fetch-order-result">
+    <div class="border-b border-black/5 px-4 py-3 dark:border-white/10">
+        <p class="text-sm font-semibold {{ $titleClass }}">{{ $title }}</p>
+        <p class="mt-0.5 text-xs opacity-90">{{ $subtitle }}</p>
     </div>
     <div class="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div class="rounded-lg border border-white/60 bg-white/70 px-3 py-2 dark:border-green-900/40 dark:bg-gray-900/40">

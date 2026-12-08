@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Models\Omnichannel;
 use App\Services\Marketplace\MarketplaceOrderRefPullService;
-use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -44,6 +43,7 @@ class OmnichannelFetchOrderController extends Controller
             'shopSelectOptions' => $shopSelectOptions,
             'unifiedStorage' => (bool) config('marketplace.webhook.unified_storage', false),
             'fetchResult' => session('fetch_result'),
+            'batchMaxRefs' => (int) config('marketplace.fetch_order.batch_max_refs', 50),
         ]);
     }
 
@@ -51,16 +51,56 @@ class OmnichannelFetchOrderController extends Controller
     {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
+        $mode = strtolower((string) $request->input('mode', 'single'));
+
         $validated = $request->validate([
+            'mode' => ['nullable', 'string', 'in:single,batch'],
             'channel' => ['required', 'string', 'in:shopee,tiktok,tokopedia'],
-            'order_ref' => ['required', 'string', 'max:128'],
+            'order_ref' => ['required_if:mode,single', 'nullable', 'string', 'max:128'],
+            'order_refs' => ['required_if:mode,batch', 'nullable', 'string', 'max:20000'],
             'shop_ref' => ['nullable', 'string', 'max:64'],
         ]);
 
+        $mode = strtolower((string) ($validated['mode'] ?? 'single'));
+        if (! in_array($mode, ['single', 'batch'], true)) {
+            $mode = 'single';
+        }
+        if ($mode === 'single' && filled($validated['order_refs'] ?? null) && ! filled($validated['order_ref'] ?? null)) {
+            $mode = 'batch';
+        }
+
+        $shopRef = filled($validated['shop_ref'] ?? null) ? (string) $validated['shop_ref'] : null;
+
+        if ($mode === 'batch') {
+            $batch = $pullService->pullBatch(
+                (string) $validated['channel'],
+                (string) ($validated['order_refs'] ?? ''),
+                $shopRef,
+            );
+
+            if ($batch['error'] !== null) {
+                return redirect()
+                    ->route('omnichannel.fetch-order.index', ['channel' => $validated['channel']])
+                    ->withInput()
+                    ->with('error', $batch['error']);
+            }
+
+            return redirect()
+                ->route('omnichannel.fetch-order.index', ['channel' => $validated['channel']])
+                ->with('fetch_result', [
+                    'batch' => true,
+                    'ok' => $batch['ok'],
+                    'channel' => $batch['channel'],
+                    'shop_ref' => $batch['shop_ref'],
+                    'results' => $batch['results'],
+                    'summary' => $batch['summary'],
+                ]);
+        }
+
         $result = $pullService->pull(
             (string) $validated['channel'],
-            (string) $validated['order_ref'],
-            filled($validated['shop_ref'] ?? null) ? (string) $validated['shop_ref'] : null,
+            (string) ($validated['order_ref'] ?? ''),
+            $shopRef,
         );
 
         if ($result['error'] !== null) {
@@ -72,6 +112,8 @@ class OmnichannelFetchOrderController extends Controller
 
         $fetchPayload = [
             'ok' => true,
+            'batch' => false,
+            'outcome' => $result['outcome'],
             'channel' => $result['channel'],
             'order_ref' => $result['order_ref'],
             'order_status' => $result['order_status'] ?? null,
@@ -79,6 +121,8 @@ class OmnichannelFetchOrderController extends Controller
             'commerce_platform' => $result['commerce_platform'] ?? null,
             'return_signal' => (bool) ($result['return_signal'] ?? false),
             'webhook_event' => (bool) ($result['webhook_event'] ?? false),
+            'skipped_duplicate' => (bool) ($result['skipped_duplicate'] ?? false),
+            'repaired' => (bool) ($result['repaired'] ?? false),
             'warning' => filled($result['warning'] ?? null) ? trim((string) $result['warning']) : null,
         ];
 
