@@ -8,6 +8,7 @@ use App\Models\MarketplaceWarehouseSync;
 use App\Models\ShopeeFlexiShop;
 use App\Models\Shopeesync;
 use App\Models\Transaction;
+use App\Models\TransactionDetail;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelSettingStore;
@@ -30,6 +31,7 @@ function flexiOnOrderSetup(): array
     $staging = Addrbook::factory()->warehouse()->create(['name' => 'FLEXI Staging', 'arrangement_enabled' => true]);
     $item = Item::factory()->create([
         'code' => 'SKU-FLEXI-ON-S',
+        'price' => 75000,
         'shopee_item_id' => 77060001,
         'shopee_model_id' => 77060002,
     ]);
@@ -95,6 +97,16 @@ it('reserves on_order for flexi shop and auto posts move to staging', function (
     expect($move)->not->toBeNull()
         ->and((int) $move->sender_id)->toBe($setup['pickup']->id)
         ->and((int) $move->receiver_id)->toBe($setup['staging']->id);
+
+    $detail = TransactionDetail::query()
+        ->where('transaction_id', $move->id)
+        ->where('item_id', $setup['item']->id)
+        ->first();
+
+    expect($detail)->not->toBeNull()
+        ->and((float) $detail->price)->toBe(75000.0)
+        ->and((float) $detail->total)->toBe(150000.0)
+        ->and((float) $move->total)->toBe(-150000.0);
 
     expect((float) WarehouseItem::query()
         ->where('warehouse_id', $setup['staging']->id)

@@ -131,6 +131,35 @@ class ShopeeFlexiStagingMovePoster
      */
     private function amountLinesFromSummary(array $lines): array
     {
+        $skus = [];
+        foreach ($lines as $line) {
+            $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
+            if ($sku !== '') {
+                $skus[] = $sku;
+            }
+        }
+
+        $skuToItem = [];
+        if ($skus !== []) {
+            $upperSkus = array_values(array_unique($skus));
+            $items = Item::query()
+                ->where(function ($query) use ($upperSkus) {
+                    foreach ($upperSkus as $sku) {
+                        $query->orWhereRaw('UPPER(code) = ?', [$sku])
+                            ->orWhereRaw('UPPER(legacy_code) = ?', [$sku]);
+                    }
+                })
+                ->get(['id', 'code', 'legacy_code', 'price']);
+
+            foreach ($items as $item) {
+                $skuToItem[strtoupper((string) $item->code)] = $item;
+                $legacy = trim((string) $item->legacy_code);
+                if ($legacy !== '') {
+                    $skuToItem[strtoupper($legacy)] = $item;
+                }
+            }
+        }
+
         $out = [];
         foreach ($lines as $line) {
             $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
@@ -138,10 +167,14 @@ class ShopeeFlexiStagingMovePoster
             if ($sku === '' || $qty <= 0) {
                 continue;
             }
+
+            $item = $skuToItem[$sku] ?? null;
+            $unitPrice = $item !== null ? $item->effectivePrice() : 0.0;
+
             $out[] = [
                 'sku' => $sku,
                 'qty' => $qty,
-                'amount' => 0.0,
+                'amount' => $qty * $unitPrice,
             ];
         }
 
