@@ -323,7 +323,7 @@ The **Current orders** tab groups rows like Jubelio’s pending / ready queue (n
 | Request cancel | `IN_CANCEL` (no native SELL posted; AWB not printed) | — |
 | Cancelled | `CANCELLED`, `CANCELED`, … | `CANCEL`, `CANCELLED`, … |
 
-`ops_bucket=all` sorts **unprocessed first**, then `last_event_at` desc. Stat card counts respect the same date/channel/warehouse filters but not the active bucket. Filling **order ref** skips the ops bucket (and date window), same as Jubelio invoice search. Implementation: `MarketplaceChannelOrderOpsBucket`, `MarketplaceWebhookInboxQuery::ordersQuery()`.
+`ops_bucket=all` sorts **unprocessed first**, then `last_event_at` desc. Stat card counts respect the same date/channel/warehouse filters but not the active bucket. Filling **order ref** alone skips the ops bucket (and date window), same as Jubelio invoice search; an explicit **ops_bucket** tab or **`status[]`** multi-filter keeps ops filtering while searching by ref. Implementation: `MarketplaceChannelOrderOpsBucket`, `MarketplaceWebhookInboxQuery::ordersQuery()`.
 
 ## Push code 0 vs code 3
 
