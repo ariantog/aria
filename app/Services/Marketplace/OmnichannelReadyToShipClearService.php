@@ -4,7 +4,6 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\User;
-use Carbon\Carbon;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -15,6 +14,8 @@ class OmnichannelReadyToShipClearService
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
+        private OmnichannelLegacyCourierHandoffPolicy $legacyHandoff,
+        private OmnichannelLegacyHandoffReturnFollowUp $legacyReturnFollowUp,
     ) {}
 
     public function columnsReady(): bool
@@ -46,7 +47,7 @@ class OmnichannelReadyToShipClearService
      */
     public function qualifiesForReadyToShipTabClear(MarketplaceChannelOrder $order): bool
     {
-        if (! $this->supportsReadyToShipClearChannel($order)) {
+        if (! $this->legacyHandoff->supportsChannel($order)) {
             return false;
         }
 
@@ -63,69 +64,15 @@ class OmnichannelReadyToShipClearService
      */
     public function qualifiesForLegacyCourierHandoff(MarketplaceChannelOrder $order): bool
     {
-        if (! $this->supportsReadyToShipClearChannel($order)) {
-            return false;
-        }
-
-        if ($this->qualifiesForReadyToShipTabClear($order)) {
-            return false;
-        }
-
-        if ($this->orderHasAwbOpsTrail($order)) {
-            return false;
-        }
-
-        if (! $this->orderIsOldEnoughForLegacyHandoff($order)) {
-            return false;
-        }
-
-        if ($this->opsBucket->resolveOpsBucketCodeForOrder($order)
-            === MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED) {
-            return false;
-        }
-
-        return true;
+        return $this->legacyHandoff->qualifiesForHandoff(
+            $order,
+            $this->qualifiesForReadyToShipTabClear($order),
+        );
     }
 
-    private function supportsReadyToShipClearChannel(MarketplaceChannelOrder $order): bool
+    public function legacyHandoffBypassesShippedGate(MarketplaceChannelOrder $order): bool
     {
-        $channel = strtolower((string) $order->channel);
-
-        return in_array($channel, [
-            MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
-        ], true);
-    }
-
-    private function orderHasAwbOpsTrail(MarketplaceChannelOrder $order): bool
-    {
-        if (filled($order->awb_printed_at ?? null)
-            || filled($order->awb_scanned_at ?? null)
-            || filled($order->awb_document_requested_at ?? null)
-            || filled($order->awb_document_ready_at ?? null)) {
-            return true;
-        }
-
-        if (Schema::hasColumn('marketplace_channel_orders', 'tracking_number')) {
-            $tracking = trim((string) ($order->tracking_number ?? ''));
-
-            return $tracking !== '';
-        }
-
-        return false;
-    }
-
-    private function orderIsOldEnoughForLegacyHandoff(MarketplaceChannelOrder $order): bool
-    {
-        $minDays = max(1, (int) config('marketplace.ready_to_ship_clear.legacy_handoff_min_age_days', 14));
-        $anchor = $order->marketplace_ordered_at ?? $order->first_received_at ?? $order->last_event_at;
-        if ($anchor === null) {
-            return false;
-        }
-
-        $cutoff = Carbon::now()->subDays($minDays)->startOfDay();
-
-        return Carbon::parse($anchor)->lessThanOrEqualTo($cutoff);
+        return $this->legacyHandoff->bypassesShippedGate($order);
     }
 
     private function storedOpsBucketCode(MarketplaceChannelOrder $order): ?string
@@ -146,10 +93,17 @@ class OmnichannelReadyToShipClearService
             throw new \InvalidArgumentException('Order tidak ada di tab Siap kirim atau sudah dikeluarkan.');
         }
 
+        $wasLegacyHandoff = $this->qualifiesForLegacyCourierHandoff($order);
+
         $order->ready_to_ship_cleared_at = now();
         $order->ready_to_ship_cleared_by = (int) $user->id;
         $order->save();
 
-        $this->postSellFlagsRefresher->refreshOrder($order->fresh() ?? $order);
+        $fresh = $order->fresh() ?? $order;
+        $this->postSellFlagsRefresher->refreshOrder($fresh);
+
+        if ($wasLegacyHandoff) {
+            $this->legacyReturnFollowUp->afterLegacyHandoff($user, $fresh->fresh() ?? $fresh);
+        }
     }
 }
