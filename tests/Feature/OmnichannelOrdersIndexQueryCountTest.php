@@ -2,9 +2,9 @@
 
 use App\Models\OmnichannelPostSellStat;
 use App\Models\User;
-use App\Models\OmnichannelOrdersDashboardSnapshot;
+use App\Models\OmnichannelStat;
 use App\Services\Marketplace\OmnichannelOpsBucketStatsCache;
-use App\Services\Marketplace\OmnichannelOrdersDashboardSnapshotStore;
+use App\Services\Marketplace\OmnichannelStatsStore;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -18,15 +18,15 @@ beforeEach(function () {
         ]);
     }
 
-    if (! Schema::hasTable('omnichannel_orders_dashboard_snapshots')) {
+    if (! Schema::hasTable('omnichannel_stats')) {
         Artisan::call('migrate', [
-            '--path' => 'database/migrations/2026_12_08_120000_create_omnichannel_orders_dashboard_snapshots_table.php',
+            '--path' => 'database/migrations/2026_12_08_130000_create_omnichannel_stats_table.php',
             '--force' => true,
         ]);
     }
 
     OmnichannelPostSellStat::query()->where('id', OmnichannelPostSellStat::ROW_ID)->delete();
-    OmnichannelOrdersDashboardSnapshot::query()->delete();
+    OmnichannelStat::query()->delete();
 });
 
 function omnichannelOrdersIndexQueryCount(bool $warmCaches): int
@@ -41,7 +41,7 @@ function omnichannelOrdersIndexQueryCount(bool $warmCaches): int
         $filters = app(\App\Services\Marketplace\MarketplaceWebhookInboxQuery::class)->parseFilters($request);
         $counts = app(\App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts();
         unset($counts['native_posted']);
-        app(OmnichannelOrdersDashboardSnapshotStore::class)->upsertForFilters([
+        app(OmnichannelStatsStore::class)->upsertForFilters([
             'channel' => $filters['channel'],
             'date_from' => $filters['date_from'],
             'date_to' => $filters['date_to'],

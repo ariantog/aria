@@ -39,7 +39,7 @@ class OmnichannelOrdersDashboardSnapshotCatalog
             'channel' => $channel,
             'date_from' => $dateFrom,
             'date_to' => $dateTo,
-            'warehouse_id' => null,
+            'warehouse_id' => 0,
             'shop_ref' => null,
             'order_ref' => null,
         ];

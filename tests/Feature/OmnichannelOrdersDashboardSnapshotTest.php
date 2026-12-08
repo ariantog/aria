@@ -2,12 +2,12 @@
 
 use App\Jobs\RefreshOmnichannelOrdersDashboardSnapshotJob;
 use App\Models\MarketplaceChannelOrder;
-use App\Models\OmnichannelOrdersDashboardSnapshot;
+use App\Models\OmnichannelStat;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\OmnichannelOpsBucketStatsCache;
 use App\Services\Marketplace\OmnichannelOrdersDashboardSnapshotRefresher;
-use App\Services\Marketplace\OmnichannelOrdersDashboardSnapshotStore;
-use App\Services\Marketplace\OmnichannelOrdersStatsFingerprint;
+use App\Services\Marketplace\OmnichannelStatsScope;
+use App\Services\Marketplace\OmnichannelStatsStore;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
@@ -15,36 +15,39 @@ use Illuminate\Support\Facades\Schema;
 use Mockery\MockInterface;
 
 beforeEach(function () {
-    if (! Schema::hasTable('omnichannel_orders_dashboard_snapshots')) {
+    if (! Schema::hasTable('omnichannel_stats')) {
         Artisan::call('migrate', [
-            '--path' => 'database/migrations/2026_12_08_120000_create_omnichannel_orders_dashboard_snapshots_table.php',
+            '--path' => 'database/migrations/2026_12_08_130000_create_omnichannel_stats_table.php',
             '--force' => true,
         ]);
     }
 
-    OmnichannelOrdersDashboardSnapshot::query()->delete();
+    OmnichannelStat::query()->delete();
     Cache::flush();
     config(['marketplace.dashboard_cache.ops_bucket_sync_warm' => false]);
 });
 
-it('refresh command writes snapshot rows for scheduled fingerprints', function () {
+it('refresh command writes flat stat rows for scheduled scopes', function () {
     if (! Schema::hasTable('marketplace_channel_orders')) {
         test()->markTestSkipped('marketplace_channel_orders missing');
     }
 
     Artisan::call('omnichannel:refresh-dashboard-snapshots');
 
-    expect(OmnichannelOrdersDashboardSnapshot::query()->count())->toBe(8);
+    $scopeCount = 8;
+    $statCodesPerScope = count(MarketplaceChannelOrderOpsBucket::ALLOWED);
+
+    expect(OmnichannelStat::query()->count())->toBe($scopeCount * $statCodesPerScope);
 });
 
-it('countBuckets reads db snapshot without aggregate', function () {
+it('countBuckets reads omnichannel_stats without aggregate', function () {
     Queue::fake();
 
     $filters = [
         'channel' => 'all',
         'date_from' => null,
         'date_to' => null,
-        'warehouse_id' => null,
+        'warehouse_id' => 0,
         'shop_ref' => null,
         'order_ref' => null,
     ];
@@ -52,7 +55,7 @@ it('countBuckets reads db snapshot without aggregate', function () {
     $counts = app(MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts();
     $counts[MarketplaceChannelOrderOpsBucket::BUCKET_ALL] = 9;
 
-    app(OmnichannelOrdersDashboardSnapshotStore::class)->upsertForFilters($filters, $counts);
+    app(OmnichannelStatsStore::class)->upsertForFilters($filters, $counts);
 
     $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock): void {
         $mock->shouldNotReceive('aggregateBucketCounts');
@@ -68,7 +71,7 @@ it('countBuckets reads db snapshot without aggregate', function () {
     Queue::assertNotPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
 });
 
-it('marks stale and queues refresh when snapshot is older than fresh window', function () {
+it('marks stale and queues refresh when stats are older than fresh window', function () {
     Queue::fake();
     config(['marketplace.dashboard_cache.ops_snapshot_fresh_seconds' => 300]);
 
@@ -76,18 +79,19 @@ it('marks stale and queues refresh when snapshot is older than fresh window', fu
         'channel' => 'all',
         'date_from' => null,
         'date_to' => null,
-        'warehouse_id' => null,
+        'warehouse_id' => 0,
         'shop_ref' => null,
         'order_ref' => null,
     ];
 
-    $fp = OmnichannelOrdersStatsFingerprint::fromFilters($filters);
-    OmnichannelOrdersDashboardSnapshot::query()->create([
-        'fingerprint' => $fp,
-        'channel' => 'all',
-        'bucket_counts' => app(MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts(),
-        'computed_at' => now()->subMinutes(10),
-    ]);
+    $scope = OmnichannelStatsScope::fromFilters($filters);
+    foreach (MarketplaceChannelOrderOpsBucket::ALLOWED as $statCode) {
+        OmnichannelStat::query()->create(array_merge($scope, [
+            'stat_code' => $statCode,
+            'count' => 0,
+            'refreshed_at' => now()->subMinutes(10),
+        ]));
+    }
 
     $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock): void {
         $mock->shouldNotReceive('aggregateBucketCounts');
@@ -108,7 +112,7 @@ it('cold miss runs one aggregate refresh instead of serving all zeros', function
         'channel' => 'all',
         'date_from' => null,
         'date_to' => null,
-        'warehouse_id' => null,
+        'warehouse_id' => 0,
         'shop_ref' => null,
         'order_ref' => null,
     ];
@@ -130,26 +134,26 @@ it('cold miss runs one aggregate refresh instead of serving all zeros', function
     Queue::assertNotPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
 });
 
-it('http warehouse_id zero matches scheduled snapshot fingerprint', function () {
+it('http warehouse_id zero matches cron scope for omnichannel_stats read', function () {
     Queue::fake();
 
     $catalogFilters = [
         'channel' => 'all',
         'date_from' => null,
         'date_to' => null,
-        'warehouse_id' => null,
+        'warehouse_id' => 0,
         'shop_ref' => null,
         'order_ref' => null,
     ];
 
     $counts = app(MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts();
     $counts[MarketplaceChannelOrderOpsBucket::BUCKET_ALL] = 11;
-    app(OmnichannelOrdersDashboardSnapshotStore::class)->upsertForFilters($catalogFilters, $counts);
+    app(OmnichannelStatsStore::class)->upsertForFilters($catalogFilters, $counts);
 
-    $httpFilters = array_merge($catalogFilters, ['warehouse_id' => 0]);
+    $httpFilters = array_merge($catalogFilters, ['warehouse_id' => null]);
 
-    expect(OmnichannelOrdersStatsFingerprint::fromFilters($catalogFilters))
-        ->toBe(OmnichannelOrdersStatsFingerprint::fromFilters($httpFilters));
+    expect(OmnichannelStatsScope::fromFilters($catalogFilters))
+        ->toEqual(OmnichannelStatsScope::fromFilters($httpFilters));
 
     $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock): void {
         $mock->shouldNotReceive('aggregateBucketCounts');
@@ -165,10 +169,10 @@ it('http warehouse_id zero matches scheduled snapshot fingerprint', function () 
     Queue::assertNotPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
 });
 
-it('refresher persists aggregate counts for filters', function () {
-  if (! Schema::hasTable('marketplace_channel_orders')) {
-      test()->markTestSkipped('marketplace_channel_orders missing');
-  }
+it('refresher persists aggregate counts as flat stat rows', function () {
+    if (! Schema::hasTable('marketplace_channel_orders')) {
+        test()->markTestSkipped('marketplace_channel_orders missing');
+    }
 
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
@@ -182,13 +186,49 @@ it('refresher persists aggregate counts for filters', function () {
         'channel' => 'all',
         'date_from' => null,
         'date_to' => null,
-        'warehouse_id' => null,
+        'warehouse_id' => 0,
         'shop_ref' => null,
         'order_ref' => null,
     ];
 
     app(OmnichannelOrdersDashboardSnapshotRefresher::class)->refreshForFilters($filters);
 
-    $row = app(OmnichannelOrdersDashboardSnapshotStore::class)->readForFilters($filters);
-    expect($row)->not->toBeNull();
+    $row = app(OmnichannelStatsStore::class)->readForFilters($filters);
+    expect($row)->not->toBeNull()
+        ->and($row['counts'][MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBeGreaterThan(0);
+});
+
+it('ops bucket list filter still scopes orders when stats served from db', function () {
+    if (! Schema::hasTable('marketplace_channel_orders')) {
+        test()->markTestSkipped('marketplace_channel_orders missing');
+    }
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'OPS-FILTER-UNPROC',
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'OPS-FILTER-SHIP',
+        'order_status' => 'SHIPPED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $user = \App\Models\User::factory()->create();
+    app(\App\Services\PermissionGenerator::class)->generateForModule('Omnichannel');
+
+    config(['marketplace.dashboard_cache.ops_bucket_sync_warm' => true]);
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+        ]))
+        ->assertOk()
+        ->assertSee('OPS-FILTER-UNPROC')
+        ->assertDontSee('OPS-FILTER-SHIP');
 });

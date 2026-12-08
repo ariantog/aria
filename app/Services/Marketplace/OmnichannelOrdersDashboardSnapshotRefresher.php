@@ -10,7 +10,7 @@ class OmnichannelOrdersDashboardSnapshotRefresher
     public function __construct(
         private MarketplaceWebhookInboxQuery $inboxQuery,
         private MarketplaceChannelOrderOpsBucket $opsBucket,
-        private OmnichannelOrdersDashboardSnapshotStore $snapshotStore,
+        private OmnichannelStatsStore $statsStore,
     ) {}
 
     /**
@@ -19,7 +19,7 @@ class OmnichannelOrdersDashboardSnapshotRefresher
      */
     public function refreshForFilters(array $filters, ?User $viewer = null): array
     {
-        if (! $this->snapshotStore->tableReady()) {
+        if (! $this->statsStore->tableReady()) {
             return $this->opsBucket->emptyBucketCounts();
         }
 
@@ -30,7 +30,7 @@ class OmnichannelOrdersDashboardSnapshotRefresher
         $counts = $this->opsBucket->aggregateBucketCounts(clone $baseQuery, $channelFilter);
         unset($counts['native_posted']);
 
-        $this->snapshotStore->upsertForFilters($warmable, $counts);
+        $this->statsStore->upsertForFilters($warmable, $counts);
         $this->writeShortLivedCache($warmable, $counts);
 
         return $counts;
@@ -85,6 +85,8 @@ class OmnichannelOrdersDashboardSnapshotRefresher
             }
         }
 
+        $copy['warehouse_id'] = OmnichannelStatsScope::normalizeWarehouseId($copy['warehouse_id'] ?? null);
+
         return $copy;
     }
 
@@ -96,9 +98,9 @@ class OmnichannelOrdersDashboardSnapshotRefresher
     {
         $ttl = max(30, (int) config('marketplace.dashboard_cache.ops_bucket_ttl_seconds', 90));
         $version = app(OmnichannelDashboardCacheBuster::class)->opsBucketVersion();
-        $fingerprint = OmnichannelOrdersStatsFingerprint::fromFilters($filters);
-        $cacheKey = "omnichannel.ops_buckets.v{$version}.{$fingerprint}";
-        $staleKey = OmnichannelOpsBucketStatsCache::STALE_KEY_PREFIX.$fingerprint;
+        $scopeKey = OmnichannelStatsScope::cacheKey(OmnichannelStatsScope::fromFilters($filters));
+        $cacheKey = "omnichannel.ops_buckets.v{$version}.{$scopeKey}";
+        $staleKey = OmnichannelOpsBucketStatsCache::STALE_KEY_PREFIX.$scopeKey;
 
         \Illuminate\Support\Facades\Cache::put($cacheKey, $counts, $ttl);
         \Illuminate\Support\Facades\Cache::put($staleKey, $counts, max($ttl * 4, 300));
