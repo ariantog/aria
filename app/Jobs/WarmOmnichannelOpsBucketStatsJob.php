@@ -3,14 +3,15 @@
 namespace App\Jobs;
 
 use App\Models\User;
-use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
-use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
-use Illuminate\Support\Carbon;
+use App\Services\Marketplace\OmnichannelOrdersDashboardSnapshotRefresher;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Schema;
 
+/**
+ * @deprecated Prefer RefreshOmnichannelOrdersDashboardSnapshotJob; kept for queued jobs already in flight.
+ */
 class WarmOmnichannelOpsBucketStatsJob implements ShouldQueue
 {
     use Queueable;
@@ -26,19 +27,12 @@ class WarmOmnichannelOpsBucketStatsJob implements ShouldQueue
         public string $staleCacheKey,
     ) {}
 
-    public function handle(
-        MarketplaceWebhookInboxQuery $inboxQuery,
-        MarketplaceChannelOrderOpsBucket $opsBucket,
-    ): void {
+    public function handle(OmnichannelOrdersDashboardSnapshotRefresher $refresher): void
+    {
         if (! Schema::hasTable('marketplace_channel_orders')) {
             return;
         }
 
-        if ($this->cacheVersion !== (int) Cache::get(\App\Services\Marketplace\OmnichannelDashboardCacheBuster::OPS_BUCKET_VERSION_KEY, 0)) {
-            return;
-        }
-
-        $viewer = $this->userId !== null ? User::query()->find($this->userId) : null;
         $filters = $this->filters;
         foreach (['date_from', 'date_to'] as $key) {
             $value = $filters[$key] ?? null;
@@ -47,14 +41,7 @@ class WarmOmnichannelOpsBucketStatsJob implements ShouldQueue
             }
         }
 
-        $baseQuery = $inboxQuery->ordersQueryForStats($filters, $viewer);
-        $channelFilter = (string) ($this->filters['channel'] ?? 'all');
-
-        $counts = $opsBucket->aggregateBucketCounts(clone $baseQuery, $channelFilter);
-        unset($counts['native_posted']);
-
-        $ttl = max(30, (int) config('marketplace.dashboard_cache.ops_bucket_ttl_seconds', 90));
-        Cache::put($this->cacheKey, $counts, $ttl);
-        Cache::put($this->staleCacheKey, $counts, max($ttl * 4, 300));
+        $viewer = $this->userId !== null ? User::query()->find($this->userId) : null;
+        $refresher->refreshForFilters($filters, $viewer);
     }
 }

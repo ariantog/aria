@@ -295,6 +295,16 @@ class ScheduledTaskSeeder extends Seeder
         );
 
         \App\Models\ScheduledTask::updateOrCreate(
+            ['command' => 'omnichannel:refresh-dashboard-snapshots'],
+            [
+                'name' => 'Omnichannel refresh orders dashboard snapshots',
+                'frequency' => 'everyFiveMinutes',
+                'active' => true,
+                'description' => 'Recomputes omnichannel_orders_dashboard_snapshots ops-bucket stat cards (default landing + 7-day Semua window, per channel). HTTP serves last snapshot (up to ~5 min stale) without synchronous COUNT scans.',
+            ]
+        );
+
+        \App\Models\ScheduledTask::updateOrCreate(
             ['command' => 'omnichannel:enrich-channel-orders --limit=60'],
             [
                 'name' => 'Omnichannel enrich channel orders',
