@@ -12,6 +12,7 @@ class OmnichannelReturnVerifyPostFollowUp
     public function __construct(
         private OmnichannelPostReturnEligibility $eligibility,
         private OmnichannelReturnOrderPoster $poster,
+        private OmnichannelReturnVerifySellBackfill $sellBackfill,
     ) {}
 
     /**
@@ -32,6 +33,16 @@ class OmnichannelReturnVerifyPostFollowUp
 
             return $result;
         }
+
+        $sellError = $this->sellBackfill->ensureSellExists($order);
+        if ($sellError !== null) {
+            $result['skipped'] = true;
+            $result['post_error'] = $sellError;
+
+            return $result;
+        }
+
+        $order->refresh();
 
         if (! $this->eligibility->isEligibleForPosting($order)) {
             $result['skipped'] = true;

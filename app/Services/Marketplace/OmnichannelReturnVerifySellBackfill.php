@@ -1,0 +1,91 @@
+<?php
+
+namespace App\Services\Marketplace;
+
+use App\Models\MarketplaceChannelOrder;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Post missing native SELL before RETURN on physical Verify (TO_RETURN / legacy-style rows without resi).
+ */
+class OmnichannelReturnVerifySellBackfill
+{
+    public function __construct(
+        private OmnichannelPostReturnEligibility $returnEligibility,
+        private OmnichannelPostSellEligibility $sellEligibility,
+        private OmnichannelLegacyCourierHandoffPolicy $legacyHandoff,
+        private MarketplaceReturnPostGuard $returnPostGuard,
+        private OmnichannelShippedOrderPoster $sellPoster,
+    ) {}
+
+    /**
+     * @return null|string Error message when SELL cannot be ensured; null when linked or posted.
+     */
+    public function ensureSellExists(MarketplaceChannelOrder $order): ?string
+    {
+        $order->refresh();
+
+        $sellInvoice = $this->returnEligibility->resolveSellInvoice($order);
+        if ($this->returnPostGuard->linkedSellExists($sellInvoice)) {
+            return null;
+        }
+
+        if (! $this->mayBackfillSell($order)) {
+            return 'Invoice jual tidak ditemukan.';
+        }
+
+        $result = $this->sellPoster->postOrder($order, false, true);
+
+        $order->refresh();
+
+        if ($this->returnPostGuard->linkedSellExists($sellInvoice)) {
+            if ($result['posted'] ?? false) {
+                Log::info('Omnichannel return verify backfilled SELL', [
+                    'channel' => $order->channel,
+                    'order_ref' => $order->order_ref,
+                    'sell_invoice' => $sellInvoice,
+                ]);
+            }
+
+            return null;
+        }
+
+        if (filled($result['error'] ?? null)) {
+            return (string) $result['error'];
+        }
+
+        return 'Invoice jual tidak ditemukan.';
+    }
+
+    private function mayBackfillSell(MarketplaceChannelOrder $order): bool
+    {
+        if (! $this->returnEligibility->passesReturnGate($order)) {
+            return false;
+        }
+
+        if (! $this->legacyHandoff->legacyHandoffAgeEligible($order)) {
+            return false;
+        }
+
+        if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
+            return false;
+        }
+
+        if (! $this->sellEligibility->passesChannelAllowlist($order)) {
+            return false;
+        }
+
+        if ($this->sellEligibility->alreadyPosted($order)) {
+            return false;
+        }
+
+        if (! $this->sellEligibility->passesRollingWindow($order)) {
+            return false;
+        }
+
+        $reject = $this->sellEligibility->rejectReason($order);
+
+        return $reject === null
+            || $reject === OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE;
+    }
+}

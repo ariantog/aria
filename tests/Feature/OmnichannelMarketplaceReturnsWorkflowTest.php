@@ -17,6 +17,8 @@ use function Pest\Laravel\post;
 
 beforeEach(function () {
     config([
+        'marketplace.post_sell.enabled' => true,
+        'marketplace.post_sell.dry_run' => false,
         'marketplace.post_return.enabled' => true,
         'marketplace.post_return.dry_run' => false,
         'marketplace.post_return.require_physical_verify' => true,
@@ -142,6 +144,88 @@ it('verify then post return from workflow', function () {
     expect($stats['posted'])->toBe(1);
 
     expect(Transaction::query()->where('invoice', 'RT-SP-241128RET')->exists())->toBeTrue();
+});
+
+it('verify posts return after backfilling sell for TO_RETURN without native sell like 261203UPN7XP6R', function () {
+    $user = User::factory()->create(['id' => 1]);
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'UPN7-SKU-M',
+        'price' => 75000,
+        'shopee_item_id' => 880261203,
+        'shopee_model_id' => 990261203,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 0,
+    ]);
+
+    seedNativeShopCustomerMapping(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        '88002',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => '261203UPN7XP6R',
+        'shop_ref' => '88002',
+        'order_status' => 'TO_RETURN',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'awb_printed_at' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(5),
+        'marketplace_ordered_at' => now()->subDays(5),
+    ]);
+
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 88002,
+        'external_order_sn' => '261203UPN7XP6R',
+        'channel_status' => 'TO_RETURN',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [[
+                'sku' => 'UPN7-SKU-M',
+                'qty' => 1,
+                'amount' => 75000,
+                'shopee_item_id' => 880261203,
+                'shopee_model_id' => 990261203,
+            ]],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $sellInvoice = app(\App\Services\Marketplace\OmnichannelPostSellEligibility::class)->resolveInvoice($order);
+    expect(Transaction::query()->where('invoice', $sellInvoice)->exists())->toBeFalse();
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', [
+            'status' => 'pending_verification',
+            'invoice' => '261203UPN7XP6R',
+            'per_page' => 20,
+        ]))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-returns-verify-'.$order->id.'"', false);
+
+    post(route('omnichannel.returns.verify', $order))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    $order->refresh();
+    $returnInvoice = 'RT-'.$sellInvoice;
+
+    expect($order->return_verified_at)->not->toBeNull()
+        ->and((int) $order->posted_transaction_id)->toBeGreaterThan(0)
+        ->and(Transaction::query()->where('invoice', $sellInvoice)->where('type', Transaction::TYPE_SELL)->exists())->toBeTrue()
+        ->and(Transaction::query()->where('invoice', $returnInvoice)->exists())->toBeTrue()
+        ->and((int) $order->posted_return_transaction_id)->toBeGreaterThan(0);
 });
 
 it('verify button on returns page posts return in one step', function () {
