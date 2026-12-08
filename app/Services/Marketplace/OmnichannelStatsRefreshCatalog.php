@@ -7,7 +7,7 @@ use Illuminate\Support\Carbon;
 /**
  * Canonical filter sets refreshed on a schedule (default landing + 7-day Semua window, per channel).
  */
-class OmnichannelOrdersDashboardSnapshotCatalog
+class OmnichannelStatsRefreshCatalog
 {
     /**
      * @return list<array<string, mixed>>

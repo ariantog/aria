@@ -15,10 +15,10 @@ return new class extends Migration
         ScheduledTask::query()->updateOrCreate(
             ['command' => 'omnichannel:refresh-dashboard-snapshots'],
             [
-                'name' => 'Omnichannel refresh orders dashboard snapshots',
+                'name' => 'Omnichannel refresh ops bucket stats',
                 'frequency' => 'everyFiveMinutes',
                 'active' => true,
-                'description' => 'Recomputes omnichannel_orders_dashboard_snapshots ops-bucket stat cards (default landing + 7-day Semua window, per channel). HTTP serves last snapshot (up to ~5 min stale) without synchronous COUNT scans.',
+                'description' => 'Recomputes omnichannel_stats ops-bucket stat cards (default landing + 7-day Semua window, per channel). HTTP serves last stats (up to ~5 min stale) without synchronous COUNT scans.',
             ]
         );
     }

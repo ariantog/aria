@@ -1,11 +1,11 @@
 <?php
 
-use App\Jobs\RefreshOmnichannelOrdersDashboardSnapshotJob;
+use App\Jobs\RefreshOmnichannelOpsBucketStatsJob;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\OmnichannelStat;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\OmnichannelOpsBucketStatsCache;
-use App\Services\Marketplace\OmnichannelOrdersDashboardSnapshotRefresher;
+use App\Services\Marketplace\OmnichannelOpsBucketStatsRefresher;
 use App\Services\Marketplace\OmnichannelStatsScope;
 use App\Services\Marketplace\OmnichannelStatsStore;
 use Illuminate\Support\Facades\Artisan;
@@ -68,12 +68,12 @@ it('countBuckets reads omnichannel_stats without aggregate', function () {
     expect($read[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(9)
         ->and($cache->lastCountsWereStale())->toBeFalse();
 
-    Queue::assertNotPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
+    Queue::assertNotPushed(RefreshOmnichannelOpsBucketStatsJob::class);
 });
 
 it('marks stale and queues refresh when stats are older than fresh window', function () {
     Queue::fake();
-    config(['marketplace.dashboard_cache.ops_snapshot_fresh_seconds' => 300]);
+    config(['marketplace.dashboard_cache.ops_stats_fresh_seconds' => 300]);
 
     $filters = [
         'channel' => 'all',
@@ -102,7 +102,7 @@ it('marks stale and queues refresh when stats are older than fresh window', func
     $cache->countBuckets(MarketplaceChannelOrder::query(), $filters);
 
     expect($cache->lastCountsWereStale())->toBeTrue();
-    Queue::assertPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
+    Queue::assertPushed(RefreshOmnichannelOpsBucketStatsJob::class);
 });
 
 it('cold miss runs one aggregate refresh instead of serving all zeros', function () {
@@ -131,7 +131,7 @@ it('cold miss runs one aggregate refresh instead of serving all zeros', function
     expect($read[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(4)
         ->and($cache->lastCountsWereStale())->toBeFalse();
 
-    Queue::assertNotPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
+    Queue::assertNotPushed(RefreshOmnichannelOpsBucketStatsJob::class);
 });
 
 it('http warehouse_id zero matches cron scope for omnichannel_stats read', function () {
@@ -166,7 +166,7 @@ it('http warehouse_id zero matches cron scope for omnichannel_stats read', funct
     expect($read[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(11)
         ->and($cache->lastCountsWereStale())->toBeFalse();
 
-    Queue::assertNotPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
+    Queue::assertNotPushed(RefreshOmnichannelOpsBucketStatsJob::class);
 });
 
 it('refresher persists aggregate counts as flat stat rows', function () {
@@ -191,7 +191,7 @@ it('refresher persists aggregate counts as flat stat rows', function () {
         'order_ref' => null,
     ];
 
-    app(OmnichannelOrdersDashboardSnapshotRefresher::class)->refreshForFilters($filters);
+    app(OmnichannelOpsBucketStatsRefresher::class)->refreshForFilters($filters);
 
     $row = app(OmnichannelStatsStore::class)->readForFilters($filters);
     expect($row)->not->toBeNull()

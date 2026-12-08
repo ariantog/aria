@@ -16,8 +16,7 @@ use App\Services\Marketplace\OmnichannelPostSellStatsQuery;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use Illuminate\Support\Carbon;
 use App\Jobs\RefreshOmnichannelPostSellStatsJob;
-use App\Jobs\RefreshOmnichannelOrdersDashboardSnapshotJob;
-use App\Jobs\WarmOmnichannelOpsBucketStatsJob;
+use App\Jobs\RefreshOmnichannelOpsBucketStatsJob;
 use App\Models\OmnichannelStat;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
@@ -334,11 +333,10 @@ it('runs one-shot aggregate on async miss when no db snapshot', function () {
     expect($counts[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(5)
         ->and($cache->lastCountsWereStale())->toBeFalse();
 
-    Queue::assertNotPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
-    Queue::assertNotPushed(WarmOmnichannelOpsBucketStatsJob::class);
+    Queue::assertNotPushed(RefreshOmnichannelOpsBucketStatsJob::class);
 });
 
-it('queues ops bucket warm and marks stale when snapshot exists on cache miss', function () {
+it('queues ops bucket warm and marks stale when legacy redis counts exist on cache miss', function () {
     Queue::fake();
     config(['marketplace.dashboard_cache.ops_bucket_sync_warm' => false]);
     Cache::flush();
@@ -373,10 +371,10 @@ it('queues ops bucket warm and marks stale when snapshot exists on cache miss', 
     expect($counts[MarketplaceChannelOrderOpsBucket::BUCKET_ALL])->toBe(12)
         ->and($cache->lastCountsWereStale())->toBeTrue();
 
-    Queue::assertPushed(RefreshOmnichannelOrdersDashboardSnapshotJob::class);
+    Queue::assertPushed(RefreshOmnichannelOpsBucketStatsJob::class);
 });
 
-it('orders index shows ops stale hint when serving snapshot on cache miss', function () {
+it('orders index shows ops stale hint when serving legacy redis counts on cache miss', function () {
     Queue::fake();
     config(['marketplace.dashboard_cache.ops_bucket_sync_warm' => false]);
     Cache::flush();
@@ -399,7 +397,7 @@ it('orders index shows ops stale hint when serving snapshot on cache miss', func
         ->assertSee('data-testid="omnichannel-ops-bucket-stats-stale"', false);
 });
 
-it('queues debounced stats refresh instead of sync rebuild on missing snapshot row', function () {
+it('queues debounced stats refresh instead of sync rebuild on missing stats row', function () {
     Queue::fake();
 
     OmnichannelPostSellStat::query()->where('id', OmnichannelPostSellStat::ROW_ID)->delete();
