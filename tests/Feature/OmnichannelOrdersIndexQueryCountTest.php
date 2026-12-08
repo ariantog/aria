@@ -110,6 +110,62 @@ it('caches distinct shipping agents for repeated orders index loads', function (
     expect($firstCount)->toBeGreaterThan(0);
 });
 
+it('list webhook payload hints batch load last event only not full webhook history', function () {
+    if (! Schema::hasTable('marketplace_channel_orders') || ! Schema::hasTable('marketplace_webhook_events')) {
+        $this->markTestSkipped('marketplace tables missing');
+    }
+
+    $shopRef = '76610113';
+    $orderRef = 'HINT-LAST-EVT-'.uniqid();
+
+    $lastEventId = null;
+    for ($i = 1; $i <= 12; $i++) {
+        $event = \App\Models\MarketplaceWebhookEvent::query()->create([
+            'channel' => 'shopee',
+            'idempotency_key' => 'hint-last-'.$orderRef.'-'.$i,
+            'event_type' => '3',
+            'shop_ref' => $shopRef,
+            'order_ref' => $orderRef,
+            'order_status' => 'PROCESSED',
+            'signature_ok' => true,
+            'payload' => [
+                'item_list' => [
+                    ['product_location_id' => ['IDZ']],
+                ],
+            ],
+            'received_at' => now()->subMinutes(12 - $i),
+        ]);
+        $lastEventId = $event->id;
+    }
+
+    $order = \App\Models\MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'shop_ref' => $shopRef,
+        'order_ref' => $orderRef,
+        'order_status' => 'PROCESSED',
+        'last_webhook_event_id' => $lastEventId,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+
+    $payloads = app(\App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist::class)
+        ->webhookWarehousePayloadHintsForList(collect([$order]));
+
+    $webhookQueries = collect(DB::getQueryLog())->filter(
+        fn (array $q) => str_contains(strtolower($q['query']), 'marketplace_webhook_events'),
+    );
+
+    expect($payloads)->toHaveKey($orderRef);
+    expect($webhookQueries->count())->toBeLessThanOrEqual(2);
+
+    $sql = strtolower($webhookQueries->pluck('query')->implode(' '));
+    expect($sql)->toContain('where "id" in')
+        ->and($sql)->not->toContain('where "channel"');
+});
+
 it('orders list eager load excludes webhook payload column', function () {
     if (! Schema::hasTable('marketplace_channel_orders') || ! Schema::hasTable('marketplace_webhook_events')) {
         $this->markTestSkipped('marketplace tables missing');
