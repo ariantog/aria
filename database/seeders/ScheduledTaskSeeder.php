@@ -300,7 +300,7 @@ class ScheduledTaskSeeder extends Seeder
                 'name' => 'Omnichannel refresh orders dashboard snapshots',
                 'frequency' => 'everyFiveMinutes',
                 'active' => true,
-                'description' => 'Recomputes omnichannel_orders_dashboard_snapshots ops-bucket stat cards (default landing + 7-day Semua window, per channel). HTTP serves last snapshot (up to ~5 min stale) without synchronous COUNT scans.',
+                'description' => 'Recomputes omnichannel_stats ops-bucket stat cards (flat rows per stat_code; default landing + 7-day Semua window, per channel). HTTP serves last stats (up to ~5 min stale) without synchronous COUNT scans.',
             ]
         );
 

@@ -51,6 +51,17 @@ class MarketplaceChannelOrderOpsBucket
         self::BUCKET_CANCELLED,
     ];
 
+    /** @var list<string> Ops stat cards on /omnichannel orders (orders.blade.php chips). */
+    public const OPS_TAB_STAT_CODES = [
+        self::BUCKET_ALL,
+        self::BUCKET_UNPROCESSED,
+        self::BUCKET_READY_TO_SHIP,
+        self::BUCKET_IN_TRANSIT,
+        self::BUCKET_COMPLETED,
+        self::BUCKET_REQUEST_CANCEL,
+        self::BUCKET_CANCELLED,
+    ];
+
     /** @var array<string, list<string>> */
     private const SHOPEE_STATUSES = [
         self::BUCKET_UNPROCESSED => ['PROCESSED'],

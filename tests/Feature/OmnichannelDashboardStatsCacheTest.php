@@ -18,7 +18,7 @@ use Illuminate\Support\Carbon;
 use App\Jobs\RefreshOmnichannelPostSellStatsJob;
 use App\Jobs\RefreshOmnichannelOrdersDashboardSnapshotJob;
 use App\Jobs\WarmOmnichannelOpsBucketStatsJob;
-use App\Models\OmnichannelOrdersDashboardSnapshot;
+use App\Models\OmnichannelStat;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
@@ -44,15 +44,15 @@ beforeEach(function () {
         ]);
     }
 
-    if (! Schema::hasTable('omnichannel_orders_dashboard_snapshots')) {
+    if (! Schema::hasTable('omnichannel_stats')) {
         Artisan::call('migrate', [
-            '--path' => 'database/migrations/2026_12_08_120000_create_omnichannel_orders_dashboard_snapshots_table.php',
+            '--path' => 'database/migrations/2026_12_08_130000_create_omnichannel_stats_table.php',
             '--force' => true,
         ]);
     }
 
     OmnichannelPostSellStat::query()->where('id', OmnichannelPostSellStat::ROW_ID)->delete();
-    OmnichannelOrdersDashboardSnapshot::query()->delete();
+    OmnichannelStat::query()->delete();
     Cache::flush();
 });
 

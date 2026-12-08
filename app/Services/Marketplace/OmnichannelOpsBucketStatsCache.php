@@ -18,7 +18,7 @@ class OmnichannelOpsBucketStatsCache
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private OmnichannelDashboardCacheBuster $buster,
-        private OmnichannelOrdersDashboardSnapshotStore $snapshotStore,
+        private OmnichannelStatsStore $statsStore,
         private OmnichannelOrdersDashboardSnapshotRefresher $snapshotRefresher,
     ) {}
 
@@ -32,15 +32,15 @@ class OmnichannelOpsBucketStatsCache
         $this->lastCountsWereStale = false;
 
         $warmable = $this->warmableFilters($filters);
-        $fingerprint = $this->fingerprint($warmable);
 
         if ($this->shouldWarmSynchronously()) {
             return $this->snapshotRefresher->refreshForFilters($warmable, $viewer);
         }
 
         $ttl = max(30, (int) config('marketplace.dashboard_cache.ops_bucket_ttl_seconds', 90));
+        $scopeKey = $this->fingerprint($warmable);
         $version = $this->buster->opsBucketVersion();
-        $cacheKey = "omnichannel.ops_buckets.v{$version}.{$fingerprint}";
+        $cacheKey = "omnichannel.ops_buckets.v{$version}.{$scopeKey}";
 
         $cached = Cache::get($cacheKey);
         if (is_array($cached)) {
@@ -48,11 +48,11 @@ class OmnichannelOpsBucketStatsCache
         }
 
         $freshSeconds = max(60, (int) config('marketplace.dashboard_cache.ops_snapshot_fresh_seconds', 300));
-        $snapshot = $this->snapshotStore->readForFilters($warmable);
+        $stats = $this->statsStore->readForFilters($warmable);
 
-        if ($snapshot !== null) {
-            $counts = $snapshot['counts'];
-            $stale = $snapshot['computed_at']->lt(now()->subSeconds($freshSeconds));
+        if ($stats !== null) {
+            $counts = $stats['counts'];
+            $stale = $stats['refreshed_at']->lt(now()->subSeconds($freshSeconds));
             if ($stale) {
                 $this->lastCountsWereStale = true;
                 $this->queueSnapshotRefresh($warmable, $viewer);
@@ -61,7 +61,7 @@ class OmnichannelOpsBucketStatsCache
             return $counts;
         }
 
-        $legacyStale = Cache::get(self::STALE_KEY_PREFIX.$fingerprint);
+        $legacyStale = Cache::get(self::STALE_KEY_PREFIX.$scopeKey);
         if (is_array($legacyStale)) {
             $this->lastCountsWereStale = true;
             $this->queueSnapshotRefresh($warmable, $viewer);
@@ -69,23 +69,23 @@ class OmnichannelOpsBucketStatsCache
             return $this->normalizeCounts($legacyStale);
         }
 
-        return $this->refreshOnSnapshotMiss($warmable, $viewer);
+        return $this->refreshOnStatsMiss($warmable, $viewer);
     }
 
     /**
      * @param  array<string, mixed>  $warmable
      * @return array<string, int>
      */
-    private function refreshOnSnapshotMiss(array $warmable, ?User $viewer): array
+    private function refreshOnStatsMiss(array $warmable, ?User $viewer): array
     {
         $this->lastCountsWereStale = true;
 
-        if ($this->shouldWarmSynchronously() || ! $this->snapshotStore->tableReady()) {
+        if ($this->shouldWarmSynchronously() || ! $this->statsStore->tableReady()) {
             return $this->snapshotRefresher->refreshForFilters($warmable, $viewer);
         }
 
-        $fingerprint = $this->fingerprint($warmable);
-        $lockKey = RefreshOmnichannelOrdersDashboardSnapshotJob::WARM_LOCK_PREFIX.$fingerprint;
+        $scopeKey = $this->fingerprint($warmable);
+        $lockKey = RefreshOmnichannelOrdersDashboardSnapshotJob::WARM_LOCK_PREFIX.$scopeKey;
         if (Cache::add($lockKey, 1, 45)) {
             $counts = $this->snapshotRefresher->refreshForFilters($warmable, $viewer);
             $this->lastCountsWereStale = false;
@@ -104,11 +104,13 @@ class OmnichannelOpsBucketStatsCache
     }
 
     /**
+     * Stable cache key from normalized scope columns (not a JSON filter blob).
+     *
      * @param  array<string, mixed>  $filters
      */
     public function fingerprint(array $filters): string
     {
-        return OmnichannelOrdersStatsFingerprint::fromFilters($filters);
+        return OmnichannelStatsScope::cacheKey(OmnichannelStatsScope::fromFilters($filters));
     }
 
     /**
@@ -116,8 +118,8 @@ class OmnichannelOpsBucketStatsCache
      */
     private function queueSnapshotRefresh(array $filters, ?User $viewer): void
     {
-        $fingerprint = $this->fingerprint($filters);
-        $lockKey = RefreshOmnichannelOrdersDashboardSnapshotJob::WARM_LOCK_PREFIX.$fingerprint;
+        $scopeKey = $this->fingerprint($filters);
+        $lockKey = RefreshOmnichannelOrdersDashboardSnapshotJob::WARM_LOCK_PREFIX.$scopeKey;
 
         if (! Cache::add($lockKey, 1, 45)) {
             return;
@@ -171,6 +173,8 @@ class OmnichannelOpsBucketStatsCache
                 $copy[$key] = $value->toIso8601String();
             }
         }
+
+        $copy['warehouse_id'] = OmnichannelStatsScope::normalizeWarehouseId($copy['warehouse_id'] ?? null);
 
         return $copy;
     }
