@@ -210,7 +210,12 @@ $canMarkFinished = $canMarkFinished ?? false;
                 Buat Transaksi Manual (FLEXI)
             </button>
         </form>
-        <p class="mt-1 text-[10px] text-gray-600">Stok &amp; sender = gudang staging FLEXI (bukan gudang online pickup).</p>
+        <p class="mt-1 text-[10px] text-gray-600">Stok &amp; sender = gudang staging FLEXI (bukan gudang online pickup). Nominal SELL memakai penghasilan IDR dari escrow Shopee (sering baru tersedia beberapa minggu setelah order).</p>
+        @else
+        <p class="rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900"
+           data-testid="omnichannel-flexi-manual-post-block">
+            {{ $flexiManualPost['block_reason'] ?? 'SELL FLEXI ditahan — tunggu escrow IDR tersedia di Shopee (get_escrow_detail).' }}
+        </p>
         @endif
     </div>
     @endif

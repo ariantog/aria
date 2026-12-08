@@ -262,6 +262,91 @@ it('loads IDR escrow from primary shop with MY-wallet order ref when affiliate e
         ->and($amounts['banner'] ?? '')->toContain('primary ID');
 });
 
+it('blocks flexi sell when MYR order omits currency and escrow income is empty', function () {
+    flexiEscrowBaseSetup();
+
+    $orderSn = '261204231TMWH4';
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderSn,
+                        'order_status' => 'COMPLETED',
+                        'total_amount' => 31.15,
+                        'update_time' => now()->timestamp,
+                        'item_list' => [
+                            [
+                                'model_sku' => 'SKU-FLEXI-MY-S',
+                                'model_quantity_purchased' => 1,
+                                'model_discounted_price' => 31.15,
+                                'product_location_id' => ['MY-WH-1'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/payment/get_escrow_detail*' => Http::response([
+            'error' => '',
+            'response' => [],
+        ]),
+    ]);
+
+    /** @var ShopeeFlexiOrderAmountResolver $resolver */
+    $resolver = app(ShopeeFlexiOrderAmountResolver::class);
+    $detail = app(ShopeeAdminOpenApiService::class)->getOrderDetail($orderSn, 9999);
+    $orderRow = $detail['response']['order_list'][0];
+    $amounts = $resolver->resolve(9999, $orderSn, $orderRow);
+
+    expect($amounts['inferred_affiliate_currency'] ?? null)->toBe('MYR')
+        ->and($amounts['price_source'])->toBe(ShopeeFlexiOrderAmountResolver::PRICE_SOURCE_CATALOG)
+        ->and($resolver->amountsUsableForSellPrefill($amounts))->toBeFalse();
+
+    /** @var ShopeeFlexiSellPrefillService $prefill */
+    $prefill = app(ShopeeFlexiSellPrefillService::class);
+    $result = $prefill->build(9999, $orderSn);
+
+    expect($result['success'] ?? false)->toBeFalse();
+    expect((string) ($result['message'] ?? ''))->toContain('escrow');
+});
+
+it('uses IDR escrow total for header payable when line allocation is lower', function () {
+    flexiEscrowBaseSetup();
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response(
+            myrOrderDetailResponse('ESCROW-ADJ-01', 29.41, 1),
+        ),
+        'partner.shopeemobile.com/api/v2/payment/get_escrow_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_income' => [
+                    'currency' => 'MYR',
+                    'aff_currency' => 'MYR',
+                    'pri_currency' => 'IDR',
+                    'escrow_amount_pri' => 58811,
+                ],
+            ],
+        ]),
+    ]);
+
+    /** @var ShopeeFlexiSellPrefillService $prefill */
+    $prefill = app(ShopeeFlexiSellPrefillService::class);
+    $result = $prefill->build(9999, 'ESCROW-ADJ-01');
+
+    expect($result['success'] ?? false)->toBeTrue();
+    $items = $result['prefill']['items'] ?? [];
+    $itemsTotal = (float) collect($items)->sum('subtotal');
+    $adjustment = (float) ($result['prefill']['adjustment'] ?? 0);
+
+    expect($itemsTotal)->toBe(58811.0)
+        ->and($adjustment)->toBe(0.0)
+        ->and($itemsTotal + $adjustment)->toBe(58811.0);
+});
+
 it('shows currency escrow snippet and price source on flexi orders lookup', function () {
     $user = User::factory()->create();
     $user->givePermissionTo(['shopee-stock-sync']);

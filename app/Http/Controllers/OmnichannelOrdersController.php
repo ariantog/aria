@@ -1645,11 +1645,26 @@ class OmnichannelOrdersController extends Controller
             return $empty;
         }
 
+        $postUrl = route('omnichannel.orders.flexi-create-sell', ['channel' => 'shopee', 'orderRef' => $orderRef]);
+        $lookup = app(ShopeeFlexiOrderLookupService::class);
+        $preview = $lookup->lookup($shopId, $orderRef, loadDetail: true);
+
+        if ($preview['can_manual_sell'] ?? false) {
+            return [
+                'can_offer' => true,
+                'can_post' => true,
+                'post_url' => $postUrl,
+                'block_reason' => null,
+            ];
+        }
+
         return [
             'can_offer' => true,
-            'can_post' => true,
-            'post_url' => route('omnichannel.orders.flexi-create-sell', ['channel' => 'shopee', 'orderRef' => $orderRef]),
-            'block_reason' => null,
+            'can_post' => false,
+            'post_url' => $postUrl,
+            'block_reason' => filled($preview['manual_sell_block'] ?? null)
+                ? (string) $preview['manual_sell_block']
+                : 'SELL FLEXI ditahan — tunggu order COMPLETED dan escrow IDR tersedia di Shopee.',
         ];
     }
 

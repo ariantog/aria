@@ -69,6 +69,26 @@ class ShopeeSyncInvoicePrefix
         return ShopeeFlexiShop::query()->where('shop_id', $shopId)->exists();
     }
 
+    /**
+     * Checkout currency on the affiliate/export shop (e.g. SPMY → MYR) when order_detail omits currency.
+     */
+    public function flexiAffiliateCurrencyForShop(?int $shopId): ?string
+    {
+        if ($shopId === null || $shopId <= 0 || ! $this->isFlexiExportShop($shopId)) {
+            return null;
+        }
+
+        $prefix = $this->prefixForShopId($shopId);
+        $map = config('shopee_flexi.flexi_affiliate_currencies', []);
+        $currency = $map[$prefix] ?? null;
+
+        if (! is_string($currency) || trim($currency) === '') {
+            return null;
+        }
+
+        return strtoupper(trim($currency));
+    }
+
     public function isIngestShop(?int $shopId): bool
     {
         if ($shopId === null || $shopId <= 0) {
