@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
+use App\Models\MarketplaceWarehouseSync;
 use App\Models\MarketplaceWebhookEvent;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
@@ -124,6 +125,17 @@ class MarketplaceChannelOrderWarehousePersist
             return false;
         }
 
+        $channel = strtolower((string) $order->channel);
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
+            && $this->shopWarehouseResolver->resolveShopeeAriaWarehouseFromPersistedPlatform($order) > 0) {
+            return false;
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK
+            && $this->tikTokListAriaWarehouseResolvableWithoutPayload($order)) {
+            return false;
+        }
+
         return true;
     }
 
@@ -145,7 +157,7 @@ class MarketplaceChannelOrderWarehousePersist
             return [];
         }
 
-        return $this->loadWebhookPayloadsWithWarehouseHint($needing);
+        return $this->loadListWebhookPayloadsByLastEventId($needing);
     }
 
     public function hydrateListPage(EloquentCollection|Collection $orders): void
@@ -606,6 +618,76 @@ class MarketplaceChannelOrderWarehousePersist
             });
 
         return $out;
+    }
+
+    /**
+     * Read-only list path: one webhook row per order via {@see MarketplaceChannelOrder::$last_webhook_event_id}
+     * (matches pre–slim-payload eager load; avoids scanning full webhook history per order_ref).
+     *
+     * @param  Collection<int, MarketplaceChannelOrder>  $orders
+     * @return array<string, array<string, mixed>>
+     */
+    private function loadListWebhookPayloadsByLastEventId(Collection $orders): array
+    {
+        if (! Schema::hasTable('marketplace_webhook_events')) {
+            return [];
+        }
+
+        $eventIds = $orders
+            ->map(fn (MarketplaceChannelOrder $order) => (int) ($order->last_webhook_event_id ?? 0))
+            ->filter(fn (int $id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($eventIds === []) {
+            return [];
+        }
+
+        $out = [];
+        MarketplaceWebhookEvent::query()
+            ->whereIn('id', $eventIds)
+            ->where('signature_ok', true)
+            ->get(['id', 'order_ref', 'payload'])
+            ->each(function (MarketplaceWebhookEvent $event) use (&$out): void {
+                $ref = (string) $event->order_ref;
+                if ($ref === '' || isset($out[$ref])) {
+                    return;
+                }
+
+                $payload = is_array($event->payload) ? $event->payload : null;
+                if ($payload !== null) {
+                    $out[$ref] = $payload;
+                }
+            });
+
+        return $out;
+    }
+
+    private function tikTokListAriaWarehouseResolvableWithoutPayload(MarketplaceChannelOrder $order): bool
+    {
+        $shopRef = trim((string) ($order->shop_ref ?? ''));
+        if ($shopRef === '') {
+            return false;
+        }
+
+        if ($this->shopWarehouseResolver->warehouseIdForShopRef($shopRef) <= 0) {
+            return false;
+        }
+
+        if (! Schema::hasTable('marketplace_warehouse_syncs')) {
+            return true;
+        }
+
+        $mappedPlatformWarehouses = MarketplaceWarehouseSync::query()
+            ->where('channel', MarketplaceWarehouseSync::CHANNEL_TIKTOK)
+            ->where('shop_ref', $shopRef)
+            ->where('warehouse_id', '>', 0)
+            ->where('platform_warehouse_id', '!=', '')
+            ->distinct()
+            ->count('platform_warehouse_id');
+
+        return $mappedPlatformWarehouses <= 1;
     }
 
     /**
