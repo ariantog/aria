@@ -36,8 +36,9 @@ $cards = [
             <p class="mt-1 max-w-3xl text-sm text-gray-600">
                 Shopee, TikTok Shop, dan Tokopedia.
                 <strong class="font-semibold text-gray-800">Verify</strong> mengonfirmasi barang fisik dan membuat transaksi RETURN (stok gudang bertambah).
-                Marketplace listing deduct is <strong class="font-semibold text-gray-800">manual only</strong> — use
-                <strong class="font-semibold text-gray-800">Push marketplace listing</strong> (Shopee + TikTok sellable) and
+                Auto listing marketplace (opsional, default off):
+                <a href="{{ route('omnichannel.settings.index', ['tab' => 'fulfillment']) }}" class="text-blue-700 hover:underline">Settings → Fulfillment</a>.
+                Manual <strong class="font-semibold text-gray-800">Push marketplace listing</strong> (Shopee + TikTok sellable) and
                 <strong class="font-semibold text-gray-800">Push Jubelio stock</strong> (hub adjustment after RETURN is posted) are separate actions.
             </p>
         </div>
