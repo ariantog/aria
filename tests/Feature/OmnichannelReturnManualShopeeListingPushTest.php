@@ -20,7 +20,6 @@ use function Pest\Laravel\post;
 
 beforeEach(function () {
     config([
-        'marketplace.listing_push.return_listing_sync' => false,
     ]);
 });
 

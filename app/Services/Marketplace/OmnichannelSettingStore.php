@@ -21,6 +21,7 @@ class OmnichannelSettingStore
 
     public const KEY_FLEXI_STAGING_MOVE_SYNC_TIKTOK = 'flexi_staging_move_sync_tiktok';
 
+    /** Legacy DB key — return auto-listing removed; value ignored if present. */
     public const KEY_RETURN_VERIFY_BUNDLE_POST_AND_LISTING = 'return_verify_bundle_post_and_listing';
 
     public const KEY_POST_SELL_GATE = 'post_sell_gate';

@@ -13,7 +13,6 @@ use App\Models\TiktokShopSync;
 use App\Services\JubelioService;
 use App\Services\Marketplace\OmnichannelFlexiStagingMovePostSyncSettings;
 use App\Services\Marketplace\OmnichannelOnOrderListingSyncSettings;
-use App\Services\Marketplace\OmnichannelReturnVerifyBundleSettings;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellTestHarnessService;
 use App\Services\Marketplace\OmnichannelPostShippedCronRunService;
@@ -116,8 +115,6 @@ class OmnichannelSettingsController extends Controller
         $flexiPostMoveSync = app(OmnichannelFlexiStagingMovePostSyncSettings::class);
         $flexiStagingMoveSyncJubelio = $flexiPostMoveSync->jubelioEnabled();
         $flexiStagingMoveSyncTiktok = $flexiPostMoveSync->tiktokEnabled();
-        $returnVerifyBundlePostAndListing = app(OmnichannelReturnVerifyBundleSettings::class)
-            ->bundleEnabled();
         $physicalWarehouses = collect();
         if ($tab === 'warehouse') {
             $physicalWarehouses = Addrbook::query()
@@ -152,7 +149,6 @@ class OmnichannelSettingsController extends Controller
             'onOrderCrossChannelListingSync' => $onOrderCrossChannelListingSync,
             'flexiStagingMoveSyncJubelio' => $flexiStagingMoveSyncJubelio,
             'flexiStagingMoveSyncTiktok' => $flexiStagingMoveSyncTiktok,
-            'returnVerifyBundlePostAndListing' => $returnVerifyBundlePostAndListing,
             'physicalWarehouses' => $physicalWarehouses,
             'settingsTableExists' => $settings->tableExists(),
             'shopeeAdminConnection' => $shopeeAdmin->getConnectionStatus(),
@@ -170,8 +166,6 @@ class OmnichannelSettingsController extends Controller
             'listingSyncPushes' => $listingSyncPushes,
             'shopeePushInboxForOrders' => $shopeePushInboxForOrders,
             'listingPushTableExists' => $listingPushTableExists,
-            'returnAutoListingOpsEnabled' => app(OmnichannelReturnVerifyBundleSettings::class)->autoListingEnabled(),
-            'returnListingSyncEnvFallback' => (bool) config('marketplace.listing_push.return_listing_sync', false),
             'canListingQtyTest' => $canListingQtyTest,
             'postSellEnabled' => $postSellEligibility->masterEnabled(),
             'postSellEnvDryRun' => $postSellEligibility->configDryRun(),
@@ -325,25 +319,6 @@ class OmnichannelSettingsController extends Controller
         return redirect()
             ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
             ->with('success', 'On-order cross-channel listing sync disimpan.');
-    }
-
-    public function updateReturnVerifyBundle(Request $request, OmnichannelSettingStore $settings): RedirectResponse
-    {
-        abort_unless(Omnichannel::userCanSettingsEdit($request->user()), 403);
-        abort_unless($settings->tableExists(), 503, 'Migrasi omnichannel_settings belum dijalankan.');
-
-        $validated = $request->validate([
-            'return_verify_bundle_post_and_listing' => ['required', 'in:0,1'],
-        ]);
-
-        $settings->set(
-            OmnichannelSettingStore::KEY_RETURN_VERIFY_BUNDLE_POST_AND_LISTING,
-            $validated['return_verify_bundle_post_and_listing'] === '1' ? '1' : '0',
-        );
-
-        return redirect()
-            ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
-            ->with('success', 'Return auto listing marketplace disimpan.');
     }
 
     public function cutoverChecklistPdf(Request $request, OmnichannelCutoverChecklistPdfService $pdf): Response

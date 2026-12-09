@@ -5,10 +5,9 @@
     <div class="border-b border-gray-100 px-3 py-2.5 dark:border-gray-700">
         <h2 class="text-sm font-medium text-gray-700 dark:text-gray-200">Return listing — read-back audit</h2>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            Auto return listing (ops): <a href="{{ route('omnichannel.settings.index', ['tab' => 'fulfillment']) }}#omnichannel-settings-return-verify-bundle" class="text-blue-700 hover:underline">Settings → Fulfillment</a>
-            toggle <strong>{{ ($returnAutoListingOpsEnabled ?? false) ? 'on' : 'off' }}</strong>
-            — post-verify push untuk semua SKU terhubung (bukan webhook return). Legacy env <code class="text-[10px]">OMNICHANNEL_RETURN_LISTING_SYNC</code>
-            <strong>{{ ($returnListingSyncEnvFallback ?? false) ? 'on' : 'off' }}</strong> hanya fallback maintainer.
+            Return listing marketplace <strong>manual only</strong> — gunakan <strong>Push Shopee listing</strong> / <strong>Push semua channel listing</strong> pada baris
+            <a href="{{ route('omnichannel.returns.index') }}" class="text-blue-700 hover:underline">Omnichannel → Returns</a>.
+            Verify return memposting stok Aria (RETURN); tidak ada auto-push listing setelah Verify atau dari webhook return.
         </p>
     </div>
     <div class="p-3">

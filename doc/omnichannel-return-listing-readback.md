@@ -1,10 +1,10 @@
 # Return listing observability — Shopee read-back & push types
 
-**Pilot flag:** `OMNICHANNEL_RETURN_LISTING_SYNC` (default off) — when on (or Settings → Fulfillment bundle toggle), **post-verify** listing push includes **all linked line SKUs**. Shopee return webhooks do not auto-push listing.
+**Return listing is manual only** — use **Push Shopee listing** / **Push semua channel listing** on **Omnichannel → Returns**. Verify posts RETURN stock only; Shopee return webhooks do not auto-push listing.
 
 ## What Aria records
 
-On Shopee listing **write** (post-verify multi-channel push and manual Returns push), `MarketplaceListingStockPusher`:
+On Shopee listing **write** (manual Returns push and other listing triggers), `MarketplaceListingStockPusher`:
 
 1. **Read** marketplace sellable at `platform_location_id` via Stock Open API `get_model_list` → `marketplace_qty_before`
 2. **Write** `update_stock` with Aria-computed sellable → `requested_qty`

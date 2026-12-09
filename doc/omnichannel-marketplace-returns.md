@@ -7,9 +7,8 @@ Native returns: **`marketplace_channel_orders`** + **Omnichannel → Returns** (
 | # | Step | Toggle? | Effect |
 |---|------|---------|--------|
 | 1 | Marketplace return/cancel signal | No | Queue row only — no stock, no listing API (default) |
-| 2 | Auto marketplace listing push after Verify | **Yes — UI only, default off** | Post-verify listing push only (not `warehouse_item`; no Shopee return webhook deduct) |
-| 3 | **Verify** (physical receipt) | No — always | **RETURN transaction** — stock back in Aria |
-| — | Manual listing row actions | Manual | Push Shopee / semua channel anytime |
+| 2 | **Verify** (physical receipt) | No — always | **RETURN transaction** — stock back in Aria |
+| — | Manual listing row actions | Manual | **Push Shopee listing** / **Push semua channel listing** on Returns (only path for marketplace deduct) |
 
 **No cron** and no CLI batch for live RETURN stock. `omnichannel:post-shipped-orders --returns` requires `--dry-run` (shadow). Cron row `… --returns` is deprecated/inactive.
 
@@ -35,23 +34,18 @@ On **Omnichannel → Returns**, before **Verify**, ops can **exclude** individua
 | Storage | `marketplace_channel_orders.return_excluded_line_keys` — JSON array of stable line keys (`shopee:item:model`, `tiktok:product:sku`, or `sku:…`) |
 | UI | Pending-verify rows with resolvable lines: check **Exclude (Jubelio)**, then **Save line exclusions** (English labels). At least one line must stay included. |
 | Verify / poster | `OmnichannelReturnOrderPoster` filters excluded lines before `OmnichannelPostSellItemMatcher`; warehouse stock moves only for included lines. |
-| Listing push | Manual / auto listing pushes still use full shadow lines (not filtered by exclusions) unless changed in a later task. |
+| Listing push | Manual listing pushes use full shadow lines (not filtered by exclusions) unless changed in a later task. |
 
 Service: `OmnichannelReturnLineExclusions`. Route: `POST …/line-exclusions` (`OmnichannelReturnsController@updateLineExclusions`).
 
-## Listing auto-sync (UI switch only)
+## Listing marketplace deduct (manual only)
 
-**Settings → Fulfillment → Return auto listing — marketplace deduct** (`return_verify_bundle_post_and_listing`, default **off**).
+Automatic return listing was removed. **Verify** posts RETURN stock in Aria only; it does **not** push marketplace sellable.
 
-When **on**:
+- **Manual:** **Push Shopee listing** / **Push semua channel listing** on each Returns row.
+- Shopee return/cancel webhooks **do not** push listing (`OmnichannelReturnShopeeListingCorrector` is permanently off).
 
-- After **Verify**: all-channel listing push (`OmnichannelReturnVerifyBundleFollowUp`)
-
-Shopee return/cancel webhooks **do not** push listing (Shopee does not auto-restock on return; `OmnichannelReturnShopeeListingCorrector` is disabled).
-
-When **off** (aria3 default): manual row pushes only. Keep **`OMNICHANNEL_RETURN_LISTING_SYNC` unset or `false`** and this Fulfillment switch off; use **Push Shopee listing** / **Push semua channel listing** on the Returns row. **Verify still posts RETURN stock** — listing auto-sync is separate.
-
-Ops must **not** use `.env` `OMNICHANNEL_RETURN_LISTING_SYNC` for cutover — legacy code fallback when UI toggle is off.
+Legacy `omnichannel_settings.return_verify_bundle_post_and_listing` and `OMNICHANNEL_RETURN_LISTING_SYNC` are ignored.
 
 Sellable formula, audit, read-back: `doc/omnichannel-return-listing-readback.md`.
 
@@ -62,7 +56,7 @@ Sellable formula, audit, read-back: `doc/omnichannel-return-listing-readback.md`
 ## Code map
 
 - `OmnichannelReturnVerifyPostFollowUp` — RETURN on Verify
-- `OmnichannelReturnVerifyBundleSettings::postVerifyListingEnabled()` — UI toggle OR legacy env (`OMNICHANNEL_RETURN_LISTING_SYNC`) for post-verify only; webhooks always off
+- `OmnichannelReturnVerifyBundleSettings` — auto listing gates always off (manual Returns actions only)
 - `OmnichannelReturnOrderPoster::postOrder` — single-order post; `runBatch` for dry-run harness
 - `ShopeePostShipReturnDetector` — COMPLETED + detail return qty / due date → return gate without overwriting `order_status`
 - `doc/omnichannel-native-sell-post.md` — SELL posting + RETURN env legacy notes
