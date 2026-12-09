@@ -3,11 +3,13 @@
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubeliosync;
+use App\Models\MarketplaceChannelOrder;
 use App\Models\Setting;
 use App\Models\ShopeeFlexiShop;
 use App\Models\Shopeesync;
 use App\Models\User;
 use App\Models\WarehouseItem;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\ShopeeFlexiOrderAmountResolver;
 use App\Services\Marketplace\ShopeeFlexiSellPrefillService;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
@@ -48,6 +50,23 @@ beforeEach(function () {
         ]
     );
 });
+
+function flexiEscrowIndonesiaCompleted(string $orderSn): void
+{
+    MarketplaceChannelOrder::query()->updateOrCreate(
+        [
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            'order_ref' => $orderSn,
+        ],
+        [
+            'shop_ref' => '100',
+            'order_status' => 'COMPLETED',
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+            'updated_at' => now(),
+        ],
+    );
+}
 
 /**
  * @return array{warehouse: Addrbook, customer: Addrbook, item: Item}
@@ -123,6 +142,7 @@ function myrOrderDetailResponse(string $orderSn, float $unitMyr, int $qty = 2): 
 
 it('converts MYR line amounts to IDR when escrow exchange_rate is present', function () {
     flexiEscrowBaseSetup();
+    flexiEscrowIndonesiaCompleted('ESCROW-FX-01');
 
     Http::fake([
         'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response(
@@ -158,6 +178,7 @@ it('converts MYR line amounts to IDR when escrow exchange_rate is present', func
 it('uses catalog IDR prices when MYR order has no exchange_rate', function () {
     $catalogPrice = 120000;
     flexiEscrowBaseSetup($catalogPrice);
+    flexiEscrowIndonesiaCompleted('ESCROW-NO-FX');
 
     Http::fake([
         'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response(
@@ -198,6 +219,7 @@ it('loads IDR escrow from primary shop with MY-wallet order ref when affiliate e
     flexiEscrowBaseSetup();
 
     $orderSn = '2611100ME4E93F';
+    flexiEscrowIndonesiaCompleted($orderSn);
 
     Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderSn) {
         $url = $request->url();
@@ -266,6 +288,7 @@ it('blocks flexi sell when MYR order omits currency and escrow income is empty',
     flexiEscrowBaseSetup();
 
     $orderSn = '261204231TMWH4';
+    flexiEscrowIndonesiaCompleted($orderSn);
 
     Http::fake([
         'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
@@ -315,6 +338,7 @@ it('blocks flexi sell when MYR order omits currency and escrow income is empty',
 
 it('uses IDR escrow total for header payable when line allocation is lower', function () {
     flexiEscrowBaseSetup();
+    flexiEscrowIndonesiaCompleted('ESCROW-ADJ-01');
 
     Http::fake([
         'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response(
@@ -351,6 +375,7 @@ it('shows currency escrow snippet and price source on flexi orders lookup', func
     $user = User::factory()->create();
     $user->givePermissionTo(['shopee-stock-sync']);
     flexiEscrowBaseSetup();
+    flexiEscrowIndonesiaCompleted('UI-MYR-01');
 
     Http::fake([
         'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response(

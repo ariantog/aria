@@ -3,6 +3,7 @@
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubeliosync;
+use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\ShopeeFlexiShop;
@@ -13,6 +14,7 @@ use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\Marketplace\ShopeeFlexiOnOrderListingSync;
+use App\Services\Marketplace\ShopeeFlexiOnOrderFollowUp;
 use App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator;
 
 beforeEach(function () {
@@ -65,6 +67,16 @@ function flexiOnOrderSetup(): array
 it('reserves on_order for flexi shop and auto posts move to staging', function () {
     $setup = flexiOnOrderSetup();
 
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'FLEXI-ON-001',
+        'shop_ref' => '100',
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'updated_at' => now(),
+    ]);
+
     app(ShopeePushWebhookOnOrderApplicator::class)->applyFromShopeeContext(
         9999,
         'FLEXI-ON-001',
@@ -83,7 +95,14 @@ it('reserves on_order for flexi shop and auto posts move to staging', function (
         $setup['pickup']->id,
     );
 
-  expect((float) WarehouseItem::query()
+    MarketplaceChannelOrder::query()
+        ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+        ->where('order_ref', 'FLEXI-ON-001')
+        ->update(['order_status' => 'COMPLETED']);
+
+    app(ShopeeFlexiOnOrderFollowUp::class)->afterDomesticIndonesiaCompleted('FLEXI-ON-001');
+
+    expect((float) WarehouseItem::query()
       ->where('warehouse_id', $setup['pickup']->id)
       ->where('item_id', $setup['item']->id)
       ->value('on_order'))->toBe(2.0)

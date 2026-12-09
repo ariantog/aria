@@ -21,6 +21,7 @@ class ShopeeFlexiStagingMovePoster
         private ShopeeFlexiStagingWarehouse $stagingWarehouse,
         private ShopeeFlexiSellItemMatcher $itemMatcher,
         private TransactionService $transactionService,
+        private ShopeeFlexiIndonesiaCompletedGate $indonesiaCompletedGate,
     ) {}
 
     public function enabled(): bool
@@ -37,10 +38,23 @@ class ShopeeFlexiStagingMovePoster
         string $orderRef,
         int $fromWarehouseId,
         array $lines,
+        ?bool $domesticCompletedKnown = null,
     ): array {
         $result = ['posted' => false, 'skipped' => true, 'move_id' => null, 'error' => null];
 
         if (! $this->enabled() || $shopId <= 0 || trim($orderRef) === '' || $fromWarehouseId <= 0 || $lines === []) {
+            return $result;
+        }
+
+        $skipReason = $this->indonesiaCompletedGate->skipReason($orderRef, $domesticCompletedKnown);
+        if ($skipReason !== null) {
+            $result['error'] = $skipReason;
+            Log::info('FLEXI auto staging move skipped — Indonesia domestic not COMPLETED', [
+                'order_ref' => $orderRef,
+                'shop_id' => $shopId,
+                'reason' => $skipReason,
+            ]);
+
             return $result;
         }
 

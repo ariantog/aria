@@ -23,6 +23,7 @@ class ShopeeFlexiSellPrefillService
         private JubelioSellInvoiceGuard $sellInvoiceGuard,
         private ShopeeFlexiOrderLookupService $orderLookup,
         private ShopeeFlexiStagingWarehouse $stagingWarehouse,
+        private ShopeeFlexiIndonesiaCompletedGate $indonesiaCompletedGate,
     ) {}
 
     /**
@@ -33,6 +34,11 @@ class ShopeeFlexiSellPrefillService
         $orderSn = trim($orderSn);
         if ($shopId <= 0 || $orderSn === '') {
             return ['success' => false, 'message' => 'shop_id dan ordersn wajib.'];
+        }
+
+        $indonesiaBlock = $this->indonesiaCompletedGate->skipReason($orderSn);
+        if ($indonesiaBlock !== null) {
+            return ['success' => false, 'message' => $indonesiaBlock];
         }
 
         $invoice = $this->invoicePrefix->invoiceForOrderSn($shopId, $orderSn);
