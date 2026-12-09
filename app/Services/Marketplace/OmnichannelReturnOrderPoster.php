@@ -25,6 +25,7 @@ class OmnichannelReturnOrderPoster
         private LocationAccessService $locationAccessService,
         private OmnichannelPostSellItemMatcher $itemMatcher,
         private OmnichannelReturnLineExclusions $lineExclusions,
+        private OmnichannelReturnSellPricing $returnSellPricing,
     ) {}
 
     /**
@@ -105,6 +106,10 @@ class OmnichannelReturnOrderPoster
         if ($matched['error'] !== null) {
             return ['posted' => false, 'skipped' => false, 'dry_run' => false, 'error' => $matched['error']];
         }
+
+        $sellPriced = $this->returnSellPricing->applyLinkedSell($sellInvoice, $matched['items']);
+        $matched['items'] = $sellPriced['items'];
+        $matched['adjustment'] = $sellPriced['adjustment'];
 
         if ($dryRun) {
             Log::info('Omnichannel post-return dry-run', [
