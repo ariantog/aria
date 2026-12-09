@@ -579,6 +579,49 @@ it('lists COMPLETED order with existing RETURN transaction on Semua when posted_
         ->whereKey($order->id)->exists())->toBeTrue();
 });
 
+it('invoice search on returns index skips tab stats recount', function () {
+    $user = User::factory()->create(['id' => 1]);
+    ['order' => $order] = seedMarketplaceReturnVerifyFixture();
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', [
+            'status' => 'pending_verification',
+            'invoice' => (string) $order->order_ref,
+        ]))
+        ->assertOk()
+        ->assertSee('>—<', false);
+});
+
+it('invoice filter resolves return transaction via single lookup not order_ref alone', function () {
+    $orderRef = '261202TJVBK6KY';
+    $sellInvoice = 'SP-'.$orderRef;
+    $returnInvoice = 'RT-'.$sellInvoice;
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_RETURN,
+        'invoice' => $returnInvoice,
+        'description' => $sellInvoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+    ]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'COMPLETED',
+        'expected_sell_invoice' => null,
+        'posted_transaction_id' => 1,
+        'posted_return_transaction_id' => 0,
+        'last_event_at' => now()->subDays(60),
+        'first_received_at' => now()->subDays(60),
+        'marketplace_ordered_at' => now()->subDays(60),
+    ]);
+
+    $workflow = app(OmnichannelMarketplaceReturnWorkflow::class);
+    expect($workflow->listQuery(['channel' => 'all', 'invoice' => $returnInvoice])
+        ->whereKey($order->id)->exists())->toBeTrue();
+});
+
 it('existing jubelio return guard regression still blocks duplicate native post', function () {
     config(['marketplace.post_return.require_physical_verify' => false]);
 
