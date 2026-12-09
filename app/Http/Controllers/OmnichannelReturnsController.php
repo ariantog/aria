@@ -60,6 +60,8 @@ class OmnichannelReturnsController extends Controller
         $returnLinesByOrderId = [];
         $sellTxnIdByOrderId = [];
         $canPartialReturnByOrderId = [];
+        $showPartialReturnByOrderId = [];
+        $partialRejectReasonByOrderId = [];
         $lineExclusionsReady = false;
         $partialPrefill = app(OmnichannelReturnPartialPrefillService::class);
         $canReturnTransaction = Transaction::userCanAccessType($request->user(), 'return');
@@ -135,10 +137,13 @@ class OmnichannelReturnsController extends Controller
                     $returnLinesByOrderId[$row->id] = $lineExclusions->previewLines($row, $lineResolver, $itemMatcher);
                 }
 
-                $canPartialReturnByOrderId[$row->id] = $canReturnTransaction
-                    && $verifyColumnsReady
-                    && $partialPrefill->canOffer($row)
-                    && ! ($existingReturnByOrderId[$row->id] ?? null);
+                $showPartial = $partialPrefill->shouldShowPartialAction($row, $verifyColumnsReady, $canReturnTransaction);
+                $showPartialReturnByOrderId[$row->id] = $showPartial;
+                $canPartialReturnByOrderId[$row->id] = $showPartial && $partialPrefill->canOffer($row);
+                if ($showPartial && ! $canPartialReturnByOrderId[$row->id]) {
+                    $partialRejectReasonByOrderId[$row->id] = $partialPrefill->rejectReason($row)
+                        ?? 'Partial RETURN tidak tersedia untuk baris ini.';
+                }
 
                 $postedSellTxnId = (int) ($row->posted_transaction_id ?? 0);
                 if ($postedSellTxnId > 0) {
@@ -189,6 +194,8 @@ class OmnichannelReturnsController extends Controller
             'sellTxnIdByOrderId' => $sellTxnIdByOrderId,
             'lineExclusionsReady' => $lineExclusionsReady,
             'canPartialReturnByOrderId' => $canPartialReturnByOrderId,
+            'showPartialReturnByOrderId' => $showPartialReturnByOrderId,
+            'partialRejectReasonByOrderId' => $partialRejectReasonByOrderId,
             'canReturnTransaction' => $canReturnTransaction,
         ]);
     }
@@ -383,11 +390,13 @@ class OmnichannelReturnsController extends Controller
             return back()->with('error', 'Anda tidak punya izin membuat transaksi RETURN.');
         }
 
-        if (! $partialPrefill->canOffer($marketplaceChannelOrder)) {
-            $message = $partialPrefill->rejectReason($marketplaceChannelOrder)
-                ?? 'Partial RETURN tidak tersedia untuk baris ini.';
-
-            return back()->with('error', $message);
+        $verifyColumnsReady = app(OmnichannelMarketplaceReturnWorkflow::class)->verifyColumnsReady();
+        if (! $partialPrefill->shouldShowPartialAction(
+            $marketplaceChannelOrder,
+            $verifyColumnsReady,
+            Transaction::userCanAccessType($request->user(), 'return'),
+        )) {
+            return back()->with('error', 'Partial RETURN tidak tersedia untuk baris ini.');
         }
 
         $result = $partialPrefill->build($marketplaceChannelOrder);

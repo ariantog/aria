@@ -6,6 +6,7 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\Transaction;
+use App\Models\TransactionDetail;
 use Carbon\Carbon;
 
 /**
@@ -55,7 +56,7 @@ class OmnichannelReturnPartialPrefillService
             return 'Invoice jual tidak ditemukan.';
         }
 
-        if ($this->eligibility->alreadyPosted($order)) {
+        if ($this->partialNativeWorkflowBlocks($order)) {
             return 'Transaksi retur sudah ada.';
         }
 
@@ -64,17 +65,42 @@ class OmnichannelReturnPartialPrefillService
             return 'Customer channel tidak ditemukan untuk gudang.';
         }
 
-        $rawLines = $this->lineResolver->linesForOrder($order);
-        if ($rawLines === []) {
-            return 'Baris item tidak ditemukan (shadow/reservasi).';
-        }
-
-        $matched = $this->itemMatcher->match((string) $order->channel, $rawLines, (string) ($order->shop_ref ?? ''));
+        $matched = $this->resolveMatchedItems($order);
         if ($matched['error'] !== null) {
             return $matched['error'];
         }
 
         return null;
+    }
+
+    /**
+     * Partial manual entry blocks only when this native row is already posted — not when another
+     * RETURN exists on the linked sell (ops remove lines in the form).
+     */
+    private function partialNativeWorkflowBlocks(MarketplaceChannelOrder $order): bool
+    {
+        if ((int) ($order->posted_return_transaction_id ?? 0) > 0) {
+            return true;
+        }
+
+        return $this->workflow->workflowStatus($order) === OmnichannelMarketplaceReturnWorkflow::STATUS_POSTED;
+    }
+
+    public function shouldShowPartialAction(MarketplaceChannelOrder $order, bool $verifyColumnsReady, bool $canReturnTransaction): bool
+    {
+        if (! $canReturnTransaction || ! $verifyColumnsReady) {
+            return false;
+        }
+
+        $status = $this->workflow->workflowStatus($order);
+        if (! in_array($status, [
+            OmnichannelMarketplaceReturnWorkflow::STATUS_PENDING_VERIFICATION,
+            OmnichannelMarketplaceReturnWorkflow::STATUS_VERIFIED,
+        ], true)) {
+            return false;
+        }
+
+        return ! $this->partialNativeWorkflowBlocks($order);
     }
 
     public function canOffer(MarketplaceChannelOrder $order): bool
@@ -104,8 +130,7 @@ class OmnichannelReturnPartialPrefillService
         $customerId = $this->customerResolver->customerIdForOrder($order);
         $sellInvoice = $this->eligibility->resolveLinkedSellInvoice($order);
 
-        $rawLines = $this->lineResolver->linesForOrder($order);
-        $matched = $this->itemMatcher->match((string) $order->channel, $rawLines, (string) ($order->shop_ref ?? ''));
+        $matched = $this->resolveMatchedItems($order);
         if ($matched['error'] !== null) {
             return ['success' => false, 'message' => $matched['error']];
         }
@@ -206,5 +231,123 @@ class OmnichannelReturnPartialPrefillService
                 'omnichannel_return_order_id' => (int) $order->id,
             ],
         ];
+    }
+
+    /**
+     * @return array{error: ?string, items: list<array<string, mixed>>}
+     */
+    private function resolveMatchedItems(MarketplaceChannelOrder $order): array
+    {
+        $rawLines = $this->lineResolver->linesForOrder($order);
+        if ($rawLines !== []) {
+            $matched = $this->itemMatcher->match((string) $order->channel, $rawLines, (string) ($order->shop_ref ?? ''));
+
+            return [
+                'error' => $matched['error'],
+                'items' => $matched['items'],
+            ];
+        }
+
+        return $this->matchedItemsFromLinkedSell($order);
+    }
+
+    /**
+     * When marketplace shadow/reservation lines are empty, build lines from linked SELL details.
+     * Return payload / shadow qty (if any) overrides sell qty per SKU.
+     *
+     * @return array{error: ?string, items: list<array<string, mixed>>}
+     */
+    private function matchedItemsFromLinkedSell(MarketplaceChannelOrder $order): array
+    {
+        $sellInvoice = $this->eligibility->resolveLinkedSellInvoice($order);
+        if ($sellInvoice === '') {
+            return ['error' => 'Baris item tidak ditemukan (shadow/reservasi).', 'items' => []];
+        }
+
+        $sell = Transaction::query()
+            ->where('type', Transaction::TYPE_SELL)
+            ->where('invoice', $sellInvoice)
+            ->orderByDesc('id')
+            ->first();
+
+        if ($sell === null) {
+            return ['error' => 'Baris item tidak ditemukan (shadow/reservasi).', 'items' => []];
+        }
+
+        $details = TransactionDetail::query()
+            ->where('transaction_id', $sell->id)
+            ->get();
+
+        if ($details->isEmpty()) {
+            return ['error' => 'Baris item tidak ditemukan (shadow/reservasi).', 'items' => []];
+        }
+
+        $returnQtyBySku = $this->returnQuantityOverlayBySku($order);
+
+        $itemIds = $details->pluck('item_id')->map(fn ($id) => (int) $id)->filter(fn (int $id) => $id > 0)->unique()->values()->all();
+        /** @var \Illuminate\Support\Collection<int, Item> $itemsById */
+        $itemsById = Item::query()
+            ->whereIn('id', $itemIds)
+            ->get()
+            ->keyBy('id');
+
+        $items = [];
+        foreach ($details as $detail) {
+            $itemId = (int) $detail->item_id;
+            $item = $itemsById->get($itemId);
+            if ($item === null) {
+                continue;
+            }
+
+            $sku = strtoupper(trim((string) $item->code));
+            $sellQty = abs((float) $detail->quantity);
+            $qty = $returnQtyBySku[$sku] ?? $sellQty;
+            if ($qty <= 0) {
+                continue;
+            }
+
+            $detailQty = abs((float) $detail->quantity);
+            $unit = $detailQty > 0
+                ? abs((float) $detail->total) / $detailQty
+                : abs((float) $detail->price);
+            $lineSubtotal = round($unit * $qty, 2);
+
+            $items[] = [
+                'itemId' => $itemId,
+                'code' => (string) $item->code,
+                'quantity' => $qty,
+                'price' => $unit,
+                'subtotal' => $lineSubtotal,
+            ];
+        }
+
+        if ($items === []) {
+            return ['error' => 'Baris item tidak ditemukan (shadow/reservasi).', 'items' => []];
+        }
+
+        return ['error' => null, 'items' => $items];
+    }
+
+    /**
+     * @return array<string, float> uppercase SKU => qty
+     */
+    private function returnQuantityOverlayBySku(MarketplaceChannelOrder $order): array
+    {
+        $overlayLines = $this->lineResolver->persistedLinesForOrder($order);
+        if ($overlayLines === []) {
+            $overlayLines = $this->lineResolver->linesForOrder($order, allowLiveMarketplaceApi: true);
+        }
+
+        $bySku = [];
+        foreach ($overlayLines as $line) {
+            $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
+            $qty = (float) ($line['qty'] ?? 0);
+            if ($sku === '' || $qty <= 0) {
+                continue;
+            }
+            $bySku[$sku] = ($bySku[$sku] ?? 0) + $qty;
+        }
+
+        return $bySku;
     }
 }

@@ -315,13 +315,28 @@ $cards = [
                                 </button>
                             </form>
                             @endif
-                            @if(($canPartialReturnByOrderId[$row->id] ?? false))
+                            @if(($showPartialReturnByOrderId[$row->id] ?? false))
+                            @php
+                                $partialEnabled = (bool) ($canPartialReturnByOrderId[$row->id] ?? false);
+                                $partialRejectHint = $partialRejectReasonByOrderId[$row->id] ?? null;
+                                $partialTitle = $partialEnabled
+                                    ? 'Buka form RETURN — hapus baris yang tidak diterima fisik, lalu submit manual'
+                                    : ($partialRejectHint ?? 'Partial RETURN belum bisa diprefill');
+                            @endphp
                             <a href="{{ route('omnichannel.returns.partial-return', $row) }}"
-                               class="rounded border border-violet-300 bg-violet-50 px-2 py-1 text-xs font-medium text-violet-900 hover:bg-violet-100"
-                               title="Buka form RETURN — hapus baris yang tidak diterima fisik, lalu submit manual"
-                               data-testid="omnichannel-returns-partial-{{ $row->id }}">
+                               @class([
+                                   'rounded border px-2 py-1 text-xs font-medium',
+                                   'border-violet-300 bg-violet-50 text-violet-900 hover:bg-violet-100' => $partialEnabled,
+                                   'border-violet-200 bg-violet-50/60 text-violet-700 opacity-80 hover:bg-violet-100/80' => ! $partialEnabled,
+                               ])
+                               title="{{ $partialTitle }}"
+                               data-testid="omnichannel-returns-partial-{{ $row->id }}"
+                               @if(! $partialEnabled) aria-disabled="true" @endif>
                                 Partial
                             </a>
+                            @if($showVerifyAction && $partialRejectHint && ! $partialEnabled)
+                            <span class="w-full text-right text-[10px] text-violet-800/80" data-testid="omnichannel-returns-partial-hint-{{ $row->id }}">{{ $partialRejectHint }}</span>
+                            @endif
                             @endif
                             @if($existingReturnId && $workflowStatus !== 'posted' && $workflowStatus !== 'dismissed')
                             <form method="POST" action="{{ route('omnichannel.returns.link-existing', $row) }}" class="inline"
