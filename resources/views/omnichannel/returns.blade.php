@@ -84,6 +84,62 @@ $cards = [
     @if(!$tableReady)
     <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-6 text-sm text-amber-900">Tabel marketplace belum tersedia — jalankan migrasi.</div>
     @else
+    @php
+        $deferTabStats = (bool) ($deferTabStats ?? false);
+        $statsQuery = array_filter([
+            'channel' => ($filters['channel'] ?? 'all') !== 'all' ? $filters['channel'] : null,
+            'date_from' => $filters['date_from'] ?? null,
+            'date_to' => $filters['date_to'] ?? null,
+        ], fn ($v) => $v !== null && $v !== '');
+    @endphp
+    <div class="flex flex-col gap-1"
+         @if($deferTabStats)
+         x-data="{
+             stats: @js($stats),
+             loading: true,
+             error: false,
+             statsUrl: @js(route('omnichannel.returns.stats', $statsQuery)),
+             loadStats() {
+                 fetch(this.statsUrl, {
+                     headers: {
+                         Accept: 'application/json',
+                         'X-Requested-With': 'XMLHttpRequest',
+                     },
+                     credentials: 'same-origin',
+                 })
+                     .then((response) => {
+                         if (! response.ok) {
+                             throw new Error('stats failed');
+                         }
+                         return response.json();
+                     })
+                     .then((data) => {
+                         this.stats = data;
+                         this.loading = false;
+                     })
+                     .catch(() => {
+                         this.loading = false;
+                         this.error = true;
+                     });
+             },
+             isLoading() {
+                 return this.loading;
+             },
+             hasError() {
+                 return this.error && ! this.loading;
+             },
+             displayCount(key) {
+                 if (this.loading) {
+                     return '';
+                 }
+                 if (this.error || this.stats[key] === null || this.stats[key] === undefined) {
+                     return '—';
+                 }
+                 return new Intl.NumberFormat().format(this.stats[key]);
+             },
+         }"
+         x-init="loadStats()"
+         @endif>
     <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         @foreach($cards as $card)
         @php $isActive = $status === $card['key'] || ($status === '' && $card['key'] === 'pending_verification'); @endphp
@@ -91,9 +147,26 @@ $cards = [
            class="rounded-lg border-l-4 {{ $card['border'] }} {{ $card['bg'] }} p-3 shadow-sm {{ $isActive ? 'ring-2 ring-offset-1 ring-gray-400' : '' }}"
            data-testid="omnichannel-returns-tab-{{ $card['key'] }}">
             <p class="text-[10px] font-semibold uppercase opacity-80">{{ $card['title'] }}</p>
+            @if($deferTabStats)
+            <p class="text-2xl font-bold tabular-nums">
+                <span x-show="isLoading()" x-cloak class="inline-flex items-center gap-1.5" data-testid="omnichannel-returns-tab-stats-loading">
+                    <span class="inline-block h-7 w-12 animate-pulse rounded bg-black/10"></span>
+                    <svg class="h-4 w-4 animate-spin text-current opacity-60" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                    </svg>
+                </span>
+                <span x-show="! isLoading()" x-text="displayCount(@js($card['key']))"></span>
+            </p>
+            @else
             <p class="text-2xl font-bold">{{ ($statsSkipped ?? false) || ! isset($stats[$card['key']]) || $stats[$card['key']] === null ? '—' : number_format($stats[$card['key']]) }}</p>
+            @endif
         </a>
         @endforeach
+    </div>
+    @if($deferTabStats)
+    <p x-show="hasError()" x-cloak class="text-[11px] text-gray-500" data-testid="omnichannel-returns-tab-stats-error">Tab counts unavailable — refresh or use Filter to retry.</p>
+    @endif
     </div>
 
     <div class="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-sm">

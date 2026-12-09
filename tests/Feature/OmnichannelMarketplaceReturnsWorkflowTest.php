@@ -612,7 +612,46 @@ it('returns index skips tab stats by default for production load time', function
     actingAs($user)
         ->get(route('omnichannel.returns.index'))
         ->assertOk()
-        ->assertSee('>—<', false);
+        ->assertSee('data-testid="omnichannel-returns-tab-stats-loading"', false);
+});
+
+it('returns stats json endpoint returns integer tab counts', function () {
+    $user = User::factory()->create(['id' => 1]);
+    seedMarketplaceReturnVerifyFixture();
+
+    actingAs($user)
+        ->getJson(route('omnichannel.returns.stats'))
+        ->assertOk()
+        ->assertJsonStructure([
+            'pending_verification',
+            'verified',
+            'posted',
+            'dismissed',
+            'all',
+        ])
+        ->assertJson(fn ($json) => $json
+            ->whereType('pending_verification', 'integer')
+            ->whereType('verified', 'integer')
+            ->whereType('posted', 'integer')
+            ->whereType('dismissed', 'integer')
+            ->whereType('all', 'integer')
+        );
+});
+
+it('returns stats json returns null placeholders when invoice filter is set', function () {
+    $user = User::factory()->create(['id' => 1]);
+    ['order' => $order] = seedMarketplaceReturnVerifyFixture();
+
+    actingAs($user)
+        ->getJson(route('omnichannel.returns.stats', ['invoice' => (string) $order->order_ref]))
+        ->assertOk()
+        ->assertJson([
+            'pending_verification' => null,
+            'verified' => null,
+            'posted' => null,
+            'dismissed' => null,
+            'all' => null,
+        ]);
 });
 
 it('lists tiktok cancel after in-transit sell on pending verification tab', function () {
