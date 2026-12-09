@@ -334,6 +334,55 @@ it('verify posts return with linked sell payable not marketplace line list amoun
         ->and((float) $returnDetail->total)->toBe(169000.0);
 });
 
+it('invoice search on returns index bypasses workflow status tab filter', function () {
+    $user = User::factory()->create(['id' => 1]);
+    ['order' => $order] = seedMarketplaceReturnVerifyFixture();
+    $orderRef = (string) $order->order_ref;
+    $workflow = app(OmnichannelMarketplaceReturnWorkflow::class);
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', ['status' => 'pending_verification', 'channel' => 'all']))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-returns-verify-'.$order->id.'"', false);
+
+    post(route('omnichannel.returns.verify', $order))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    $order->refresh();
+    expect($order->return_verified_at)->not->toBeNull();
+
+    $rowTestId = 'data-testid="omnichannel-returns-row-'.$order->id.'"';
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', ['status' => 'pending_verification', 'channel' => 'all']))
+        ->assertOk()
+        ->assertDontSee($rowTestId, false);
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', [
+            'status' => 'pending_verification',
+            'channel' => 'all',
+            'invoice' => $orderRef,
+        ]))
+        ->assertOk()
+        ->assertSee($rowTestId, false);
+
+    $withInvoice = $workflow->listQuery([
+        'status' => 'pending_verification',
+        'channel' => 'all',
+        'invoice' => $orderRef,
+    ]);
+    expect($withInvoice->whereKey($order->id)->exists())->toBeTrue();
+
+    $withoutInvoice = $workflow->listQuery([
+        'status' => 'pending_verification',
+        'channel' => 'all',
+        'invoice' => '',
+    ]);
+    expect($withoutInvoice->whereKey($order->id)->exists())->toBeFalse();
+});
+
 it('verify button on returns page posts return in one step', function () {
     $user = User::factory()->create(['id' => 1]);
     ['order' => $order] = seedMarketplaceReturnVerifyFixture();

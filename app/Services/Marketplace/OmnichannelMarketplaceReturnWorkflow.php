@@ -146,9 +146,12 @@ class OmnichannelMarketplaceReturnWorkflow
 
         $this->applyNativeChannelScope($query, $filters['channel'] ?? 'all');
         $this->applyReturnSignalScope($query);
-        $this->applyWorkflowStatusFilter($query, $filters['status'] ?? self::STATUS_PENDING_VERIFICATION);
 
         $invoice = trim((string) ($filters['invoice'] ?? ''));
+        if ($invoice === '') {
+            $this->applyWorkflowStatusFilter($query, $filters['status'] ?? self::STATUS_PENDING_VERIFICATION);
+        }
+
         if ($invoice !== '') {
             $query->where(function (Builder $inner) use ($invoice) {
                 $inner->where('order_ref', 'like', '%'.$invoice.'%');
