@@ -6,12 +6,14 @@ use App\Models\Jubelioorder;
 use App\Models\Jubeliosync;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\Transaction;
+use App\Models\TransactionDetail;
 use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelReturnOrderPoster;
+use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\post;
 
@@ -19,6 +21,9 @@ beforeEach(function () {
     config([
         'marketplace.post_sell.enabled' => true,
         'marketplace.post_sell.dry_run' => false,
+        'marketplace.post_sell.gate' => 'shipped',
+        'marketplace.post_sell.max_age_days' => 30,
+        'marketplace.post_sell.channels' => ['shopee', 'tiktok', 'tokopedia'],
         'marketplace.post_return.enabled' => true,
         'marketplace.post_return.dry_run' => false,
         'marketplace.post_return.require_physical_verify' => true,
@@ -226,6 +231,107 @@ it('verify posts return after backfilling sell for TO_RETURN without native sell
         ->and(Transaction::query()->where('invoice', $sellInvoice)->where('type', Transaction::TYPE_SELL)->exists())->toBeTrue()
         ->and(Transaction::query()->where('invoice', $returnInvoice)->exists())->toBeTrue()
         ->and((int) $order->posted_return_transaction_id)->toBeGreaterThan(0);
+});
+
+it('verify posts return with linked sell payable not marketplace line list amounts', function () {
+    $user = User::factory()->create(['id' => 1]);
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'RET-VALUE-SKU',
+        'price' => 50000,
+        'shopee_item_id' => 88002,
+        'shopee_model_id' => 99002,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 5,
+        'on_order' => 0,
+    ]);
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Shopee Return',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    seedNativeShopCustomerMapping(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
+    $orderRef = '241128VALUERET';
+
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 9001,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'SHIPPED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [[
+                'sku' => 'RET-VALUE-SKU',
+                'qty' => 2,
+                'amount' => 169000,
+                'shopee_item_id' => 88002,
+                'shopee_model_id' => 99002,
+            ]],
+            'line_count' => 1,
+            'total_amount' => 129000,
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $sellOrder = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now()->subHour(),
+        'first_received_at' => now()->subDays(2),
+        'marketplace_ordered_at' => now()->subDays(2),
+    ]);
+
+    expect(app(OmnichannelShippedOrderPoster::class)->postOrder($sellOrder->fresh(), false)['posted'])->toBeTrue();
+
+    $sell = Transaction::query()->where('invoice', 'SP-'.$orderRef)->first();
+    expect($sell)->not->toBeNull()
+        ->and(abs((int) $sell->total))->toBe(129000)
+        ->and((float) $sell->adjustment)->toBe(-40000.0);
+
+    $sellOrder->refresh();
+    $sellOrder->forceFill([
+        'order_status' => 'TO_RETURN',
+        'last_event_at' => now(),
+    ])->save();
+
+    MarketplaceOrderShadow::query()
+        ->where('external_order_sn', $orderRef)
+        ->update(['channel_status' => 'TO_RETURN']);
+
+    actingAs($user)
+        ->post(route('omnichannel.returns.verify', $sellOrder))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    $returnTxn = Transaction::query()->where('invoice', 'RT-SP-'.$orderRef)->first();
+    expect($returnTxn)->not->toBeNull()
+        ->and(abs((int) $returnTxn->total))->toBe(129000)
+        ->and((float) $returnTxn->adjustment)->toBe(-40000.0);
+
+    $returnDetail = TransactionDetail::query()->where('transaction_id', $returnTxn->id)->first();
+    expect($returnDetail)->not->toBeNull()
+        ->and((float) $returnDetail->price)->toBe(84500.0)
+        ->and((float) $returnDetail->total)->toBe(169000.0);
 });
 
 it('verify button on returns page posts return in one step', function () {
