@@ -6,6 +6,7 @@ use App\Models\MarketplaceOrderShadow;
 use App\Models\Omnichannel;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher;
+use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\ShopeeOrderShadowRecorder;
 use App\Services\PermissionGenerator;
 use Illuminate\Support\Facades\Bus;
@@ -143,6 +144,32 @@ it('shopee detail Update refreshes channel order and enqueues enrich when still 
         ->and($order->detail_enriched_at)->toBeNull();
 
     Bus::assertNothingDispatched();
+});
+
+it('shopee refresh succeeds when channel order exists without shadow row', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo(Omnichannel::getPermissions()['view']);
+
+    $orderRef = 'SHOPEE-CHANNEL-ONLY-REFRESH';
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => '76610113',
+        'order_status' => 'COMPLETED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $this->mock(OmnichannelOrdersPageRefreshService::class, function ($mock) use ($order): void {
+        $mock->shouldReceive('refreshOne')
+            ->once()
+            ->withArgs(fn ($arg) => $arg->id === $order->id);
+    });
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.shopee.refresh', $orderRef))
+        ->assertRedirect(route('omnichannel.shopee.show', $orderRef))
+        ->assertSessionHas('success');
 });
 
 it('renders Update button on shopee detail page', function () {

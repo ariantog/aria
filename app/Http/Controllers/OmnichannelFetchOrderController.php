@@ -122,6 +122,7 @@ class OmnichannelFetchOrderController extends Controller
             'return_signal' => (bool) ($result['return_signal'] ?? false),
             'webhook_event' => (bool) ($result['webhook_event'] ?? false),
             'skipped_duplicate' => (bool) ($result['skipped_duplicate'] ?? false),
+            'refreshed_from_api' => (bool) ($result['refreshed_from_api'] ?? false),
             'repaired' => (bool) ($result['repaired'] ?? false),
             'warning' => filled($result['warning'] ?? null) ? trim((string) $result['warning']) : null,
         ];

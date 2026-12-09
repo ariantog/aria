@@ -33,6 +33,7 @@ class MarketplaceOrderRefPullService
      *   inbox_event: bool,
      *   return_signal: bool,
      *   skipped_duplicate: bool,
+     *   refreshed_from_api: bool,
      *   repaired: bool,
      *   unified_storage_active: bool,
      *   warning: string|null,
@@ -59,6 +60,7 @@ class MarketplaceOrderRefPullService
             'inbox_event' => false,
             'return_signal' => false,
             'skipped_duplicate' => false,
+            'refreshed_from_api' => false,
             'repaired' => false,
             'unified_storage_active' => (bool) config('marketplace.webhook.unified_storage', false),
             'warning' => null,
@@ -105,6 +107,7 @@ class MarketplaceOrderRefPullService
                     'shadow' => (bool) ($pull['shadow'] ?? false),
                     'jubelio_placeholder' => (bool) ($pull['jubelio_placeholder'] ?? false),
                     'skipped_duplicate' => (bool) ($pull['skipped_duplicate'] ?? false),
+                    'refreshed_from_api' => (bool) ($pull['refreshed_from_api'] ?? false),
                     'repaired' => (bool) ($pull['repaired'] ?? false),
                 ]);
             } else {
@@ -147,7 +150,11 @@ class MarketplaceOrderRefPullService
         $result['outcome'] = $this->resolveOutcome($result);
 
         if ($result['skipped_duplicate']) {
-            $result['warning'] = trim(($result['warning'] ?? '').' Snapshot sudah ada di unified storage — tidak ada baris atau side effect baru.');
+            if ($result['refreshed_from_api']) {
+                $result['warning'] = trim(($result['warning'] ?? '').' Snapshot webhook tidak diduplikasi — shadow dan Current orders diperbarui dari API (sinyal return dicek ulang).');
+            } else {
+                $result['warning'] = trim(($result['warning'] ?? '').' Snapshot sudah ada di unified storage — tidak ada baris atau side effect baru.');
+            }
         } elseif ($result['repaired']) {
             $result['warning'] = trim(($result['warning'] ?? '').' Webhook event sudah ada; baris Current orders diperbaiki tanpa event duplikat.');
         }
@@ -167,7 +174,7 @@ class MarketplaceOrderRefPullService
      *   channel: string,
      *   shop_ref: string|null,
      *   results: list<array<string, mixed>>,
-     *   summary: array{total: int, ok: int, skipped_duplicate: int, repaired: int, error: int},
+     *   summary: array{total: int, ok: int, skipped_duplicate: int, refreshed: int, repaired: int, error: int},
      *   error: string|null,
      * }
      */
@@ -184,7 +191,7 @@ class MarketplaceOrderRefPullService
                 'channel' => strtolower(trim($channel)),
                 'shop_ref' => $shopRef,
                 'results' => [],
-                'summary' => ['total' => 0, 'ok' => 0, 'skipped_duplicate' => 0, 'repaired' => 0, 'error' => 0],
+                'summary' => ['total' => 0, 'ok' => 0, 'skipped_duplicate' => 0, 'refreshed' => 0, 'repaired' => 0, 'error' => 0],
                 'error' => 'Tidak ada order ref valid di daftar.',
             ];
         }
@@ -196,13 +203,13 @@ class MarketplaceOrderRefPullService
                 'channel' => strtolower(trim($channel)),
                 'shop_ref' => $shopRef,
                 'results' => [],
-                'summary' => ['total' => count($normalized), 'ok' => 0, 'skipped_duplicate' => 0, 'repaired' => 0, 'error' => 0],
+                'summary' => ['total' => count($normalized), 'ok' => 0, 'skipped_duplicate' => 0, 'refreshed' => 0, 'repaired' => 0, 'error' => 0],
                 'error' => "Maksimal {$maxRefs} order ref per batch — persingkat daftar.",
             ];
         }
 
         $results = [];
-        $summary = ['total' => count($normalized), 'ok' => 0, 'skipped_duplicate' => 0, 'repaired' => 0, 'error' => 0];
+        $summary = ['total' => count($normalized), 'ok' => 0, 'skipped_duplicate' => 0, 'refreshed' => 0, 'repaired' => 0, 'error' => 0];
 
         foreach ($normalized as $index => $orderRef) {
             if ($index > 0 && $delayMs > 0) {
@@ -216,7 +223,9 @@ class MarketplaceOrderRefPullService
                 $summary['error']++;
             } else {
                 $summary['ok']++;
-                if ($row['skipped_duplicate']) {
+                if ($row['outcome'] === 'refreshed' || ($row['refreshed_from_api'] ?? false)) {
+                    $summary['refreshed']++;
+                } elseif ($row['skipped_duplicate']) {
                     $summary['skipped_duplicate']++;
                 }
                 if ($row['repaired']) {
@@ -271,6 +280,9 @@ class MarketplaceOrderRefPullService
     {
         if ($result['error'] !== null) {
             return 'error';
+        }
+        if (($result['refreshed_from_api'] ?? false) && ($result['skipped_duplicate'] ?? false)) {
+            return 'refreshed';
         }
         if ($result['skipped_duplicate'] ?? false) {
             return 'skipped_duplicate';

@@ -5,17 +5,27 @@
     if ($result === [] || ($result['batch'] ?? false) || ! ($result['ok'] ?? false)) {
         return;
     }
-    $skippedDuplicate = (bool) ($result['skipped_duplicate'] ?? false);
+    $outcome = (string) ($result['outcome'] ?? '');
+    $refreshedFromApi = (bool) ($result['refreshed_from_api'] ?? false) || $outcome === 'refreshed';
+    $skippedDuplicate = (bool) ($result['skipped_duplicate'] ?? false) && ! $refreshedFromApi;
     $repaired = (bool) ($result['repaired'] ?? false);
-    $panelBorder = $skippedDuplicate ? 'border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-900/40' : ($repaired ? 'border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30' : 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950/30');
-    $titleClass = $skippedDuplicate ? 'text-gray-900 dark:text-gray-100' : ($repaired ? 'text-amber-900 dark:text-amber-100' : 'text-green-900 dark:text-green-100');
-    $title = $skippedDuplicate
+    $panelBorder = $refreshedFromApi
+        ? 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950/30'
+        : ($skippedDuplicate ? 'border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-900/40' : ($repaired ? 'border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30' : 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950/30'));
+    $titleClass = $refreshedFromApi
+        ? 'text-green-900 dark:text-green-100'
+        : ($skippedDuplicate ? 'text-gray-900 dark:text-gray-100' : ($repaired ? 'text-amber-900 dark:text-amber-100' : 'text-green-900 dark:text-green-100'));
+    $title = $refreshedFromApi
+        ? 'Snapshot diperbarui dari API'
+        : ($skippedDuplicate
         ? 'Snapshot sudah ada — tidak ada duplikat'
-        : ($repaired ? 'Channel order diperbaiki dari event yang ada' : 'Order berhasil ditarik dari API');
-    $subtitle = $skippedDuplicate
+        : ($repaired ? 'Channel order diperbaiki dari event yang ada' : 'Order berhasil ditarik dari API'));
+    $subtitle = $refreshedFromApi
+        ? 'Webhook tidak diduplikasi; shadow, Current orders, dan sinyal return dicek ulang dari get_order_detail.'
+        : ($skippedDuplicate
         ? 'API dicek; webhook + Current orders untuk snapshot ini sudah lengkap.'
         : ($repaired ? 'Webhook event tidak diduplikasi; baris summary dibuat/ diperbarui.'
-        : 'Baris unified diperbarui — sama seperti webhook masuk.');
+        : 'Baris unified diperbarui — sama seperti webhook masuk.'));
     $channel = (string) ($result['channel'] ?? '');
     $orderRef = (string) ($result['order_ref'] ?? '');
     $status = (string) ($result['order_status'] ?? '—');

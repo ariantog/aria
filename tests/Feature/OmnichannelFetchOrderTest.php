@@ -2,6 +2,7 @@
 
 use App\Models\Addrbook;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\Setting;
@@ -300,10 +301,85 @@ it('skips duplicate shopee fetch when webhook snapshot and channel order already
         ->and($first['skipped_duplicate'])->toBeFalse()
         ->and($second['ok'])->toBeTrue()
         ->and($second['skipped_duplicate'])->toBeTrue()
-        ->and($second['outcome'])->toBe('skipped_duplicate')
+        ->and($second['refreshed_from_api'])->toBeTrue()
+        ->and($second['outcome'])->toBe('refreshed')
         ->and($second['webhook_event'])->toBeFalse();
 
     expect(MarketplaceWebhookEvent::query()->where('order_ref', 'FETCH-DEDUP-001')->count())->toBe(1);
+});
+
+it('refreshes duplicate shopee fetch from API and detects COMPLETED post-ship return signal', function () {
+    if (! Schema::hasTable('shopee_syncs')) {
+        $this->markTestSkipped('shopee_syncs missing');
+    }
+
+    config([
+        'marketplace.post_return.channels' => ['shopee'],
+        'services.shopee_push.shadow_enabled' => true,
+    ]);
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    Shopeesync::query()->create([
+        'shop_id' => 501,
+        'warehouse_id' => $warehouse->id,
+    ]);
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => '501',
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDPICK',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    $updateTime = 1_700_010_000;
+    $detailFixture = [
+        'error' => '',
+        'response' => [
+            'order_list' => [
+                [
+                    'order_sn' => '261202TJVBK6KY',
+                    'order_status' => 'COMPLETED',
+                    'update_time' => $updateTime,
+                    'return_request_due_date' => 1_700_099_000,
+                    'item_list' => [
+                        [
+                            'model_sku' => 'SKU-RET-1',
+                            'model_quantity_purchased' => 1,
+                            'return_requested_qty' => 1,
+                            'product_location_id' => ['IDPICK'],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ];
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response($detailFixture),
+    ]);
+
+    $service = app(MarketplaceOrderRefPullService::class);
+    $first = $service->pull('shopee', '261202TJVBK6KY', '501');
+    $second = $service->pull('shopee', '261202TJVBK6KY', '501');
+
+    expect($first['ok'])->toBeTrue()
+        ->and($first['skipped_duplicate'])->toBeFalse()
+        ->and($second['ok'])->toBeTrue()
+        ->and($second['skipped_duplicate'])->toBeTrue()
+        ->and($second['refreshed_from_api'])->toBeTrue()
+        ->and($second['outcome'])->toBe('refreshed')
+        ->and($second['return_signal'])->toBeTrue()
+        ->and($second['order_status'])->toBe('COMPLETED');
+
+    $shadow = MarketplaceOrderShadow::query()
+        ->where('external_order_sn', '261202TJVBK6KY')
+        ->first();
+
+    expect($shadow)->not->toBeNull()
+        ->and($shadow->channel_status)->toBe('COMPLETED')
+        ->and($shadow->channel_payload)->toBeArray();
+
+    expect(MarketplaceWebhookEvent::query()->where('order_ref', '261202TJVBK6KY')->count())->toBe(1);
 });
 
 it('batch pull normalizes refs and returns per-row summary', function () {
@@ -342,8 +418,9 @@ it('batch pull normalizes refs and returns per-row summary', function () {
 
     $batchSkipped = $service->pullBatch('shopee', 'BATCH-A', '501');
 
-    expect($batchSkipped['summary']['skipped_duplicate'])->toBe(1)
-        ->and(collect($batchSkipped['results'])->first()['outcome'] ?? null)->toBe('skipped_duplicate');
+    expect($batchSkipped['summary']['refreshed'])->toBe(1)
+        ->and($batchSkipped['summary']['skipped_duplicate'])->toBe(0)
+        ->and(collect($batchSkipped['results'])->first()['outcome'] ?? null)->toBe('refreshed');
 });
 
 it('posts batch fetch order form and shows batch result table', function () {

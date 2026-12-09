@@ -14,7 +14,8 @@
         <p class="mt-0.5 text-xs text-blue-800/90 dark:text-blue-200/90">
             {{ (int) ($summary['total'] ?? 0) }} ref ·
             {{ (int) ($summary['ok'] ?? 0) }} ok ·
-            {{ (int) ($summary['skipped_duplicate'] ?? 0) }} duplikat dilewati ·
+            {{ (int) ($summary['skipped_duplicate'] ?? 0) }} duplikat ·
+            {{ (int) ($summary['refreshed'] ?? 0) }} refresh API ·
             {{ (int) ($summary['repaired'] ?? 0) }} diperbaiki ·
             {{ (int) ($summary['error'] ?? 0) }} error
         </p>
@@ -34,6 +35,7 @@
                     @php
                         $outcome = (string) ($row['outcome'] ?? ($row['error'] !== null ? 'error' : 'ok'));
                         $badge = match ($outcome) {
+                            'refreshed' => ['label' => 'Refresh API', 'class' => 'bg-green-100 text-green-900 dark:bg-green-900/40 dark:text-green-100'],
                             'skipped_duplicate' => ['label' => 'Duplikat', 'class' => 'bg-gray-200 text-gray-800 dark:bg-gray-700 dark:text-gray-100'],
                             'repaired' => ['label' => 'Diperbaiki', 'class' => 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-100'],
                             'error' => ['label' => 'Error', 'class' => 'bg-red-100 text-red-800 dark:bg-red-950/50 dark:text-red-100'],

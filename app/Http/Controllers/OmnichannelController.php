@@ -94,16 +94,12 @@ class OmnichannelController extends Controller
     }
 
     public function refreshShopee(
+        Request $request,
         string $ordersn,
         ShopeeOrderShadowRecorder $shadowRecorder,
         OmnichannelOrdersPageRefreshService $pageRefresh,
     ): RedirectResponse {
-        Gate::authorize(Omnichannel::getPermissions()['view']);
-
-        $shadow = MarketplaceOrderShadow::query()
-            ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
-            ->where('external_order_sn', $ordersn)
-            ->firstOrFail();
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
         $channelOrder = Schema::hasTable('marketplace_channel_orders')
             ? MarketplaceChannelOrder::query()
@@ -115,6 +111,15 @@ class OmnichannelController extends Controller
         if ($channelOrder !== null) {
             $pageRefresh->refreshOne($channelOrder);
         } else {
+            $shadow = MarketplaceOrderShadow::query()
+                ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
+                ->where('external_order_sn', $ordersn)
+                ->first();
+
+            if ($shadow === null) {
+                abort(404);
+            }
+
             $shadowRecorder->recordFromPush(
                 $shadow->shop_id,
                 $ordersn,

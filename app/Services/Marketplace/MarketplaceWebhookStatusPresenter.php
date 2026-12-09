@@ -31,6 +31,7 @@ class MarketplaceWebhookStatusPresenter
             'SHIPPED' => 70,
             'TO_CONFIRM_RECEIVE' => 70,
             'COMPLETED' => 90,
+            'TO_RETURN' => 95,
             'IN_CANCEL' => 55,
             'CANCELLED' => 100,
             'CANCELED' => 100,
