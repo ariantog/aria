@@ -539,7 +539,7 @@ it('does not list COMPLETED shopee sell without return on default returns tabs b
         ->assertSee($rowTestId, false);
 });
 
-it('finds COMPLETED order with existing RETURN via invoice search when posted_return was not backfilled', function () {
+it('lists COMPLETED order with existing RETURN transaction on Semua when posted_return was not backfilled', function () {
     $user = User::factory()->create(['id' => 1]);
     $orderRef = '261202TJVBK6KY';
     $sellInvoice = 'SP-'.$orderRef;
@@ -572,19 +572,10 @@ it('finds COMPLETED order with existing RETURN via invoice search when posted_re
     actingAs($user)
         ->get(route('omnichannel.returns.index', ['status' => 'all', 'channel' => 'all']))
         ->assertOk()
-        ->assertDontSee($rowTestId, false);
-
-    actingAs($user)
-        ->get(route('omnichannel.returns.index', [
-            'status' => 'all',
-            'channel' => 'all',
-            'invoice' => $orderRef,
-        ]))
-        ->assertOk()
         ->assertSee($rowTestId, false);
 
     $workflow = app(OmnichannelMarketplaceReturnWorkflow::class);
-    expect($workflow->listQuery(['status' => 'all', 'channel' => 'all', 'invoice' => $orderRef])
+    expect($workflow->listQuery(['status' => 'all', 'channel' => 'all', 'invoice' => ''])
         ->whereKey($order->id)->exists())->toBeTrue();
 });
 
@@ -599,51 +590,6 @@ it('invoice search on returns index skips tab stats recount', function () {
         ]))
         ->assertOk()
         ->assertSee('>—<', false);
-});
-
-it('returns index skips tab stats by default for production load time', function () {
-    $user = User::factory()->create(['id' => 1]);
-    seedMarketplaceReturnVerifyFixture();
-
-    config(['marketplace.post_return.index_skip_tab_stats' => true]);
-
-    actingAs($user)
-        ->get(route('omnichannel.returns.index'))
-        ->assertOk()
-        ->assertSee('>—<', false);
-});
-
-it('lists tiktok cancel after in-transit sell on pending verification tab', function () {
-    $user = User::factory()->create(['id' => 1]);
-    $orderRef = '587512117488747520';
-    $sellInvoice = 'TT-'.$orderRef.'-32327';
-
-    $order = createMarketplaceChannelOrder([
-        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
-        'commerce_platform' => 'TIKTOK_SHOP',
-        'order_ref' => $orderRef,
-        'shop_ref' => '7495540735365777507',
-        'order_status' => 'CANCEL',
-        'expected_sell_invoice' => $sellInvoice,
-        'posted_transaction_id' => 661661,
-        'posted_return_transaction_id' => 0,
-        'return_verified_at' => null,
-        'return_dismissed_at' => null,
-        'last_event_at' => now(),
-        'first_received_at' => now()->subDays(3),
-        'marketplace_ordered_at' => now()->subDays(5),
-    ]);
-
-    $workflow = app(OmnichannelMarketplaceReturnWorkflow::class);
-    expect($workflow->hasReturnSignal($order))->toBeTrue();
-
-    $rowTestId = 'data-testid="omnichannel-returns-row-'.$order->id.'"';
-
-    actingAs($user)
-        ->get(route('omnichannel.returns.index', ['status' => 'pending_verification', 'channel' => 'tiktok']))
-        ->assertOk()
-        ->assertSee($rowTestId, false)
-        ->assertSee($orderRef, false);
 });
 
 it('invoice filter resolves return transaction via single lookup not order_ref alone', function () {

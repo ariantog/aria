@@ -3,10 +3,8 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
-use App\Models\Transaction;
 use App\Models\User;
 use Carbon\Carbon;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -41,89 +39,6 @@ class OmnichannelReturnQueueReconciler
         }
 
         return $this->returnPostGuard->existingReturnTransactionId($returnInvoice);
-    }
-
-    /**
-     * One RETURN lookup for a paginated returns index page (avoids per-row transaction queries).
-     *
-     * @param  iterable<MarketplaceChannelOrder>|Collection<int, MarketplaceChannelOrder>  $orders
-     * @return array<int, int> marketplace_channel_orders.id => transactions.id
-     */
-    public function detectExistingReturnTransactionIdsForOrders(iterable $orders): array
-    {
-        $sellInvoiceByOrderId = [];
-        $returnInvoices = [];
-
-        foreach ($orders as $order) {
-            $sellInvoice = $this->eligibility->resolveSellInvoice($order);
-            if ($sellInvoice === '') {
-                continue;
-            }
-
-            $sellInvoiceByOrderId[(int) $order->id] = $sellInvoice;
-            $returnInvoices[] = $this->eligibility->resolveReturnInvoice($order);
-            $returnInvoices[] = $sellInvoice;
-            $returnInvoices[] = 'SR-'.$sellInvoice;
-            $returnInvoices[] = $this->returnPostGuard->resolveReturnInvoice($sellInvoice);
-        }
-
-        if ($sellInvoiceByOrderId === []) {
-            return [];
-        }
-
-        $returnInvoices = array_values(array_unique(array_filter(
-            $returnInvoices,
-            static fn (string $invoice): bool => $invoice !== '',
-        )));
-        $sellInvoices = array_values(array_unique($sellInvoiceByOrderId));
-
-        $rows = Transaction::query()
-            ->where('type', Transaction::TYPE_RETURN)
-            ->where(function ($match) use ($returnInvoices, $sellInvoices) {
-                if ($returnInvoices !== []) {
-                    $match->whereIn('invoice', $returnInvoices);
-                }
-                if ($sellInvoices !== []) {
-                    if ($returnInvoices !== []) {
-                        $match->orWhereIn('description', $sellInvoices);
-                    } else {
-                        $match->whereIn('description', $sellInvoices);
-                    }
-                }
-            })
-            ->orderByDesc('id')
-            ->get(['id', 'invoice', 'description']);
-
-        $txnBySellInvoice = [];
-        $txnByReturnInvoice = [];
-
-        foreach ($rows as $row) {
-            $txnId = (int) $row->id;
-            $desc = trim((string) ($row->description ?? ''));
-            if ($desc !== '' && ! isset($txnBySellInvoice[$desc])) {
-                $txnBySellInvoice[$desc] = $txnId;
-            }
-
-            $inv = trim((string) ($row->invoice ?? ''));
-            if ($inv !== '' && ! isset($txnByReturnInvoice[$inv])) {
-                $txnByReturnInvoice[$inv] = $txnId;
-            }
-        }
-
-        $mapped = [];
-        foreach ($sellInvoiceByOrderId as $orderId => $sellInvoice) {
-            $txnId = $txnBySellInvoice[$sellInvoice]
-                ?? $txnByReturnInvoice[$this->returnPostGuard->resolveReturnInvoice($sellInvoice)]
-                ?? $txnByReturnInvoice['SR-'.$sellInvoice]
-                ?? $txnByReturnInvoice[$sellInvoice]
-                ?? null;
-
-            if ($txnId !== null) {
-                $mapped[$orderId] = $txnId;
-            }
-        }
-
-        return $mapped;
     }
 
     public function isDismissed(MarketplaceChannelOrder $order): bool
