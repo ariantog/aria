@@ -6,6 +6,7 @@ use App\Jobs\UpdateTransactionSummaries;
 use App\Models\Transaction;
 use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
+use App\Services\Marketplace\ShopeeFlexiEscrowAutoPostBlock;
 use App\Services\TransactionService;
 
 class TransactionObserver
@@ -72,6 +73,7 @@ class TransactionObserver
         );
 
         $this->refreshPostSellInvoiceFlags($transaction);
+        app(ShopeeFlexiEscrowAutoPostBlock::class)->blockAfterDeletedSell($transaction);
     }
 
     private function refreshPostSellInvoiceFlags(Transaction $transaction): void

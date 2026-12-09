@@ -144,6 +144,10 @@ class ShopeeFlexiEscrowSellBatchService
             });
         }
 
+        if (Schema::hasColumn('marketplace_channel_orders', 'flexi_escrow_post_blocked_at')) {
+            $query->whereNull('flexi_escrow_post_blocked_at');
+        }
+
         return $query;
     }
 }
