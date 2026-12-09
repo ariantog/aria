@@ -143,7 +143,7 @@ class OmnichannelMarketplaceReturnWorkflow
     }
 
     /**
-     * @param  array{channel?: string, status?: string, invoice?: string, date_from?: string, date_to?: string, per_page?: int}  $filters
+     * @param  array{channel?: string, status?: string, workflow_status?: array<string, mixed>, invoice?: string, date_from?: string, date_to?: string, per_page?: int}  $filters
      */
     public function listQuery(array $filters): Builder
     {
@@ -158,7 +158,7 @@ class OmnichannelMarketplaceReturnWorkflow
             $this->applyInvoiceFilter($query, $invoice);
         } else {
             $this->applyReturnSignalScope($query, includeLinkedReturnTxn: false);
-            $this->applyWorkflowStatusFilter($query, $filters['status'] ?? self::STATUS_PENDING_VERIFICATION);
+            app(OmnichannelReturnWorkflowStatusFilter::class)->applyToListQuery($query, $filters);
         }
 
         $this->applyListDateFilters($query, $filters);
@@ -576,7 +576,43 @@ class OmnichannelMarketplaceReturnWorkflow
         });
     }
 
-    private function applyWorkflowStatusFilter(Builder $query, string $status): void
+    /**
+     * @param  array{mode?: string, status?: string, tokens?: list<string>}  $resolution
+     */
+    public function applyListWorkflowStatusResolution(Builder $query, array $resolution): void
+    {
+        $mode = (string) ($resolution['mode'] ?? 'default');
+
+        if ($mode === 'default') {
+            $this->applyWorkflowStatusFilter($query, self::STATUS_PENDING_VERIFICATION);
+
+            return;
+        }
+
+        if ($mode === 'legacy') {
+            $this->applyWorkflowStatusFilter($query, (string) ($resolution['status'] ?? self::STATUS_PENDING_VERIFICATION));
+
+            return;
+        }
+
+        $tokens = $resolution['tokens'] ?? [];
+        if ($tokens === []) {
+            return;
+        }
+
+        $query->where(function (Builder $outer) use ($tokens): void {
+            $first = true;
+            foreach ($tokens as $token) {
+                $method = $first ? 'where' : 'orWhere';
+                $first = false;
+                $outer->{$method}(function (Builder $sub) use ($token): void {
+                    $this->applyWorkflowStatusFilter($sub, (string) $token);
+                });
+            }
+        });
+    }
+
+    public function applyWorkflowStatusFilter(Builder $query, string $status): void
     {
         $status = strtolower(trim($status));
         if ($status === '' || $status === self::STATUS_ALL) {
