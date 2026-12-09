@@ -83,10 +83,39 @@ class ShopeeOrderShadowRecorder
             ]);
         }
 
+        return $this->recordFromApiDetailResponse($shopId, $orderSn, $pushStatus, $pushCode, $detail);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $detail  Full get_order_detail JSON body
+     */
+    public function recordFromApiDetailResponse(
+        ?int $shopId,
+        string $orderSn,
+        ?string $pushStatus,
+        int $pushCode,
+        ?array $detail,
+    ): MarketplaceOrderShadow {
         $orderRow = is_array($detail) ? ($detail['response']['order_list'][0] ?? null) : null;
         if (! is_array($orderRow)) {
             return $this->retainStubAfterDetailUnavailable($shopId, $orderSn, $pushStatus, $pushCode);
         }
+
+        return $this->persistOrderDetailRow($shopId, $orderSn, $pushStatus, $pushCode, $detail, $orderRow);
+    }
+
+    /**
+     * @param  array<string, mixed>  $detail
+     * @param  array<string, mixed>  $orderRow
+     */
+    private function persistOrderDetailRow(
+        ?int $shopId,
+        string $orderSn,
+        ?string $pushStatus,
+        int $pushCode,
+        array $detail,
+        array $orderRow,
+    ): MarketplaceOrderShadow {
         $channelStatus = (string) ($orderRow['order_status'] ?? $pushStatus ?? '');
 
         $lineSummary = $this->shopeeLineSummary->fromOrderRow($orderRow);

@@ -15,6 +15,7 @@ class OmnichannelPostReturnEligibility
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private OmnichannelPostSellEligibility $sellEligibility,
         private MarketplaceReturnPostGuard $returnPostGuard,
+        private ShopeePostShipReturnDetector $shopeePostShipReturnDetector,
     ) {}
 
     public function masterEnabled(): bool
@@ -118,6 +119,10 @@ class OmnichannelPostReturnEligibility
         };
 
         if (in_array($status, $extra, true)) {
+            return true;
+        }
+
+        if ($this->shopeePostShipReturnDetector->orderHasPostShipReturnSignal($order)) {
             return true;
         }
 

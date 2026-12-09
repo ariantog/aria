@@ -7,6 +7,7 @@ use App\Services\Shopee\ShopeeAdminOpenApiService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 /**
  * Poll Shopee {@see ShopeeAdminOpenApiService::getOrderList} for shops flagged on shopee_syncs
@@ -21,6 +22,8 @@ class ShopeeOrderPollService
       private ShopeeOrderStatusIngest $ingest,
       private ShopeeFlexiEscrowSellPoster $flexiEscrowSellPoster,
       private MarketplaceWebhookRecorder $webhookRecorder,
+      private ShopeeOrderShadowRecorder $shadowRecorder,
+      private OmnichannelOrdersPageRefreshService $pageRefresh,
   ) {}
 
   /**
@@ -176,6 +179,7 @@ class ShopeeOrderPollService
    *   jubelio_placeholder: bool,
    *   webhook_event: bool,
    *   skipped_duplicate: bool,
+   *   refreshed_from_api: bool,
    *   repaired: bool,
    *   error: string|null,
    * }
@@ -192,6 +196,7 @@ class ShopeeOrderPollService
           'jubelio_placeholder' => false,
           'webhook_event' => false,
           'skipped_duplicate' => false,
+          'refreshed_from_api' => false,
           'repaired' => false,
           'error' => null,
       ];
@@ -214,7 +219,7 @@ class ShopeeOrderPollService
       $detail = $this->shopeeApi->getOrderDetail(
           $orderSn,
           $shopId,
-          'order_status,item_list,package_list,total_amount',
+          'order_status,item_list,package_list,total_amount,return_request_due_date',
       );
       if ($detail === null) {
           $result['error'] = 'get_order_detail gagal — cek API error log atau ordersn/shop_id.';
@@ -268,6 +273,15 @@ class ShopeeOrderPollService
       )) {
           $result['skipped_duplicate'] = true;
           $result['ingested'] = true;
+          $result['refreshed_from_api'] = $this->refreshDuplicatePullSnapshot(
+              $shopId,
+              $orderSn,
+              $status,
+              is_array($detail) ? $detail : [],
+          );
+          if ($result['refreshed_from_api']) {
+              $result['shadow'] = true;
+          }
 
           return $result;
       }
@@ -311,6 +325,43 @@ class ShopeeOrderPollService
       }
 
       return $result;
+  }
+
+  /**
+   * Re-run shadow + channel-order refresh from an already-fetched get_order_detail (no duplicate webhook).
+   *
+   * @param  array<string, mixed>  $detail
+   */
+  private function refreshDuplicatePullSnapshot(
+      int $shopId,
+      string $orderSn,
+      string $status,
+      array $detail,
+  ): bool {
+      if (! Schema::hasTable('marketplace_order_shadows') || ! Schema::hasTable('marketplace_channel_orders')) {
+          return false;
+      }
+
+      try {
+          $this->shadowRecorder->recordFromApiDetailResponse(
+              $shopId,
+              $orderSn,
+              $status,
+              self::POLL_PUSH_CODE,
+              $detail !== [] ? $detail : null,
+          );
+          $this->pageRefresh->syncChannelOrderAfterShopeeShadow($orderSn);
+
+          return true;
+      } catch (Throwable $e) {
+          Log::warning('Shopee duplicate pull snapshot refresh failed', [
+              'shop_id' => $shopId,
+              'order_sn' => $orderSn,
+              'message' => $e->getMessage(),
+          ]);
+
+          return false;
+      }
   }
 
   /**

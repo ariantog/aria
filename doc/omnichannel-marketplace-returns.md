@@ -55,9 +55,14 @@ Ops must **not** use `.env` `OMNICHANNEL_RETURN_LISTING_SYNC` for cutover — le
 
 Sellable formula, audit, read-back: `doc/omnichannel-return-listing-readback.md`.
 
+## Fetch order (maintainer)
+
+**Omnichannel → Fetch order** (`MarketplaceOrderRefPullService` / `ShopeeOrderPollService`) always calls Shopee `get_order_detail`. When the pull snapshot is already in unified storage (`skipped_duplicate`), Aria still **refreshes** the Shopee shadow and runs the Current orders refresh pipeline (no duplicate webhook row). That re-runs **post-ship return detection** for `COMPLETED` orders using stored detail fields (`return_request_due_date`, `item_list.return_requested_qty` / `returned_qty`) via `ShopeePostShipReturnDetector`.
+
 ## Code map
 
 - `OmnichannelReturnVerifyPostFollowUp` — RETURN on Verify
 - `OmnichannelReturnVerifyBundleSettings::postVerifyListingEnabled()` — UI toggle OR legacy env (`OMNICHANNEL_RETURN_LISTING_SYNC`) for post-verify only; webhooks always off
 - `OmnichannelReturnOrderPoster::postOrder` — single-order post; `runBatch` for dry-run harness
+- `ShopeePostShipReturnDetector` — COMPLETED + detail return qty / due date → return gate without overwriting `order_status`
 - `doc/omnichannel-native-sell-post.md` — SELL posting + RETURN env legacy notes
