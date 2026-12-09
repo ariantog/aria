@@ -12,16 +12,30 @@ $breadcrumbs = [
 $th = 'px-2 py-2 text-[10px] font-semibold tracking-wide text-gray-500 uppercase';
 $td = 'px-2 py-2 align-top text-sm';
 $status = $filters['status'] ?? 'pending_verification';
-$buildTabUrl = function (string $tabStatus) use ($filters) {
-    return route('omnichannel.returns.index', array_filter([
-        'status' => $tabStatus,
-        'channel' => ($filters['channel'] ?? 'all') !== 'all' ? $filters['channel'] : null,
-        'invoice' => $filters['invoice'] ?? null,
-        'date_from' => $filters['date_from'] ?? null,
-        'date_to' => $filters['date_to'] ?? null,
-        'per_page' => $filters['per_page'] ?? null,
-    ], fn ($v) => $v !== null && $v !== ''));
+$workflowStatusMode = $filters['workflow_status']['mode'] ?? 'default';
+$workflowStatusTokens = $filters['workflow_status_tokens'] ?? [];
+$buildReturnsQuery = function (?string $tabStatus = null, ?string $channelOverride = null, ?string $invoiceOverride = null) use ($filters, $workflowStatusMode, $workflowStatusTokens) {
+  $params = [
+      'channel' => $channelOverride ?? (($filters['channel'] ?? 'all') !== 'all' ? $filters['channel'] : null),
+      'invoice' => $invoiceOverride ?? ($filters['invoice'] ?? null),
+      'date_from' => $filters['date_from'] ?? null,
+      'date_to' => $filters['date_to'] ?? null,
+      'per_page' => $filters['per_page'] ?? null,
+  ];
+  if ($tabStatus !== null) {
+      $params['status'] = $tabStatus;
+  } elseif ($workflowStatusMode === 'union' && $workflowStatusTokens !== []) {
+      $params['status'] = $workflowStatusTokens;
+  } elseif ($workflowStatusMode === 'default') {
+      $params['status'] = null;
+  } else {
+      $params['status'] = $filters['status'] ?? null;
+  }
+
+  return array_filter($params, fn ($v) => $v !== null && $v !== '' && $v !== []);
 };
+$buildTabUrl = fn (string $tabStatus) => route('omnichannel.returns.index', $buildReturnsQuery($tabStatus));
+$buildListUrl = fn (array $extra = []) => route('omnichannel.returns.index', array_filter(array_merge($buildReturnsQuery(), $extra), fn ($v) => $v !== null && $v !== '' && $v !== []));
 $cards = [
     ['key' => 'pending_verification', 'title' => 'Menunggu verifikasi', 'border' => 'border-amber-500', 'bg' => 'bg-amber-50 text-amber-800'],
     ['key' => 'verified', 'title' => 'Terverifikasi', 'border' => 'border-blue-500', 'bg' => 'bg-blue-50 text-blue-800'],
@@ -43,33 +57,15 @@ $cards = [
                 <strong class="font-semibold text-gray-800">Push Jubelio stock</strong> (hub adjustment after RETURN is posted) are separate actions.
             </p>
         </div>
-
-        <form method="GET" action="{{ route('omnichannel.returns.index') }}" class="flex w-full flex-wrap items-end gap-2 md:w-auto">
-            <input type="hidden" name="status" value="{{ $status }}">
-            <label class="flex min-w-[8rem] flex-col gap-0.5">
-                <span class="text-[10px] font-semibold uppercase text-gray-500">Channel</span>
-                <select name="channel" class="h-9 rounded-md border border-gray-300 bg-white px-2 text-sm">
-                    <option value="all" @selected(($filters['channel'] ?? 'all') === 'all')>Semua</option>
-                    <option value="shopee" @selected(($filters['channel'] ?? '') === 'shopee')>Shopee</option>
-                    <option value="tiktok" @selected(($filters['channel'] ?? '') === 'tiktok')>TikTok Shop</option>
-                    <option value="tokopedia" @selected(($filters['channel'] ?? '') === 'tokopedia')>Tokopedia</option>
-                </select>
-            </label>
-            <label class="flex min-w-[9rem] flex-col gap-0.5">
-                <span class="text-[10px] font-semibold uppercase text-gray-500">Order / invoice</span>
-                <input type="text" name="invoice" value="{{ $filters['invoice'] ?? '' }}" placeholder="Order ref…" class="h-9 rounded-md border border-gray-300 px-2 text-sm md:w-40">
-            </label>
-            <label class="flex flex-col gap-0.5">
-                <span class="text-[10px] font-semibold uppercase text-gray-500">Dari</span>
-                <input type="date" name="date_from" value="{{ $filters['date_from'] ?? '' }}" class="h-9 rounded-md border border-gray-300 px-2 text-sm">
-            </label>
-            <label class="flex flex-col gap-0.5">
-                <span class="text-[10px] font-semibold uppercase text-gray-500">Sampai</span>
-                <input type="date" name="date_to" value="{{ $filters['date_to'] ?? '' }}" class="h-9 rounded-md border border-gray-300 px-2 text-sm">
-            </label>
-            <button type="submit" class="h-9 rounded-lg bg-blue-700 px-3 text-sm font-medium text-white hover:bg-blue-800">Filter</button>
-        </form>
     </div>
+
+    @include('omnichannel.partials.returns-filters', [
+        'filters' => $filters,
+        'workflowStatusTokens' => $workflowStatusTokens,
+        'workflowStatusOptions' => $workflowStatusOptions ?? [],
+        'defaultOpen' => true,
+        'resetQuery' => [],
+    ])
 
     @if(session('success'))
     <div class="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-900" data-testid="omnichannel-returns-flash-success">{{ session('success') }}</div>
@@ -142,7 +138,15 @@ $cards = [
          @endif>
     <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         @foreach($cards as $card)
-        @php $isActive = $status === $card['key'] || ($status === '' && $card['key'] === 'pending_verification'); @endphp
+        @php
+            $isActive = match (true) {
+                $workflowStatusMode === 'default' && $card['key'] === 'pending_verification' => true,
+                $workflowStatusMode === 'union' && $workflowStatusTokens === [] && $card['key'] === 'all' => true,
+                $workflowStatusMode === 'union' && count($workflowStatusTokens) === 1 && ($workflowStatusTokens[0] ?? null) === $card['key'] => true,
+                $workflowStatusMode === 'legacy' && $status === $card['key'] => true,
+                default => false,
+            };
+        @endphp
         <a href="{{ $buildTabUrl($card['key']) }}"
            class="rounded-lg border-l-4 {{ $card['border'] }} {{ $card['bg'] }} p-3 shadow-sm {{ $isActive ? 'ring-2 ring-offset-1 ring-gray-400' : '' }}"
            data-testid="omnichannel-returns-tab-{{ $card['key'] }}">
@@ -199,13 +203,7 @@ $cards = [
                         && strtoupper((string) ($row->commerce_platform ?? '')) === 'TOKOPEDIA'
                         ? 'tokopedia'
                         : strtolower((string) $row->channel);
-                    $channelFilterUrl = route('omnichannel.returns.index', array_filter([
-                        'status' => $status,
-                        'channel' => $channelFilterKey,
-                        'date_from' => $filters['date_from'] ?? null,
-                        'date_to' => $filters['date_to'] ?? null,
-                        'per_page' => $filters['per_page'] ?? null,
-                    ], fn ($v) => $v !== null && $v !== ''));
+                    $channelFilterUrl = $buildListUrl(['channel' => $channelFilterKey]);
                     $orderDetailUrl = filled($row->order_ref ?? null)
                         ? OmnichannelChannelOrderDetailUrl::pageUrl(
                             (string) $row->channel,
@@ -220,14 +218,7 @@ $cards = [
                         ])
                         : null;
                     $invoiceFilterUrl = filled($row->order_ref ?? null)
-                        ? route('omnichannel.returns.index', array_filter([
-                            'status' => $status,
-                            'channel' => ($filters['channel'] ?? 'all') !== 'all' ? $filters['channel'] : null,
-                            'invoice' => (string) $row->order_ref,
-                            'date_from' => $filters['date_from'] ?? null,
-                            'date_to' => $filters['date_to'] ?? null,
-                            'per_page' => $filters['per_page'] ?? null,
-                        ], fn ($v) => $v !== null && $v !== ''))
+                        ? $buildListUrl(['invoice' => (string) $row->order_ref])
                         : null;
                     $sellTxnId = (int) ($sellTxnIdByOrderId[$row->id] ?? 0);
                     $sellTxnUrl = $sellTxnId > 0 ? route('transactions.show', $sellTxnId) : null;

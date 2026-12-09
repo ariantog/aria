@@ -6,6 +6,7 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\Omnichannel;
 use App\Models\Transaction;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
+use App\Services\Marketplace\OmnichannelReturnWorkflowStatusFilter;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelReturnManualAllChannelsListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualJubelioStockPush;
@@ -148,6 +149,7 @@ class OmnichannelReturnsController extends Controller
 
         return view('omnichannel.returns', [
             'filters' => $filters,
+            'workflowStatusOptions' => OmnichannelReturnWorkflowStatusFilter::filterSelectOptions(),
             'rows' => $rows,
             'stats' => $stats,
             'statsSkipped' => $statsSkipped ?? false,
@@ -196,24 +198,31 @@ class OmnichannelReturnsController extends Controller
     }
 
     /**
-     * @return array{channel: string, status: string, invoice: string, date_from: string, date_to: string, per_page: int}
+     * @return array{
+     *     channel: string,
+     *     status: string,
+     *     workflow_status: array{mode: string, status: string, tokens: list<string>},
+     *     workflow_status_tokens: list<string>,
+     *     invoice: string,
+     *     date_from: string,
+     *     date_to: string,
+     *     per_page: int,
+     * }
      */
     private function returnIndexFilters(Request $request): array
     {
-        $filters = [
+        $workflowStatus = app(OmnichannelReturnWorkflowStatusFilter::class)->resolveFromRequest($request);
+
+        return [
             'channel' => strtolower(trim((string) $request->query('channel', 'all'))),
-            'status' => strtolower(trim((string) $request->query('status', OmnichannelMarketplaceReturnWorkflow::STATUS_PENDING_VERIFICATION))),
+            'status' => $workflowStatus['status'],
+            'workflow_status' => $workflowStatus,
+            'workflow_status_tokens' => $workflowStatus['tokens'],
             'invoice' => trim((string) $request->query('invoice', '')),
             'date_from' => trim((string) $request->query('date_from', '')),
             'date_to' => trim((string) $request->query('date_to', '')),
             'per_page' => max(5, min(100, (int) $request->query('per_page', 20))),
         ];
-
-        if (! in_array($filters['status'], OmnichannelMarketplaceReturnWorkflow::WORKFLOW_STATUSES, true)) {
-            $filters['status'] = OmnichannelMarketplaceReturnWorkflow::STATUS_PENDING_VERIFICATION;
-        }
-
-        return $filters;
     }
 
     public function updateLineExclusions(
