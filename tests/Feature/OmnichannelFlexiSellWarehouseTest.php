@@ -10,6 +10,7 @@ use App\Models\ShopeeFlexiShop;
 use App\Models\Shopeesync;
 use App\Models\User;
 use App\Models\WarehouseItem;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelFlexiSellWarehouseResolver;
 use App\Services\Marketplace\OmnichannelOrderStockPostPresenter;
 use App\Services\Marketplace\OmnichannelPostSellBlockEvaluator;
@@ -32,8 +33,86 @@ beforeEach(function () {
         'services.shopee_admin.partner_id' => '2053195',
         'services.shopee_admin.partner_key' => 'test-key',
         'services.shopee_admin.base_url' => 'https://partner.shopeemobile.com',
+        'services.shopee_admin.primary_shop_id' => 100,
     ]);
 });
+
+/**
+ * FLEXI export rows use shop_ref export; Indonesia COMPLETED gate needs domestic signal (webhook row or primary API).
+ */
+function flexiOmnichannelSeedIndonesiaDomesticCompleted(string $orderRef): void
+{
+    \App\Models\MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'idempotency_key' => 'shopee:100:'.$orderRef.':completed:omni-flexi-test',
+        'shop_ref' => '100',
+        'order_ref' => $orderRef,
+        'order_status' => 'COMPLETED',
+        'received_at' => now(),
+        'signature_ok' => true,
+        'payload' => ['status' => 'COMPLETED'],
+    ]);
+}
+
+function flexiOmnichannelFlexiOrderDetailResponse(string $orderSn): array
+{
+    return [
+        'error' => '',
+        'response' => [
+            'order_list' => [[
+                'order_sn' => $orderSn,
+                'order_status' => 'COMPLETED',
+                'currency' => 'MYR',
+                'total_amount' => 200,
+                'item_list' => [[
+                    'model_sku' => 'SKU-FLEXI-STG',
+                    'model_quantity_purchased' => 2,
+                    'model_discounted_price' => 100,
+                    'product_location_id' => ['LOC-1'],
+                ]],
+            ]],
+        ],
+    ];
+}
+
+function flexiOmnichannelHttpFakeForManualSell(string $orderSn, ?array $escrowBody = null): void
+{
+    $escrowBody ??= [
+        'error' => '',
+        'response' => [
+            'order_income' => [
+                'currency' => 'MYR',
+                'aff_currency' => 'MYR',
+                'pri_currency' => 'IDR',
+                'exchange_rate' => 3600,
+                'escrow_amount' => 200,
+                'escrow_amount_pri' => 720000,
+            ],
+        ],
+    ];
+
+    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderSn, $escrowBody) {
+        $url = $request->url();
+        if (str_contains($url, 'get_order_detail') && str_contains($url, 'shop_id=100')) {
+            return Http::response([
+                'error' => '',
+                'response' => ['order_list' => [[
+                    'order_sn' => $orderSn,
+                    'order_status' => 'COMPLETED',
+                    'update_time' => now()->timestamp,
+                ]]],
+            ]);
+        }
+        if (str_contains($url, 'get_order_detail')) {
+            return Http::response(flexiOmnichannelFlexiOrderDetailResponse($orderSn));
+        }
+        if (str_contains($url, 'get_escrow_detail')) {
+            return Http::response($escrowBody);
+        }
+
+        return Http::response([], 404);
+    });
+}
 
 function flexiStockPanelWarehouses(): array
 {
@@ -90,9 +169,10 @@ function flexiStockPanelWarehouses(): array
 
     seedNativeShopCustomerMapping('shopee', '7777', (int) $pickup->id, (int) $customer->id);
 
+    $orderRef = 'FLEXI-OMNI-STG-1';
     $order = createMarketplaceChannelOrder([
         'channel' => 'shopee',
-        'order_ref' => 'FLEXI-OMNI-STG-1',
+        'order_ref' => $orderRef,
         'shop_ref' => '7777',
         'order_status' => 'COMPLETED',
         'aria_warehouse_id' => $pickup->id,
@@ -102,6 +182,8 @@ function flexiStockPanelWarehouses(): array
         'last_event_at' => now(),
         'first_received_at' => now()->subDay(),
     ]);
+
+    flexiOmnichannelSeedIndonesiaDomesticCompleted($orderRef);
 
     return compact('pickup', 'staging', 'item', 'order');
 }
@@ -229,37 +311,7 @@ it('redirects omnichannel flexi create sell to prefilled sell form', function ()
         ]
     );
 
-    Http::fake([
-        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
-            'error' => '',
-            'response' => [
-                'order_list' => [[
-                    'order_sn' => 'FLEXI-OMNI-STG-1',
-                    'order_status' => 'COMPLETED',
-                    'currency' => 'MYR',
-                    'total_amount' => 200,
-                    'item_list' => [[
-                        'model_sku' => 'SKU-FLEXI-STG',
-                        'model_quantity_purchased' => 2,
-                        'model_discounted_price' => 100,
-                        'product_location_id' => ['LOC-1'],
-                    ]],
-                ]],
-            ],
-        ]),
-        'partner.shopeemobile.com/api/v2/payment/get_escrow_detail*' => Http::response([
-            'error' => '',
-            'response' => [
-                'order_income' => [
-                    'currency' => 'MYR',
-                    'aff_currency' => 'MYR',
-                    'pri_currency' => 'IDR',
-                    'exchange_rate' => 3600,
-                    'escrow_amount' => 200,
-                ],
-            ],
-        ]),
-    ]);
+    flexiOmnichannelHttpFakeForManualSell('FLEXI-OMNI-STG-1');
 
     $this->actingAs($user)
         ->post(route('omnichannel.orders.flexi-create-sell', [
@@ -317,29 +369,7 @@ it('offers flexi manual sell from omnichannel shopee show', function () {
         ]
     );
 
-    Http::fake([
-        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
-            'error' => '',
-            'response' => [
-                'order_list' => [[
-                    'order_sn' => 'FLEXI-OMNI-STG-1',
-                    'order_status' => 'COMPLETED',
-                    'currency' => 'MYR',
-                    'total_amount' => 200,
-                    'item_list' => [[
-                        'model_sku' => 'SKU-FLEXI-STG',
-                        'model_quantity_purchased' => 2,
-                        'model_discounted_price' => 100,
-                        'product_location_id' => ['LOC-1'],
-                    ]],
-                ]],
-            ],
-        ]),
-        'partner.shopeemobile.com/api/v2/payment/get_escrow_detail*' => Http::response([
-            'error' => '',
-            'response' => ['order_income' => ['escrow_amount' => 100000, 'currency' => 'IDR']],
-        ]),
-    ]);
+    flexiOmnichannelHttpFakeForManualSell('FLEXI-OMNI-STG-1');
 
     $this->actingAs($user)
         ->get(route('omnichannel.shopee.show', ['ordersn' => 'FLEXI-OMNI-STG-1']))
