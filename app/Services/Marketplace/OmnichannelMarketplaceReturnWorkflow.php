@@ -260,18 +260,52 @@ class OmnichannelMarketplaceReturnWorkflow
         $maxDays = (int) config('marketplace.post_return.max_age_days', 30);
         $earliest = Carbon::now()->subDays($maxDays)->startOfDay();
 
-        $query->where(function (Builder $inner) use ($statuses) {
-            foreach ($statuses as $status) {
-                $inner->orWhereRaw('UPPER(TRIM(order_status)) = ?', [strtoupper($status)]);
-            }
-            $inner->orWhere(function (Builder $cancelled) {
-                $this->opsBucket->applyOpsBucketFilter($cancelled, MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED);
+        $query->where(function (Builder $outer) use ($statuses, $earliest) {
+            $outer->where(function (Builder $signal) use ($statuses, $earliest) {
+                $signal->where(function (Builder $inner) use ($statuses) {
+                    foreach ($statuses as $status) {
+                        $inner->orWhereRaw('UPPER(TRIM(order_status)) = ?', [strtoupper($status)]);
+                    }
+                    $inner->orWhere(function (Builder $cancelled) {
+                        $this->opsBucket->applyOpsBucketFilter($cancelled, MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED);
+                    });
+                });
+
+                $signal->where(function (Builder $inner) use ($earliest) {
+                    $inner->where('marketplace_ordered_at', '>=', $earliest)
+                        ->orWhere('last_event_at', '>=', $earliest);
+                });
+            });
+
+            $outer->orWhere(function (Builder $workflow) {
+                $this->applyWorkflowEnteredReturnScope($workflow);
             });
         });
+    }
 
-        $query->where(function (Builder $inner) use ($earliest) {
-            $inner->where('marketplace_ordered_at', '>=', $earliest)
-                ->orWhere('last_event_at', '>=', $earliest);
+    private function applyWorkflowEnteredReturnScope(Builder $query): void
+    {
+        $query->where(function (Builder $inner) {
+            $matched = false;
+
+            if ($this->verifyColumnsReady()) {
+                $inner->orWhereNotNull('return_verified_at');
+                $matched = true;
+            }
+
+            if (Schema::hasColumn('marketplace_channel_orders', 'posted_return_transaction_id')) {
+                $inner->orWhere('posted_return_transaction_id', '>', 0);
+                $matched = true;
+            }
+
+            if ($this->dismissColumnsReady()) {
+                $inner->orWhereNotNull('return_dismissed_at');
+                $matched = true;
+            }
+
+            if (! $matched) {
+                $inner->whereRaw('0 = 1');
+            }
         });
     }
 
