@@ -74,6 +74,7 @@ class OmnichannelReturnsController extends Controller
                     'channel' => $filters['channel'],
                     'date_from' => $filters['date_from'],
                     'date_to' => $filters['date_to'],
+                    'order_status' => $filters['order_status'],
                 ]);
             $rows = $workflow->listQuery($filters)
                 ->paginate($filters['per_page'])
@@ -158,9 +159,14 @@ class OmnichannelReturnsController extends Controller
             }
         }
 
+        $statusOptions = $tableReady
+            ? $workflow->distinctPlatformOrderStatuses($filters['channel'])
+            : [];
+
         return view('omnichannel.returns', [
             'filters' => $filters,
             'workflowStatusOptions' => OmnichannelReturnWorkflowStatusFilter::filterSelectOptions(),
+            'statusOptions' => $statusOptions,
             'rows' => $rows,
             'stats' => $stats,
             'statsSkipped' => $statsSkipped ?? false,
@@ -207,6 +213,7 @@ class OmnichannelReturnsController extends Controller
             'channel' => $filters['channel'],
             'date_from' => $filters['date_from'],
             'date_to' => $filters['date_to'],
+            'order_status' => $filters['order_status'],
         ]));
     }
 
@@ -219,12 +226,14 @@ class OmnichannelReturnsController extends Controller
      *     invoice: string,
      *     date_from: string,
      *     date_to: string,
+     *     order_status: string,
      *     per_page: int,
      * }
      */
     private function returnIndexFilters(Request $request): array
     {
         $workflowStatus = app(OmnichannelReturnWorkflowStatusFilter::class)->resolveFromRequest($request);
+        $orderStatus = trim((string) $request->query('order_status', ''));
 
         return [
             'channel' => strtolower(trim((string) $request->query('channel', 'all'))),
@@ -234,6 +243,7 @@ class OmnichannelReturnsController extends Controller
             'invoice' => trim((string) $request->query('invoice', '')),
             'date_from' => trim((string) $request->query('date_from', '')),
             'date_to' => trim((string) $request->query('date_to', '')),
+            'order_status' => $orderStatus,
             'per_page' => max(5, min(100, (int) $request->query('per_page', 20))),
         ];
     }

@@ -18,6 +18,7 @@ $buildReturnsQuery = function (?string $tabStatus = null, ?string $channelOverri
   $params = [
       'channel' => $channelOverride ?? (($filters['channel'] ?? 'all') !== 'all' ? $filters['channel'] : null),
       'invoice' => $invoiceOverride ?? ($filters['invoice'] ?? null),
+      'order_status' => $filters['order_status'] ?? null,
       'date_from' => $filters['date_from'] ?? null,
       'date_to' => $filters['date_to'] ?? null,
       'per_page' => $filters['per_page'] ?? null,
@@ -63,6 +64,7 @@ $cards = [
         'filters' => $filters,
         'workflowStatusTokens' => $workflowStatusTokens,
         'workflowStatusOptions' => $workflowStatusOptions ?? [],
+        'statusOptions' => $statusOptions ?? [],
         'defaultOpen' => true,
         'resetQuery' => [],
     ])
@@ -84,6 +86,7 @@ $cards = [
         $deferTabStats = (bool) ($deferTabStats ?? false);
         $statsQuery = array_filter([
             'channel' => ($filters['channel'] ?? 'all') !== 'all' ? $filters['channel'] : null,
+            'order_status' => $filters['order_status'] ?? null,
             'date_from' => $filters['date_from'] ?? null,
             'date_to' => $filters['date_to'] ?? null,
         ], fn ($v) => $v !== null && $v !== '');
@@ -220,6 +223,9 @@ $cards = [
                     $invoiceFilterUrl = filled($row->order_ref ?? null)
                         ? $buildListUrl(['invoice' => (string) $row->order_ref])
                         : null;
+                    $platformStatusFilterUrl = filled($row->order_status ?? null)
+                        ? $buildListUrl(['order_status' => (string) $row->order_status])
+                        : null;
                     $sellTxnId = (int) ($sellTxnIdByOrderId[$row->id] ?? 0);
                     $sellTxnUrl = $sellTxnId > 0 ? route('transactions.show', $sellTxnId) : null;
                     $showVerifyAction = $verifyReady && in_array($workflowStatus, ['pending_verification', 'verified'], true);
@@ -240,10 +246,10 @@ $cards = [
                         @endif
                     </td>
                     <td class="{{ $td }}">
-                        @if($invoiceFilterUrl)
-                        <a href="{{ $invoiceFilterUrl }}"
+                        @if($platformStatusFilterUrl)
+                        <a href="{{ $platformStatusFilterUrl }}"
                            class="text-blue-700 hover:underline"
-                           title="Filter returns untuk order ini"
+                           title="Filter by platform status"
                            data-testid="omnichannel-returns-platform-status-link-{{ $row->id }}">{{ $row->order_status }}</a>
                         @else
                         {{ $row->order_status }}
