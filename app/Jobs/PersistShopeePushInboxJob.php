@@ -7,7 +7,6 @@ use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\ShopeeOrderStatusIngest;
 use App\Services\Marketplace\ShopeeFlexiEscrowSellPoster;
-use App\Services\Marketplace\ShopeeFlexiOnOrderFollowUp;
 use App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator;
 use App\Services\Marketplace\ShopeeSyncInvoicePrefix;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -35,7 +34,6 @@ class PersistShopeePushInboxJob implements ShouldQueue
         MarketplaceWebhookStatusPresenter $statusPresenter,
         ShopeePushWebhookOnOrderApplicator $onOrderApplicator,
         ShopeeFlexiEscrowSellPoster $flexiEscrowSellPoster,
-        ShopeeFlexiOnOrderFollowUp $flexiOnOrderFollowUp,
         ShopeeSyncInvoicePrefix $invoicePrefix,
     ): void {
         $data = is_array($this->payload['data'] ?? null) ? $this->payload['data'] : [];
@@ -115,21 +113,6 @@ class PersistShopeePushInboxJob implements ShouldQueue
                         $ordersn,
                         $orderStatus,
                     );
-                }
-
-                if ($pushCode === 3
-                    && filled($ordersn)
-                    && $shopId > 0
-                    && ! $invoicePrefix->isFlexiExportShop($shopId)
-                    && strtoupper((string) $orderStatus) === 'COMPLETED') {
-                    try {
-                        $flexiOnOrderFollowUp->afterDomesticIndonesiaCompleted($ordersn);
-                    } catch (Throwable $e) {
-                        Log::warning('FLEXI staging retry after Indonesia COMPLETED failed (queued)', [
-                            'ordersn' => $ordersn,
-                            'message' => $e->getMessage(),
-                        ]);
-                    }
                 }
             } catch (Throwable $e) {
                 Log::error('Shopee push persistence failed (queued)', [

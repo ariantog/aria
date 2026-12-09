@@ -11,8 +11,6 @@ use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\Marketplace\ShopeeFlexiEscrowSellPoster;
 use App\Services\Marketplace\ShopeeFlexiIndonesiaCompletedGate;
-use App\Services\Marketplace\ShopeeFlexiOnOrderFollowUp;
-use App\Services\Marketplace\ShopeeFlexiStagingMovePoster;
 use App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator;
 
 beforeEach(function () {
@@ -79,7 +77,7 @@ function flexiGateOnOrderSetup(): array
     return compact('pickup', 'staging', 'item');
 }
 
-it('blocks flexi staging move when indonesia domestic is not completed', function () {
+it('posts flexi staging move on on_order reserve without indonesia domestic completed', function () {
     $setup = flexiGateOnOrderSetup();
     flexiGateDomesticOrder('GATE-FLEXI-001', 'PROCESSED');
 
@@ -100,37 +98,6 @@ it('blocks flexi staging move when indonesia domestic is not completed', functio
         null,
         $setup['pickup']->id,
     );
-
-    expect(Transaction::query()->where('type', Transaction::TYPE_MOVE)->count())->toBe(0)
-        ->and(app(ShopeeFlexiIndonesiaCompletedGate::class)->allowsFlexiPosting('GATE-FLEXI-001'))->toBeFalse();
-});
-
-it('posts flexi staging move when indonesia domestic is completed', function () {
-    $setup = flexiGateOnOrderSetup();
-    flexiGateDomesticOrder('GATE-FLEXI-001', 'PROCESSED');
-
-    app(ShopeePushWebhookOnOrderApplicator::class)->applyFromShopeeContext(
-        9999,
-        'GATE-FLEXI-001',
-        'PROCESSED',
-        [
-            'item_list' => [
-                [
-                    'model_sku' => 'SKU-FLEXI-GATE',
-                    'item_id' => 88010001,
-                    'model_id' => 88010002,
-                    'model_quantity_purchased' => 1,
-                ],
-            ],
-        ],
-        null,
-        $setup['pickup']->id,
-    );
-
-    expect(Transaction::query()->where('type', Transaction::TYPE_MOVE)->count())->toBe(0);
-
-    flexiGateDomesticOrder('GATE-FLEXI-001', 'COMPLETED');
-    app(ShopeeFlexiOnOrderFollowUp::class)->afterDomesticIndonesiaCompleted('GATE-FLEXI-001');
 
     $move = Transaction::query()
         ->where('type', Transaction::TYPE_MOVE)
@@ -138,40 +105,7 @@ it('posts flexi staging move when indonesia domestic is completed', function () 
         ->first();
 
     expect($move)->not->toBeNull()
-        ->and(app(ShopeeFlexiIndonesiaCompletedGate::class)->allowsFlexiPosting('GATE-FLEXI-001'))->toBeTrue();
-});
-
-it('retries staging move after indonesia domestic completed webhook', function () {
-    $setup = flexiGateOnOrderSetup();
-    flexiGateDomesticOrder('GATE-RETRY-001', 'PROCESSED');
-
-    app(ShopeePushWebhookOnOrderApplicator::class)->applyFromShopeeContext(
-        9999,
-        'GATE-RETRY-001',
-        'PROCESSED',
-        [
-            'item_list' => [
-                [
-                    'model_sku' => 'SKU-FLEXI-GATE',
-                    'item_id' => 88010001,
-                    'model_id' => 88010002,
-                    'model_quantity_purchased' => 1,
-                ],
-            ],
-        ],
-        null,
-        $setup['pickup']->id,
-    );
-
-    expect(Transaction::query()->where('type', Transaction::TYPE_MOVE)->count())->toBe(0);
-
-    flexiGateDomesticOrder('GATE-RETRY-001', 'COMPLETED');
-
-    app(ShopeeFlexiOnOrderFollowUp::class)->afterDomesticIndonesiaCompleted('GATE-RETRY-001');
-
-    expect(Transaction::query()
-        ->where('invoice', 'FLEXI-STG-GATE-RETRY-001')
-        ->exists())->toBeTrue();
+        ->and(app(ShopeeFlexiIndonesiaCompletedGate::class)->allowsFlexiPosting('GATE-FLEXI-001'))->toBeFalse();
 });
 
 it('skips escrow auto sell when indonesia domestic is not completed', function () {

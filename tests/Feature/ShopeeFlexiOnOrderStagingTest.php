@@ -14,7 +14,6 @@ use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\Marketplace\ShopeeFlexiOnOrderListingSync;
-use App\Services\Marketplace\ShopeeFlexiOnOrderFollowUp;
 use App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator;
 
 beforeEach(function () {
@@ -94,13 +93,6 @@ it('reserves on_order for flexi shop and auto posts move to staging', function (
         null,
         $setup['pickup']->id,
     );
-
-    MarketplaceChannelOrder::query()
-        ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-        ->where('order_ref', 'FLEXI-ON-001')
-        ->update(['order_status' => 'COMPLETED']);
-
-    app(ShopeeFlexiOnOrderFollowUp::class)->afterDomesticIndonesiaCompleted('FLEXI-ON-001');
 
     expect((float) WarehouseItem::query()
       ->where('warehouse_id', $setup['pickup']->id)

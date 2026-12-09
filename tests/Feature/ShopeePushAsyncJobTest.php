@@ -35,7 +35,6 @@ it('returns 200 before inbox and shadow persist via queued job', function () {
             app(\App\Services\Marketplace\MarketplaceWebhookStatusPresenter::class),
             app(\App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator::class),
             app(\App\Services\Marketplace\ShopeeFlexiEscrowSellPoster::class),
-            app(\App\Services\Marketplace\ShopeeFlexiOnOrderFollowUp::class),
             app(\App\Services\Marketplace\ShopeeSyncInvoicePrefix::class),
         );
 
