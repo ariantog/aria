@@ -25,6 +25,7 @@ class ShopeeFlexiEscrowSellPoster
         private TransactionService $transactionService,
         private LocationAccessService $locationAccessService,
         private ShopeeFlexiIndonesiaCompletedGate $indonesiaCompletedGate,
+        private ShopeeFlexiEscrowAutoPostBlock $escrowAutoPostBlock,
     ) {}
 
     public function enabled(): bool
@@ -37,10 +38,21 @@ class ShopeeFlexiEscrowSellPoster
      */
     public function postIfEligible(int $shopId, string $orderSn): array
     {
-        $result = ['posted' => false, 'skipped' => true, 'transaction_id' => null, 'error' => null];
+        $result = ['posted' => false, 'skipped' => true, 'transaction_id' => null, 'error' => null, 'skip_reason' => null];
         $orderSn = trim($orderSn);
 
         if (! $this->enabled() || $shopId <= 0 || $orderSn === '') {
+            return $result;
+        }
+
+        $escrowBlock = $this->escrowAutoPostBlock->skipReason($orderSn);
+        if ($escrowBlock !== null) {
+            $result['skip_reason'] = $escrowBlock;
+            Log::info('FLEXI escrow auto sell skipped — repost blocked after manual delete', [
+                'order_sn' => $orderSn,
+                'shop_id' => $shopId,
+            ]);
+
             return $result;
         }
 
