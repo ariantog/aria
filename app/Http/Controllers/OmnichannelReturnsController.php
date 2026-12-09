@@ -12,6 +12,7 @@ use App\Services\Marketplace\OmnichannelReturnManualAllChannelsListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualJubelioStockPush;
 use App\Services\Marketplace\OmnichannelReturnManualMarketplaceListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualShopeeListingPush;
+use App\Services\Marketplace\OmnichannelReturnPartialPrefillService;
 use App\Services\Marketplace\OmnichannelReturnVerifyPostFollowUp;
 use App\Services\Marketplace\MarketplaceListingPushTargetResolver;
 use App\Services\Marketplace\OmnichannelReturnQueueReconciler;
@@ -22,6 +23,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Session;
 use Illuminate\View\View;
 
 class OmnichannelReturnsController extends Controller
@@ -57,7 +59,10 @@ class OmnichannelReturnsController extends Controller
         $jubelioStockStatusByOrderId = [];
         $returnLinesByOrderId = [];
         $sellTxnIdByOrderId = [];
+        $canPartialReturnByOrderId = [];
         $lineExclusionsReady = false;
+        $partialPrefill = app(OmnichannelReturnPartialPrefillService::class);
+        $canReturnTransaction = Transaction::userCanAccessType($request->user(), 'return');
 
         $statsSkipped = $filters['invoice'] !== ''
             || (bool) config('marketplace.post_return.index_skip_tab_stats', true);
@@ -89,6 +94,7 @@ class OmnichannelReturnsController extends Controller
             $targetsByWarehouseId = [];
 
             $existingReturnByOrderId = $reconciler->detectExistingReturnTransactionIdsForOrders($rows);
+            $verifyColumnsReady = $workflow->verifyColumnsReady();
 
             foreach ($rows as $row) {
                 if (! in_array($workflow->workflowStatus($row), [
@@ -127,6 +133,11 @@ class OmnichannelReturnsController extends Controller
                 if ($lineExclusionsReady && $workflow->workflowStatus($row) === OmnichannelMarketplaceReturnWorkflow::STATUS_PENDING_VERIFICATION) {
                     $returnLinesByOrderId[$row->id] = $lineExclusions->previewLines($row, $lineResolver, $itemMatcher);
                 }
+
+                $canPartialReturnByOrderId[$row->id] = $canReturnTransaction
+                    && $verifyColumnsReady
+                    && $partialPrefill->canOffer($row)
+                    && ! ($existingReturnByOrderId[$row->id] ?? null);
 
                 $postedSellTxnId = (int) ($row->posted_transaction_id ?? 0);
                 if ($postedSellTxnId > 0) {
@@ -171,6 +182,8 @@ class OmnichannelReturnsController extends Controller
             'returnLinesByOrderId' => $returnLinesByOrderId,
             'sellTxnIdByOrderId' => $sellTxnIdByOrderId,
             'lineExclusionsReady' => $lineExclusionsReady,
+            'canPartialReturnByOrderId' => $canPartialReturnByOrderId,
+            'canReturnTransaction' => $canReturnTransaction,
         ]);
     }
 
@@ -347,6 +360,34 @@ class OmnichannelReturnsController extends Controller
         $level = $manualPush->flashLevel($stats);
 
         return back()->with($level, $message);
+    }
+
+    public function partialReturn(
+        Request $request,
+        MarketplaceChannelOrder $marketplaceChannelOrder,
+        OmnichannelReturnPartialPrefillService $partialPrefill,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        if (! Transaction::userCanAccessType($request->user(), 'return')) {
+            return back()->with('error', 'Anda tidak punya izin membuat transaksi RETURN.');
+        }
+
+        if (! $partialPrefill->canOffer($marketplaceChannelOrder)) {
+            $message = $partialPrefill->rejectReason($marketplaceChannelOrder)
+                ?? 'Partial RETURN tidak tersedia untuk baris ini.';
+
+            return back()->with('error', $message);
+        }
+
+        $result = $partialPrefill->build($marketplaceChannelOrder);
+        if (! ($result['success'] ?? false) || empty($result['prefill'])) {
+            return back()->with('error', $result['message'] ?? 'Gagal membangun prefill RETURN.');
+        }
+
+        Session::put('transaction_omnichannel_return_prefill', $result['prefill']);
+
+        return redirect()->route('transactions.create', ['type' => 'return']);
     }
 
     public function verify(

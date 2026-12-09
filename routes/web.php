@@ -151,6 +151,8 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::get('omnichannel/returns', [App\Http\Controllers\OmnichannelReturnsController::class, 'index'])->name('omnichannel.returns.index');
     Route::get('omnichannel/returns/stats', [App\Http\Controllers\OmnichannelReturnsController::class, 'stats'])->name('omnichannel.returns.stats');
     Route::get('omnichannel/on-order-items', [App\Http\Controllers\OmnichannelOnOrderItemsController::class, 'index'])->name('omnichannel.on-order-items.index');
+    Route::get('omnichannel/returns/{marketplaceChannelOrder}/partial-return', [App\Http\Controllers\OmnichannelReturnsController::class, 'partialReturn'])
+        ->name('omnichannel.returns.partial-return');
     Route::post('omnichannel/returns/{marketplaceChannelOrder}/verify', [App\Http\Controllers\OmnichannelReturnsController::class, 'verify'])
         ->name('omnichannel.returns.verify');
     Route::post('omnichannel/returns/{marketplaceChannelOrder}/post', [App\Http\Controllers\OmnichannelReturnsController::class, 'post'])
