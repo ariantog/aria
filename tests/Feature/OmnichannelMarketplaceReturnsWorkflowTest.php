@@ -139,11 +139,13 @@ it('verify then post return from workflow', function () {
     ['order' => $order] = seedMarketplaceReturnVerifyFixture();
 
     $workflow = app(OmnichannelMarketplaceReturnWorkflow::class);
-    $workflow->verify($order, $user, 'Barang diterima gudang');
+    expect($workflow->verify($order, $user, 'Barang diterima gudang'))->toBeTrue();
 
     $order->refresh();
     expect($order->return_verified_at)->not->toBeNull()
         ->and((int) $order->return_verified_by)->toBe((int) $user->id);
+
+    expect($workflow->verify($order, $user, 'ignored note'))->toBeFalse();
 
     $stats = app(OmnichannelReturnOrderPoster::class)->runBatch(null, 5, false);
     expect($stats['posted'])->toBe(1);

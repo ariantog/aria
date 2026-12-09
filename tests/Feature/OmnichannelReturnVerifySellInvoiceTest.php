@@ -160,9 +160,9 @@ it('verify posts RETURN for tiktok cancel when sell invoice uses store suffix ne
     expect((float) $stock)->toBe(10.0);
 });
 
-it('verified tab shows post return retry and post route moves stock for tiktok cancel suffix sell', function () {
+it('verified tab without posted return shows same verify button and one click posts stock', function () {
     $user = User::factory()->create(['id' => 1]);
-    ['order' => $order, 'orderRef' => $orderRef, 'warehouse' => $warehouse, 'item' => $item] = seedTikTokCancelReturnVerifyFixture(
+    ['order' => $order, 'orderRef' => $orderRef, 'warehouse' => $warehouse, 'item' => $item, 'sell' => $sell] = seedTikTokCancelReturnVerifyFixture(
         sellInvoice: 'TT-587512117488747520-32327',
     );
 
@@ -174,22 +174,39 @@ it('verified tab shows post return retry and post route moves stock for tiktok c
     actingAs($user)
         ->get(route('omnichannel.returns.index', ['status' => 'verified', 'invoice' => $orderRef]))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-returns-post-'.$order->id.'"', false)
-        ->assertDontSee('data-testid="omnichannel-returns-verify-'.$order->id.'"', false);
+        ->assertSee('data-testid="omnichannel-returns-verify-'.$order->id.'"', false)
+        ->assertDontSee('data-testid="omnichannel-returns-post-'.$order->id.'"', false)
+        ->assertSee('data-testid="omnichannel-returns-order-ref-link-'.$order->id.'"', false)
+        ->assertSee('data-testid="omnichannel-returns-sell-invoice-link-'.$order->id.'"', false)
+        ->assertSee(route('transactions.show', $sell->id), false);
 
     actingAs($user)
-        ->post(route('omnichannel.returns.post', $order))
+        ->post(route('omnichannel.returns.verify', $order))
         ->assertRedirect()
         ->assertSessionHas('success');
 
     $order->refresh();
-    expect((int) $order->posted_return_transaction_id)->toBeGreaterThan(0);
+    expect((int) $order->posted_return_transaction_id)->toBeGreaterThan(0)
+        ->and($order->return_verified_at)->not->toBeNull();
 
     $stock = WarehouseItem::query()
         ->where('warehouse_id', $warehouse->id)
         ->where('item_id', $item->id)
         ->value('quantity');
     expect((float) $stock)->toBe(10.0);
+});
+
+it('pending verification tab still shows verify only not post return', function () {
+    $user = User::factory()->create(['id' => 1]);
+    ['order' => $order, 'orderRef' => $orderRef] = seedTikTokCancelReturnVerifyFixture(
+        sellInvoice: 'TT-587512117488747520-32327',
+    );
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', ['status' => 'pending_verification', 'invoice' => $orderRef]))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-returns-verify-'.$order->id.'"', false)
+        ->assertDontSee('data-testid="omnichannel-returns-post-'.$order->id.'"', false);
 });
 
 it('afterVerify posts RETURN when bare sell exists but canonical invoice has jubelio suffix', function () {

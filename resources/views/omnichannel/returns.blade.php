@@ -4,6 +4,8 @@
 
 @section('content')
 @php
+use App\Support\OmnichannelChannelOrderDetailUrl;
+
 $breadcrumbs = [
     ['title' => 'Marketplace returns', 'href' => route('omnichannel.returns.index')],
 ];
@@ -120,12 +122,80 @@ $cards = [
                         && strtoupper((string) ($row->commerce_platform ?? '')) === 'TOKOPEDIA'
                         ? 'Tokopedia'
                         : ucfirst((string) $row->channel);
+                    $channelFilterKey = strtolower((string) $row->channel) === 'tiktok'
+                        && strtoupper((string) ($row->commerce_platform ?? '')) === 'TOKOPEDIA'
+                        ? 'tokopedia'
+                        : strtolower((string) $row->channel);
+                    $channelFilterUrl = route('omnichannel.returns.index', array_filter([
+                        'status' => $status,
+                        'channel' => $channelFilterKey,
+                        'date_from' => $filters['date_from'] ?? null,
+                        'date_to' => $filters['date_to'] ?? null,
+                        'per_page' => $filters['per_page'] ?? null,
+                    ], fn ($v) => $v !== null && $v !== ''));
+                    $orderDetailUrl = filled($row->order_ref ?? null)
+                        ? OmnichannelChannelOrderDetailUrl::pageUrl(
+                            (string) $row->channel,
+                            (string) $row->order_ref,
+                            $row->commerce_platform ?? null,
+                        )
+                        : null;
+                    $ordersListUrl = filled($row->order_ref ?? null)
+                        ? route('omnichannel.orders.index', [
+                            'view' => 'orders',
+                            'order_ref' => (string) $row->order_ref,
+                        ])
+                        : null;
+                    $invoiceFilterUrl = filled($row->order_ref ?? null)
+                        ? route('omnichannel.returns.index', array_filter([
+                            'status' => $status,
+                            'channel' => ($filters['channel'] ?? 'all') !== 'all' ? $filters['channel'] : null,
+                            'invoice' => (string) $row->order_ref,
+                            'date_from' => $filters['date_from'] ?? null,
+                            'date_to' => $filters['date_to'] ?? null,
+                            'per_page' => $filters['per_page'] ?? null,
+                        ], fn ($v) => $v !== null && $v !== ''))
+                        : null;
+                    $sellTxnId = (int) ($sellTxnIdByOrderId[$row->id] ?? 0);
+                    $sellTxnUrl = $sellTxnId > 0 ? route('transactions.show', $sellTxnId) : null;
+                    $showVerifyAction = $verifyReady && in_array($workflowStatus, ['pending_verification', 'verified'], true);
                 @endphp
-                <tr data-testid="omnichannel-returns-row-{{ $row->id }}">
-                    <td class="{{ $td }}">{{ $channelLabel }}</td>
-                    <td class="{{ $td }} font-mono text-xs">{{ $row->order_ref }}</td>
-                    <td class="{{ $td }}">{{ $row->order_status }}</td>
-                    <td class="{{ $td }} font-mono text-xs">{{ $sellInvoice !== '' ? $sellInvoice : '—' }}</td>
+                <tr class="hover:bg-gray-50/80" data-testid="omnichannel-returns-row-{{ $row->id }}">
+                    <td class="{{ $td }}">
+                        <a href="{{ $channelFilterUrl }}"
+                           class="font-medium text-blue-700 hover:underline"
+                           data-testid="omnichannel-returns-channel-link-{{ $row->id }}">{{ $channelLabel }}</a>
+                    </td>
+                    <td class="{{ $td }} font-mono text-xs break-all">
+                        @if($orderDetailUrl)
+                        <a href="{{ $orderDetailUrl }}"
+                           class="font-medium text-blue-700 hover:underline"
+                           data-testid="omnichannel-returns-order-ref-link-{{ $row->id }}">{{ $row->order_ref }}</a>
+                        @else
+                        {{ $row->order_ref }}
+                        @endif
+                    </td>
+                    <td class="{{ $td }}">
+                        @if($invoiceFilterUrl)
+                        <a href="{{ $invoiceFilterUrl }}"
+                           class="text-blue-700 hover:underline"
+                           title="Filter returns untuk order ini"
+                           data-testid="omnichannel-returns-platform-status-link-{{ $row->id }}">{{ $row->order_status }}</a>
+                        @else
+                        {{ $row->order_status }}
+                        @endif
+                    </td>
+                    <td class="{{ $td }} font-mono text-xs break-all">
+                        @if($sellInvoice !== '' && $sellTxnUrl)
+                        <a href="{{ $sellTxnUrl }}"
+                           class="font-medium text-blue-700 hover:underline"
+                           data-testid="omnichannel-returns-sell-invoice-link-{{ $row->id }}">{{ $sellInvoice }}</a>
+                        @elseif($sellInvoice !== '')
+                        {{ $sellInvoice }}
+                        @else
+                        —
+                        @endif
+                    </td>
                     <td class="{{ $td }}">
                         @if($workflowStatus === 'posted')
                             <span class="rounded bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">Posted</span>
@@ -152,10 +222,19 @@ $cards = [
                             <p class="mt-1 text-[11px] text-gray-500">{{ $reject }}</p>
                         @endif
                     </td>
-                    <td class="{{ $td }} text-xs text-gray-600">{{ optional($row->last_event_at)->format('Y-m-d H:i') ?? '—' }}</td>
+                    <td class="{{ $td }} text-xs text-gray-600">
+                        @if($ordersListUrl && $row->last_event_at)
+                        <a href="{{ $ordersListUrl }}"
+                           class="text-blue-700 hover:underline"
+                           title="Buka di Current orders"
+                           data-testid="omnichannel-returns-orders-link-{{ $row->id }}">{{ $row->last_event_at->format('Y-m-d H:i') }}</a>
+                        @else
+                        {{ optional($row->last_event_at)->format('Y-m-d H:i') ?? '—' }}
+                        @endif
+                    </td>
                     <td class="{{ $td }} text-right">
                         <div class="flex flex-wrap justify-end gap-1">
-                            @if($verifyReady && $workflowStatus === 'pending_verification')
+                            @if($showVerifyAction)
                             <form method="POST" action="{{ route('omnichannel.returns.verify', $row) }}" class="inline"
                                   title="Konfirmasi fisik dan post RETURN (stok bertambah)">
                                 @csrf
@@ -163,17 +242,6 @@ $cards = [
                                         class="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100"
                                         data-testid="omnichannel-returns-verify-{{ $row->id }}">
                                     Verify
-                                </button>
-                            </form>
-                            @endif
-                            @if($verifyReady && $workflowStatus === 'verified')
-                            <form method="POST" action="{{ route('omnichannel.returns.post', $row) }}" class="inline"
-                                  title="Post RETURN — tambah stok gudang (retry jika verify sudah dilakukan tetapi posting gagal)">
-                                @csrf
-                                <button type="submit"
-                                        class="rounded border border-blue-300 bg-blue-50 px-2 py-1 text-xs font-medium text-blue-900 hover:bg-blue-100"
-                                        data-testid="omnichannel-returns-post-{{ $row->id }}">
-                                    Post RETURN
                                 </button>
                             </form>
                             @endif
@@ -248,7 +316,7 @@ $cards = [
                             </form>
                             @endif
                         </div>
-                        @if($verifyReady && $workflowStatus === 'pending_verification')
+                        @if($showVerifyAction)
                         <p class="mt-1 text-[10px] text-gray-400">Verify = fisik + RETURN (stok)</p>
                         @endif
                     </td>
