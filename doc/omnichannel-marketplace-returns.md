@@ -23,7 +23,7 @@ Env (maintainer / shadow only):
 | `OMNICHANNEL_POST_RETURNS` | `false` | Legacy; does **not** block Verify stock post |
 | `OMNICHANNEL_POST_RETURN_DRY_RUN` | `false` | Shadow when calling poster without explicit live override |
 
-Break-glass: `OmnichannelReturnsController@post` (not in Returns UI).
+**Verified but not posted** rows (Verify succeeded but RETURN failed): **Post RETURN** on the Verified tab calls the same path as Verify follow-up (`OmnichannelReturnVerifyPostFollowUp` → sell backfill + `postOrder`).
 
 ### Per-line exclusions (Jubelio-handled lines)
 

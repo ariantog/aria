@@ -6,7 +6,6 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\Omnichannel;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
-use App\Services\Marketplace\OmnichannelReturnOrderPoster;
 use App\Services\Marketplace\OmnichannelReturnManualAllChannelsListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualJubelioStockPush;
 use App\Services\Marketplace\OmnichannelReturnManualMarketplaceListingPush;
@@ -317,26 +316,26 @@ class OmnichannelReturnsController extends Controller
     public function post(
         Request $request,
         MarketplaceChannelOrder $marketplaceChannelOrder,
-        OmnichannelReturnOrderPoster $poster,
-        OmnichannelPostReturnEligibility $eligibility,
+        OmnichannelMarketplaceReturnWorkflow $workflow,
+        OmnichannelReturnVerifyPostFollowUp $verifyPostFollowUp,
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
-        $result = $poster->postOrder($marketplaceChannelOrder, false);
-
-        if ($result['posted']) {
-            return back()->with('success', 'RETURN diposting untuk '.$marketplaceChannelOrder->order_ref.'.');
+        if ((int) ($marketplaceChannelOrder->posted_return_transaction_id ?? 0) > 0) {
+            return back()->with('warning', 'RETURN sudah diposting untuk '.$marketplaceChannelOrder->order_ref.'.');
         }
 
-        if ($result['skipped']) {
-            return back()->with('warning', $result['error'] ?? 'Return dilewati.');
+        if (! $workflow->isPhysicallyVerified($marketplaceChannelOrder)) {
+            return back()->with('error', 'Verifikasi fisik diperlukan sebelum post RETURN.');
         }
 
-        if ($result['dry_run']) {
-            return back()->with('warning', 'Dry-run — tidak ada transaksi dibuat.');
-        }
+        $orderRef = (string) $marketplaceChannelOrder->order_ref;
+        $postResult = $verifyPostFollowUp->afterVerify($marketplaceChannelOrder->fresh());
+        $parts = ['Post RETURN '.$orderRef.':'];
+        $parts = $verifyPostFollowUp->appendFlashParts($postResult, $parts);
+        $level = $verifyPostFollowUp->flashLevel($postResult, 'success');
 
-        return back()->with('error', $result['error'] ?? 'Posting gagal.');
+        return back()->with($level, implode(' ', $parts));
     }
 
     public function linkExisting(
