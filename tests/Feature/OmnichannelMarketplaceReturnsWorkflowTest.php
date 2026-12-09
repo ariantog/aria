@@ -441,6 +441,87 @@ it('detects shopee TO_RETURN and tiktok cancel as return signals', function () {
         ->and($eligibility->passesChannelAllowlist($tokopedia))->toBeTrue();
 });
 
+it('keeps posted return visible when marketplace status moves to COMPLETED', function () {
+    $user = User::factory()->create(['id' => 1]);
+    ['order' => $order] = seedMarketplaceReturnVerifyFixture();
+    $returnTxn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_RETURN,
+        'invoice' => 'RT-SP-241128RET',
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+    ]);
+
+    $order->forceFill([
+        'return_verified_at' => now()->subDays(5),
+        'return_verified_by' => (int) $user->id,
+        'posted_return_transaction_id' => $returnTxn->id,
+        'posted_return_at' => now()->subDays(4),
+        'order_status' => 'COMPLETED',
+        'last_event_at' => now()->subDay(),
+        'marketplace_ordered_at' => now()->subDays(45),
+        'first_received_at' => now()->subDays(45),
+    ])->save();
+
+    $orderRef = (string) $order->order_ref;
+    $rowTestId = 'data-testid="omnichannel-returns-row-'.$order->id.'"';
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', ['status' => 'posted', 'channel' => 'all']))
+        ->assertOk()
+        ->assertSee($rowTestId, false);
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', ['status' => 'all', 'channel' => 'all']))
+        ->assertOk()
+        ->assertSee($rowTestId, false);
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', [
+            'status' => 'pending_verification',
+            'channel' => 'all',
+            'invoice' => $orderRef,
+        ]))
+        ->assertOk()
+        ->assertSee($rowTestId, false);
+
+    $workflow = app(OmnichannelMarketplaceReturnWorkflow::class);
+    expect($workflow->listQuery(['status' => 'posted', 'channel' => 'all', 'invoice' => ''])
+        ->whereKey($order->id)->exists())->toBeTrue();
+});
+
+it('does not list COMPLETED shopee order without return workflow on returns index', function () {
+    $user = User::factory()->create(['id' => 1]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => '261202TJVBK6KY',
+        'shop_ref' => '9001',
+        'order_status' => 'COMPLETED',
+        'posted_transaction_id' => 999,
+        'posted_return_transaction_id' => 0,
+        'return_verified_at' => null,
+        'return_dismissed_at' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(2),
+        'marketplace_ordered_at' => now()->subDays(2),
+    ]);
+
+    $rowTestId = 'data-testid="omnichannel-returns-row-'.$order->id.'"';
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', ['status' => 'all', 'channel' => 'all']))
+        ->assertOk()
+        ->assertDontSee($rowTestId, false);
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', [
+            'status' => 'all',
+            'channel' => 'all',
+            'invoice' => '261202TJVBK6KY',
+        ]))
+        ->assertOk()
+        ->assertDontSee($rowTestId, false);
+});
+
 it('existing jubelio return guard regression still blocks duplicate native post', function () {
     config(['marketplace.post_return.require_physical_verify' => false]);
 
