@@ -166,7 +166,10 @@ class ShopeeFlexiEscrowSellPoster
             $this->locationAccessService->ensureJubelioPartyLocations($warehouse, $customer);
 
             $transaction = new Transaction;
-            $transaction->date = Carbon::today();
+            $sellDate = trim((string) ($prefill['date'] ?? ''));
+            $transaction->date = $sellDate !== ''
+                ? Carbon::parse($sellDate)->startOfDay()
+                : Carbon::today();
             $transaction->type = Transaction::TYPE_SELL;
             $transaction->adjustment = (float) ($prefill['adjustment'] ?? 0);
             $transaction->user_id = Transaction::resolveJubelioCronUserId();
