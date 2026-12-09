@@ -262,6 +262,7 @@ it('renders migrated GET pages with a 200', function (string $route) {
     'omnichannel orders events view' => 'omnichannel/orders?view=events',
     'omnichannel orders orders view' => 'omnichannel/orders?view=orders',
     'omnichannel marketplace returns' => 'omnichannel/returns',
+    'omnichannel on-order items' => 'omnichannel/on-order-items',
     'omnichannel missed push' => 'omnichannel/missed-push',
     'omnichannel fetch order' => 'omnichannel/fetch-order',
     'omnichannel listing qty push' => 'omnichannel/listing-qty-push',
