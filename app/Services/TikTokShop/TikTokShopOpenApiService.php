@@ -121,10 +121,16 @@ class TikTokShopOpenApiService
             }
         }
 
-        foreach (['total_amount', 'payment_total_amount', 'order_amount', 'sub_total'] as $key) {
-            if (isset($order[$key]) && $order[$key] !== '' && $order[$key] !== null) {
-                $snippet['total_amount'] = $order[$key];
-                break;
+        $totalBags = [$order];
+        if (is_array($order['payment'] ?? null)) {
+            $totalBags[] = $order['payment'];
+        }
+        foreach ($totalBags as $bag) {
+            foreach (['total_amount', 'payment_total_amount', 'order_amount', 'sub_total'] as $key) {
+                if (isset($bag[$key]) && $bag[$key] !== '' && $bag[$key] !== null) {
+                    $snippet['total_amount'] = $bag[$key];
+                    break 2;
+                }
             }
         }
 
