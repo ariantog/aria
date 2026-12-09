@@ -114,6 +114,8 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::get('items/{item}/jubelio', [App\Http\Controllers\ItemsController::class, 'jubelio'])->name('items.jubelio');
     Route::get('items/{item}/jubelio-search', [App\Http\Controllers\ItemsController::class, 'getJubelioItems'])->name('items.jubelio-search');
     Route::post('items/{item}/jubelio-link', [App\Http\Controllers\ItemsController::class, 'updateJubelioId'])->name('items.jubelio-link');
+    Route::get('items/{item}/marketplace-sync', [App\Http\Controllers\ItemsController::class, 'marketplaceSync'])->name('items.marketplace-sync');
+    Route::post('items/{item}/marketplace-sync/push', [App\Http\Controllers\ItemsController::class, 'pushMarketplaceSync'])->name('items.marketplace-sync.push');
     Route::get('items/{item}/shopee', [App\Http\Controllers\ItemsController::class, 'shopee'])->name('items.shopee');
     Route::get('items/{item}/shopee-search', [App\Http\Controllers\ItemsController::class, 'getShopeeItems'])->name('items.shopee-search');
     Route::post('items/{item}/shopee-link', [App\Http\Controllers\ItemsController::class, 'updateShopeeLink'])->name('items.shopee-link');
@@ -511,6 +513,8 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::get('assetlancar/{item}/stats', [App\Http\Controllers\ItemsController::class, 'itemStats'])->name('assetlancar.stats');
     Route::post('assetlancar/{item}/convert-identity', [App\Http\Controllers\ItemIdentityConvertController::class, 'store'])->name('assetlancar.convert-identity');
     Route::post('assetlancar/{item}/recalculate-qty', [App\Http\Controllers\ItemsController::class, 'recalculateQuantity'])->name('assetlancar.recalculate-qty');
+    Route::get('assetlancar/{item}/marketplace-sync', [App\Http\Controllers\ItemsController::class, 'marketplaceSync'])->name('assetlancar.marketplace-sync');
+    Route::post('assetlancar/{item}/marketplace-sync/push', [App\Http\Controllers\ItemsController::class, 'pushMarketplaceSync'])->name('assetlancar.marketplace-sync.push');
     Route::post('assetlancar/{item}/shopee-warehouse-stock', [App\Http\Controllers\ItemsController::class, 'itemShopeeWarehouseStock'])->name('assetlancar.shopee-warehouse-stock');
     Route::patch('assetlancar/{item}/legacy-code', [App\Http\Controllers\ItemsController::class, 'updateLegacyCode'])->name('assetlancar.update-legacy-code');
     Route::get('assetlancar/{item}/duplicate', [App\Http\Controllers\ItemsController::class, 'duplicateAsset'])->name('assetlancar.duplicate');

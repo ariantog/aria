@@ -10,6 +10,13 @@
     if (\Illuminate\Support\Facades\Gate::check(\App\Models\ShopeeStock::getPermissions()['view'])) {
         $tabs[] = ['Shopee', route('items.shopee', $item->id)];
     }
+    $mpSyncPerms = \App\Models\ItemMarketplaceStockSync::getPermissions();
+    if (\Illuminate\Support\Facades\Gate::check($mpSyncPerms['view'])) {
+        $mpSyncRoute = ($isAsset ?? false)
+            ? route('assetlancar.marketplace-sync', $item->id)
+            : route('items.marketplace-sync', $item->id);
+        $tabs[] = ['Sync to MP', $mpSyncRoute];
+    }
     $tiktokPerms = \App\Models\TikTokShop::getPermissions();
     if (\Illuminate\Support\Facades\Gate::any([$tiktokPerms['item_link'], $tiktokPerms['view']])) {
         $tabs[] = ['TikTok Shop', route('items.tiktok-shop', $item->id)];
