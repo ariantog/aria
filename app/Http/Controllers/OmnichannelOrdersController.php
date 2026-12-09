@@ -2148,6 +2148,7 @@ class OmnichannelOrdersController extends Controller
      *     shopee: array{by_shop: array<int, list<string>>, order_refs: list<string>},
      *     tiktok: array{by_cipher: array<string, list<string>>, order_refs: list<string>},
      *     skipped_unsupported: int,
+     *     skipped_unmapped_shop: list<string>,
      * }|RedirectResponse
      */
     private function parseBulkAwbSelection(
@@ -2163,6 +2164,7 @@ class OmnichannelOrdersController extends Controller
         ]);
 
         $skippedUnsupported = 0;
+        $skippedUnmappedShop = [];
         $byShop = [];
         $byCipher = [];
         $shopeeOrderRefs = [];
@@ -2171,6 +2173,7 @@ class OmnichannelOrdersController extends Controller
         foreach ($validated['rows'] as $row) {
             $channel = strtolower(trim((string) $row['channel']));
             $orderRef = trim((string) $row['order_ref']);
+            $shopRefLabel = trim((string) ($row['shop_ref'] ?? ''));
             if ($orderRef === '') {
                 continue;
             }
@@ -2178,9 +2181,9 @@ class OmnichannelOrdersController extends Controller
             if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
                 $shopId = $shopeeAwb->resolveShopId($row['shop_ref'] ?? null);
                 if ($shopId === null) {
-                    return redirect()
-                        ->back()
-                        ->with('error', "Shop Shopee tidak dikenali atau belum OAuth: shop_ref «{$row['shop_ref']}» (order {$orderRef}).");
+                    $skippedUnmappedShop[] = "Shopee {$orderRef} (shop_ref «{$shopRefLabel}»)";
+
+                    continue;
                 }
 
                 $byShop[$shopId][] = $orderRef;
@@ -2192,9 +2195,9 @@ class OmnichannelOrdersController extends Controller
             if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
                 $shopCipher = $tiktokAwb->resolveShopCipher($row['shop_ref'] ?? null);
                 if ($shopCipher === null) {
-                    return redirect()
-                        ->back()
-                        ->with('error', "Shop TikTok tidak dikenali: shop_ref «{$row['shop_ref']}» (order {$orderRef}). Mapping shop_cipher di TikTok sync / env.");
+                    $skippedUnmappedShop[] = "TikTok {$orderRef} (shop_ref «{$shopRefLabel}»)";
+
+                    continue;
                 }
 
                 $byCipher[$shopCipher][] = $orderRef;
@@ -2206,10 +2209,20 @@ class OmnichannelOrdersController extends Controller
             $skippedUnsupported++;
         }
 
+        if ($skippedUnmappedShop !== []) {
+            session()->flash(
+                'warning',
+                count($skippedUnmappedShop).' order dilewati karena shop tidak dikenali: '
+                .implode(', ', $skippedUnmappedShop),
+            );
+        }
+
         if ($byShop === [] && $byCipher === []) {
-            $message = $skippedUnsupported > 0
-                ? 'Cetak AWB mendukung Shopee dan TikTok/Tokopedia — baris lain dilewati.'
-                : 'Tidak ada baris Shopee atau TikTok yang valid dipilih.';
+            $message = match (true) {
+                $skippedUnmappedShop !== [] => 'Tidak ada order yang valid untuk AWB — periksa OAuth / mapping shop.',
+                $skippedUnsupported > 0 => 'Cetak AWB mendukung Shopee dan TikTok/Tokopedia — baris lain dilewati.',
+                default => 'Tidak ada baris Shopee atau TikTok yang valid dipilih.',
+            };
 
             return redirect()->back()->with('error', $message);
         }
@@ -2224,6 +2237,7 @@ class OmnichannelOrdersController extends Controller
                 'order_refs' => array_values(array_unique($tiktokOrderRefs)),
             ],
             'skipped_unsupported' => $skippedUnsupported,
+            'skipped_unmapped_shop' => $skippedUnmappedShop,
         ];
     }
 

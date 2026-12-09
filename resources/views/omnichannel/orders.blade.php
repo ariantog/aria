@@ -130,10 +130,18 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
          selectionKey(row) {
              return row.channel + ':' + row.order_ref;
          },
-         isRowSelected(row) {
-             return !!this.selected[this.selectionKey(row)];
+         rowFromPage(channel, orderRef) {
+             return this.pageRows.find((row) => row.channel === channel && row.order_ref === orderRef) ?? null;
          },
-         toggleRowSelection(row) {
+         isRowSelected(channel, orderRef) {
+             const row = this.rowFromPage(channel, orderRef);
+             return row ? !!this.selected[this.selectionKey(row)] : false;
+         },
+         toggleRowSelection(channel, orderRef) {
+             const row = this.rowFromPage(channel, orderRef);
+             if (!row || !this.rowAwbSelectable(row)) {
+                 return;
+             }
              const k = this.selectionKey(row);
              if (this.selected[k]) {
                  delete this.selected[k];
@@ -152,7 +160,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
              if (selectable.length === 0) {
                  return false;
              }
-             return selectable.every((row) => this.isRowSelected(row));
+             return selectable.every((row) => this.isRowSelected(row.channel, row.order_ref));
          },
          toggleSelectAllPage() {
              const selectable = this.selectablePageRows();
@@ -164,7 +172,12 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
          },
          appendAwbRowsToForm(form) {
              form.querySelectorAll('[data-awb-dynamic]').forEach((el) => el.remove());
-             const rows = Object.values(this.selected);
+             const rows = Object.values(this.selected).sort((a, b) => {
+                 const left = (a.channel ?? '') + ':' + (a.order_ref ?? '');
+                 const right = (b.channel ?? '') + ':' + (b.order_ref ?? '');
+
+                 return left.localeCompare(right);
+             });
              if (rows.length === 0) {
                  alert('Pilih minimal satu baris order.');
                  return false;
@@ -208,6 +221,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
              }
              this.awbPrinting = true;
              form.submit();
+             window.setTimeout(() => { this.awbPrinting = false; }, 15000);
          },
          submitMarkAwbReady(e) {
              e.preventDefault();
@@ -851,8 +865,8 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             <input type="checkbox"
                                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
                                    data-testid="omnichannel-awb-row-{{ $row->id }}"
-                                   :checked="isRowSelected(@js($awbRow))"
-                                   @change="toggleRowSelection(@js($awbRow))"
+                                   :checked="isRowSelected(@js($row->channel), @js($row->order_ref))"
+                                   @change="toggleRowSelection(@js($row->channel), @js($row->order_ref))"
                                    x-bind:disabled="!canReprintAwb && @js($awbAlreadyPrinted)"
                                    @if($awbAlreadyPrinted && !($canReprintAwb ?? false))
                                    title="AWB sudah dicetak — hubungi admin untuk cetak ulang"
