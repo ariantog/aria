@@ -108,7 +108,10 @@ class OmnichannelMarketplaceReturnWorkflow
         return $this->eligibility->passesReturnGate($order);
     }
 
-    public function verify(MarketplaceChannelOrder $order, User $user, ?string $note = null): void
+    /**
+     * @return bool True when this call newly stamped physical verify; false when already verified (no re-stamp).
+     */
+    public function verify(MarketplaceChannelOrder $order, User $user, ?string $note = null): bool
     {
         if (! $this->verifyColumnsReady()) {
             throw new \RuntimeException('Kolom verifikasi retur belum dimigrasi.');
@@ -127,7 +130,7 @@ class OmnichannelMarketplaceReturnWorkflow
         }
 
         if ($order->return_verified_at !== null) {
-            return;
+            return false;
         }
 
         $order->forceFill([
@@ -135,6 +138,8 @@ class OmnichannelMarketplaceReturnWorkflow
             'return_verified_by' => (int) $user->id,
             'return_verify_note' => filled($note) ? mb_substr(trim($note), 0, 255) : null,
         ])->save();
+
+        return true;
     }
 
     /**

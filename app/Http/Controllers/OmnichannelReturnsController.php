@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\Omnichannel;
+use App\Models\Transaction;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelReturnManualAllChannelsListingPush;
@@ -64,6 +65,7 @@ class OmnichannelReturnsController extends Controller
         $marketplaceListingStatusByOrderId = [];
         $jubelioStockStatusByOrderId = [];
         $returnLinesByOrderId = [];
+        $sellTxnIdByOrderId = [];
         $lineExclusionsReady = false;
 
         $statsSkipped = $filters['invoice'] !== ''
@@ -130,6 +132,23 @@ class OmnichannelReturnsController extends Controller
                 if ($lineExclusionsReady && $workflow->workflowStatus($row) === OmnichannelMarketplaceReturnWorkflow::STATUS_PENDING_VERIFICATION) {
                     $returnLinesByOrderId[$row->id] = $lineExclusions->previewLines($row, $lineResolver, $itemMatcher);
                 }
+
+                $postedSellTxnId = (int) ($row->posted_transaction_id ?? 0);
+                if ($postedSellTxnId > 0) {
+                    $sellTxnIdByOrderId[$row->id] = $postedSellTxnId;
+                } else {
+                    $linkedSellInvoice = $eligibility->resolveLinkedSellInvoice($row);
+                    if ($linkedSellInvoice !== '') {
+                        $resolvedSellId = Transaction::query()
+                            ->where('type', Transaction::TYPE_SELL)
+                            ->where('invoice', $linkedSellInvoice)
+                            ->orderByDesc('id')
+                            ->value('id');
+                        if ($resolvedSellId !== null) {
+                            $sellTxnIdByOrderId[$row->id] = (int) $resolvedSellId;
+                        }
+                    }
+                }
             }
         }
 
@@ -153,6 +172,7 @@ class OmnichannelReturnsController extends Controller
             'marketplaceListingStatusByOrderId' => $marketplaceListingStatusByOrderId,
             'jubelioStockStatusByOrderId' => $jubelioStockStatusByOrderId,
             'returnLinesByOrderId' => $returnLinesByOrderId,
+            'sellTxnIdByOrderId' => $sellTxnIdByOrderId,
             'lineExclusionsReady' => $lineExclusionsReady,
         ]);
     }
@@ -293,8 +313,10 @@ class OmnichannelReturnsController extends Controller
             'note' => ['nullable', 'string', 'max:255'],
         ]);
 
+        $newlyVerified = false;
+
         try {
-            $workflow->verify(
+            $newlyVerified = $workflow->verify(
                 $marketplaceChannelOrder,
                 $request->user(),
                 $validated['note'] ?? null,
@@ -304,7 +326,9 @@ class OmnichannelReturnsController extends Controller
         }
 
         $orderRef = (string) $marketplaceChannelOrder->order_ref;
-        $parts = ['Return '.$orderRef.' diverifikasi.'];
+        $parts = $newlyVerified
+            ? ['Return '.$orderRef.' diverifikasi.']
+            : ['Return '.$orderRef.' sudah diverifikasi; menjalankan post RETURN.'];
 
         $postResult = $verifyPostFollowUp->afterVerify($marketplaceChannelOrder);
         $parts = $verifyPostFollowUp->appendFlashParts($postResult, $parts);
