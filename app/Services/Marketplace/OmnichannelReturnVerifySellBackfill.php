@@ -25,8 +25,8 @@ class OmnichannelReturnVerifySellBackfill
     {
         $order->refresh();
 
-        $sellInvoice = $this->returnEligibility->resolveSellInvoice($order);
-        if ($this->returnPostGuard->linkedSellExists($sellInvoice)) {
+        $sellInvoice = $this->returnEligibility->resolveLinkedSellInvoice($order);
+        if ($this->returnPostGuard->linkedSellExistsForOrder($order, $sellInvoice)) {
             return null;
         }
 
@@ -38,7 +38,8 @@ class OmnichannelReturnVerifySellBackfill
 
         $order->refresh();
 
-        if ($this->returnPostGuard->linkedSellExists($sellInvoice)) {
+        $sellInvoice = $this->returnEligibility->resolveLinkedSellInvoice($order);
+        if ($this->returnPostGuard->linkedSellExistsForOrder($order, $sellInvoice)) {
             if ($result['posted'] ?? false) {
                 Log::info('Omnichannel return verify backfilled SELL', [
                     'channel' => $order->channel,

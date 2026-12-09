@@ -249,6 +249,57 @@ class MarketplaceReturnPostGuard
 
     public function linkedSellExists(string $sellInvoice): bool
     {
-        return $this->sellInvoiceGuard->sellInvoiceInTransactions($sellInvoice);
+        if ($sellInvoice === '') {
+            return false;
+        }
+
+        if ($this->sellInvoiceGuard->sellInvoiceInTransactions($sellInvoice)) {
+            return true;
+        }
+
+        return $this->sellInvoiceGuard->matchingSellInvoiceInTransactions($sellInvoice) !== null;
+    }
+
+    /**
+     * Invoice string on an existing SELL for this channel order (canonical, suffix needle, or posted_transaction_id).
+     */
+    public function resolveLinkedSellInvoice(MarketplaceChannelOrder $order, ?string $preferredInvoice = null): ?string
+    {
+        if ($this->sellPostGuard->verifiedPostedSellTransactionId($order) !== null) {
+            $postedId = (int) ($order->posted_transaction_id ?? 0);
+            if ($postedId > 0) {
+                $txnInvoice = trim((string) Transaction::query()
+                    ->whereKey($postedId)
+                    ->where('type', Transaction::TYPE_SELL)
+                    ->value('invoice'));
+
+                if ($txnInvoice !== '') {
+                    return $txnInvoice;
+                }
+            }
+        }
+
+        $existing = $this->sellPostGuard->resolveExistingSellInvoice($order);
+        if ($existing !== null) {
+            return $existing;
+        }
+
+        $preferredInvoice = trim((string) ($preferredInvoice ?? $this->sellPostGuard->resolveNativeInvoice($order)));
+        if ($preferredInvoice === '') {
+            return null;
+        }
+
+        if ($this->sellInvoiceGuard->sellInvoiceInTransactions($preferredInvoice)) {
+            return $preferredInvoice;
+        }
+
+        $matched = $this->sellInvoiceGuard->matchingSellInvoiceInTransactions($preferredInvoice);
+
+        return $matched !== null ? $matched : null;
+    }
+
+    public function linkedSellExistsForOrder(MarketplaceChannelOrder $order, ?string $preferredInvoice = null): bool
+    {
+        return $this->resolveLinkedSellInvoice($order, $preferredInvoice) !== null;
     }
 }
