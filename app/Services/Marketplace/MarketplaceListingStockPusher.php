@@ -26,6 +26,8 @@ class MarketplaceListingStockPusher
 
     public const TRIGGER_SETTINGS_PILOT = 'settings_pilot_test';
 
+    public const TRIGGER_ITEM_MANUAL = 'item_manual_push';
+
     public const TRIGGER_FLEXI_ON_ORDER_RESERVE = 'flexi_on_order_reserve';
 
     public const TRIGGER_ON_ORDER_CROSS_CHANNEL_RESERVE = 'on_order_cross_channel_reserve';
@@ -121,6 +123,7 @@ class MarketplaceListingStockPusher
         int $warehouseId,
         int $targetQty,
         ?string $channelOnly = null,
+        string $trigger = self::TRIGGER_SETTINGS_PILOT,
     ): array {
         $stats = ['pushed' => 0, 'skipped' => 0, 'errors' => [], 'audit_ids' => []];
 
@@ -140,7 +143,7 @@ class MarketplaceListingStockPusher
             $result = $this->pushOne(
                 $item,
                 $target,
-                self::TRIGGER_SETTINGS_PILOT,
+                $trigger,
                 orderRef: null,
                 channels: $channelFilter,
                 qtyOverride: $targetQty,

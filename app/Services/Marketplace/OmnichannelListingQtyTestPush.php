@@ -39,6 +39,7 @@ class OmnichannelListingQtyTestPush
             $warehouseId,
             $targetQty,
             $channelOnly,
+            MarketplaceListingStockPusher::TRIGGER_SETTINGS_PILOT,
         );
 
         return [

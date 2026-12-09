@@ -530,6 +530,98 @@ class ItemsController extends Controller
         return redirect()->route('items.jubelio', $item->id)->with('success', 'Koneksi Jubelio diperbarui');
     }
 
+    public function marketplaceSync(
+        Item $item,
+        \App\Services\Marketplace\ItemMarketplaceSyncPresenter $presenter,
+    ) {
+        $this->authorizeItemMarketplaceSyncView($item);
+        $item->load(['group', 'tags']);
+
+        $presented = $presenter->present($item);
+        $pushRoute = $item->isAssetLancar()
+            ? route('assetlancar.marketplace-sync.push', $item)
+            : route('items.marketplace-sync.push', $item);
+
+        return view('items.marketplace-sync', [
+            'item' => $item,
+            'rows' => $presented['rows'],
+            'safetyBuffer' => $presented['safety_buffer'],
+            'shopeeApiReady' => $presented['shopee_api_ready'],
+            'hasAnyMapping' => $presented['has_any_mapping'],
+            'hasAnyPushable' => $presented['has_any_pushable'],
+            'pushRoute' => $pushRoute,
+            'canPush' => \App\Models\ItemMarketplaceStockSync::userCanPush(auth()->user()),
+            'flash' => ['success' => session('success'), 'error' => session('error')],
+        ]);
+    }
+
+    public function pushMarketplaceSync(
+        Item $item,
+        Request $request,
+        \App\Services\Marketplace\MarketplaceListingSellableCalculator $sellable,
+        \App\Services\Marketplace\MarketplaceListingStockPusher $pusher,
+        \App\Services\Marketplace\TransactionMarketplaceListingItemChannels $itemChannels,
+        \App\Services\Marketplace\MarketplaceListingPushTargetResolver $targets,
+    ) {
+        $this->authorizeItemMarketplaceSyncView($item);
+        Gate::authorize(\App\Models\ItemMarketplaceStockSync::getPermissions()['push']);
+
+        $validated = $request->validate([
+            'warehouse_id' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        $warehouseId = (int) ($validated['warehouse_id'] ?? 0);
+        $redirectRoute = $item->isAssetLancar()
+            ? route('assetlancar.marketplace-sync', $item)
+            : route('items.marketplace-sync', $item);
+
+        $warehouseIds = $this->resolveMarketplaceSyncPushWarehouses(
+            $item,
+            $warehouseId,
+            $itemChannels,
+            $targets,
+        );
+
+        if ($warehouseIds === []) {
+            return redirect()
+                ->to($redirectRoute)
+                ->with('error', 'Tidak ada gudang terpetakan dengan link marketplace untuk SKU ini.');
+        }
+
+        $totalPushed = 0;
+        $totalSkipped = 0;
+        $errors = [];
+
+        foreach ($warehouseIds as $whId) {
+            $sellableQty = $sellable->listingQtyForWarehouseItem((int) $item->id, $whId);
+            $result = $pusher->pushPilotQtyAtWarehouse(
+                $item,
+                $whId,
+                $sellableQty,
+                null,
+                \App\Services\Marketplace\MarketplaceListingStockPusher::TRIGGER_ITEM_MANUAL,
+            );
+            $totalPushed += (int) ($result['pushed'] ?? 0);
+            $totalSkipped += (int) ($result['skipped'] ?? 0);
+            $errors = array_merge($errors, $result['errors'] ?? []);
+        }
+
+        if ($totalPushed > 0) {
+            $message = 'Push listing: '.$totalPushed.' lokasi ter-update ke qty sellable Aria.';
+            if ($totalSkipped > 0) {
+                $message .= ' '.$totalSkipped.' dilewati.';
+            }
+
+            return redirect()->to($redirectRoute)->with('success', $message);
+        }
+
+        $errorText = $errors !== []
+            ? implode(' ', array_slice($errors, 0, 5))
+            : 'Push gagal — tidak ada lokasi terkirim.';
+
+        return redirect()->to($redirectRoute)->with('error', $errorText);
+    }
+
     public function shopee(Item $item, \App\Services\Shopee\ShopeeStockApiService $stockApi)
     {
         Gate::authorize(\App\Models\ShopeeStock::getPermissions()['view']);
@@ -1769,6 +1861,77 @@ class ItemsController extends Controller
     /**
      * @return array{0: string, 1: array<string, mixed>}
      */
+    private function authorizeItemMarketplaceSyncView(Item $item): void
+    {
+        Gate::authorize($item->isAssetLancar()
+            ? Item::getPermissions()['asset-lancar-view']
+            : Item::getPermissions()['view']);
+        Gate::authorize(\App\Models\ItemMarketplaceStockSync::getPermissions()['view']);
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function resolveMarketplaceSyncPushWarehouses(
+        Item $item,
+        int $warehouseId,
+        \App\Services\Marketplace\TransactionMarketplaceListingItemChannels $itemChannels,
+        \App\Services\Marketplace\MarketplaceListingPushTargetResolver $targets,
+    ): array {
+        if ($warehouseId > 0) {
+            if ($itemChannels->pushableChannelsForItem($item, $warehouseId) === []) {
+                return [];
+            }
+
+            return [$warehouseId];
+        }
+
+        $ids = $this->mappedListingWarehouseIds();
+
+        $pushable = [];
+        foreach ($ids as $whId) {
+            if ($itemChannels->pushableChannelsForItem($item, $whId) !== []) {
+                $pushable[] = $whId;
+            }
+        }
+
+        return $pushable;
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function mappedListingWarehouseIds(): array
+    {
+        $mapped = [];
+        if (\Illuminate\Support\Facades\Schema::hasTable('marketplace_warehouse_syncs')) {
+            $mapped = \App\Models\MarketplaceWarehouseSync::query()
+                ->distinct()
+                ->pluck('warehouse_id')
+                ->map(static fn ($id) => (int) $id)
+                ->filter(static fn (int $id) => $id > 0)
+                ->all();
+        }
+        if ($mapped === [] && \Illuminate\Support\Facades\Schema::hasTable('shopee_syncs')) {
+            $mapped = \App\Models\Shopeesync::query()
+                ->distinct()
+                ->pluck('warehouse_id')
+                ->map(static fn ($id) => (int) $id)
+                ->filter(static fn (int $id) => $id > 0)
+                ->all();
+        }
+        if ($mapped === [] && \Illuminate\Support\Facades\Schema::hasTable('tiktok_shop_syncs')) {
+            $mapped = \App\Models\TiktokShopSync::query()
+                ->distinct()
+                ->pluck('warehouse_id')
+                ->map(static fn ($id) => (int) $id)
+                ->filter(static fn (int $id) => $id > 0)
+                ->all();
+        }
+
+        return array_values(array_unique($mapped));
+    }
+
     private function fetchShopeeStock(Item $item, \App\Services\Shopee\ShopeeStockApiService $stockApi): array
     {
         if ((int) $item->shopee_item_id <= 0) {
