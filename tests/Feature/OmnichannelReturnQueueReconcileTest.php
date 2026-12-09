@@ -182,3 +182,19 @@ it('reconcile artisan apply links pending rows', function () {
     $order->refresh();
     expect((int) $order->posted_return_transaction_id)->toBe((int) $existing->id);
 });
+
+it('batch-detects existing return transactions for a returns index page', function () {
+    ['order' => $order] = seedReturnReconcileFixture();
+
+    $existing = Transaction::factory()->create([
+        'type' => Transaction::TYPE_RETURN,
+        'invoice' => 'RT-SP-RECON-01',
+        'description' => 'SP-RECON-01',
+        'total' => Transaction::signedAmount(Transaction::TYPE_RETURN, 1),
+    ]);
+
+    $mapped = app(OmnichannelReturnQueueReconciler::class)
+        ->detectExistingReturnTransactionIdsForOrders(collect([$order->fresh()]));
+
+    expect($mapped)->toBe([(int) $order->id => (int) $existing->id]);
+});

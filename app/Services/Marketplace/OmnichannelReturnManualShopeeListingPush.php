@@ -16,7 +16,10 @@ class OmnichannelReturnManualShopeeListingPush
         private MarketplaceListingStockPusher $pusher,
     ) {}
 
-    public function canPush(MarketplaceChannelOrder $order): bool
+    /**
+     * @param  list<array<string, mixed>>|null  $preloadedWarehouseTargets
+     */
+    public function canPush(MarketplaceChannelOrder $order, ?array $preloadedWarehouseTargets = null): bool
     {
         if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
             return false;
@@ -30,8 +33,9 @@ class OmnichannelReturnManualShopeeListingPush
             return false;
         }
 
+        $targets = $preloadedWarehouseTargets ?? $this->targets->targetsForWarehouse((int) $order->aria_warehouse_id);
         $shopeeTargets = array_filter(
-            $this->targets->targetsForWarehouse((int) $order->aria_warehouse_id),
+            $targets,
             static fn (array $target): bool => strtolower((string) ($target['channel'] ?? '')) === 'shopee',
         );
 

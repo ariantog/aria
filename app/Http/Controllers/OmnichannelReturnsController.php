@@ -12,6 +12,7 @@ use App\Services\Marketplace\OmnichannelReturnManualJubelioStockPush;
 use App\Services\Marketplace\OmnichannelReturnManualMarketplaceListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualShopeeListingPush;
 use App\Services\Marketplace\OmnichannelReturnVerifyPostFollowUp;
+use App\Services\Marketplace\MarketplaceListingPushTargetResolver;
 use App\Services\Marketplace\OmnichannelReturnQueueReconciler;
 use App\Services\Marketplace\OmnichannelReturnLineExclusions;
 use App\Services\Marketplace\OmnichannelPostSellLineResolver;
@@ -66,7 +67,8 @@ class OmnichannelReturnsController extends Controller
         $returnLinesByOrderId = [];
         $lineExclusionsReady = false;
 
-        $statsSkipped = $filters['invoice'] !== '';
+        $statsSkipped = $filters['invoice'] !== ''
+            || (bool) config('marketplace.post_return.index_skip_tab_stats', true);
 
         if ($tableReady) {
             $stats = $statsSkipped
@@ -87,16 +89,27 @@ class OmnichannelReturnsController extends Controller
             $lineResolver = app(OmnichannelPostSellLineResolver::class);
             $itemMatcher = app(OmnichannelPostSellItemMatcher::class);
             $lineExclusionsReady = $lineExclusions->columnReady();
+            $listingTargets = app(MarketplaceListingPushTargetResolver::class);
+            $targetsByWarehouseId = [];
+
+            $existingReturnByOrderId = $reconciler->detectExistingReturnTransactionIdsForOrders($rows);
 
             foreach ($rows as $row) {
-                $rejectByOrderId[$row->id] = $eligibility->rejectReason($row);
-                $txnId = $reconciler->detectExistingReturnTransactionId($row);
-                if ($txnId !== null) {
-                    $existingReturnByOrderId[$row->id] = $txnId;
+                if (! in_array($workflow->workflowStatus($row), [
+                    OmnichannelMarketplaceReturnWorkflow::STATUS_POSTED,
+                    OmnichannelMarketplaceReturnWorkflow::STATUS_DISMISSED,
+                ], true)) {
+                    $rejectByOrderId[$row->id] = $eligibility->rejectReason($row);
                 }
-                $canPushShopeeListingByOrderId[$row->id] = $manualShopeePush->canPush($row);
-                $canPushAllChannelsListingByOrderId[$row->id] = $manualAllChannelsPush->canPush($row);
-                $canPushMarketplaceListingByOrderId[$row->id] = $manualMarketplacePush->canPush($row);
+                $warehouseId = (int) ($row->aria_warehouse_id ?? 0);
+                if ($warehouseId > 0 && ! array_key_exists($warehouseId, $targetsByWarehouseId)) {
+                    $targetsByWarehouseId[$warehouseId] = $listingTargets->targetsForWarehouse($warehouseId);
+                }
+                $warehouseTargets = $targetsByWarehouseId[$warehouseId] ?? [];
+
+                $canPushShopeeListingByOrderId[$row->id] = $manualShopeePush->canPush($row, $warehouseTargets);
+                $canPushAllChannelsListingByOrderId[$row->id] = $manualAllChannelsPush->canPush($row, $warehouseTargets);
+                $canPushMarketplaceListingByOrderId[$row->id] = $manualMarketplacePush->canPush($row, $warehouseTargets);
                 $canPushJubelioStockByOrderId[$row->id] = $manualJubelioPush->canPush($row);
                 if ((int) ($row->posted_return_transaction_id ?? 0) > 0) {
                     $jubelioStockStatusByOrderId[$row->id] = $jubelioAuditSummary->summarizeForOrder($row);

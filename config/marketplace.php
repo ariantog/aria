@@ -173,6 +173,11 @@ return [
     ],
 
     'post_return' => [
+        /** Skip five heavy tab COUNT queries on /omnichannel/returns (cards show —). Invoice search already skips stats. */
+        'index_skip_tab_stats' => filter_var(
+            env('OMNICHANNEL_RETURNS_INDEX_SKIP_TAB_STATS', true),
+            FILTER_VALIDATE_BOOL
+        ),
         'enabled' => filter_var(
             env('OMNICHANNEL_POST_RETURNS', false),
             FILTER_VALIDATE_BOOLEAN
