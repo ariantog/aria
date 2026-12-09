@@ -161,21 +161,7 @@ class OmnichannelMarketplaceReturnWorkflow
             $this->applyWorkflowStatusFilter($query, $filters['status'] ?? self::STATUS_PENDING_VERIFICATION);
         }
 
-        $from = trim((string) ($filters['date_from'] ?? ''));
-        if ($from !== '') {
-            $query->where(function (Builder $inner) use ($from) {
-                $inner->whereDate('marketplace_ordered_at', '>=', $from)
-                    ->orWhereDate('last_event_at', '>=', $from);
-            });
-        }
-
-        $to = trim((string) ($filters['date_to'] ?? ''));
-        if ($to !== '') {
-            $query->where(function (Builder $inner) use ($to) {
-                $inner->whereDate('marketplace_ordered_at', '<=', $to)
-                    ->orWhereDate('last_event_at', '<=', $to);
-            });
-        }
+        $this->applyListDateFilters($query, $filters);
 
         return $query->orderByDesc('last_event_at')->orderByDesc('id');
     }
@@ -196,14 +182,18 @@ class OmnichannelMarketplaceReturnWorkflow
     }
 
     /**
+     * @param  array{channel?: string, date_from?: string, date_to?: string}  $filters
      * @return array<string, int>
      */
-    public function statsCounts(): array
+    public function statsCounts(array $filters = []): array
     {
+        $channel = strtolower(trim((string) ($filters['channel'] ?? 'all')));
+
         $base = MarketplaceChannelOrder::query()
             ->whereIn('channel', [MarketplaceWebhookRecorder::CHANNEL_SHOPEE, MarketplaceWebhookRecorder::CHANNEL_TIKTOK]);
-        $this->applyNativeChannelScope($base, 'all');
+        $this->applyNativeChannelScope($base, $channel);
         $this->applyReturnSignalScope($base, includeLinkedReturnTxn: false);
+        $this->applyListDateFilters($base, $filters);
 
         $counts = [];
         foreach ([self::STATUS_PENDING_VERIFICATION, self::STATUS_VERIFIED, self::STATUS_POSTED, self::STATUS_DISMISSED] as $status) {
@@ -214,6 +204,28 @@ class OmnichannelMarketplaceReturnWorkflow
         $counts[self::STATUS_ALL] = (clone $base)->count();
 
         return $counts;
+    }
+
+    /**
+     * @param  array{date_from?: string, date_to?: string}  $filters
+     */
+    private function applyListDateFilters(Builder $query, array $filters): void
+    {
+        $from = trim((string) ($filters['date_from'] ?? ''));
+        if ($from !== '') {
+            $query->where(function (Builder $inner) use ($from) {
+                $inner->whereDate('marketplace_ordered_at', '>=', $from)
+                    ->orWhereDate('last_event_at', '>=', $from);
+            });
+        }
+
+        $to = trim((string) ($filters['date_to'] ?? ''));
+        if ($to !== '') {
+            $query->where(function (Builder $inner) use ($to) {
+                $inner->whereDate('marketplace_ordered_at', '<=', $to)
+                    ->orWhereDate('last_event_at', '<=', $to);
+            });
+        }
     }
 
     private function applyNativeChannelScope(Builder $query, string $channelFilter): void
