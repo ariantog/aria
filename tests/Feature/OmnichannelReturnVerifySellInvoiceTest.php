@@ -136,7 +136,7 @@ it('return eligibility finds linked sell via posted_transaction_id when canonica
 
 it('verify posts RETURN for tiktok cancel when sell invoice uses store suffix needle', function () {
     $user = User::factory()->create(['id' => 1]);
-    ['order' => $order, 'orderRef' => $orderRef, 'sell' => $sell] = seedTikTokCancelReturnVerifyFixture(
+    ['order' => $order, 'orderRef' => $orderRef, 'sell' => $sell, 'warehouse' => $warehouse, 'item' => $item] = seedTikTokCancelReturnVerifyFixture(
         sellInvoice: 'TT-587512117488747520-32327',
     );
 
@@ -152,6 +152,44 @@ it('verify posts RETURN for tiktok cancel when sell invoice uses store suffix ne
     expect($order->return_verified_at)->not->toBeNull()
         ->and((int) $order->posted_return_transaction_id)->toBeGreaterThan(0)
         ->and(Transaction::query()->where('invoice', 'RT-TT-'.$orderRef.'-32327')->exists())->toBeTrue();
+
+    $stock = WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->value('quantity');
+    expect((float) $stock)->toBe(10.0);
+});
+
+it('verified tab shows post return retry and post route moves stock for tiktok cancel suffix sell', function () {
+    $user = User::factory()->create(['id' => 1]);
+    ['order' => $order, 'orderRef' => $orderRef, 'warehouse' => $warehouse, 'item' => $item] = seedTikTokCancelReturnVerifyFixture(
+        sellInvoice: 'TT-587512117488747520-32327',
+    );
+
+    $order->forceFill([
+        'return_verified_at' => now(),
+        'return_verified_by' => $user->id,
+    ])->save();
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', ['status' => 'verified', 'invoice' => $orderRef]))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-returns-post-'.$order->id.'"', false)
+        ->assertDontSee('data-testid="omnichannel-returns-verify-'.$order->id.'"', false);
+
+    actingAs($user)
+        ->post(route('omnichannel.returns.post', $order))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    $order->refresh();
+    expect((int) $order->posted_return_transaction_id)->toBeGreaterThan(0);
+
+    $stock = WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->value('quantity');
+    expect((float) $stock)->toBe(10.0);
 });
 
 it('afterVerify posts RETURN when bare sell exists but canonical invoice has jubelio suffix', function () {

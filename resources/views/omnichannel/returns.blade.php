@@ -166,6 +166,17 @@ $cards = [
                                 </button>
                             </form>
                             @endif
+                            @if($verifyReady && $workflowStatus === 'verified')
+                            <form method="POST" action="{{ route('omnichannel.returns.post', $row) }}" class="inline"
+                                  title="Post RETURN — tambah stok gudang (retry jika verify sudah dilakukan tetapi posting gagal)">
+                                @csrf
+                                <button type="submit"
+                                        class="rounded border border-blue-300 bg-blue-50 px-2 py-1 text-xs font-medium text-blue-900 hover:bg-blue-100"
+                                        data-testid="omnichannel-returns-post-{{ $row->id }}">
+                                    Post RETURN
+                                </button>
+                            </form>
+                            @endif
                             @if($existingReturnId && $workflowStatus !== 'posted' && $workflowStatus !== 'dismissed')
                             <form method="POST" action="{{ route('omnichannel.returns.link-existing', $row) }}" class="inline"
                                   onsubmit="return confirm('Tandai sudah diposting ke RETURN #{{ $existingReturnId }}? Tidak ada transaksi atau stok baru.');">
