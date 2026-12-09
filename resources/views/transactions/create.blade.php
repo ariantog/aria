@@ -882,6 +882,7 @@ function createTransaction() {
                 this.form.receiver_id = String(_Prefill.receiver_id || '');
                 this.form.receiver = _Prefill.receiver || null;
                 if (_Prefill.invoice) this.form.invoice = _Prefill.invoice;
+                if (_Prefill.date) this.form.date = _Prefill.date;
                 if (_Prefill.note) this.form.note = _Prefill.note;
                 if (_Prefill.discount_percent != null) this.form.discount_percent = Number(_Prefill.discount_percent);
                 if (_Prefill.adjustment != null) this.form.adjustment = Number(_Prefill.adjustment);

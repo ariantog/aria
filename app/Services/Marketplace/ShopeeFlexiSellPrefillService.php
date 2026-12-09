@@ -24,6 +24,7 @@ class ShopeeFlexiSellPrefillService
         private ShopeeFlexiOrderLookupService $orderLookup,
         private ShopeeFlexiStagingWarehouse $stagingWarehouse,
         private ShopeeFlexiIndonesiaCompletedGate $indonesiaCompletedGate,
+        private ShopeeFlexiIndonesiaDomesticCompletedAt $domesticCompletedAt,
     ) {}
 
     /**
@@ -136,6 +137,7 @@ class ShopeeFlexiSellPrefillService
                 'invoice' => $invoice,
                 'note' => $note,
                 'adjustment' => $adjustment,
+                'date' => $this->domesticCompletedAt->resolveSellTransactionDateString($orderSn),
                 'items' => $prefillItems,
             ],
         ];
