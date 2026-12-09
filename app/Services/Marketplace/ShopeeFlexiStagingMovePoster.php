@@ -21,6 +21,7 @@ class ShopeeFlexiStagingMovePoster
         private ShopeeFlexiStagingWarehouse $stagingWarehouse,
         private ShopeeFlexiSellItemMatcher $itemMatcher,
         private TransactionService $transactionService,
+        private ShopeeFlexiStagingMovePostSync $postSync,
     ) {}
 
     public function enabled(): bool
@@ -98,6 +99,8 @@ class ShopeeFlexiStagingMovePoster
             $result['posted'] = true;
             $result['skipped'] = false;
             $result['move_id'] = $moveId;
+
+            $this->postSync->afterSuccessfulMove($moveId, $orderRef);
         } catch (\Throwable $e) {
             $result['error'] = $e->getMessage();
             Log::warning('FLEXI auto staging move failed', [
