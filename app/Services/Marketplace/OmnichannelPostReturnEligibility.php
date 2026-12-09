@@ -102,9 +102,17 @@ class OmnichannelPostReturnEligibility
         return $this->sellEligibility->resolveInvoice($order);
     }
 
+    public function resolveLinkedSellInvoice(MarketplaceChannelOrder $order): string
+    {
+        $canonical = $this->resolveSellInvoice($order);
+        $linked = $this->returnPostGuard->resolveLinkedSellInvoice($order, $canonical);
+
+        return $linked ?? $canonical;
+    }
+
     public function resolveReturnInvoice(MarketplaceChannelOrder $order): string
     {
-        return $this->returnPostGuard->resolveReturnInvoice($this->resolveSellInvoice($order));
+        return $this->returnPostGuard->resolveReturnInvoice($this->resolveLinkedSellInvoice($order));
     }
 
     public function passesReturnGate(MarketplaceChannelOrder $order): bool
@@ -138,8 +146,8 @@ class OmnichannelPostReturnEligibility
 
     public function alreadyPosted(MarketplaceChannelOrder $order): bool
     {
-        $sellInvoice = $this->resolveSellInvoice($order);
-        $returnInvoice = $this->resolveReturnInvoice($order);
+        $sellInvoice = $this->resolveLinkedSellInvoice($order);
+        $returnInvoice = $this->returnPostGuard->resolveReturnInvoice($sellInvoice);
 
         return $this->returnPostGuard->nativeReturnAlreadyPosted($order)
             || $this->returnPostGuard->sellReturnAlreadyPosted($sellInvoice)
@@ -165,8 +173,7 @@ class OmnichannelPostReturnEligibility
             return 'Gudang Aria belum dipetakan.';
         }
 
-        $sellInvoice = $this->resolveSellInvoice($order);
-        if (! $this->returnPostGuard->linkedSellExists($sellInvoice)) {
+        if (! $this->returnPostGuard->linkedSellExistsForOrder($order, $this->resolveSellInvoice($order))) {
             return 'Invoice jual tidak ditemukan.';
         }
 

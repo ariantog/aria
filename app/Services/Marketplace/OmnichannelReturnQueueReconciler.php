@@ -28,7 +28,7 @@ class OmnichannelReturnQueueReconciler
 
     public function detectExistingReturnTransactionId(MarketplaceChannelOrder $order): ?int
     {
-        $sellInvoice = $this->eligibility->resolveSellInvoice($order);
+        $sellInvoice = $this->eligibility->resolveLinkedSellInvoice($order);
         if ($sellInvoice === '') {
             return null;
         }
@@ -148,13 +148,13 @@ class OmnichannelReturnQueueReconciler
             throw new \RuntimeException('Baris return sudah di-skip.');
         }
 
-        $sellInvoice = $this->eligibility->resolveSellInvoice($order);
+        $sellInvoice = $this->eligibility->resolveLinkedSellInvoice($order);
         $transactionId = $this->detectExistingReturnTransactionId($order);
         if ($transactionId === null) {
             throw new \RuntimeException('Transaksi RETURN untuk invoice jual tidak ditemukan.');
         }
 
-        if (! $this->returnPostGuard->linkedSellExists($sellInvoice)) {
+        if (! $this->returnPostGuard->linkedSellExistsForOrder($order, $sellInvoice)) {
             throw new \RuntimeException('Invoice jual tidak ditemukan di Aria.');
         }
 

@@ -75,7 +75,7 @@ class OmnichannelReturnOrderPoster
         $dryRun = $dryRunOverride ?? $this->eligibility->configDryRun();
 
         $reject = $this->eligibility->rejectReason($order);
-        $sellInvoice = $this->eligibility->resolveSellInvoice($order);
+        $sellInvoice = $this->eligibility->resolveLinkedSellInvoice($order);
         $returnInvoice = $this->eligibility->resolveReturnInvoice($order);
 
         if ($reject !== null) {
