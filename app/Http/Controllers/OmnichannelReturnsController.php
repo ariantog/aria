@@ -8,6 +8,8 @@ use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelReturnOrderPoster;
 use App\Services\Marketplace\OmnichannelReturnManualAllChannelsListingPush;
+use App\Services\Marketplace\OmnichannelReturnManualJubelioStockPush;
+use App\Services\Marketplace\OmnichannelReturnManualMarketplaceListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualShopeeListingPush;
 use App\Services\Marketplace\OmnichannelReturnVerifyBundleFollowUp;
 use App\Services\Marketplace\OmnichannelReturnVerifyListingPush;
@@ -52,10 +54,15 @@ class OmnichannelReturnsController extends Controller
         $reconciler = app(OmnichannelReturnQueueReconciler::class);
         $manualShopeePush = app(OmnichannelReturnManualShopeeListingPush::class);
         $manualAllChannelsPush = app(OmnichannelReturnManualAllChannelsListingPush::class);
+        $manualMarketplacePush = app(OmnichannelReturnManualMarketplaceListingPush::class);
+        $manualJubelioPush = app(OmnichannelReturnManualJubelioStockPush::class);
         $auditSummary = app(\App\Services\Marketplace\MarketplaceListingPushAuditSummary::class);
         $canPushShopeeListingByOrderId = [];
         $canPushAllChannelsListingByOrderId = [];
+        $canPushMarketplaceListingByOrderId = [];
+        $canPushJubelioStockByOrderId = [];
         $shopeeListingStatusByOrderId = [];
+        $marketplaceListingStatusByOrderId = [];
         $returnLinesByOrderId = [];
         $lineExclusionsReady = false;
 
@@ -85,6 +92,14 @@ class OmnichannelReturnsController extends Controller
                 }
                 $canPushShopeeListingByOrderId[$row->id] = $manualShopeePush->canPush($row);
                 $canPushAllChannelsListingByOrderId[$row->id] = $manualAllChannelsPush->canPush($row);
+                $canPushMarketplaceListingByOrderId[$row->id] = $manualMarketplacePush->canPush($row);
+                $canPushJubelioStockByOrderId[$row->id] = $manualJubelioPush->canPush($row);
+                if ($canPushMarketplaceListingByOrderId[$row->id]) {
+                    $marketplaceListingStatusByOrderId[$row->id] = $auditSummary->summarizeTriggerBatch(
+                        (string) $row->order_ref,
+                        \App\Services\Marketplace\MarketplaceListingStockPusher::TRIGGER_RETURN_MANUAL_MARKETPLACE,
+                    );
+                }
                 if ($canPushShopeeListingByOrderId[$row->id]) {
                     $shopeeListingStatusByOrderId[$row->id] = $auditSummary->summarizeChannelBatch(
                         (string) $row->order_ref,
@@ -112,7 +127,10 @@ class OmnichannelReturnsController extends Controller
             'eligibility' => $eligibility,
             'canPushShopeeListingByOrderId' => $canPushShopeeListingByOrderId,
             'canPushAllChannelsListingByOrderId' => $canPushAllChannelsListingByOrderId,
+            'canPushMarketplaceListingByOrderId' => $canPushMarketplaceListingByOrderId,
+            'canPushJubelioStockByOrderId' => $canPushJubelioStockByOrderId,
             'shopeeListingStatusByOrderId' => $shopeeListingStatusByOrderId,
+            'marketplaceListingStatusByOrderId' => $marketplaceListingStatusByOrderId,
             'returnLinesByOrderId' => $returnLinesByOrderId,
             'lineExclusionsReady' => $lineExclusionsReady,
         ]);
@@ -179,6 +197,42 @@ class OmnichannelReturnsController extends Controller
 
         if (! $manualPush->canPush($marketplaceChannelOrder)) {
             return back()->with('error', 'Push semua channel tidak tersedia untuk return ini (baris SKU dan gudang terpetakan diperlukan).');
+        }
+
+        $stats = $manualPush->push($marketplaceChannelOrder);
+        $message = $manualPush->flashMessage($stats, (string) $marketplaceChannelOrder->order_ref);
+        $level = $manualPush->flashLevel($stats);
+
+        return back()->with($level, $message);
+    }
+
+    public function pushJubelioStock(
+        Request $request,
+        MarketplaceChannelOrder $marketplaceChannelOrder,
+        OmnichannelReturnManualJubelioStockPush $manualPush,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        if (! $manualPush->canPush($marketplaceChannelOrder)) {
+            return back()->with('error', 'Push Jubelio stock is not available for this return (posted RETURN and mapped Jubelio gudang required).');
+        }
+
+        $stats = $manualPush->push($marketplaceChannelOrder, (int) $request->user()?->id);
+        $message = $manualPush->flashMessage($stats, (string) $marketplaceChannelOrder->order_ref);
+        $level = $manualPush->flashLevel($stats);
+
+        return back()->with($level, $message);
+    }
+
+    public function pushMarketplaceListing(
+        Request $request,
+        MarketplaceChannelOrder $marketplaceChannelOrder,
+        OmnichannelReturnManualMarketplaceListingPush $manualPush,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        if (! $manualPush->canPush($marketplaceChannelOrder)) {
+            return back()->with('error', 'Push marketplace listing is not available for this return (line SKUs and Shopee/TikTok warehouse mapping required).');
         }
 
         $stats = $manualPush->push($marketplaceChannelOrder);

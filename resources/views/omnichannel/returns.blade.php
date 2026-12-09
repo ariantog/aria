@@ -38,7 +38,8 @@ $cards = [
                 <strong class="font-semibold text-gray-800">Verify</strong> mengonfirmasi barang fisik dan membuat transaksi RETURN (stok gudang bertambah).
                 Auto listing marketplace (opsional, default off):
                 <a href="{{ route('omnichannel.settings.index', ['tab' => 'fulfillment']) }}" class="text-blue-700 hover:underline">Settings → Fulfillment</a>.
-                <strong class="font-semibold text-gray-800">Push Shopee listing</strong> hanya sinkron qty marketplace (manual).
+                Manual <strong class="font-semibold text-gray-800">Push marketplace listing</strong> (Shopee + TikTok sellable) and
+                <strong class="font-semibold text-gray-800">Push Jubelio stock</strong> (hub adjustment after RETURN is posted) are separate actions.
             </p>
         </div>
 
@@ -188,37 +189,37 @@ $cards = [
                                 </button>
                             </form>
                             @endif
-                            @if(($canPushAllChannelsListingByOrderId[$row->id] ?? false))
-                            <form method="POST" action="{{ route('omnichannel.returns.push-all-channels-listing', $row) }}" class="inline"
-                                  title="Push Aria sellable to every mapped marketplace for line SKUs — does not post RETURN or change warehouse stock">
+                            @if(($canPushJubelioStockByOrderId[$row->id] ?? false))
+                            <form method="POST" action="{{ route('omnichannel.returns.push-jubelio-stock', $row) }}" class="inline"
+                                  title="Push posted RETURN receiver stock to Jubelio hub (AdjustStock) — not marketplace listing APIs">
                                 @csrf
                                 <button type="submit"
-                                        class="rounded border border-teal-300 bg-teal-50 px-2 py-1 text-xs font-medium text-teal-900 hover:bg-teal-100"
-                                        data-testid="omnichannel-returns-push-all-channels-listing-{{ $row->id }}">
-                                    Push semua channel listing
+                                        class="rounded border border-indigo-300 bg-indigo-50 px-2 py-1 text-xs font-medium text-indigo-900 hover:bg-indigo-100"
+                                        data-testid="omnichannel-returns-push-jubelio-stock-{{ $row->id }}">
+                                    Push Jubelio stock
                                 </button>
                             </form>
                             @endif
-                            @if(($canPushShopeeListingByOrderId[$row->id] ?? false))
+                            @if(($canPushMarketplaceListingByOrderId[$row->id] ?? false))
                             @php
-                                $shopeeStatus = $shopeeListingStatusByOrderId[$row->id] ?? [];
-                                $shopeeFailed = ($shopeeStatus['status'] ?? null) === 'failed';
+                                $mpStatus = $marketplaceListingStatusByOrderId[$row->id] ?? [];
+                                $mpFailed = ($mpStatus['status'] ?? null) === 'failed';
                             @endphp
-                            <form method="POST" action="{{ route('omnichannel.returns.push-shopee-listing', $row) }}" class="inline flex flex-col items-end gap-0.5"
-                                  title="Push Aria sellable to Shopee listing for every line SKU — does not post RETURN or change warehouse stock">
+                            <form method="POST" action="{{ route('omnichannel.returns.push-marketplace-listing', $row) }}" class="inline flex flex-col items-end gap-0.5"
+                                  title="Push Aria sellable to Shopee + TikTok listing APIs for line SKUs — does not post RETURN, Jubelio hub, or change warehouse stock">
                                 @csrf
                                 <button type="submit"
-                                        class="rounded border px-2 py-1 text-xs font-medium {{ $shopeeFailed ? 'border-red-300 bg-red-50 text-red-900 hover:bg-red-100' : 'border-purple-300 bg-purple-50 text-purple-900 hover:bg-purple-100' }}"
-                                        data-testid="omnichannel-returns-push-shopee-listing-{{ $row->id }}">
-                                    {{ $shopeeFailed ? 'Retry Shopee listing' : 'Push Shopee listing' }}
+                                        class="rounded border px-2 py-1 text-xs font-medium {{ $mpFailed ? 'border-red-300 bg-red-50 text-red-900 hover:bg-red-100' : 'border-teal-300 bg-teal-50 text-teal-900 hover:bg-teal-100' }}"
+                                        data-testid="omnichannel-returns-push-marketplace-listing-{{ $row->id }}">
+                                    {{ $mpFailed ? 'Retry marketplace listing' : 'Push marketplace listing' }}
                                 </button>
-                                @if(!empty($shopeeStatus['error']))
-                                <span class="max-w-xs text-right text-[10px] text-red-700" data-testid="omnichannel-returns-shopee-listing-error-{{ $row->id }}">
-                                    {{ $shopeeStatus['error'] }}
+                                @if(!empty($mpStatus['error']))
+                                <span class="max-w-xs text-right text-[10px] text-red-700" data-testid="omnichannel-returns-marketplace-listing-error-{{ $row->id }}">
+                                    {{ $mpStatus['error'] }}
                                 </span>
-                                @elseif(($shopeeStatus['status'] ?? null) === 'success' && !empty($shopeeStatus['last_at']))
-                                <span class="text-[10px] text-green-700" data-testid="omnichannel-returns-shopee-listing-ok-{{ $row->id }}">
-                                    OK · {{ $shopeeStatus['last_at'] }}
+                                @elseif(($mpStatus['status'] ?? null) === 'success' && !empty($mpStatus['last_at']))
+                                <span class="text-[10px] text-green-700" data-testid="omnichannel-returns-marketplace-listing-ok-{{ $row->id }}">
+                                    OK · {{ $mpStatus['last_at'] }}
                                 </span>
                                 @endif
                             </form>

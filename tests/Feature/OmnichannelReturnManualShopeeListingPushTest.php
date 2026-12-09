@@ -152,12 +152,12 @@ it('returns controller push shopee listing route flashes pushed counts', functio
     expect($response->getSession()->get('success'))->toContain('pushed');
 });
 
-it('shows push shopee listing button on returns index for eligible shopee row', function () {
+it('shows push marketplace listing button on returns index for eligible shopee row', function () {
     $user = User::factory()->create(['id' => 1]);
     $fixture = seedManualShopeeReturnPush();
 
     actingAs($user)
         ->get(route('omnichannel.returns.index', ['status' => 'all']))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-returns-push-shopee-listing-'.$fixture['order']->id.'"', false);
+        ->assertSee('data-testid="omnichannel-returns-push-marketplace-listing-'.$fixture['order']->id.'"', false);
 });

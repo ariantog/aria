@@ -161,6 +161,10 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
         ->name('omnichannel.returns.push-shopee-listing');
     Route::post('omnichannel/returns/{marketplaceChannelOrder}/push-all-channels-listing', [App\Http\Controllers\OmnichannelReturnsController::class, 'pushAllChannelsListing'])
         ->name('omnichannel.returns.push-all-channels-listing');
+    Route::post('omnichannel/returns/{marketplaceChannelOrder}/push-marketplace-listing', [App\Http\Controllers\OmnichannelReturnsController::class, 'pushMarketplaceListing'])
+        ->name('omnichannel.returns.push-marketplace-listing');
+    Route::post('omnichannel/returns/{marketplaceChannelOrder}/push-jubelio-stock', [App\Http\Controllers\OmnichannelReturnsController::class, 'pushJubelioStock'])
+        ->name('omnichannel.returns.push-jubelio-stock');
     Route::get('omnichannel/orders/panduan-stock-post.pdf', [App\Http\Controllers\OmnichannelOrdersController::class, 'stockPostPanelPanduanPdf'])->name('omnichannel.orders.stock-post-panduan-pdf');
     Route::get('omnichannel/orders/panduan-errors.pdf', [App\Http\Controllers\OmnichannelOrdersController::class, 'orderErrorsPanduanPdf'])->name('omnichannel.orders.errors-panduan-pdf');
     Route::get('omnichannel/orders', [App\Http\Controllers\OmnichannelOrdersController::class, 'index'])->name('omnichannel.orders.index');

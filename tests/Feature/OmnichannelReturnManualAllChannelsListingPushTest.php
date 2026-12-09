@@ -177,5 +177,5 @@ it('shows push all channels listing button on returns index for eligible row', f
     actingAs($user)
         ->get(route('omnichannel.returns.index', ['status' => 'all']))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-returns-push-all-channels-listing-'.$fixture['order']->id.'"', false);
+        ->assertSee('data-testid="omnichannel-returns-push-marketplace-listing-'.$fixture['order']->id.'"', false);
 });
