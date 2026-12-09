@@ -32,7 +32,7 @@ class ShopeeOrderLineSummary
                 continue;
             }
 
-            $sku = strtoupper(trim((string) ($row['model_sku'] ?? $row['item_sku'] ?? $row['model_id'] ?? '')));
+            $sku = $this->resolveSkuFromItemListRow($row);
             if ($sku === '') {
                 continue;
             }
@@ -66,5 +66,22 @@ class ShopeeOrderLineSummary
             'line_count' => count($lines),
             'total_amount' => $headerTotal,
         ];
+    }
+
+    /**
+     * Shopee often sends {@code model_sku} as an empty string while {@code item_sku} holds the seller SKU.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function resolveSkuFromItemListRow(array $row): string
+    {
+        foreach (['model_sku', 'item_sku'] as $key) {
+            $candidate = strtoupper(trim((string) ($row[$key] ?? '')));
+            if ($candidate !== '') {
+                return $candidate;
+            }
+        }
+
+        return strtoupper(trim((string) ($row['model_id'] ?? '')));
     }
 }

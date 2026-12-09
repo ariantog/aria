@@ -69,8 +69,10 @@ class OmnichannelPostSellLineResolver
                 if ($shadow->detailLoaded()) {
                     $orderRow = $shadow->channel_payload['response']['order_list'][0] ?? null;
                     $parsed = $this->shopeeLineSummary->fromOrderRow(is_array($orderRow) ? $orderRow : null);
-
-                    return $this->normalizeShopeeLines($parsed['lines'] ?? []);
+                    $fromRow = $this->normalizeShopeeLines($parsed['lines'] ?? []);
+                    if ($fromRow !== []) {
+                        return $fromRow;
+                    }
                 }
             }
         }
