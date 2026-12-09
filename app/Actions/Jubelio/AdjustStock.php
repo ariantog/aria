@@ -8,6 +8,7 @@ use App\Services\Jubelio\JubelioAdjustmentHint;
 use App\Services\Jubelio\JubelioAdjustmentResponse;
 use App\Services\Jubelio\JubelioPartialSyncRecorder;
 use App\Services\Jubelio\JubelioStockSync;
+use App\Services\Jubelio\TransactionJubelioStockPushRecorder;
 use App\Services\JubelioService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -45,6 +46,7 @@ class AdjustStock
         }
 
         $posted = false;
+        $warehouseId = 0;
 
         try {
             $warehouseId = JubelioStockSync::warehouseId($transaction, $whType);
@@ -111,8 +113,10 @@ class AdjustStock
 
             if (! $response) {
                 $this->logOutcome($transaction, $side, null, null, 'no-response');
+                $noResponseMessage = 'Tidak ada respons dari Jubelio setelah push. Jangan tandai berhasil — konfirmasi di Jubelio atau hapus peringatan untuk coba lagi.';
+                $this->recordPushAudit($transaction, $side, $warehouseId, 'warning', $noResponseMessage);
 
-                return $this->failure('Tidak ada respons dari Jubelio setelah push. Jangan tandai berhasil — konfirmasi di Jubelio atau hapus peringatan untuk coba lagi.');
+                return $this->failure($noResponseMessage);
             }
 
             $parsed = JubelioAdjustmentResponse::fromHttp(
@@ -156,16 +160,30 @@ class AdjustStock
                     $message .= ' '.count($skippedLines).' baris dilewati (belum terhubung) — catatan ditambahkan ke deskripsi transaksi.';
                 }
 
+                $this->recordPushAudit(
+                    $transaction,
+                    $side,
+                    $warehouseId,
+                    'success',
+                    null,
+                    $parsed->referenceId,
+                );
+
                 return ['success' => true, 'message' => $message];
             }
 
             if ($parsed->failed()) {
                 $this->clearAttempt($transaction, $side);
+                $failMessage = $parsed->message ?? 'API Error: '.$response->status();
+                $this->recordPushAudit($transaction, $side, $warehouseId, 'failed', $failMessage);
 
-                return $this->failure($parsed->message ?? 'API Error: '.$response->status());
+                return $this->failure($failMessage);
             }
 
-            return $this->failure($parsed->message ?? 'Respons API Jubelio tidak jelas (tidak ada reference ID). Jangan tandai berhasil sebelum ada nomor penyesuaian di Jubelio.');
+            $unclearMessage = $parsed->message ?? 'Respons API Jubelio tidak jelas (tidak ada reference ID). Jangan tandai berhasil sebelum ada nomor penyesuaian di Jubelio.';
+            $this->recordPushAudit($transaction, $side, $warehouseId, 'warning', $unclearMessage);
+
+            return $this->failure($unclearMessage);
         } catch (\Exception $e) {
             if (! $posted) {
                 $this->clearAttempt($transaction, $side);
@@ -173,6 +191,9 @@ class AdjustStock
 
             if ($posted) {
                 $this->logOutcome($transaction, $side, null, $e->getMessage(), 'exception-after-post');
+                $this->recordPushAudit($transaction, $side, $warehouseId, 'warning', $e->getMessage());
+            } elseif ($warehouseId > 0) {
+                $this->recordPushAudit($transaction, $side, $warehouseId, 'failed', $e->getMessage());
             }
 
             return $this->failure($e->getMessage());
@@ -234,6 +255,28 @@ class AdjustStock
             }
             $transaction->update(['submit_b_count' => 0]);
         }
+    }
+
+    private function recordPushAudit(
+        Transaction $transaction,
+        int $side,
+        int $warehouseId,
+        string $outcome,
+        ?string $message = null,
+        ?int $referenceId = null,
+    ): void {
+        if ($warehouseId <= 0) {
+            return;
+        }
+
+        app(TransactionJubelioStockPushRecorder::class)->record(
+            $transaction,
+            $side,
+            $warehouseId,
+            $outcome,
+            $message,
+            $referenceId,
+        );
     }
 
     private function logOutcome(Transaction $transaction, int $side, ?int $status, ?string $body, string $outcome): void

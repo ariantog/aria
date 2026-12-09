@@ -221,6 +221,26 @@ describe('transaction marketplace listing sync UI', function () {
         expect($html)->not->toContain('tx-marketplace-listing-sync');
     });
 
+    it('shows unified push for manual buy with mapped receiver warehouse', function () {
+        $fixture = seedTxListingWarehousePair();
+        $user = seedTxListingUser();
+
+        $transaction = Transaction::factory()->create([
+            'type' => Transaction::TYPE_BUY,
+            'submit_type' => Transaction::SUBMIT_TYPE_MANUAL,
+            'sender_id' => $fixture['customer']->id,
+            'receiver_id' => $fixture['receiver']->id,
+        ]);
+        seedTxListingDetail($transaction, $fixture['item']);
+
+        actingAs($user)
+            ->get(route('transactions.show', $transaction))
+            ->assertSuccessful()
+            ->assertSee('data-testid="tx-marketplace-listing-sync"', false)
+            ->assertSee('data-testid="tx-marketplace-listing-push-all-2"', false)
+            ->assertDontSee('data-testid="tx-marketplace-listing-push-all-1"', false);
+    });
+
     it('shows unified push per side for manual move with both warehouses mapped', function () {
         $fixture = seedTxListingWarehousePair();
         $user = seedTxListingUser();

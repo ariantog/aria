@@ -11,6 +11,10 @@ use Illuminate\Support\Collection;
 
 class JubelioTransactionSyncPresenter
 {
+    public function __construct(
+        private TransactionJubelioStockPushAuditSummary $pushAuditSummary,
+    ) {}
+
     /**
      * @return array<string, mixed>
      */
@@ -27,12 +31,22 @@ class JubelioTransactionSyncPresenter
             )->count()
             : 0;
 
+        $transactionId = (int) $transaction->id;
+
         return array_merge($state, [
             'mapping_missing' => $mappingMissing,
             'warning_a' => $transaction->hasSyncWarningA(),
             'warning_b' => $transaction->hasSyncWarningB(),
             'wh_a_name' => $transaction->sender->name ?? '',
             'wh_b_name' => $transaction->receiver->name ?? '',
+            'push_audit_a' => $this->pushAuditSummary->summarizeForSide(
+                $transactionId,
+                JubelioStockSync::SIDE_SENDER,
+            ),
+            'push_audit_b' => $this->pushAuditSummary->summarizeForSide(
+                $transactionId,
+                JubelioStockSync::SIDE_RECEIVER,
+            ),
         ]);
     }
 

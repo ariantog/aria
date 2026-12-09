@@ -30,6 +30,16 @@ The show page displays **aggregate status** per warehouse side, per-channel sub-
 
 - `POST /transactions/{transaction}/marketplace-listing-sync` — body `side`: `1` = sender, `2` = receiver (Jubelio convention); optional `mode`: `all` (default) | `failed_only`; legacy optional `channel` for maintainer tooling only.
 
+## Jubelio warehouse stock push (same transaction show)
+
+Manual transactions with mapped `jubeliosyncs` also show **Sinkron Jubelio** (`transactions/partials/jubelio-sync.blade.php`). Each push attempt is audited in `transaction_jubelio_stock_pushes` (per `transaction_id` + side). Failed or warning pushes surface **last error message** and **Retry Jubelio stock** on the show page. **Move** uses separate sender (side 1) and receiver (side 2) controls — two independent Jubelio adjustments.
+
+Deploy migration:
+
+```bash
+php artisan migrate --path=database/migrations/2026_12_09_150000_install_transaction_jubelio_stock_pushes_table.php
+```
+
 ## Related docs
 
 - `doc/omnichannel-marketplace-returns.md` — returns listing loop.

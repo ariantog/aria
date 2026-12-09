@@ -5,7 +5,9 @@ use App\Models\Item;
 use App\Models\Jubeliosync;
 use App\Models\Setting;
 use App\Models\Transaction;
+use App\Models\TransactionJubelioStockPush;
 use App\Models\User;
+use App\Services\Jubelio\JubelioStockSync;
 use App\Services\JubelioService;
 use Illuminate\Support\Facades\Http;
 use Spatie\Permission\Models\Permission;
@@ -341,6 +343,99 @@ it('does not leave a warning when jubelio auth fails before the push', function 
     expect($transaction->hasSyncWarningA())->toBeFalse()
         ->and($transaction->a_submit_by)->toBeNull()
         ->and($transaction->submit_a_count)->toBe(0);
+});
+
+it('records failed jubelio push audit and shows retry hint on transaction show for sell', function () {
+    fakeJubelioAdjustToken();
+    Http::fake([
+        'https://api2.jubelio.com/inventory/adjustments/warehouse' => Http::response([
+            'message' => 'stock adjustment rejected',
+        ], 200),
+    ]);
+
+    $user = seedAdjustStockUser();
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'WH Sell Jub Audit']);
+    $customer = Addrbook::factory()->customer()->create();
+    seedAdjustStockMapping($warehouse);
+    $item = Item::factory()->create(['jubelio_item_id' => 95001, 'code' => 'JUB-AUD-SELL']);
+
+    $transaction = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'submit_type' => Transaction::SUBMIT_TYPE_MANUAL,
+        'invoice' => 'INV-JUB-AUD-SELL',
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+    $transaction->details()->create([
+        'date' => $transaction->date,
+        'transaction_type' => Transaction::TYPE_SELL,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+        'item_id' => $item->id,
+        'quantity' => 1,
+        'price' => 1000,
+        'discount' => 0,
+        'total' => -1000,
+    ]);
+
+    $this->actingAs($user)
+        ->post(route('jubelio.adjustStok', $transaction), [
+            'side' => JubelioStockSync::SIDE_SENDER,
+            'whType' => JubelioStockSync::WAREHOUSE_SENDER,
+            'adjustType' => JubelioStockSync::ADJUST_DEDUCT,
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('error');
+
+    expect(TransactionJubelioStockPush::query()
+        ->where('transaction_id', $transaction->id)
+        ->where('side', JubelioStockSync::SIDE_SENDER)
+        ->where('outcome', 'failed')
+        ->exists())->toBeTrue();
+
+    $this->actingAs($user)
+        ->get(route('transactions.show', $transaction))
+        ->assertSuccessful()
+        ->assertSee('data-testid="tx-jubelio-sync-error-1"', false)
+        ->assertSee('stock adjustment rejected', false)
+        ->assertSee('Retry Jubelio stock', false);
+});
+
+it('shows independent jubelio retry hints per side on manual move', function () {
+    $user = seedAdjustStockUser();
+    Permission::firstOrCreate(['name' => 'transactions-transaction-sync']);
+    $user->givePermissionTo('transactions-transaction-sync');
+
+    $item = Item::factory()->create(['jubelio_item_id' => 95002, 'code' => 'JUB-AUD-MOVE']);
+    $transaction = seedMoveForAdjust($item);
+
+    TransactionJubelioStockPush::query()->create([
+        'transaction_id' => $transaction->id,
+        'side' => JubelioStockSync::SIDE_SENDER,
+        'warehouse_id' => $transaction->sender_id,
+        'order_ref' => (string) $transaction->invoice,
+        'outcome' => 'failed',
+        'error_message' => 'Sender side Jubelio reject.',
+    ]);
+
+    TransactionJubelioStockPush::query()->create([
+        'transaction_id' => $transaction->id,
+        'side' => JubelioStockSync::SIDE_RECEIVER,
+        'warehouse_id' => $transaction->receiver_id,
+        'order_ref' => (string) $transaction->invoice,
+        'outcome' => 'warning',
+        'error_message' => 'Receiver side unclear response.',
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('transactions.show', $transaction))
+        ->assertSuccessful()
+        ->assertSee('data-testid="tx-jubelio-sync-side-1"', false)
+        ->assertSee('data-testid="tx-jubelio-sync-side-2"', false)
+        ->assertSee('data-testid="tx-jubelio-sync-push-1"', false)
+        ->assertSee('data-testid="tx-jubelio-sync-push-2"', false)
+        ->assertSee('Sender side Jubelio reject.', false)
+        ->assertSee('Receiver side unclear response.', false);
 });
 
 it('requires a jubelio reference id before confirming an unclear sync', function () {
