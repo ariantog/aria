@@ -6,12 +6,17 @@ use App\Models\Jubeliosync;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderPendingLine;
 use App\Models\MarketplaceOnOrderReservation;
+use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
 use App\Services\Marketplace\OmnichannelPostSellLinePrefetcher;
 use App\Services\Marketplace\OmnichannelPostSellLineResolver;
+use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
+use App\Services\Marketplace\ShopeeOrderLineSummary;
+use App\Services\Marketplace\ShopeeOrderShadowRecorder;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
@@ -429,4 +434,191 @@ it('resolves shopee lines from open on order pending rows', function () {
     expect($lines)->toHaveCount(1)
         ->and($lines[0]['sku'])->toBe('PEND-SHOPEE-SKU')
         ->and($lines[0]['shopee_model_id'])->toBe(99009902);
+});
+
+it('resolves shopee lines from reservations when shadow detail stub has empty item_list', function () {
+    if (! Schema::hasTable('marketplace_order_shadows')) {
+        Artisan::call('migrate', ['--force' => true]);
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create(['code' => 'KNEESTRAP-01-BLACK']);
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Shopee Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    $orderRef = 'SHOPEE-STUB-NO-ITEM-LIST';
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'order_status' => 'COMPLETED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => $orderRef,
+        'shop_id' => 9001,
+        'channel_status' => 'COMPLETED',
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'order_status' => 'COMPLETED',
+                    ],
+                ],
+            ],
+        ],
+        'line_summary' => null,
+        'last_event_at' => now(),
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 1,
+    ]);
+
+    $lines = app(OmnichannelPostSellLineResolver::class)->linesForOrder($order->fresh());
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['sku'])->toBe('KNEESTRAP-01-BLACK');
+});
+
+it('clears shopee line block after shadow detail is persisted with item_list', function () {
+    if (! Schema::hasTable('marketplace_order_shadows')) {
+        Artisan::call('migrate', ['--force' => true]);
+    }
+
+    config([
+        'marketplace.post_sell.enabled' => true,
+        'marketplace.post_sell.dry_run' => false,
+        'marketplace.post_sell.gate' => 'shipped',
+        'marketplace.post_sell.max_age_days' => 30,
+        'marketplace.post_sell.channels' => ['shopee'],
+    ]);
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'KNEESTRAP-01-BLACK',
+        'price' => 75000,
+        'shopee_item_id' => 12001,
+        'shopee_model_id' => 13001,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 5,
+        'on_order' => 0,
+    ]);
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Shopee Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        '9001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
+    $orderRef = 'SHOPEE-REFRESH-LINES-1';
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => $orderRef,
+        'shop_id' => 9001,
+        'channel_status' => 'SHIPPED',
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'order_status' => 'SHIPPED',
+                    ],
+                ],
+            ],
+        ],
+        'line_summary' => null,
+        'last_event_at' => now(),
+    ]);
+
+    $flagsBefore = app(MarketplaceChannelOrderPostSellFlags::class)->computeForOrder($order);
+    expect($flagsBefore['post_sell_block_reason'] ?? '')->toContain('Baris item tidak ditemukan');
+
+    $apiDetail = [
+        'response' => [
+            'order_list' => [[
+                'order_sn' => $orderRef,
+                'order_status' => 'SHIPPED',
+                'item_list' => [[
+                    'item_sku' => 'KNEESTRAP-01-BLACK',
+                    'model_sku' => '',
+                    'model_quantity_purchased' => 1,
+                    'item_id' => 12001,
+                    'model_id' => 13001,
+                    'model_discounted_price' => 75000,
+                ]],
+            ]],
+        ],
+    ];
+
+    expect(app(ShopeeOrderLineSummary::class)->fromOrderRow($apiDetail['response']['order_list'][0])['line_count'])
+        ->toBe(1);
+
+    $shadowAfter = app(ShopeeOrderShadowRecorder::class)->recordFromApiDetailResponse(
+        9001,
+        $orderRef,
+        'SHIPPED',
+        3,
+        $apiDetail,
+    );
+
+    expect($shadowAfter->line_summary['line_count'] ?? 0)->toBe(1)
+        ->and($shadowAfter->compare_note)->not->toContain('shopee_api_fetch_failed');
+
+    $lines = app(OmnichannelPostSellLineResolver::class)->linesForOrder($order->fresh());
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['sku'])->toBe('KNEESTRAP-01-BLACK');
+
+    app(OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($order->fresh());
+    $order->refresh();
+
+    expect($order->post_sell_block_reason)->toBeNull();
 });

@@ -20,6 +20,7 @@ class OmnichannelMarketplaceApiJsonService
     public function __construct(
         private ShopeeAdminOpenApiService $shopeeApi,
         private TikTokShopOpenApiService $tikTokOpenApi,
+        private ShopeeOrderShadowRecorder $shopeeShadowRecorder,
     ) {}
 
     /**
@@ -68,6 +69,10 @@ class OmnichannelMarketplaceApiJsonService
                 'body' => null,
                 'error' => 'get_order_detail mengembalikan null — cek OAuth, shop_id, atau laravel.log.',
             ];
+        }
+
+        if ($forceRefresh) {
+            $this->persistShopeeOrderDetail($orderSn, $body);
         }
 
         return [
@@ -224,5 +229,44 @@ class OmnichannelMarketplaceApiJsonService
             'fetched_at' => $fetchedAt,
             'source' => $source,
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     */
+    private function persistShopeeOrderDetail(string $orderSn, array $body): void
+    {
+        if (! Schema::hasTable('marketplace_order_shadows')) {
+            return;
+        }
+
+        $shopId = $this->resolveShopeeShopId($orderSn);
+
+        $shadow = MarketplaceOrderShadow::query()
+            ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
+            ->where('external_order_sn', $orderSn)
+            ->first();
+
+        $pushStatus = $shadow?->channel_status;
+        if ($pushStatus === null && Schema::hasTable('marketplace_channel_orders')) {
+            $channelOrder = MarketplaceChannelOrder::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                ->where('order_ref', $orderSn)
+                ->first();
+            $pushStatus = $channelOrder?->order_status;
+        }
+
+        $orderRow = $body['response']['order_list'][0] ?? null;
+        if (is_array($orderRow) && filled($orderRow['order_status'] ?? null)) {
+            $pushStatus = (string) $orderRow['order_status'];
+        }
+
+        $this->shopeeShadowRecorder->recordFromApiDetailResponse(
+            $shopId,
+            $orderSn,
+            $pushStatus,
+            (int) ($shadow?->last_push_code ?? 3),
+            $body,
+        );
     }
 }

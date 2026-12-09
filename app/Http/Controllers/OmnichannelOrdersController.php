@@ -1331,6 +1331,7 @@ class OmnichannelOrdersController extends Controller
         OmnichannelPostSellOrderFlagsRefresher $refresher,
         OmnichannelShippedOrderPoster $poster,
         MarketplaceSellPostGuard $sellPostGuard,
+        OmnichannelOrdersPageRefreshService $pageRefresh,
     ): RedirectResponse {
         abort_unless($this->userCanRefreshPostSellStatus($request->user()), 403);
 
@@ -1354,6 +1355,17 @@ class OmnichannelOrdersController extends Controller
 
         $sellPostGuard->clearStalePostedTransactionId($order);
         $order->refresh();
+
+        $lineMissingNeedle = 'Baris item tidak ditemukan';
+        if ($storageChannel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $storedBlock = (string) ($order->post_sell_block_reason ?? '');
+            $diagnoseBlock = $poster->diagnosePrimarySkipReason($order);
+            if (str_contains($storedBlock, $lineMissingNeedle)
+                || str_contains($diagnoseBlock, $lineMissingNeedle)) {
+                $pageRefresh->refreshShopeeShadowFromApi($order);
+                $order->refresh();
+            }
+        }
 
         $refresher->refreshOrder($order->fresh());
         $order->refresh();
