@@ -20,6 +20,8 @@ class MarketplaceListingStockPusher
 
     public const TRIGGER_RETURN_MANUAL_ALL_CHANNELS = 'return_manual_all_channels';
 
+    public const TRIGGER_RETURN_MANUAL_MARKETPLACE = 'return_manual_marketplace';
+
     public const TRIGGER_TRANSACTION_MANUAL = 'transaction_manual';
 
     public const TRIGGER_SETTINGS_PILOT = 'settings_pilot_test';
@@ -333,6 +335,72 @@ class MarketplaceListingStockPusher
                     $target,
                     self::TRIGGER_RETURN_MANUAL_ALL_CHANNELS,
                     $orderRef,
+                );
+                $stats['pushed'] += $result['pushed'];
+                $stats['skipped'] += $result['skipped'];
+                $stats['errors'] = array_merge($stats['errors'], $result['errors']);
+            }
+        }
+
+        return $stats;
+    }
+
+    /**
+     * Manual Returns UI: push sellable to Shopee + TikTok mapped locations only.
+     *
+     * @param  list<array{sku: string, qty: float}>  $lines
+     * @return array{pushed: int, skipped: int, errors: list<string>}
+     */
+    public function pushManualMarketplaceListingForReturnLines(
+        array $lines,
+        int $ariaWarehouseId,
+        ?string $orderRef = null,
+    ): array {
+        $stats = ['pushed' => 0, 'skipped' => 0, 'errors' => []];
+
+        $targets = array_values(array_filter(
+            $this->targets->targetsForWarehouse($ariaWarehouseId),
+            static fn (array $target): bool => in_array(
+                strtolower((string) ($target['channel'] ?? '')),
+                [MarketplaceWarehouseSync::CHANNEL_SHOPEE, MarketplaceWarehouseSync::CHANNEL_TIKTOK],
+                true,
+            ),
+        ));
+
+        if ($targets === []) {
+            $stats['errors'][] = 'No Shopee or TikTok warehouse mapping for this gudang.';
+
+            return $stats;
+        }
+
+        foreach ($lines as $line) {
+            $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
+            if ($sku === '') {
+                continue;
+            }
+
+            $item = Item::query()->whereRaw('UPPER(code) = ?', [$sku])->first();
+            if ($item === null) {
+                $stats['skipped']++;
+                $stats['errors'][] = 'SKU '.$sku.' not found.';
+
+                continue;
+            }
+
+            foreach ($targets as $target) {
+                $channel = strtolower((string) ($target['channel'] ?? ''));
+                $channels = $channel === MarketplaceWarehouseSync::CHANNEL_SHOPEE
+                    ? [MarketplaceWarehouseSync::CHANNEL_SHOPEE]
+                    : ($channel === MarketplaceWarehouseSync::CHANNEL_TIKTOK
+                        ? [MarketplaceWarehouseSync::CHANNEL_TIKTOK]
+                        : null);
+
+                $result = $this->pushOne(
+                    $item,
+                    $target,
+                    self::TRIGGER_RETURN_MANUAL_MARKETPLACE,
+                    $orderRef,
+                    channels: $channels,
                 );
                 $stats['pushed'] += $result['pushed'];
                 $stats['skipped'] += $result['skipped'];
