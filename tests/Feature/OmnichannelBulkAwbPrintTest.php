@@ -1074,6 +1074,109 @@ it('calls ship_order before create for processed orders without tracking', funct
     });
 });
 
+it('downloads awb for two shopee orders selected in one post', function () {
+    $user = User::factory()->create(['id' => 60]);
+    Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $orderSns = ['BULK-DL-001', 'BULK-DL-002'];
+    foreach ($orderSns as $orderSn) {
+        MarketplaceChannelOrder::query()->create([
+            'channel' => 'shopee',
+            'order_ref' => $orderSn,
+            'shop_ref' => '100',
+            'order_status' => 'READY_TO_SHIP',
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+            'awb_document_ready_at' => now(),
+        ]);
+    }
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
+            'error' => '',
+            'response' => ['result_list' => []],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
+            'error' => '',
+            'response' => [
+                'result_list' => array_map(
+                    fn (string $sn) => ['order_sn' => $sn, 'status' => 'READY'],
+                    $orderSns,
+                ),
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => function ($request) {
+            $list = $request->data()['order_list'] ?? [];
+            if (count($list) > 1) {
+                return Http::response([
+                    'error' => 'logistics.error',
+                    'message' => 'Packages can not download together.',
+                ], 200, ['Content-Type' => 'application/json']);
+            }
+            $sn = trim((string) ($list[0]['order_sn'] ?? 'single'));
+
+            return Http::response(
+                '%PDF-1.4 '.$sn,
+                200,
+                ['Content-Type' => 'application/pdf'],
+            );
+        },
+    ]);
+
+    $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => [
+            ['channel' => 'shopee', 'order_ref' => $orderSns[0], 'shop_ref' => '100'],
+            ['channel' => 'shopee', 'order_ref' => $orderSns[1], 'shop_ref' => '100'],
+        ],
+    ]);
+
+    $response->assertOk();
+    expect($response->headers->get('content-type'))->toContain('zip');
+    expect($response->streamedContent())->toContain('%PDF');
+
+    foreach ($orderSns as $orderSn) {
+        $channelOrder = MarketplaceChannelOrder::query()->where('order_ref', $orderSn)->first();
+        expect($channelOrder)->not->toBeNull()
+            ->and($channelOrder->awb_printed_at)->not->toBeNull();
+    }
+
+    $downloadRequests = collect(Http::recorded())->filter(
+        fn ($pair) => str_contains($pair[0]->url(), '/api/v2/logistics/download_shipping_document'),
+    );
+    expect($downloadRequests->count())->toBeGreaterThan(1);
+});
+
+it('skips unmapped shopee shop rows but still downloads valid bulk selection', function () {
+    $user = User::factory()->create(['id' => 61]);
+    Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $goodOrder = 'BULK-DL-GOOD';
+    MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $goodOrder,
+        'shop_ref' => '100',
+        'order_status' => 'READY_TO_SHIP',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'awb_document_ready_at' => now(),
+    ]);
+
+    fakeShopeeAwbHttpForOrder($goodOrder);
+
+    $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => [
+            ['channel' => 'shopee', 'order_ref' => 'BULK-DL-BAD-SHOP', 'shop_ref' => 'not-a-real-shop'],
+            ['channel' => 'shopee', 'order_ref' => $goodOrder, 'shop_ref' => '100'],
+        ],
+    ]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/pdf');
+    $response->assertSessionHas('warning');
+    expect(MarketplaceChannelOrder::query()->where('order_ref', $goodOrder)->value('awb_printed_at'))->not->toBeNull();
+});
+
 it('forbids awb download without omnichannel orders permission', function () {
     $user = User::factory()->create(['id' => 88]);
 
