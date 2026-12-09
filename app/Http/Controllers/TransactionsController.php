@@ -1107,6 +1107,13 @@ class TransactionsController extends Controller
             }
         }
 
+        if ($type === 'return') {
+            $sessionPrefill = session()->pull('transaction_omnichannel_return_prefill');
+            if ($sessionPrefill) {
+                return $sessionPrefill;
+            }
+        }
+
         return $userPreferences->transactionPrefill(Auth::user(), $type);
     }
 

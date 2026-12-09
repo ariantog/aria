@@ -309,6 +309,14 @@ $cards = [
                                 </button>
                             </form>
                             @endif
+                            @if(($canPartialReturnByOrderId[$row->id] ?? false))
+                            <a href="{{ route('omnichannel.returns.partial-return', $row) }}"
+                               class="rounded border border-violet-300 bg-violet-50 px-2 py-1 text-xs font-medium text-violet-900 hover:bg-violet-100"
+                               title="Buka form RETURN — hapus baris yang tidak diterima fisik, lalu submit manual"
+                               data-testid="omnichannel-returns-partial-{{ $row->id }}">
+                                Partial
+                            </a>
+                            @endif
                             @if($existingReturnId && $workflowStatus !== 'posted' && $workflowStatus !== 'dismissed')
                             <form method="POST" action="{{ route('omnichannel.returns.link-existing', $row) }}" class="inline"
                                   onsubmit="return confirm('Tandai sudah diposting ke RETURN #{{ $existingReturnId }}? Tidak ada transaksi atau stok baru.');">
@@ -381,7 +389,7 @@ $cards = [
                             @endif
                         </div>
                         @if($showVerifyAction)
-                        <p class="mt-1 text-[10px] text-gray-400">Verify = fisik + RETURN (stok)</p>
+                        <p class="mt-1 text-[10px] text-gray-400">Verify = fisik + RETURN semua baris · Partial = form manual</p>
                         @endif
                     </td>
                 </tr>
