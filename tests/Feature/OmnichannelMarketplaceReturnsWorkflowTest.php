@@ -488,14 +488,17 @@ it('keeps posted return visible when marketplace status moves to COMPLETED', fun
         ->whereKey($order->id)->exists())->toBeTrue();
 });
 
-it('does not list COMPLETED shopee order without return workflow on returns index', function () {
+it('does not list COMPLETED shopee sell without return on default returns tabs but finds row by invoice search', function () {
     $user = User::factory()->create(['id' => 1]);
+    $orderRef = '261202TJVBK6KY';
+    $expectedSellInvoice = 'SP-'.$orderRef;
 
     $order = createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'order_ref' => '261202TJVBK6KY',
+        'order_ref' => $orderRef,
         'shop_ref' => '9001',
         'order_status' => 'COMPLETED',
+        'expected_sell_invoice' => $expectedSellInvoice,
         'posted_transaction_id' => 999,
         'posted_return_transaction_id' => 0,
         'return_verified_at' => null,
@@ -508,18 +511,72 @@ it('does not list COMPLETED shopee order without return workflow on returns inde
     $rowTestId = 'data-testid="omnichannel-returns-row-'.$order->id.'"';
 
     actingAs($user)
+        ->get(route('omnichannel.returns.index', ['status' => 'pending_verification', 'channel' => 'all']))
+        ->assertOk()
+        ->assertDontSee($rowTestId, false);
+
+    actingAs($user)
         ->get(route('omnichannel.returns.index', ['status' => 'all', 'channel' => 'all']))
         ->assertOk()
         ->assertDontSee($rowTestId, false);
 
     actingAs($user)
         ->get(route('omnichannel.returns.index', [
-            'status' => 'all',
+            'status' => 'pending_verification',
             'channel' => 'all',
-            'invoice' => '261202TJVBK6KY',
+            'invoice' => $orderRef,
         ]))
         ->assertOk()
-        ->assertDontSee($rowTestId, false);
+        ->assertSee($rowTestId, false);
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', [
+            'status' => 'pending_verification',
+            'channel' => 'all',
+            'invoice' => $expectedSellInvoice,
+        ]))
+        ->assertOk()
+        ->assertSee($rowTestId, false);
+});
+
+it('lists COMPLETED order with existing RETURN transaction on Semua when posted_return was not backfilled', function () {
+    $user = User::factory()->create(['id' => 1]);
+    $orderRef = '261202TJVBK6KY';
+    $sellInvoice = 'SP-'.$orderRef;
+    $returnInvoice = 'RT-'.$sellInvoice;
+
+    Transaction::factory()->create([
+        'type' => Transaction::TYPE_RETURN,
+        'invoice' => $returnInvoice,
+        'description' => $sellInvoice,
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+    ]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'COMPLETED',
+        'expected_sell_invoice' => $sellInvoice,
+        'posted_transaction_id' => 1,
+        'posted_return_transaction_id' => 0,
+        'return_verified_at' => null,
+        'return_dismissed_at' => null,
+        'last_event_at' => now()->subDays(60),
+        'first_received_at' => now()->subDays(60),
+        'marketplace_ordered_at' => now()->subDays(60),
+    ]);
+
+    $rowTestId = 'data-testid="omnichannel-returns-row-'.$order->id.'"';
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', ['status' => 'all', 'channel' => 'all']))
+        ->assertOk()
+        ->assertSee($rowTestId, false);
+
+    $workflow = app(OmnichannelMarketplaceReturnWorkflow::class);
+    expect($workflow->listQuery(['status' => 'all', 'channel' => 'all', 'invoice' => ''])
+        ->whereKey($order->id)->exists())->toBeTrue();
 });
 
 it('existing jubelio return guard regression still blocks duplicate native post', function () {
