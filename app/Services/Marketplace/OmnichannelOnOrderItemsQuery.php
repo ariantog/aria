@@ -149,7 +149,7 @@ class OmnichannelOnOrderItemsQuery
     private function baseQuery(array $filters): Builder
     {
         $query = DB::table('marketplace_on_order_reservations as r')
-            ->join('items as i', 'i.id', '=', 'r.item_id')
+            ->leftJoin('items as i', 'i.id', '=', 'r.item_id')
             ->leftJoin('customers as wh', 'wh.id', '=', 'r.warehouse_id')
             ->where('r.qty', '>', 0);
 

@@ -17,10 +17,13 @@ $td = 'px-2 py-2 align-top text-sm';
             <h1 class="text-2xl font-bold text-gray-900">On-order items</h1>
             <p class="mt-1 max-w-3xl text-sm text-gray-600">
                 Daftar baca saja dari ledger <code class="text-xs">marketplace_on_order_reservations</code>
-                (qty terreservasi per pesanan marketplace × SKU × gudang).
-                Untuk menyelaraskan <code class="text-xs">warehouse_item.on_order</code>, gunakan
-                <a href="{{ route('omnichannel.tools.index') }}" class="text-blue-700 hover:underline">Tools → reconcile</a>
-                atau <code class="text-xs">omnichannel:reconcile-on-order</code>.
+                (qty &gt; 0 per pesanan × SKU × gudang). Angka di kartu statistik adalah
+                <strong>seluruh baris yang memenuhi filter</strong>, bukan hanya halaman tabel ini.
+                Total ini <strong>belum</strong> sama dengan Σ <code class="text-xs">warehouse_item.on_order</code>
+                pada daftar item: reconcile memakai komitmen <em>aktif</em> (mengurangi reservasi stale untuk pesanan
+                yang sudah diposting/dibatalkan). Baris stale tetap tampil di sini agar bisa dilacak.
+                Gunakan <a href="{{ route('omnichannel.tools.index') }}" class="text-blue-700 hover:underline">Tools → reconcile</a>
+                atau <code class="text-xs">omnichannel:reconcile-on-order</code> untuk menyelaraskan kolom gudang.
             </p>
         </div>
     </div>
@@ -62,7 +65,7 @@ $td = 'px-2 py-2 align-top text-sm';
             <button type="submit" class="h-9 rounded-lg bg-blue-700 px-4 text-sm font-medium text-white hover:bg-blue-800" data-testid="omnichannel-on-order-items-filter-submit">Filter</button>
             <a href="{{ route('omnichannel.on-order-items.index') }}" class="h-9 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">Reset</a>
         </form>
-        <p class="px-3 pb-3 text-[10px] text-gray-500">Hanya baris dengan qty &gt; 0. Order ref / shop dari <code>marketplace_channel_orders</code> bila ada.</p>
+        <p class="px-3 pb-3 text-[10px] text-gray-500">Hanya baris ledger dengan qty &gt; 0 (tidak ada kolom <code>released_at</code> — release mengurangi qty atau menghapus baris). Shop / status pesanan dari <code>marketplace_channel_orders</code> bila ada.</p>
     </div>
 
     @if(!$tableReady)
@@ -74,7 +77,7 @@ $td = 'px-2 py-2 align-top text-sm';
             <p class="text-2xl font-bold text-gray-900">{{ number_format($stats['reservation_lines'] ?? 0) }}</p>
         </div>
         <div class="rounded-lg border border-gray-200 bg-white p-3 shadow-sm">
-            <p class="text-[10px] font-semibold uppercase text-gray-500">Σ qty on order</p>
+            <p class="text-[10px] font-semibold uppercase text-gray-500" title="Σ qty ledger (qty>0) untuk filter ini — bukan warehouse_item.on_order">Σ qty ledger</p>
             <p class="text-2xl font-bold text-gray-900">{{ number_format($stats['total_qty'] ?? 0, 0, ',', '.') }}</p>
         </div>
         <div class="rounded-lg border border-gray-200 bg-white p-3 shadow-sm">
@@ -112,6 +115,9 @@ $td = 'px-2 py-2 align-top text-sm';
                 };
                 $detailUrl = route('omnichannel.orders.show', ['channel' => $row->channel, 'orderRef' => $row->order_ref]);
                 $itemUrl = $itemShowUrlById[(int) $row->item_id] ?? null;
+                $itemCodeLabel = trim((string) ($row->item_code ?? '')) !== ''
+                    ? $row->item_code
+                    : '#'.(int) $row->item_id;
                 $whLabel = trim((string) ($row->warehouse_name ?? ''));
                 if ($whLabel === '' && (int) $row->warehouse_id > 0) {
                     $whLabel = 'Gudang #'.$row->warehouse_id;
@@ -120,11 +126,15 @@ $td = 'px-2 py-2 align-top text-sm';
                 <tr data-testid="omnichannel-on-order-items-row">
                     <td class="{{ $td }}">
                         @if($itemUrl)
-                        <a href="{{ $itemUrl }}" class="font-mono text-sm font-medium text-blue-700 hover:underline">{{ $row->item_code }}</a>
+                        <a href="{{ $itemUrl }}" class="font-mono text-sm font-medium text-blue-700 hover:underline">{{ $itemCodeLabel }}</a>
                         @else
-                        <span class="font-mono text-sm font-medium text-gray-900">{{ $row->item_code }}</span>
+                        <span class="font-mono text-sm font-medium text-gray-900">{{ $itemCodeLabel }}</span>
                         @endif
+                        @if(trim((string) ($row->item_name ?? '')) !== '')
                         <p class="mt-0.5 text-xs text-gray-600 line-clamp-2">{{ $row->item_name }}</p>
+                        @elseif($itemUrl === null)
+                        <p class="mt-0.5 text-[10px] text-amber-700">SKU tidak ditemukan di <code>items</code></p>
+                        @endif
                     </td>
                     <td class="{{ $td }} text-right font-semibold tabular-nums text-gray-900">{{ number_format((float) $row->qty, 0, ',', '.') }}</td>
                     <td class="{{ $td }}">
