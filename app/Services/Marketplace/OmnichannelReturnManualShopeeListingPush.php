@@ -26,7 +26,7 @@ class OmnichannelReturnManualShopeeListingPush
             return false;
         }
 
-        if ($this->lineResolver->linesForOrder($order) === []) {
+        if ($this->lineResolver->persistedLinesForOrder($order) === []) {
             return false;
         }
 
