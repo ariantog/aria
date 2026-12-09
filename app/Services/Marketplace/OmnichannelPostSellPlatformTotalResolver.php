@@ -147,16 +147,24 @@ class OmnichannelPostSellPlatformTotalResolver
      */
     private function readBuyerTotalFromRow(array $row): ?float
     {
-        foreach (['total_amount', 'payment_total_amount', 'order_amount'] as $key) {
-            if (! isset($row[$key]) || $row[$key] === '' || $row[$key] === null) {
-                continue;
-            }
-            if (! is_numeric($row[$key])) {
-                continue;
-            }
-            $value = (float) $row[$key];
-            if ($value >= 0) {
-                return $value;
+        $bags = [$row];
+        $payment = $row['payment'] ?? null;
+        if (is_array($payment)) {
+            $bags[] = $payment;
+        }
+
+        foreach ($bags as $bag) {
+            foreach (['total_amount', 'payment_total_amount', 'order_amount'] as $key) {
+                if (! isset($bag[$key]) || $bag[$key] === '' || $bag[$key] === null) {
+                    continue;
+                }
+                if (! is_numeric($bag[$key])) {
+                    continue;
+                }
+                $value = (float) $bag[$key];
+                if ($value >= 0) {
+                    return $value;
+                }
             }
         }
 
