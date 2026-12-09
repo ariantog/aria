@@ -13,7 +13,6 @@ class OmnichannelReturnShopeeListingCorrector
 {
     public function __construct(
         private OmnichannelPostReturnEligibility $returnEligibility,
-        private OmnichannelReturnVerifyBundleSettings $autoListingSettings,
         private ShopeeOrderLineSummary $lineSummary,
         private ShopeeSyncInvoicePrefix $invoicePrefix,
         private MarketplaceListingStockPusher $pusher,
@@ -21,7 +20,7 @@ class OmnichannelReturnShopeeListingCorrector
 
     public function enabled(): bool
     {
-        return $this->autoListingSettings->webhookReturnListingEnabled();
+        return false;
     }
 
     /**

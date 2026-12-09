@@ -11,8 +11,6 @@ use App\Services\Marketplace\OmnichannelReturnManualAllChannelsListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualJubelioStockPush;
 use App\Services\Marketplace\OmnichannelReturnManualMarketplaceListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualShopeeListingPush;
-use App\Services\Marketplace\OmnichannelReturnVerifyBundleFollowUp;
-use App\Services\Marketplace\OmnichannelReturnVerifyListingPush;
 use App\Services\Marketplace\OmnichannelReturnVerifyPostFollowUp;
 use App\Services\Marketplace\OmnichannelReturnQueueReconciler;
 use App\Services\Marketplace\OmnichannelReturnLineExclusions;
@@ -276,8 +274,6 @@ class OmnichannelReturnsController extends Controller
         MarketplaceChannelOrder $marketplaceChannelOrder,
         OmnichannelMarketplaceReturnWorkflow $workflow,
         OmnichannelReturnVerifyPostFollowUp $verifyPostFollowUp,
-        OmnichannelReturnVerifyListingPush $verifyListingPush,
-        OmnichannelReturnVerifyBundleFollowUp $verifyBundle,
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -301,19 +297,6 @@ class OmnichannelReturnsController extends Controller
         $postResult = $verifyPostFollowUp->afterVerify($marketplaceChannelOrder);
         $parts = $verifyPostFollowUp->appendFlashParts($postResult, $parts);
         $level = $verifyPostFollowUp->flashLevel($postResult, 'success');
-
-        if ($verifyBundle->shouldRunListing()) {
-            $bundle = $verifyBundle->afterVerifyListing($marketplaceChannelOrder);
-            $parts = $verifyBundle->appendListingFlashParts($bundle, $parts);
-            if (($bundle['listing']['pushed'] ?? 0) === 0 && ($bundle['listing']['errors'] ?? []) !== []) {
-                $level = $level === 'success' ? 'warning' : $level;
-            }
-        } elseif ($verifyListingPush->verifyPushEnabled()) {
-            $followUp = $verifyListingPush->afterVerify($marketplaceChannelOrder, $request->user());
-            if (($followUp['listing']['pushed'] ?? 0) > 0) {
-                $parts[] = 'Listing push: '.$followUp['listing']['pushed'].' lokasi.';
-            }
-        }
 
         return back()->with($level, implode(' ', $parts));
     }

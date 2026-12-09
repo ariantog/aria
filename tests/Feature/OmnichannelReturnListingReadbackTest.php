@@ -10,7 +10,6 @@ use App\Services\Marketplace\MarketplaceListingStockPusher;
 use App\Services\Shopee\ShopeeListingStockReader;
 use App\Services\Shopee\ShopeeListingStockWriter;
 beforeEach(function () {
-    config(['marketplace.listing_push.return_listing_sync' => false]);
 });
 
 function seedReadbackPilot(): array

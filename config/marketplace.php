@@ -209,10 +209,6 @@ return [
      * Pilot: push Aria-computed listing sellable to marketplaces (no warehouse_item writes).
      */
     'listing_push' => [
-        'return_listing_sync' => filter_var(
-            env('OMNICHANNEL_RETURN_LISTING_SYNC', false),
-            FILTER_VALIDATE_BOOLEAN
-        ),
         'idempotency_ttl_minutes' => 120,
     ],
 

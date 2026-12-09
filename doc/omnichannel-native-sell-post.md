@@ -199,6 +199,6 @@ Post-return KPI cards are **not** added in this phase (post-sell incremental sta
 2. Optional shadow: `omnichannel:post-shipped-orders --returns --dry-run` (eligibility only).
 3. Confirm linked SELL exists for return rows; compare line SKUs to shadow.
 4. Ops use **Returns → Verify** for stock (no RETURN batch cron).
-5. Auto listing only if **Settings → Fulfillment** toggle on (default off).
+5. Return marketplace listing: **manual** row push on Returns only (no auto listing after Verify).
 6. Per-line Jubelio exclusions: **not built** — follow-up if needed.
 6. Pause Jubelio RETURN queue for the channel once native returns are trusted.
