@@ -45,14 +45,6 @@ return [
             env('SHOPEE_FLEXI_ON_ORDER_LISTING_SYNC', true),
             FILTER_VALIDATE_BOOLEAN
         ),
-        'staging_move_sync_jubelio' => filter_var(
-            env('SHOPEE_FLEXI_STAGING_MOVE_SYNC_JUBELIO', false),
-            FILTER_VALIDATE_BOOLEAN
-        ),
-        'staging_move_sync_tiktok' => filter_var(
-            env('SHOPEE_FLEXI_STAGING_MOVE_SYNC_TIKTOK', false),
-            FILTER_VALIDATE_BOOLEAN
-        ),
         /** Default false — enable after MOVE staging + shadow validation on production. */
         'auto_post_escrow_sell' => filter_var(
             env('SHOPEE_FLEXI_AUTO_POST_ESCROW_SELL', false),

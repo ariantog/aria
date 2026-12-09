@@ -5,7 +5,7 @@ namespace App\Services\Marketplace;
 /**
  * Fulfillment toggles for Jubelio + TikTok listing follow-up after FLEXI staging MOVE.
  *
- * When unset in DB, falls back to env (default off for both).
+ * Values live only in {@see OmnichannelSettingStore} (UI save). Unset key = off.
  */
 class OmnichannelFlexiStagingMovePostSyncSettings
 {
@@ -15,35 +15,25 @@ class OmnichannelFlexiStagingMovePostSyncSettings
 
     public function jubelioEnabled(): bool
     {
-        $fromStore = $this->storedToggle(OmnichannelSettingStore::KEY_FLEXI_STAGING_MOVE_SYNC_JUBELIO);
-        if ($fromStore !== null) {
-            return $fromStore;
+        if (! $this->settings->tableExists()) {
+            return false;
         }
 
-        return (bool) config('marketplace.flexi.staging_move_sync_jubelio', false);
+        return $this->settings->getString(
+            OmnichannelSettingStore::KEY_FLEXI_STAGING_MOVE_SYNC_JUBELIO,
+            '0',
+        ) === '1';
     }
 
     public function tiktokEnabled(): bool
     {
-        $fromStore = $this->storedToggle(OmnichannelSettingStore::KEY_FLEXI_STAGING_MOVE_SYNC_TIKTOK);
-        if ($fromStore !== null) {
-            return $fromStore;
-        }
-
-        return (bool) config('marketplace.flexi.staging_move_sync_tiktok', false);
-    }
-
-    private function storedToggle(string $key): ?bool
-    {
         if (! $this->settings->tableExists()) {
-            return null;
+            return false;
         }
 
-        $raw = $this->settings->getString($key, null);
-        if ($raw === null || $raw === '') {
-            return null;
-        }
-
-        return $raw === '1';
+        return $this->settings->getString(
+            OmnichannelSettingStore::KEY_FLEXI_STAGING_MOVE_SYNC_TIKTOK,
+            '0',
+        ) === '1';
     }
 }

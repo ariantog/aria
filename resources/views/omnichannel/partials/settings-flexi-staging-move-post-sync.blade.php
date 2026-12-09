@@ -10,9 +10,7 @@
         <li><strong>TikTok listings</strong> — listing API only (not Shopee domestic). Updates sellable qty at <strong>pickup</strong> and <strong>staging</strong> gudang after the move. When enabled, FLEXI on_order listing sync skips TikTok to avoid double-push.</li>
     </ul>
     <p class="mt-2 text-xs text-gray-500">
-        Env fallback when unset in DB:
-        <code class="text-[11px]">SHOPEE_FLEXI_STAGING_MOVE_SYNC_JUBELIO</code>,
-        <code class="text-[11px]">SHOPEE_FLEXI_STAGING_MOVE_SYNC_TIKTOK</code> (both default off).
+        Both switches default off until saved here (<code class="text-[11px]">omnichannel_settings</code>).
     </p>
 
     @if(! ($settingsTableExists ?? false))
