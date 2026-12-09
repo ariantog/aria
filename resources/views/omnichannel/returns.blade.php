@@ -90,7 +90,7 @@ $cards = [
            class="rounded-lg border-l-4 {{ $card['border'] }} {{ $card['bg'] }} p-3 shadow-sm {{ $isActive ? 'ring-2 ring-offset-1 ring-gray-400' : '' }}"
            data-testid="omnichannel-returns-tab-{{ $card['key'] }}">
             <p class="text-[10px] font-semibold uppercase opacity-80">{{ $card['title'] }}</p>
-            <p class="text-2xl font-bold">{{ number_format($stats[$card['key']] ?? 0) }}</p>
+            <p class="text-2xl font-bold">{{ ($statsSkipped ?? false) || ! isset($stats[$card['key']]) || $stats[$card['key']] === null ? '—' : number_format($stats[$card['key']]) }}</p>
         </a>
         @endforeach
     </div>

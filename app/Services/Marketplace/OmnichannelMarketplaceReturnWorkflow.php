@@ -176,6 +176,21 @@ class OmnichannelMarketplaceReturnWorkflow
     }
 
     /**
+     * Tab counts omitted during invoice search (avoids heavy recount on production).
+     *
+     * @return array<string, int|null>
+     */
+    public function placeholderStatsCounts(): array
+    {
+        $counts = [];
+        foreach ([self::STATUS_PENDING_VERIFICATION, self::STATUS_VERIFIED, self::STATUS_POSTED, self::STATUS_DISMISSED, self::STATUS_ALL] as $status) {
+            $counts[$status] = null;
+        }
+
+        return $counts;
+    }
+
+    /**
      * @return array<string, int>
      */
     public function statsCounts(): array
@@ -183,7 +198,7 @@ class OmnichannelMarketplaceReturnWorkflow
         $base = MarketplaceChannelOrder::query()
             ->whereIn('channel', [MarketplaceWebhookRecorder::CHANNEL_SHOPEE, MarketplaceWebhookRecorder::CHANNEL_TIKTOK]);
         $this->applyNativeChannelScope($base, 'all');
-        $this->applyReturnSignalScope($base);
+        $this->applyReturnSignalScope($base, includeLinkedReturnTxn: false);
 
         $counts = [];
         foreach ([self::STATUS_PENDING_VERIFICATION, self::STATUS_VERIFIED, self::STATUS_POSTED, self::STATUS_DISMISSED] as $status) {
@@ -249,13 +264,13 @@ class OmnichannelMarketplaceReturnWorkflow
         }
     }
 
-    private function applyReturnSignalScope(Builder $query): void
+    private function applyReturnSignalScope(Builder $query, bool $includeLinkedReturnTxn = true): void
     {
         $statuses = $this->eligibility->candidateStatuses();
         $maxDays = (int) config('marketplace.post_return.max_age_days', 30);
         $earliest = Carbon::now()->subDays($maxDays)->startOfDay();
 
-        $query->where(function (Builder $outer) use ($statuses, $earliest) {
+        $query->where(function (Builder $outer) use ($statuses, $earliest, $includeLinkedReturnTxn) {
             $outer->where(function (Builder $signal) use ($statuses, $earliest) {
                 $signal->where(function (Builder $inner) use ($statuses) {
                     foreach ($statuses as $status) {
@@ -272,15 +287,15 @@ class OmnichannelMarketplaceReturnWorkflow
                 });
             });
 
-            $outer->orWhere(function (Builder $workflow) {
-                $this->applyWorkflowEnteredReturnScope($workflow);
+            $outer->orWhere(function (Builder $workflow) use ($includeLinkedReturnTxn) {
+                $this->applyWorkflowEnteredReturnScope($workflow, $includeLinkedReturnTxn);
             });
         });
     }
 
-    private function applyWorkflowEnteredReturnScope(Builder $query): void
+    private function applyWorkflowEnteredReturnScope(Builder $query, bool $includeLinkedReturnTxn = true): void
     {
-        $query->where(function (Builder $inner) {
+        $query->where(function (Builder $inner) use ($includeLinkedReturnTxn) {
             $matched = false;
 
             if ($this->verifyColumnsReady()) {
@@ -298,10 +313,12 @@ class OmnichannelMarketplaceReturnWorkflow
                 $matched = true;
             }
 
-            $inner->orWhere(function (Builder $existingReturn) {
-                $this->applyExistingNativeReturnTransactionScope($existingReturn);
-            });
-            $matched = true;
+            if ($includeLinkedReturnTxn) {
+                $inner->orWhere(function (Builder $existingReturn) {
+                    $this->applyExistingNativeReturnTransactionScope($existingReturn);
+                });
+                $matched = true;
+            }
 
             if (! $matched) {
                 $inner->whereRaw('0 = 1');
@@ -311,74 +328,177 @@ class OmnichannelMarketplaceReturnWorkflow
 
     private function applyInvoiceFilter(Builder $query, string $invoice): void
     {
+        $candidates = $this->buildInvoiceFilterCandidates($invoice);
+        $returnTxnLinks = $this->linkedOrdersFromReturnTransactionLookup($candidates);
+
+        $query->where(function (Builder $inner) use ($candidates, $invoice, $returnTxnLinks) {
+            if ($candidates['order_refs'] !== []) {
+                $inner->orWhereIn('order_ref', $candidates['order_refs']);
+            }
+
+            if (Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice')
+                && $candidates['sell_invoices'] !== []) {
+                $inner->orWhereIn('expected_sell_invoice', $candidates['sell_invoices']);
+            }
+
+            if (ctype_digit(trim($invoice))) {
+                $inner->orWhere('id', (int) trim($invoice));
+            }
+
+            if ($returnTxnLinks['transaction_ids'] !== []
+                && Schema::hasColumn('marketplace_channel_orders', 'posted_return_transaction_id')) {
+                $inner->orWhereIn('posted_return_transaction_id', $returnTxnLinks['transaction_ids']);
+            }
+
+            if ($returnTxnLinks['order_refs'] !== []) {
+                $inner->orWhereIn('order_ref', $returnTxnLinks['order_refs']);
+            }
+
+            if (Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice')
+                && $returnTxnLinks['sell_invoices'] !== []) {
+                $inner->orWhereIn('expected_sell_invoice', $returnTxnLinks['sell_invoices']);
+            }
+        });
+    }
+
+    /**
+     * @return array{order_refs: list<string>, sell_invoices: list<string>, return_invoices: list<string>}
+     */
+    private function buildInvoiceFilterCandidates(string $invoice): array
+    {
+        $orderRefs = [];
+        $sellInvoices = [];
+        $returnInvoices = [];
+
         $needles = array_values(array_unique(array_filter([
-            $invoice,
+            trim($invoice),
             $this->invoiceSearchNeedleWithoutReturnPrefix($invoice),
         ])));
 
-        $query->where(function (Builder $inner) use ($needles, $invoice) {
-            foreach ($needles as $needle) {
-                $inner->orWhere('order_ref', 'like', '%'.$needle.'%');
-                if (Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice')) {
-                    $inner->orWhere('expected_sell_invoice', 'like', '%'.$needle.'%');
+        foreach ($needles as $needle) {
+            $upper = strtoupper($needle);
+
+            if (preg_match('/^(RT|SR)-(.+)$/i', $needle, $returnMatch)) {
+                $suffix = trim((string) ($returnMatch[2] ?? ''));
+                $returnInvoices[] = $upper;
+                if ($suffix !== '') {
+                    $sellInvoices[] = $suffix;
+                    if (preg_match('/^(SP|TT|TP|LZ)-(.+)$/i', $suffix, $sellMatch)) {
+                        $orderRefs[] = trim((string) ($sellMatch[2] ?? ''));
+                        $sellInvoices[] = strtoupper((string) $sellMatch[1]).'-'.trim((string) ($sellMatch[2] ?? ''));
+                    } else {
+                        $orderRefs[] = $suffix;
+                        $sellInvoices[] = 'SP-'.$suffix;
+                    }
+                }
+
+                continue;
+            }
+
+            if (preg_match('/^(SP|TT|TP|LZ)-(.+)$/i', $needle, $sellMatch)) {
+                $prefix = strtoupper((string) $sellMatch[1]);
+                $orderRef = trim((string) ($sellMatch[2] ?? ''));
+                $sell = $prefix.'-'.$orderRef;
+                $sellInvoices[] = $sell;
+                $returnInvoices[] = 'RT-'.$sell;
+                $returnInvoices[] = 'SR-'.$sell;
+                if ($orderRef !== '') {
+                    $orderRefs[] = $orderRef;
+                }
+
+                continue;
+            }
+
+            if ($needle !== '') {
+                $orderRefs[] = $needle;
+                $sellInvoices[] = 'SP-'.$needle;
+                $returnInvoices[] = 'RT-SP-'.$needle;
+                $returnInvoices[] = 'SR-SP-'.$needle;
+            }
+        }
+
+        return [
+            'order_refs' => array_values(array_unique(array_filter($orderRefs, static fn (string $v) => $v !== ''))),
+            'sell_invoices' => array_values(array_unique(array_filter($sellInvoices, static fn (string $v) => $v !== ''))),
+            'return_invoices' => array_values(array_unique(array_filter($returnInvoices, static fn (string $v) => $v !== ''))),
+        ];
+    }
+
+    /**
+     * @param  array{order_refs: list<string>, sell_invoices: list<string>, return_invoices: list<string>}  $candidates
+     * @return array{transaction_ids: list<int>, order_refs: list<string>, sell_invoices: list<string>}
+     */
+    private function linkedOrdersFromReturnTransactionLookup(array $candidates): array
+    {
+        $returnInvoices = $candidates['return_invoices'];
+        foreach ($candidates['sell_invoices'] as $sellInvoice) {
+            $returnInvoices[] = 'RT-'.$sellInvoice;
+            $returnInvoices[] = 'SR-'.$sellInvoice;
+        }
+        $returnInvoices = array_values(array_unique(array_filter($returnInvoices)));
+
+        $sellDescriptions = $candidates['sell_invoices'];
+
+        if ($returnInvoices === [] && $sellDescriptions === []) {
+            return ['transaction_ids' => [], 'order_refs' => [], 'sell_invoices' => []];
+        }
+
+        $rows = Transaction::query()
+            ->where('type', Transaction::TYPE_RETURN)
+            ->where(function ($match) use ($returnInvoices, $sellDescriptions) {
+                $started = false;
+                if ($returnInvoices !== []) {
+                    $match->whereIn('invoice', $returnInvoices);
+                    $started = true;
+                }
+                if ($sellDescriptions !== []) {
+                    if ($started) {
+                        $match->orWhereIn('description', $sellDescriptions);
+                    } else {
+                        $match->whereIn('description', $sellDescriptions);
+                    }
+                }
+            })
+            ->get(['id', 'invoice', 'description']);
+
+        $transactionIds = [];
+        $orderRefs = [];
+        $sellInvoices = [];
+
+        foreach ($rows as $row) {
+            $transactionIds[] = (int) $row->id;
+
+            $desc = trim((string) ($row->description ?? ''));
+            if ($desc !== '') {
+                $sellInvoices[] = $desc;
+                if (preg_match('/^(SP|TT|TP|LZ)-(.+)$/i', $desc, $sellMatch)) {
+                    $orderRefs[] = trim((string) ($sellMatch[2] ?? ''));
+                } else {
+                    $orderRefs[] = $desc;
                 }
             }
 
-            if (ctype_digit($invoice)) {
-                $inner->orWhere('id', (int) $invoice);
+            $inv = trim((string) ($row->invoice ?? ''));
+            if ($inv !== '') {
+                if (preg_match('/^(RT|SR)-(.+)$/i', $inv, $returnMatch)) {
+                    $sell = trim((string) ($returnMatch[2] ?? ''));
+                    if ($sell !== '') {
+                        $sellInvoices[] = $sell;
+                        if (preg_match('/^(SP|TT|TP|LZ)-(.+)$/i', $sell, $sellMatch)) {
+                            $orderRefs[] = trim((string) ($sellMatch[2] ?? ''));
+                        } else {
+                            $orderRefs[] = $sell;
+                        }
+                    }
+                }
             }
+        }
 
-            $inner->orWhere(function (Builder $viaReturnTxn) use ($needles) {
-                $viaReturnTxn->whereExists(function ($sub) use ($needles) {
-                    $sub->selectRaw('1')
-                        ->from('transactions')
-                        ->where('transactions.type', Transaction::TYPE_RETURN)
-                        ->where(function ($match) use ($needles) {
-                            foreach ($needles as $needle) {
-                                $like = '%'.$needle.'%';
-                                $match->orWhere('transactions.invoice', 'like', $like)
-                                    ->orWhere('transactions.description', 'like', $like);
-                            }
-                        })
-                        ->where(function ($link) {
-                            if (Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice')) {
-                                $link->where(function ($viaExpected) {
-                                    $viaExpected->whereNotNull('marketplace_channel_orders.expected_sell_invoice')
-                                        ->where('marketplace_channel_orders.expected_sell_invoice', '!=', '')
-                                        ->where(function ($expectedMatch) {
-                                            $expectedMatch->whereColumn(
-                                                'transactions.description',
-                                                'marketplace_channel_orders.expected_sell_invoice',
-                                            )->orWhereColumn(
-                                                'transactions.invoice',
-                                                'marketplace_channel_orders.expected_sell_invoice',
-                                            )->orWhereRaw(
-                                                'transactions.invoice = CONCAT(?, marketplace_channel_orders.expected_sell_invoice)',
-                                                ['RT-'],
-                                            )->orWhereRaw(
-                                                'transactions.invoice = CONCAT(?, marketplace_channel_orders.expected_sell_invoice)',
-                                                ['SR-'],
-                                            );
-                                        });
-                                });
-                            }
-
-                            $link->orWhere(function ($viaOrderRef) {
-                                $viaOrderRef->whereColumn(
-                                    'transactions.description',
-                                    'marketplace_channel_orders.order_ref',
-                                )->orWhereRaw(
-                                    'transactions.invoice = CONCAT(?, marketplace_channel_orders.order_ref)',
-                                    ['RT-'],
-                                )->orWhereRaw(
-                                    'transactions.invoice = CONCAT(?, marketplace_channel_orders.order_ref)',
-                                    ['SR-'],
-                                );
-                            });
-                        });
-                });
-            });
-        });
+        return [
+            'transaction_ids' => array_values(array_unique($transactionIds)),
+            'order_refs' => array_values(array_unique(array_filter($orderRefs, static fn (string $v) => $v !== ''))),
+            'sell_invoices' => array_values(array_unique(array_filter($sellInvoices, static fn (string $v) => $v !== ''))),
+        ];
     }
 
     private function invoiceSearchNeedleWithoutReturnPrefix(string $invoice): string

@@ -68,8 +68,12 @@ class OmnichannelReturnsController extends Controller
         $returnLinesByOrderId = [];
         $lineExclusionsReady = false;
 
+        $statsSkipped = $filters['invoice'] !== '';
+
         if ($tableReady) {
-            $stats = $workflow->statsCounts();
+            $stats = $statsSkipped
+                ? $workflow->placeholderStatsCounts()
+                : $workflow->statsCounts();
             $rows = $workflow->listQuery($filters)
                 ->paginate($filters['per_page'])
                 ->withQueryString();
@@ -123,6 +127,7 @@ class OmnichannelReturnsController extends Controller
             'filters' => $filters,
             'rows' => $rows,
             'stats' => $stats,
+            'statsSkipped' => $statsSkipped ?? false,
             'tableReady' => $tableReady,
             'verifyReady' => $workflow->verifyColumnsReady(),
             'dismissReady' => $workflow->dismissColumnsReady(),
