@@ -18,6 +18,7 @@ class OmnichannelReturnManualJubelioStockPush
     public function __construct(
         private WarehouseJubelioStockService $jubelioStock,
         private AdjustStock $adjustStock,
+        private OmnichannelReturnJubelioStockPushRecorder $pushRecorder,
     ) {}
 
     public function canPush(MarketplaceChannelOrder $order): bool
@@ -67,35 +68,56 @@ class OmnichannelReturnManualJubelioStockPush
      */
     public function push(MarketplaceChannelOrder $order, ?int $userId = null): array
     {
+        $transaction = $this->resolveReturnTransaction($order);
+
         if (! config('services.jubelio.active')) {
-            return [
+            return $this->finishPush($order, $transaction, $userId, [
                 'pushed' => 0,
                 'skipped' => 0,
                 'errors' => ['Jubelio integration is inactive (JUBELIO_ACTIVE=false).'],
                 'inactive' => true,
-            ];
+            ]);
         }
 
-        $transaction = $this->resolveReturnTransaction($order);
         if ($transaction === null) {
-            return ['pushed' => 0, 'skipped' => 0, 'errors' => ['Posted RETURN transaction is required before Jubelio push.']];
+            return $this->finishPush($order, null, $userId, [
+                'pushed' => 0,
+                'skipped' => 0,
+                'errors' => ['Posted RETURN transaction is required before Jubelio push.'],
+            ]);
         }
 
         if ($transaction->isFromJubelio()) {
-            return ['pushed' => 0, 'skipped' => 0, 'errors' => ['Inbound Jubelio RETURN rows cannot be pushed back to Jubelio.']];
+            return $this->finishPush($order, $transaction, $userId, [
+                'pushed' => 0,
+                'skipped' => 0,
+                'errors' => ['Inbound Jubelio RETURN rows cannot be pushed back to Jubelio.'],
+            ]);
         }
 
         if ($transaction->b_submit_by) {
-            return ['pushed' => 0, 'skipped' => 0, 'errors' => ['Receiver warehouse already synced to Jubelio.']];
+            return $this->finishPush($order, $transaction, $userId, [
+                'pushed' => 0,
+                'skipped' => 0,
+                'errors' => ['Receiver warehouse already synced to Jubelio.'],
+            ]);
         }
 
         if ($transaction->hasSyncWarningB()) {
-            return ['pushed' => 0, 'skipped' => 0, 'errors' => ['RETURN has a pending Jubelio sync warning — confirm or clear on the transaction first.']];
+            return $this->finishPush($order, $transaction, $userId, [
+                'pushed' => 0,
+                'skipped' => 0,
+                'errors' => ['RETURN has a pending Jubelio sync warning — confirm or clear on the transaction first.'],
+            ]);
         }
 
         $warehouseId = (int) $transaction->receiver_id;
         if ($this->jubelioStock->syncForWarehouse($warehouseId) === null) {
-            return ['pushed' => 0, 'skipped' => 0, 'errors' => ['No Jubelio warehouse mapping for the RETURN receiver gudang.']];
+            return $this->finishPush($order, $transaction, $userId, [
+                'pushed' => 0,
+                'skipped' => 0,
+                'errors' => ['No Jubelio warehouse mapping for the RETURN receiver gudang.'],
+            ]);
         }
 
         try {
@@ -107,23 +129,45 @@ class OmnichannelReturnManualJubelioStockPush
                 JubelioStockSync::WAREHOUSE_RECEIVER,
             );
         } catch (\Throwable $e) {
-            return ['pushed' => 0, 'skipped' => 0, 'errors' => [$e->getMessage()]];
+            return $this->finishPush($order, $transaction, $userId, [
+                'pushed' => 0,
+                'skipped' => 0,
+                'errors' => [$e->getMessage()],
+            ]);
         }
 
         if ($result['success'] ?? false) {
-            return [
+            $transaction->refresh();
+            $referenceId = (int) ($transaction->b_reference_id ?? 0);
+
+            return $this->finishPush($order, $transaction, $userId, [
                 'pushed' => 1,
                 'skipped' => 0,
                 'errors' => [],
-                'reference_id' => isset($result['reference_id']) ? (int) $result['reference_id'] : null,
-            ];
+                'reference_id' => $referenceId > 0 ? $referenceId : null,
+            ]);
         }
 
-        return [
+        return $this->finishPush($order, $transaction, $userId, [
             'pushed' => 0,
             'skipped' => 0,
             'errors' => [($result['message'] ?? 'Jubelio push failed.')],
-        ];
+        ]);
+    }
+
+    /**
+     * @param  array{pushed: int, skipped: int, errors: list<string>, inactive?: bool, reference_id?: int|null}  $stats
+     * @return array{pushed: int, skipped: int, errors: list<string>, inactive?: bool, reference_id?: int|null}
+     */
+    private function finishPush(
+        MarketplaceChannelOrder $order,
+        ?Transaction $returnTransaction,
+        ?int $userId,
+        array $stats,
+    ): array {
+        $this->pushRecorder->record($order, $returnTransaction, $stats, $userId);
+
+        return $stats;
     }
 
     /**

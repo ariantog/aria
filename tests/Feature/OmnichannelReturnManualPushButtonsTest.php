@@ -4,6 +4,7 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubeliosync;
 use App\Models\MarketplaceListingStockPush;
+use App\Models\OmnichannelReturnJubelioStockPush;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\Setting;
@@ -157,6 +158,11 @@ it('jubelio manual push returns warning when integration inactive', function () 
     expect($stats['inactive'] ?? false)->toBeTrue()
         ->and($stats['pushed'])->toBe(0);
 
+    expect(OmnichannelReturnJubelioStockPush::query()
+        ->where('marketplace_channel_order_id', $fixture['order']->id)
+        ->where('outcome', 'warning')
+        ->exists())->toBeTrue();
+
     actingAs(omnichannelOrdersSuperadmin())
         ->post(route('omnichannel.returns.push-jubelio-stock', $fixture['order']))
         ->assertRedirect()
@@ -247,4 +253,75 @@ it('marketplace listing push route flashes success', function () {
         ->post(route('omnichannel.returns.push-marketplace-listing', $fixture['order']))
         ->assertRedirect()
         ->assertSessionHas('success');
+});
+
+it('records failed jubelio push and shows retry hint on returns index', function () {
+    fakeJubelioTokenForReturnPush();
+    Http::fake([
+        'https://api2.jubelio.com/inventory/adjustments/warehouse' => Http::response([
+            'message' => 'stock adjustment rejected',
+        ], 200),
+    ]);
+
+    $fixture = seedReturnPushButtonsFixture();
+
+    actingAs(omnichannelOrdersSuperadmin());
+    $stats = app(OmnichannelReturnManualJubelioStockPush::class)->push($fixture['order']);
+
+    expect($stats['pushed'])->toBe(0)
+        ->and($stats['errors'])->not->toBe([]);
+
+    $audit = OmnichannelReturnJubelioStockPush::query()
+        ->where('marketplace_channel_order_id', $fixture['order']->id)
+        ->where('return_transaction_id', $fixture['returnTxn']->id)
+        ->where('outcome', 'failed')
+        ->first();
+
+    expect($audit)->not->toBeNull()
+        ->and($audit->error_message)->not->toBe('');
+
+    actingAs(omnichannelOrdersSuperadmin())
+        ->get(route('omnichannel.returns.index', ['status' => 'all']))
+        ->assertOk()
+        ->assertSee('Retry Jubelio stock', false)
+        ->assertSee('data-testid="omnichannel-returns-jubelio-stock-error-'.$fixture['order']->id.'"', false)
+        ->assertSee('stock adjustment rejected', false);
+});
+
+it('records failed marketplace listing push and shows retry hint on returns index', function () {
+    $fixture = seedReturnPushButtonsFixture();
+
+    $this->mock(ShopeeListingStockReader::class, function ($mock) {
+        $mock->shouldReceive('locationSellable')->andReturn(3);
+    });
+
+    $this->mock(ShopeeListingStockWriter::class, function ($mock) {
+        $mock->shouldReceive('pushLocationStock')
+            ->once()
+            ->andReturn([
+                'ok' => false,
+                'http_status' => 400,
+                'snippet' => 'bad request',
+                'error' => 'Shopee rejected qty',
+            ]);
+    });
+
+    actingAs(omnichannelOrdersSuperadmin())
+        ->post(route('omnichannel.returns.push-marketplace-listing', $fixture['order']))
+        ->assertRedirect()
+        ->assertSessionHas('error');
+
+    expect(MarketplaceListingStockPush::query()
+        ->where('item_id', $fixture['item']->id)
+        ->where('trigger', MarketplaceListingStockPusher::TRIGGER_RETURN_MANUAL_MARKETPLACE)
+        ->where('outcome', 'failed')
+        ->where('error_message', 'like', '%Shopee rejected%')
+        ->exists())->toBeTrue();
+
+    actingAs(omnichannelOrdersSuperadmin())
+        ->get(route('omnichannel.returns.index', ['status' => 'all']))
+        ->assertOk()
+        ->assertSee('Retry marketplace listing', false)
+        ->assertSee('data-testid="omnichannel-returns-marketplace-listing-error-'.$fixture['order']->id.'"', false)
+        ->assertSee('Shopee rejected qty', false);
 });

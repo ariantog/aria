@@ -57,12 +57,14 @@ class OmnichannelReturnsController extends Controller
         $manualMarketplacePush = app(OmnichannelReturnManualMarketplaceListingPush::class);
         $manualJubelioPush = app(OmnichannelReturnManualJubelioStockPush::class);
         $auditSummary = app(\App\Services\Marketplace\MarketplaceListingPushAuditSummary::class);
+        $jubelioAuditSummary = app(\App\Services\Marketplace\OmnichannelReturnJubelioStockPushAuditSummary::class);
         $canPushShopeeListingByOrderId = [];
         $canPushAllChannelsListingByOrderId = [];
         $canPushMarketplaceListingByOrderId = [];
         $canPushJubelioStockByOrderId = [];
         $shopeeListingStatusByOrderId = [];
         $marketplaceListingStatusByOrderId = [];
+        $jubelioStockStatusByOrderId = [];
         $returnLinesByOrderId = [];
         $lineExclusionsReady = false;
 
@@ -94,6 +96,9 @@ class OmnichannelReturnsController extends Controller
                 $canPushAllChannelsListingByOrderId[$row->id] = $manualAllChannelsPush->canPush($row);
                 $canPushMarketplaceListingByOrderId[$row->id] = $manualMarketplacePush->canPush($row);
                 $canPushJubelioStockByOrderId[$row->id] = $manualJubelioPush->canPush($row);
+                if ((int) ($row->posted_return_transaction_id ?? 0) > 0) {
+                    $jubelioStockStatusByOrderId[$row->id] = $jubelioAuditSummary->summarizeForOrder($row);
+                }
                 if ($canPushMarketplaceListingByOrderId[$row->id]) {
                     $marketplaceListingStatusByOrderId[$row->id] = $auditSummary->summarizeTriggerBatch(
                         (string) $row->order_ref,
@@ -131,6 +136,7 @@ class OmnichannelReturnsController extends Controller
             'canPushJubelioStockByOrderId' => $canPushJubelioStockByOrderId,
             'shopeeListingStatusByOrderId' => $shopeeListingStatusByOrderId,
             'marketplaceListingStatusByOrderId' => $marketplaceListingStatusByOrderId,
+            'jubelioStockStatusByOrderId' => $jubelioStockStatusByOrderId,
             'returnLinesByOrderId' => $returnLinesByOrderId,
             'lineExclusionsReady' => $lineExclusionsReady,
         ]);

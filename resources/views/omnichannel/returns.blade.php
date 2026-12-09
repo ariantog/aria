@@ -190,14 +190,27 @@ $cards = [
                             </form>
                             @endif
                             @if(($canPushJubelioStockByOrderId[$row->id] ?? false))
-                            <form method="POST" action="{{ route('omnichannel.returns.push-jubelio-stock', $row) }}" class="inline"
+                            @php
+                                $jubStatus = $jubelioStockStatusByOrderId[$row->id] ?? [];
+                                $jubFailed = ($jubStatus['status'] ?? null) === 'failed';
+                            @endphp
+                            <form method="POST" action="{{ route('omnichannel.returns.push-jubelio-stock', $row) }}" class="inline flex flex-col items-end gap-0.5"
                                   title="Push posted RETURN receiver stock to Jubelio hub (AdjustStock) — not marketplace listing APIs">
                                 @csrf
                                 <button type="submit"
-                                        class="rounded border border-indigo-300 bg-indigo-50 px-2 py-1 text-xs font-medium text-indigo-900 hover:bg-indigo-100"
+                                        class="rounded border px-2 py-1 text-xs font-medium {{ $jubFailed ? 'border-red-300 bg-red-50 text-red-900 hover:bg-red-100' : 'border-indigo-300 bg-indigo-50 text-indigo-900 hover:bg-indigo-100' }}"
                                         data-testid="omnichannel-returns-push-jubelio-stock-{{ $row->id }}">
-                                    Push Jubelio stock
+                                    {{ $jubFailed ? 'Retry Jubelio stock' : 'Push Jubelio stock' }}
                                 </button>
+                                @if(!empty($jubStatus['error']))
+                                <span class="max-w-xs text-right text-[10px] text-red-700" data-testid="omnichannel-returns-jubelio-stock-error-{{ $row->id }}">
+                                    {{ $jubStatus['error'] }}
+                                </span>
+                                @elseif(($jubStatus['status'] ?? null) === 'success' && !empty($jubStatus['last_at']))
+                                <span class="text-[10px] text-green-700" data-testid="omnichannel-returns-jubelio-stock-ok-{{ $row->id }}">
+                                    OK · {{ $jubStatus['last_at'] }}
+                                </span>
+                                @endif
                             </form>
                             @endif
                             @if(($canPushMarketplaceListingByOrderId[$row->id] ?? false))
