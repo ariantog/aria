@@ -16,6 +16,7 @@ function runQueuedShopeePushJobs(): void
             app(\App\Services\Marketplace\MarketplaceWebhookStatusPresenter::class),
             app(\App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator::class),
             app(\App\Services\Marketplace\ShopeeFlexiEscrowSellPoster::class),
+            app(\App\Services\Marketplace\ShopeeFlexiOnOrderFollowUp::class),
             app(\App\Services\Marketplace\ShopeeSyncInvoicePrefix::class),
         );
 

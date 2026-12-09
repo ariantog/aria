@@ -24,6 +24,7 @@ class ShopeeFlexiEscrowSellPoster
         private ShopeeFlexiStagingWarehouse $stagingWarehouse,
         private TransactionService $transactionService,
         private LocationAccessService $locationAccessService,
+        private ShopeeFlexiIndonesiaCompletedGate $indonesiaCompletedGate,
     ) {}
 
     public function enabled(): bool
@@ -40,6 +41,18 @@ class ShopeeFlexiEscrowSellPoster
         $orderSn = trim($orderSn);
 
         if (! $this->enabled() || $shopId <= 0 || $orderSn === '') {
+            return $result;
+        }
+
+        $skipReason = $this->indonesiaCompletedGate->skipReason($orderSn);
+        if ($skipReason !== null) {
+            $result['error'] = $skipReason;
+            Log::info('FLEXI escrow auto sell skipped — Indonesia domestic not COMPLETED', [
+                'order_sn' => $orderSn,
+                'shop_id' => $shopId,
+                'reason' => $skipReason,
+            ]);
+
             return $result;
         }
 

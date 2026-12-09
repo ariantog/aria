@@ -3,11 +3,13 @@
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubeliosync;
+use App\Models\MarketplaceChannelOrder;
 use App\Models\Setting;
 use App\Models\ShopeeFlexiShop;
 use App\Models\Shopeesync;
 use App\Models\User;
 use App\Models\WarehouseItem;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\Marketplace\ShopeeFlexiSellPrefillService;
 use App\Services\Marketplace\ShopeeFlexiStagingWarehouse;
@@ -105,6 +107,23 @@ function flexiStagingWorkflowSetup(): array
     return compact('pickup', 'staging', 'customer', 'item');
 }
 
+function flexiStagingDomesticCompleted(string $orderRef): void
+{
+    MarketplaceChannelOrder::query()->updateOrCreate(
+        [
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            'order_ref' => $orderRef,
+        ],
+        [
+            'shop_ref' => '100',
+            'order_status' => 'COMPLETED',
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+            'updated_at' => now(),
+        ],
+    );
+}
+
 function flexiStagingOrderDetail(string $orderSn, string $status = 'PROCESSED'): array
 {
     return [
@@ -151,13 +170,25 @@ it('redirects move to staging to prefilled move create form', function () {
     $user = User::factory()->create();
     $user->givePermissionTo(['shopee-stock-sync', 'transactions-type-move', 'transactions-create']);
     $setup = flexiStagingWorkflowSetup();
+    flexiStagingDomesticCompleted('MOVE-STG-01');
 
-    Http::fake([
-        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response(
-            flexiStagingOrderDetail('MOVE-STG-01', 'PROCESSED'),
-        ),
-        'partner.shopeemobile.com/api/v2/payment/get_escrow_detail*' => Http::response(flexiStagingEscrowResponse()),
-    ]);
+    Http::fake(function (\Illuminate\Http\Client\Request $request) {
+        $url = $request->url();
+        if (str_contains($url, 'get_order_detail') && str_contains($url, 'shop_id=100')) {
+            return Http::response([
+                'error' => '',
+                'response' => ['order_list' => [['order_sn' => 'MOVE-STG-01', 'order_status' => 'COMPLETED']]],
+            ]);
+        }
+        if (str_contains($url, 'get_order_detail')) {
+            return Http::response(flexiStagingOrderDetail('MOVE-STG-01', 'PROCESSED'));
+        }
+        if (str_contains($url, 'get_escrow_detail')) {
+            return Http::response(flexiStagingEscrowResponse());
+        }
+
+        return Http::response([], 404);
+    });
 
     $response = $this->actingAs($user)
         ->post(route('shopee.flexi.orders.move-to-staging'), [
@@ -179,13 +210,25 @@ function flexiStagingAssertSellBlockedOnSearch(string $orderRef, string $status,
     $user = User::factory()->create();
     $user->givePermissionTo(['shopee-stock-sync']);
     flexiStagingWorkflowSetup();
+    flexiStagingDomesticCompleted($orderRef);
 
-    Http::fake([
-        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response(
-            flexiStagingOrderDetail($orderRef, $status),
-        ),
-        'partner.shopeemobile.com/api/v2/payment/get_escrow_detail*' => $escrowFake,
-    ]);
+    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderRef, $status, $escrowFake) {
+        $url = $request->url();
+        if (str_contains($url, 'get_order_detail') && str_contains($url, 'shop_id=100')) {
+            return Http::response([
+                'error' => '',
+                'response' => ['order_list' => [['order_sn' => $orderRef, 'order_status' => 'COMPLETED']]],
+            ]);
+        }
+        if (str_contains($url, 'get_order_detail')) {
+            return Http::response(flexiStagingOrderDetail($orderRef, $status));
+        }
+        if (str_contains($url, 'get_escrow_detail')) {
+            return $escrowFake instanceof \Closure ? $escrowFake($request) : $escrowFake;
+        }
+
+        return Http::response([], 404);
+    });
 
     test()->actingAs($user)
         ->post(route('shopee.flexi.orders.search'), [
@@ -234,13 +277,25 @@ it('allows sell when completed and escrow ok with staging as sender', function (
     $user = User::factory()->create();
     $user->givePermissionTo(['shopee-stock-sync', 'transactions-type-sell', 'transactions-create']);
     $setup = flexiStagingWorkflowSetup();
+    flexiStagingDomesticCompleted('SELL-STG-01');
 
-    Http::fake([
-        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response(
-            flexiStagingOrderDetail('SELL-STG-01', 'COMPLETED'),
-        ),
-        'partner.shopeemobile.com/api/v2/payment/get_escrow_detail*' => Http::response(flexiStagingEscrowResponse(3500)),
-    ]);
+    Http::fake(function (\Illuminate\Http\Client\Request $request) {
+        $url = $request->url();
+        if (str_contains($url, 'get_order_detail') && str_contains($url, 'shop_id=100')) {
+            return Http::response([
+                'error' => '',
+                'response' => ['order_list' => [['order_sn' => 'SELL-STG-01', 'order_status' => 'COMPLETED']]],
+            ]);
+        }
+        if (str_contains($url, 'get_order_detail')) {
+            return Http::response(flexiStagingOrderDetail('SELL-STG-01', 'COMPLETED'));
+        }
+        if (str_contains($url, 'get_escrow_detail')) {
+            return Http::response(flexiStagingEscrowResponse(3500));
+        }
+
+        return Http::response([], 404);
+    });
 
     $this->actingAs($user)
         ->post(route('shopee.flexi.orders.search'), [

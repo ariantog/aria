@@ -27,6 +27,7 @@ class ShopeeFlexiOrderLookupService
         private ShopeeFlexiSellItemMatcher $sellItemMatcher,
         private JubelioSellInvoiceGuard $sellInvoiceGuard,
         private ShopeeFlexiStagingWarehouse $stagingWarehouse,
+        private ShopeeFlexiIndonesiaCompletedGate $indonesiaCompletedGate,
     ) {}
 
     /**
@@ -240,6 +241,10 @@ class ShopeeFlexiOrderLookupService
             return false;
         }
 
+        if ($this->indonesiaCompletedGate->skipReason((string) ($base['order_sn'] ?? '')) !== null) {
+            return false;
+        }
+
         if (! $this->amountResolver->amountsUsableForSellPrefill($amounts)) {
             return false;
         }
@@ -273,6 +278,11 @@ class ShopeeFlexiOrderLookupService
 
         if ($lineMatch['items'] === []) {
             return 'Tidak ada baris item yang bisa diposting.';
+        }
+
+        $indonesiaBlock = $this->indonesiaCompletedGate->skipReason((string) ($base['order_sn'] ?? ''));
+        if ($indonesiaBlock !== null) {
+            return $indonesiaBlock;
         }
 
         $status = (string) ($base['order_status'] ?? '');
@@ -327,6 +337,10 @@ class ShopeeFlexiOrderLookupService
             return false;
         }
 
+        if ($this->indonesiaCompletedGate->skipReason((string) ($base['order_sn'] ?? '')) !== null) {
+            return false;
+        }
+
         return true;
     }
 
@@ -355,6 +369,11 @@ class ShopeeFlexiOrderLookupService
 
         if ($lineMatch['items'] === []) {
             return 'Tidak ada baris item untuk move.';
+        }
+
+        $indonesiaBlock = $this->indonesiaCompletedGate->skipReason((string) ($base['order_sn'] ?? ''));
+        if ($indonesiaBlock !== null) {
+            return $indonesiaBlock;
         }
 
         return 'Prasyarat Pindah ke gudang FLEXI belum terpenuhi.';

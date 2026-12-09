@@ -3,12 +3,14 @@
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubeliosync;
+use App\Models\MarketplaceChannelOrder;
 use App\Models\Setting;
 use App\Models\ShopeeFlexiShop;
 use App\Models\Shopeesync;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\WarehouseItem;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use Illuminate\Support\Facades\Http;
 use Spatie\Permission\Models\Permission;
@@ -85,8 +87,16 @@ function flexiManualSellSetup(): array
         'bin_id' => 0,
     ]);
 
-    Http::fake([
-        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+    Http::fake(function (\Illuminate\Http\Client\Request $request) {
+        $url = $request->url();
+        if (str_contains($url, 'get_order_detail') && str_contains($url, 'shop_id=100')) {
+            return Http::response([
+                'error' => '',
+                'response' => ['order_list' => [['order_sn' => 'MANUAL-SELL-01', 'order_status' => 'COMPLETED']]],
+            ]);
+        }
+        if (str_contains($url, 'get_order_detail')) {
+            return Http::response([
             'error' => '',
             'response' => [
                 'order_list' => [
@@ -106,8 +116,10 @@ function flexiManualSellSetup(): array
                     ],
                 ],
             ],
-        ]),
-        'partner.shopeemobile.com/api/v2/payment/get_escrow_detail*' => Http::response([
+        ]);
+        }
+        if (str_contains($url, 'get_escrow_detail')) {
+            return Http::response([
             'error' => '',
             'response' => [
                 'order_income' => [
@@ -115,8 +127,28 @@ function flexiManualSellSetup(): array
                     'currency' => 'IDR',
                 ],
             ],
-        ]),
-    ]);
+        ]);
+        }
+
+        return Http::response([], 404);
+    });
+
+    foreach (['MANUAL-SELL-01', 'SPMY-MANUAL-SELL-01'] as $ref) {
+        $sn = str_contains($ref, 'SPMY-') ? substr($ref, 5) : $ref;
+        MarketplaceChannelOrder::query()->updateOrCreate(
+            [
+                'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                'order_ref' => $sn,
+            ],
+            [
+                'shop_ref' => '100',
+                'order_status' => 'COMPLETED',
+                'last_event_at' => now(),
+                'first_received_at' => now(),
+                'updated_at' => now(),
+            ],
+        );
+    }
 
     return compact('warehouse', 'customer', 'item');
 }

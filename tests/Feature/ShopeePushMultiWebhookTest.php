@@ -46,6 +46,7 @@ function runPersistShopeePushJobFromJson(string $body): void
         app(MarketplaceWebhookStatusPresenter::class),
         app(\App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator::class),
         app(\App\Services\Marketplace\ShopeeFlexiEscrowSellPoster::class),
+        app(\App\Services\Marketplace\ShopeeFlexiOnOrderFollowUp::class),
         app(\App\Services\Marketplace\ShopeeSyncInvoicePrefix::class),
     );
 }
