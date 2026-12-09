@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -144,21 +145,15 @@ class OmnichannelMarketplaceReturnWorkflow
         $query = MarketplaceChannelOrder::query()
             ->whereIn('channel', [MarketplaceWebhookRecorder::CHANNEL_SHOPEE, MarketplaceWebhookRecorder::CHANNEL_TIKTOK]);
 
-        $this->applyNativeChannelScope($query, $filters['channel'] ?? 'all');
-        $this->applyReturnSignalScope($query);
-
         $invoice = trim((string) ($filters['invoice'] ?? ''));
-        if ($invoice === '') {
-            $this->applyWorkflowStatusFilter($query, $filters['status'] ?? self::STATUS_PENDING_VERIFICATION);
-        }
+
+        $this->applyNativeChannelScope($query, $filters['channel'] ?? 'all');
 
         if ($invoice !== '') {
-            $query->where(function (Builder $inner) use ($invoice) {
-                $inner->where('order_ref', 'like', '%'.$invoice.'%');
-                if (ctype_digit($invoice)) {
-                    $inner->orWhere('id', (int) $invoice);
-                }
-            });
+            $this->applyInvoiceFilter($query, $invoice);
+        } else {
+            $this->applyReturnSignalScope($query);
+            $this->applyWorkflowStatusFilter($query, $filters['status'] ?? self::STATUS_PENDING_VERIFICATION);
         }
 
         $from = trim((string) ($filters['date_from'] ?? ''));
@@ -303,9 +298,144 @@ class OmnichannelMarketplaceReturnWorkflow
                 $matched = true;
             }
 
+            $inner->orWhere(function (Builder $existingReturn) {
+                $this->applyExistingNativeReturnTransactionScope($existingReturn);
+            });
+            $matched = true;
+
             if (! $matched) {
                 $inner->whereRaw('0 = 1');
             }
+        });
+    }
+
+    private function applyInvoiceFilter(Builder $query, string $invoice): void
+    {
+        $needles = array_values(array_unique(array_filter([
+            $invoice,
+            $this->invoiceSearchNeedleWithoutReturnPrefix($invoice),
+        ])));
+
+        $query->where(function (Builder $inner) use ($needles, $invoice) {
+            foreach ($needles as $needle) {
+                $inner->orWhere('order_ref', 'like', '%'.$needle.'%');
+                if (Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice')) {
+                    $inner->orWhere('expected_sell_invoice', 'like', '%'.$needle.'%');
+                }
+            }
+
+            if (ctype_digit($invoice)) {
+                $inner->orWhere('id', (int) $invoice);
+            }
+
+            $inner->orWhere(function (Builder $viaReturnTxn) use ($needles) {
+                $viaReturnTxn->whereExists(function ($sub) use ($needles) {
+                    $sub->selectRaw('1')
+                        ->from('transactions')
+                        ->where('transactions.type', Transaction::TYPE_RETURN)
+                        ->where(function ($match) use ($needles) {
+                            foreach ($needles as $needle) {
+                                $like = '%'.$needle.'%';
+                                $match->orWhere('transactions.invoice', 'like', $like)
+                                    ->orWhere('transactions.description', 'like', $like);
+                            }
+                        })
+                        ->where(function ($link) {
+                            if (Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice')) {
+                                $link->where(function ($viaExpected) {
+                                    $viaExpected->whereNotNull('marketplace_channel_orders.expected_sell_invoice')
+                                        ->where('marketplace_channel_orders.expected_sell_invoice', '!=', '')
+                                        ->where(function ($expectedMatch) {
+                                            $expectedMatch->whereColumn(
+                                                'transactions.description',
+                                                'marketplace_channel_orders.expected_sell_invoice',
+                                            )->orWhereColumn(
+                                                'transactions.invoice',
+                                                'marketplace_channel_orders.expected_sell_invoice',
+                                            )->orWhereRaw(
+                                                'transactions.invoice = CONCAT(?, marketplace_channel_orders.expected_sell_invoice)',
+                                                ['RT-'],
+                                            )->orWhereRaw(
+                                                'transactions.invoice = CONCAT(?, marketplace_channel_orders.expected_sell_invoice)',
+                                                ['SR-'],
+                                            );
+                                        });
+                                });
+                            }
+
+                            $link->orWhere(function ($viaOrderRef) {
+                                $viaOrderRef->whereColumn(
+                                    'transactions.description',
+                                    'marketplace_channel_orders.order_ref',
+                                )->orWhereRaw(
+                                    'transactions.invoice = CONCAT(?, marketplace_channel_orders.order_ref)',
+                                    ['RT-'],
+                                )->orWhereRaw(
+                                    'transactions.invoice = CONCAT(?, marketplace_channel_orders.order_ref)',
+                                    ['SR-'],
+                                );
+                            });
+                        });
+                });
+            });
+        });
+    }
+
+    private function invoiceSearchNeedleWithoutReturnPrefix(string $invoice): string
+    {
+        $trimmed = trim($invoice);
+        if (preg_match('/^(?:RT|SR)-(.+)$/iu', $trimmed, $matches)) {
+            return trim((string) ($matches[1] ?? ''));
+        }
+
+        return '';
+    }
+
+    /**
+     * Channel order linked to a native RETURN transaction even when posted_return_transaction_id was not backfilled.
+     */
+    private function applyExistingNativeReturnTransactionScope(Builder $query): void
+    {
+        $query->whereExists(function ($sub) {
+            $sub->selectRaw('1')
+                ->from('transactions')
+                ->where('transactions.type', Transaction::TYPE_RETURN)
+                ->where(function ($match) {
+                    if (Schema::hasColumn('marketplace_channel_orders', 'expected_sell_invoice')) {
+                        $match->where(function ($viaExpected) {
+                            $viaExpected->whereNotNull('marketplace_channel_orders.expected_sell_invoice')
+                                ->where('marketplace_channel_orders.expected_sell_invoice', '!=', '')
+                                ->where(function ($expectedMatch) {
+                                    $expectedMatch->whereColumn(
+                                        'transactions.description',
+                                        'marketplace_channel_orders.expected_sell_invoice',
+                                    )->orWhereColumn(
+                                        'transactions.invoice',
+                                        'marketplace_channel_orders.expected_sell_invoice',
+                                    )->orWhereRaw(
+                                        'transactions.invoice = CONCAT(?, marketplace_channel_orders.expected_sell_invoice)',
+                                        ['RT-'],
+                                    )->orWhereRaw(
+                                        'transactions.invoice = CONCAT(?, marketplace_channel_orders.expected_sell_invoice)',
+                                        ['SR-'],
+                                    );
+                                });
+                        });
+                    }
+
+                    $match->orWhere(function ($viaOrderRef) {
+                        $viaOrderRef->whereColumn(
+                            'transactions.description',
+                            'marketplace_channel_orders.order_ref',
+                        )->orWhereRaw(
+                            'transactions.invoice = CONCAT(?, marketplace_channel_orders.order_ref)',
+                            ['RT-'],
+                        )->orWhereRaw(
+                            'transactions.invoice = CONCAT(?, marketplace_channel_orders.order_ref)',
+                            ['SR-'],
+                        );
+                    });
+                });
         });
     }
 
