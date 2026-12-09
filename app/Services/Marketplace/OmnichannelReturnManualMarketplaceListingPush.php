@@ -17,7 +17,10 @@ class OmnichannelReturnManualMarketplaceListingPush
         private MarketplaceListingStockPusher $pusher,
     ) {}
 
-    public function canPush(MarketplaceChannelOrder $order): bool
+    /**
+     * @param  list<array<string, mixed>>|null  $preloadedWarehouseTargets
+     */
+    public function canPush(MarketplaceChannelOrder $order, ?array $preloadedWarehouseTargets = null): bool
     {
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
             return false;
@@ -27,7 +30,7 @@ class OmnichannelReturnManualMarketplaceListingPush
             return false;
         }
 
-        return $this->marketplaceTargetsForWarehouse((int) $order->aria_warehouse_id) !== [];
+        return $this->marketplaceTargetsForWarehouse((int) $order->aria_warehouse_id, $preloadedWarehouseTargets) !== [];
     }
 
     /**
@@ -55,10 +58,16 @@ class OmnichannelReturnManualMarketplaceListingPush
     /**
      * @return list<array<string, mixed>>
      */
-    private function marketplaceTargetsForWarehouse(int $warehouseId): array
+    /**
+     * @param  list<array<string, mixed>>|null  $preloadedWarehouseTargets
+     * @return list<array<string, mixed>>
+     */
+    private function marketplaceTargetsForWarehouse(int $warehouseId, ?array $preloadedWarehouseTargets = null): array
     {
+        $all = $preloadedWarehouseTargets ?? $this->targets->targetsForWarehouse($warehouseId);
+
         return array_values(array_filter(
-            $this->targets->targetsForWarehouse($warehouseId),
+            $all,
             static fn (array $target): bool => in_array(
                 strtolower((string) ($target['channel'] ?? '')),
                 [

@@ -152,7 +152,7 @@ class OmnichannelMarketplaceReturnWorkflow
         if ($invoice !== '') {
             $this->applyInvoiceFilter($query, $invoice);
         } else {
-            $this->applyReturnSignalScope($query);
+            $this->applyReturnSignalScope($query, includeLinkedReturnTxn: false);
             $this->applyWorkflowStatusFilter($query, $filters['status'] ?? self::STATUS_PENDING_VERIFICATION);
         }
 
