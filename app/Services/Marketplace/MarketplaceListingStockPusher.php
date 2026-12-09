@@ -30,6 +30,8 @@ class MarketplaceListingStockPusher
 
     public const TRIGGER_FLEXI_ON_ORDER_RESERVE = 'flexi_on_order_reserve';
 
+    public const TRIGGER_FLEXI_STAGING_MOVE = 'flexi_staging_move';
+
     public const TRIGGER_ON_ORDER_CROSS_CHANNEL_RESERVE = 'on_order_cross_channel_reserve';
 
     public function __construct(

@@ -502,6 +502,7 @@ it('shows shipped-only post sell gate note on fulfillment settings tab', functio
         ->assertOk()
         ->assertSee('data-testid="omnichannel-post-sell-gate-shipped-only"', false)
         ->assertSee('data-testid="omnichannel-settings-on-order-listing-sync"', false)
+        ->assertSee('data-testid="omnichannel-settings-flexi-staging-move-post-sync"', false)
         ->assertSee('platform reports shipped', false)
         ->assertDontSee('data-testid="omnichannel-jubelio-queue-cutover"', false)
         ->assertDontSee('AWB printed (Aria)', false)

@@ -20,6 +20,7 @@ class ShopeeFlexiOnOrderListingSync
         private MarketplaceListingStockPusher $pusher,
         private ShopeeSyncInvoicePrefix $invoicePrefix,
         private OmnichannelOnOrderListingSyncSettings $listingSyncSettings,
+        private OmnichannelFlexiStagingMovePostSyncSettings $postMoveSyncSettings,
     ) {}
 
     public function enabled(): bool
@@ -40,6 +41,7 @@ class ShopeeFlexiOnOrderListingSync
         }
 
         $targets = $this->targetsExcludingShopeeIndonesia($pickupWarehouseId);
+        $targets = $this->filterTargetsForOnOrderReserve($targets);
         if ($targets === []) {
             $stats['skipped']++;
 
@@ -109,5 +111,24 @@ class ShopeeFlexiOnOrderListingSync
         }
 
         return ! $this->invoicePrefix->isFlexiExportShop($shopId);
+    }
+
+    /**
+     * When post-move TikTok sync is enabled, TikTok listing runs after staging MOVE (pickup + staging gudang).
+     *
+     * @param  list<array{channel: string, shop_ref: string, shop_cipher: string, platform_location_id: string, platform_warehouse_id: string, warehouse_id: int, commerce_platform: string}>  $targets
+     * @return list<array{channel: string, shop_ref: string, shop_cipher: string, platform_location_id: string, platform_warehouse_id: string, warehouse_id: int, commerce_platform: string}>
+     */
+    private function filterTargetsForOnOrderReserve(array $targets): array
+    {
+        if (! $this->postMoveSyncSettings->tiktokEnabled()) {
+            return $targets;
+        }
+
+        return array_values(array_filter(
+            $targets,
+            fn (array $target): bool => strtolower((string) ($target['channel'] ?? ''))
+                !== MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        ));
     }
 }

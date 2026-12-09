@@ -11,6 +11,7 @@ use App\Models\Shopeesync;
 use App\Models\TikTokShop;
 use App\Models\TiktokShopSync;
 use App\Services\JubelioService;
+use App\Services\Marketplace\OmnichannelFlexiStagingMovePostSyncSettings;
 use App\Services\Marketplace\OmnichannelOnOrderListingSyncSettings;
 use App\Services\Marketplace\OmnichannelReturnVerifyBundleSettings;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
@@ -112,6 +113,9 @@ class OmnichannelSettingsController extends Controller
         );
         $onOrderCrossChannelListingSync = app(OmnichannelOnOrderListingSyncSettings::class)
             ->crossChannelEnabled();
+        $flexiPostMoveSync = app(OmnichannelFlexiStagingMovePostSyncSettings::class);
+        $flexiStagingMoveSyncJubelio = $flexiPostMoveSync->jubelioEnabled();
+        $flexiStagingMoveSyncTiktok = $flexiPostMoveSync->tiktokEnabled();
         $returnVerifyBundlePostAndListing = app(OmnichannelReturnVerifyBundleSettings::class)
             ->bundleEnabled();
         $physicalWarehouses = collect();
@@ -146,6 +150,8 @@ class OmnichannelSettingsController extends Controller
             'tokopediaNotes' => $tokopediaNotes ?? '',
             'flexiStagingWarehouseId' => $flexiStagingWarehouseId,
             'onOrderCrossChannelListingSync' => $onOrderCrossChannelListingSync,
+            'flexiStagingMoveSyncJubelio' => $flexiStagingMoveSyncJubelio,
+            'flexiStagingMoveSyncTiktok' => $flexiStagingMoveSyncTiktok,
             'returnVerifyBundlePostAndListing' => $returnVerifyBundlePostAndListing,
             'physicalWarehouses' => $physicalWarehouses,
             'settingsTableExists' => $settings->tableExists(),
@@ -276,6 +282,30 @@ class OmnichannelSettingsController extends Controller
         return redirect()
             ->route('omnichannel.settings.index', ['tab' => 'warehouse'])
             ->with('success', 'Gudang staging FLEXI disimpan.');
+    }
+
+    public function updateFlexiStagingMovePostSync(Request $request, OmnichannelSettingStore $settings): RedirectResponse
+    {
+        abort_unless(Omnichannel::userCanSettingsEdit($request->user()), 403);
+        abort_unless($settings->tableExists(), 503, 'Migrasi omnichannel_settings belum dijalankan.');
+
+        $validated = $request->validate([
+            'flexi_staging_move_sync_jubelio' => ['required', 'in:0,1'],
+            'flexi_staging_move_sync_tiktok' => ['required', 'in:0,1'],
+        ]);
+
+        $settings->set(
+            OmnichannelSettingStore::KEY_FLEXI_STAGING_MOVE_SYNC_JUBELIO,
+            $validated['flexi_staging_move_sync_jubelio'] === '1' ? '1' : '0',
+        );
+        $settings->set(
+            OmnichannelSettingStore::KEY_FLEXI_STAGING_MOVE_SYNC_TIKTOK,
+            $validated['flexi_staging_move_sync_tiktok'] === '1' ? '1' : '0',
+        );
+
+        return redirect()
+            ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
+            ->with('success', 'FLEXI staging move post-sync disimpan.');
     }
 
     public function updateOnOrderListingSync(Request $request, OmnichannelSettingStore $settings): RedirectResponse
