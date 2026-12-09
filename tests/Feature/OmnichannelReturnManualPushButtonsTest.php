@@ -15,9 +15,14 @@ use App\Models\WarehouseItem;
 use App\Services\JubelioService;
 use App\Services\Marketplace\MarketplaceListingStockPusher;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Models\MarketplaceWebhookEvent;
+use App\Services\Marketplace\OmnichannelReturnManualAllChannelsListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualJubelioStockPush;
 use App\Services\Marketplace\OmnichannelReturnManualMarketplaceListingPush;
+use App\Services\Marketplace\OmnichannelReturnManualShopeeListingPush;
 use App\Services\Shopee\ShopeeListingStockReader;
+use App\Services\TikTokShop\TikTokShopOpenApiService;
+use Mockery\MockInterface;
 use App\Services\Shopee\ShopeeListingStockWriter;
 use Illuminate\Support\Facades\Http;
 use function Pest\Laravel\actingAs;
@@ -224,6 +229,58 @@ it('marketplace listing manual push sends shopee sellable for line skus', functi
         ->where('trigger', MarketplaceListingStockPusher::TRIGGER_RETURN_MANUAL_MARKETPLACE)
         ->where('outcome', 'success')
         ->exists())->toBeTrue();
+});
+
+it('return listing canPush checks do not call live TikTok order detail API', function () {
+    config(['marketplace.post_sell.fetch_tiktok_lines_on_post' => true]);
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        'shop_ref' => 'tik-ret-shop',
+        'platform_location_id' => 'loc-1',
+        'platform_warehouse_id' => 'wh-1',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => 'TT-RET-NO-LIVE',
+        'shop_ref' => 'tik-ret-shop',
+        'order_status' => 'CANCEL',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+        'marketplace_ordered_at' => now()->subDay(),
+    ]);
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => 'TT-RET-NO-LIVE',
+        'shop_ref' => 'tik-ret-shop',
+        'idempotency_key' => 'tt-ret-canpush-no-live',
+        'event_type' => 'order_status_change',
+        'payload' => [
+            'data' => [
+                'order_id' => 'TT-RET-NO-LIVE',
+                'line_items' => [[
+                    'seller_sku' => 'RET-PUSH-SKU',
+                    'quantity' => 1,
+                    'product_id' => 'PROD-1',
+                    'sku_id' => 'SKU-1',
+                ]],
+            ],
+        ],
+        'received_at' => now(),
+    ]);
+
+    $this->mock(TikTokShopOpenApiService::class, function (MockInterface $mock): void {
+        $mock->shouldNotReceive('getOrderDetail');
+    });
+
+    expect(app(OmnichannelReturnManualAllChannelsListingPush::class)->canPush($order))->toBeTrue()
+        ->and(app(OmnichannelReturnManualMarketplaceListingPush::class)->canPush($order))->toBeTrue()
+        ->and(app(OmnichannelReturnManualShopeeListingPush::class)->canPush($order))->toBeFalse();
 });
 
 it('returns index shows jubelio and marketplace listing push buttons when eligible', function () {
