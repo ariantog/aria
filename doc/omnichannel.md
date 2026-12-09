@@ -7,6 +7,7 @@ Collapsible **Omnichannel** menu (like Transactions):
 | Label | Route | Permission |
 |-------|-------|------------|
 | **Orders** | `GET /omnichannel/orders` | `omnichannel-orders`, `omnichannel-view`, or `tiktok-shop-view` |
+| **On-order items** | `GET /omnichannel/on-order-items` | `Omnichannel::userCanOrders` (same as Current orders) |
 | **Compare** | `GET /omnichannel` | `omnichannel-view` (shadow Shopee vs Jubelio — kept separate from Orders) |
 | **Settings** | `GET /omnichannel/settings?tab=…` | `omnichannel-settings` or `omnichannel-view` |
 | **Tools** | `GET /omnichannel/tools` | `omnichannel-tools` (superadmin bypass) |
@@ -177,6 +178,8 @@ Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_
 **Shopee push HTTP path:** `POST /shopee/push` verifies signature, returns **200** immediately, then `PersistShopeePushInboxJob` (queue worker required) runs shadow stub, optional inbox/unified storage, warehouse snapshot on channel orders, status ingest, and on_order. Disable on_order: `MARKETPLACE_ON_ORDER_ENABLED=false`.
 
 **On-order cross-channel listing sync (OMN-95):** When enabled (`omnichannel_settings.on_order_cross_channel_listing_sync` via **Omnichannel → Settings → Fulfillment**, or env `MARKETPLACE_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC` when unset in DB), a new `marketplace_on_order_reservations` row on **domestic Shopee Indonesia** or **TikTok Shop** triggers `OmnichannelOnOrderCrossChannelListingSync` — sellable listing push to other mapped shops on the same Aria gudang for **all linked SKUs** (never the originating shop; domestic Shopee never pushes to peer domestic Shopee shops). **Shopee FLEXI export** uses the same settings switch for `ShopeeFlexiOnOrderListingSync` (env `SHOPEE_FLEXI_ON_ORDER_LISTING_SYNC` only when the DB key is unset). Listing API failures are logged only; reserve always succeeds.
+
+**On-order reservations UI (read-only):** `GET /omnichannel/on-order-items` lists active ledger rows (`marketplace_on_order_reservations` where `qty > 0`) with SKU/name, reserved qty, order ref, channel (incl. Tokopedia via `commerce_platform`), denormalized `shop_ref` / gudang / order status from `marketplace_channel_orders` when present. Filters: order ref, SKU/name, channel, gudang. Does not edit stock or run reconcile — use **Tools** or `omnichannel:reconcile-on-order` for alignment.
 
 **Maintainer — on_order reconcile (TEMPORARY, manual):** `php artisan omnichannel:reconcile-on-order` aligns `warehouse_item.on_order` with **`marketplace_on_order_reservations` only** — it cannot invent on_order from omnichannel orders when the ledger is empty (pilot months with `MARKETPLACE_ON_ORDER_ENABLED=false`). Command prints **diagnostics** (ledger Σ, item-list scope `forAvailableStock`, open orders without reservation rows). **Backfill ledger first:** `--backfill-reservations [--fetch-order-lines] --execute` creates missing reservation rows from unpaid/awaiting-shipment channel orders (stored shadow/webhook lines), then run reconcile `--execute`. Writes `on_order` only, never `quantity`. `--force` for decreases. Remove after cutover.
 

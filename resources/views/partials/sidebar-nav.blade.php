@@ -163,6 +163,7 @@
     $omnichannelNavLabels = ['Omnichannel'];
     if ($canOmnichannelOrders) {
         $omnichannelNavLabels[] = 'Current orders';
+        $omnichannelNavLabels[] = 'On-order items';
         $omnichannelNavLabels[] = 'Marketplace returns';
         $omnichannelNavLabels[] = 'Webhooks';
         $omnichannelNavLabels[] = 'Missed push';
@@ -645,6 +646,7 @@
     $omniFetchOrderNavActive = $isActive('/omnichannel/fetch-order');
     $omniListingQtyPushNavActive = $isActive('/omnichannel/listing-qty-push');
     $omniReturnsNavActive = $isActive('/omnichannel/returns');
+    $omniOnOrderItemsNavActive = $isActive('/omnichannel/on-order-items');
 @endphp
 <div x-data="{ open: {{ $omniActive ? 'true' : 'false' }} }"
      class="mb-1"
@@ -664,6 +666,7 @@
         @endif
         @if($canOmnichannelOrders)
         <a href="{{ route('omnichannel.orders.index', ['view' => 'orders']) }}" x-show="navLinkVisible('Current orders', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniCurrentOrdersNavActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Current orders</a>
+        <a href="{{ route('omnichannel.on-order-items.index') }}" x-show="navLinkVisible('On-order items', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniOnOrderItemsNavActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">On-order items</a>
         <a href="{{ route('omnichannel.returns.index') }}" x-show="navLinkVisible('Marketplace returns', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniReturnsNavActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Marketplace returns</a>
         <a href="{{ route('omnichannel.orders.index', ['view' => 'events']) }}" x-show="navLinkVisible('Webhooks', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniWebhooksNavActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Webhooks</a>
         <a href="{{ route('omnichannel.missed-push.index') }}" x-show="navLinkVisible('Missed push', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniMissedPushNavActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Missed push</a>
