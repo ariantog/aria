@@ -80,6 +80,17 @@
                        class="min-w-[10rem] {{ $formControlClassSm }} font-mono"
                        data-testid="omnichannel-returns-filter-invoice">
             </div>
+            <div class="flex flex-col gap-1">
+                <label for="returns_order_status" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Platform status</label>
+                <input type="text" name="order_status" id="returns_order_status" list="returns-order-status-options" value="{{ $filters['order_status'] ?? '' }}" placeholder="Partial match…" autocomplete="off"
+                       class="{{ $formControlClassSm }}"
+                       data-testid="omnichannel-returns-filter-order-status">
+                <datalist id="returns-order-status-options">
+                    @foreach($statusOptions ?? [] as $status)
+                    <option value="{{ $status }}"></option>
+                    @endforeach
+                </datalist>
+            </div>
             <div class="flex min-w-[12rem] flex-col gap-1" data-testid="omnichannel-returns-workflow-status-filter">
                 <div class="flex items-center justify-between gap-2">
                     <span class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Workflow status</span>
@@ -122,6 +133,7 @@
         <p class="mt-2 text-[10px] text-gray-500 dark:text-gray-400">
             Rentang tanggal memfilter <span class="font-medium">Tgl order</span> marketplace atau <span class="font-medium">last event</span>.
             Invoice: partial match; mengisi ini mengabaikan filter workflow status pada kartu tab.
+            <span class="mt-1 block">Platform status (<code>order_status</code>): partial match pada status marketplace (tidak peka huruf besar/kecil).</span>
             <span class="mt-1 block">Workflow status: pilih lebih dari satu untuk gabungan baris (OR). Kosongkan semua lalu Filter → <span class="font-medium">Semua</span> workflow (sama seperti tab Semua). Kartu tab memilih satu status (<code>status</code>); gunakan checkbox untuk kombinasi.</span>
         </p>
     </div>

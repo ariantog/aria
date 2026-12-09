@@ -143,7 +143,7 @@ class OmnichannelMarketplaceReturnWorkflow
     }
 
     /**
-     * @param  array{channel?: string, status?: string, workflow_status?: array<string, mixed>, invoice?: string, date_from?: string, date_to?: string, per_page?: int}  $filters
+     * @param  array{channel?: string, status?: string, workflow_status?: array<string, mixed>, invoice?: string, order_status?: string, date_from?: string, date_to?: string, per_page?: int}  $filters
      */
     public function listQuery(array $filters): Builder
     {
@@ -162,8 +162,35 @@ class OmnichannelMarketplaceReturnWorkflow
         }
 
         $this->applyListDateFilters($query, $filters);
+        $this->applyPlatformOrderStatusFilter($query, $filters);
 
         return $query->orderByDesc('last_event_at')->orderByDesc('id');
+    }
+
+    /**
+     * Distinct marketplace order_status values on return-eligible rows (datalist hints).
+     *
+     * @return list<string>
+     */
+    public function distinctPlatformOrderStatuses(string $channelFilter = 'all'): array
+    {
+        $base = MarketplaceChannelOrder::query()
+            ->whereIn('channel', [MarketplaceWebhookRecorder::CHANNEL_SHOPEE, MarketplaceWebhookRecorder::CHANNEL_TIKTOK]);
+        $this->applyNativeChannelScope($base, $channelFilter);
+        $this->applyReturnSignalScope($base, includeLinkedReturnTxn: false);
+
+        return $base
+            ->whereNotNull('order_status')
+            ->where('order_status', '!=', '')
+            ->select('order_status')
+            ->groupBy('order_status')
+            ->orderBy('order_status')
+            ->limit(100)
+            ->pluck('order_status')
+            ->map(static fn ($status) => trim((string) $status))
+            ->filter(static fn (string $status) => $status !== '')
+            ->values()
+            ->all();
     }
 
     /**
@@ -182,7 +209,7 @@ class OmnichannelMarketplaceReturnWorkflow
     }
 
     /**
-     * @param  array{channel?: string, date_from?: string, date_to?: string}  $filters
+     * @param  array{channel?: string, date_from?: string, date_to?: string, order_status?: string}  $filters
      * @return array<string, int>
      */
     public function statsCounts(array $filters = []): array
@@ -194,6 +221,7 @@ class OmnichannelMarketplaceReturnWorkflow
         $this->applyNativeChannelScope($base, $channel);
         $this->applyReturnSignalScope($base, includeLinkedReturnTxn: false);
         $this->applyListDateFilters($base, $filters);
+        $this->applyPlatformOrderStatusFilter($base, $filters);
 
         $counts = [];
         foreach ([self::STATUS_PENDING_VERIFICATION, self::STATUS_VERIFIED, self::STATUS_POSTED, self::STATUS_DISMISSED] as $status) {
@@ -204,6 +232,20 @@ class OmnichannelMarketplaceReturnWorkflow
         $counts[self::STATUS_ALL] = (clone $base)->count();
 
         return $counts;
+    }
+
+    /**
+     * @param  array{order_status?: string}  $filters
+     */
+    private function applyPlatformOrderStatusFilter(Builder $query, array $filters): void
+    {
+        $needle = trim((string) ($filters['order_status'] ?? ''));
+        if ($needle === '') {
+            return;
+        }
+
+        $upperNeedle = strtoupper($needle);
+        $query->whereRaw('INSTR(UPPER(TRIM(order_status)), ?) > 0', [$upperNeedle]);
     }
 
     /**
