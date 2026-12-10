@@ -917,3 +917,50 @@ it('links unmatched marketplace sku to items index search while keeping item lin
         ->assertSee(e($expectedSearch), false)
         ->assertSee('data-testid="omnichannel-line-fix-item-links-shopee"', false);
 });
+
+it('shows reconcile SKU action when on_order drifts below reservation ledger', function () {
+    ['warehouse' => $warehouse, 'item' => $item, 'order' => $order] = seedStockPanelFixture([
+        'order_ref' => 'STOCK-PANEL-ON-ORDER-DRIFT',
+    ]);
+
+    WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->update(['on_order' => 0]);
+
+    $this->actingAs(stockPanelUser())
+        ->get(route('omnichannel.tiktok.show', $order->order_ref))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-order-on-order-actions"', false)
+        ->assertSee('data-testid="omnichannel-reconcile-on-order-line-submit"', false)
+        ->assertSee('Reconcile SKU', false);
+});
+
+it('reconciles scoped on_order from order detail POST', function () {
+    ['warehouse' => $warehouse, 'item' => $item, 'order' => $order] = seedStockPanelFixture([
+        'order_ref' => 'STOCK-PANEL-ON-ORDER-RECON',
+    ]);
+
+    WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->update(['on_order' => 0]);
+
+    $this->actingAs(stockPanelUser())
+        ->post(route('omnichannel.orders.reconcile-on-order-line', [
+            'channel' => 'tiktok',
+            'orderRef' => $order->order_ref,
+        ]), [
+            'warehouse_id' => $warehouse->id,
+            'item_id' => $item->id,
+        ])
+        ->assertRedirect(route('omnichannel.tiktok.show', $order->order_ref));
+
+    $row = WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->first();
+
+    expect((float) $row->on_order)->toBe(2.0)
+        ->and((float) $row->quantity)->toBe(8.0);
+});

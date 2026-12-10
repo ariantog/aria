@@ -128,6 +128,71 @@ $canMarkFinished = $canMarkFinished ?? false;
                         @if(!empty($line['physical_short_for_native_post']))
                         <p class="mt-0.5 text-[10px] text-amber-800">Fisik &lt; qty order — native post akan ditolak.</p>
                         @endif
+                        @if(!empty($line['on_order_actions']['show']))
+                        @php $oa = $line['on_order_actions']; @endphp
+                        <div class="mt-1.5 rounded border border-amber-200 bg-amber-50/80 px-2 py-1.5"
+                             data-testid="omnichannel-order-on-order-actions">
+                            @if(!empty($oa['global_drift']))
+                            <p class="text-[10px] text-amber-900">
+                                Drift on_order gudang
+                                @if($oa['target_on_order'] !== null)
+                                — target ledger {{ number_format((float) $oa['target_on_order'], 2, '.', '') }}
+                                (Δ {{ number_format((float) ($oa['delta_on_order'] ?? 0), 2, '.', '') }})
+                                @endif
+                            </p>
+                            @endif
+                            @if(!empty($oa['stale_order_reservation']))
+                            <p class="text-[10px] text-amber-900">Reservasi order ini masih tersimpan setelah native post (usang).</p>
+                            @endif
+                            <div class="mt-1 flex flex-wrap gap-1.5">
+                                @if(!empty($oa['can_reconcile_sku']) && !empty($oa['reconcile_url']))
+                                <form method="POST"
+                                      action="{{ $oa['reconcile_url'] }}"
+                                      class="inline"
+                                      data-testid="omnichannel-reconcile-on-order-line-form"
+                                      onsubmit="@if(!empty($oa['reconcile_requires_force']))return confirm('Turunkan on_order ke nilai ledger? Centang Force di Tools jika perlu konfirmasi FORCE.');@elseif(!empty($oa['reconcile_one_click']))return confirm('Selaraskan on_order SKU ini dengan Σ reservasi aktif (ledger)?');@else return confirm('Jalankan reconcile SKU ini?');@endif">
+                                    @csrf
+                                    <input type="hidden" name="warehouse_id" value="{{ (int) $oa['warehouse_id'] }}">
+                                    <input type="hidden" name="item_id" value="{{ (int) $oa['item_id'] }}">
+                                    @if(!empty($oa['reconcile_requires_force']))
+                                    <input type="hidden" name="force" value="1">
+                                    <input type="text"
+                                           name="force_confirm"
+                                           placeholder="FORCE"
+                                           class="mr-1 h-7 w-16 rounded border border-gray-300 px-1 text-[10px]"
+                                           data-testid="omnichannel-reconcile-force-confirm"
+                                           aria-label="Ketik FORCE">
+                                    @endif
+                                    <button type="submit"
+                                            class="inline-flex h-7 items-center rounded-md bg-amber-800 px-2 text-[10px] font-medium text-white hover:bg-amber-900"
+                                            data-testid="omnichannel-reconcile-on-order-line-submit">
+                                        Reconcile SKU
+                                    </button>
+                                </form>
+                                @endif
+                                @if(!empty($stockPost['can_release_stale_reservations']) && !empty($oa['stale_order_reservation']) && !empty($stockPost['release_stale_reservations_url']))
+                                <form method="POST"
+                                      action="{{ $stockPost['release_stale_reservations_url'] }}"
+                                      class="inline"
+                                      data-testid="omnichannel-release-stale-reservations-form"
+                                      onsubmit="return confirm('Hapus baris reservasi usang untuk order ini saja? Lalu reconcile SKU jika kolom on_order masih salah.')">
+                                    @csrf
+                                    <input type="hidden" name="item_id" value="{{ (int) $oa['item_id'] }}">
+                                    <button type="submit"
+                                            class="inline-flex h-7 items-center rounded-md border border-amber-400 bg-white px-2 text-[10px] font-medium text-amber-900 hover:bg-amber-50"
+                                            data-testid="omnichannel-release-stale-reservations-submit">
+                                        Hapus reservasi usang
+                                    </button>
+                                </form>
+                                @endif
+                                @if(!empty($stockPost['tools_on_order_url']) && !empty($oa['tools_url']))
+                                <a href="{{ $oa['tools_url'] }}"
+                                   class="inline-flex h-7 items-center rounded-md border border-gray-300 bg-white px-2 text-[10px] font-medium text-gray-700 hover:bg-gray-50"
+                                   data-testid="omnichannel-on-order-tools-link">Tools (SKU)</a>
+                                @endif
+                            </div>
+                        </div>
+                        @endif
                     </td>
                     <td class="py-1.5 pr-2 text-right font-mono">
                         @if($line['physical_qty'] !== null)
@@ -164,6 +229,12 @@ $canMarkFinished = $canMarkFinished ?? false;
         </table>
         <p class="mt-1 text-[10px] text-gray-500">
             † Sellable listing = fisik − on_order − buffer {{ (int) ($stockPost['listing_buffer'] ?? 0) }} (Shopee low-stock threshold).
+            Drift on_order: pakai <strong>Reconcile SKU</strong> di baris (ledger) — bulk/backfill di
+            @if(!empty($stockPost['tools_on_order_url']))
+            <a href="{{ $stockPost['tools_on_order_url'] }}" class="text-blue-700 hover:underline">Omnichannel → Tools</a>.
+            @else
+            Omnichannel → Tools (izin <code class="text-[10px]">omnichannel-tools</code>).
+            @endif
         </p>
     </div>
     @endif

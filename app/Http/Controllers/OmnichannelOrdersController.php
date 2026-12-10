@@ -34,6 +34,8 @@ use App\Services\Marketplace\OmnichannelAwbScanService;
 use App\Services\Marketplace\OmnichannelMarkOrderFinishedService;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
+use App\Services\Marketplace\OmnichannelOnOrderReconcileService;
+use App\Services\Marketplace\OmnichannelOnOrderStaleReservationRelease;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\ShopeeFlexiOrderLookupService;
 use App\Services\Marketplace\ShopeeFlexiSellPrefillService;
@@ -1182,6 +1184,136 @@ class OmnichannelOrdersController extends Controller
         }
 
         return $this->redirectToOrderShow($urlChannel, $orderRef)->with('success', $message);
+    }
+
+    /**
+     * Ledger-aligned on_order fix for one SKU from order detail (scoped reconcile).
+     */
+    public function reconcileOnOrderLine(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        OmnichannelOnOrderReconcileService $reconcile,
+    ): RedirectResponse {
+        abort_unless(
+            Omnichannel::userCanOrders($request->user()) || Omnichannel::userCanTools($request->user()),
+            403,
+        );
+
+        $urlChannel = strtolower($channel);
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        $validated = $request->validate([
+            'warehouse_id' => ['required', 'integer', 'min:1'],
+            'item_id' => ['required', 'integer', 'min:1'],
+            'force' => ['sometimes', 'boolean'],
+            'force_confirm' => ['nullable', 'string', 'max:32'],
+        ]);
+
+        if (! $reconcile->ready()) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Tabel warehouse_item.on_order atau marketplace_on_order_reservations belum tersedia.');
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order tidak ditemukan.');
+        }
+
+        $warehouseId = (int) $validated['warehouse_id'];
+        $itemId = (int) $validated['item_id'];
+
+        if ((int) ($order->aria_warehouse_id ?? 0) !== $warehouseId) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Gudang tidak cocok dengan order ini.');
+        }
+
+        $rows = $reconcile->buildDriftRows($warehouseId, $itemId, 1);
+        if ($rows->isEmpty()) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('success', 'Tidak ada drift on_order untuk SKU ini — sudah selaras dengan ledger.');
+        }
+
+        $row = $rows->first();
+        $force = (bool) ($validated['force'] ?? false);
+
+        if ($row->requires_force) {
+            if (! $force) {
+                return $this->redirectToOrderShow($urlChannel, $orderRef)
+                    ->with(
+                        'warning',
+                        'Penyesuaian menurunkan on_order — centang Force dan ketik FORCE, atau gunakan Omnichannel → Tools untuk reconcile bulk.',
+                    );
+            }
+            if (($validated['force_confirm'] ?? '') !== 'FORCE') {
+                return $this->redirectToOrderShow($urlChannel, $orderRef)
+                    ->with('error', 'Penurunan on_order: ketik FORCE pada konfirmasi.');
+            }
+        }
+
+        $stats = $reconcile->applyRows($rows, $force);
+        $itemCode = Item::query()->whereKey($itemId)->value('code') ?? '#'.$itemId;
+
+        $message = sprintf(
+            'Reconcile on_order %s gudang #%d: %d diperbarui, %d dibuat (target ledger %s).',
+            $itemCode,
+            $warehouseId,
+            $stats['updated'],
+            $stats['created'],
+            number_format((float) $row->target_on_order, 2, '.', ''),
+        );
+
+        if ($stats['skipped_requires_force'] > 0) {
+            $message .= ' Masih tertahan (butuh force): '.$stats['skipped_requires_force'].'.';
+        }
+
+        return $this->redirectToOrderShow($urlChannel, $orderRef)->with('success', $message);
+    }
+
+    public function releaseStaleOnOrderReservations(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        OmnichannelOnOrderStaleReservationRelease $release,
+    ): RedirectResponse {
+        abort_unless(
+            Omnichannel::userCanOrders($request->user()) || Omnichannel::userCanTools($request->user()),
+            403,
+        );
+
+        $urlChannel = strtolower($channel);
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        $validated = $request->validate([
+            'item_id' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order tidak ditemukan.');
+        }
+
+        $itemId = isset($validated['item_id']) ? (int) $validated['item_id'] : null;
+        $result = $release->releaseForPostedOrder($order, $itemId);
+
+        if (! $result['released']) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('warning', $result['message']);
+        }
+
+        $flash = $result['rows_deleted'] > 0 ? 'success' : 'warning';
+
+        return $this->redirectToOrderShow($urlChannel, $orderRef)->with($flash, $result['message']);
     }
 
     /**

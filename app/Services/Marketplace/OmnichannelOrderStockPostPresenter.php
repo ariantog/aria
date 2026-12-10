@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\Addrbook;
 use App\Models\Item;
+use App\Models\Omnichannel;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\User;
@@ -25,6 +26,8 @@ class OmnichannelOrderStockPostPresenter
         private MarketplaceSellPostGuard $sellPostGuard,
         private OmnichannelMarkOrderFinishedService $markFinishedService,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
+        private OmnichannelOnOrderReconcileService $onOrderReconcile,
+        private OmnichannelOnOrderStaleReservationRelease $staleReservationRelease,
     ) {}
 
     /**
@@ -38,6 +41,12 @@ class OmnichannelOrderStockPostPresenter
      *     can_mark_finished: bool,
      *     mark_finished_url: ?string,
      *     ops_manually_finished_at: ?string,
+     *     reconcile_ready: bool,
+     *     can_on_order_ops: bool,
+     *     tools_on_order_url: ?string,
+     *     release_stale_reservations_url: ?string,
+     *     can_release_stale_reservations: bool,
+     *     order_has_stale_reservations: bool,
      * }
      */
     public function forOrder(MarketplaceChannelOrder $order, string $urlChannel, ?User $viewer = null): array
@@ -52,6 +61,12 @@ class OmnichannelOrderStockPostPresenter
             'can_mark_finished' => false,
             'mark_finished_url' => null,
             'ops_manually_finished_at' => null,
+            'reconcile_ready' => false,
+            'can_on_order_ops' => false,
+            'tools_on_order_url' => null,
+            'release_stale_reservations_url' => null,
+            'can_release_stale_reservations' => false,
+            'order_has_stale_reservations' => false,
         ];
 
         if (! $this->shouldShow($order)) {
@@ -78,8 +93,16 @@ class OmnichannelOrderStockPostPresenter
 
         $shopRef = (string) ($order->shop_ref ?? '');
 
+        $urlChannelLower = strtolower($urlChannel);
+
+        $reconcileReady = $this->onOrderReconcile->ready();
+        $canOnOrderOps = $this->viewerCanOnOrderOps($viewer);
+        $orderPosted = $this->sellPostGuard->nativeAlreadyPosted($order);
+        $orderHasStaleReservations = $this->staleReservationRelease->orderHasStaleReservations($order);
+
         foreach ($rawLines as $index => $rawLine) {
             $lines[] = $this->buildLineRow(
+                $order,
                 $channel,
                 $orderRef,
                 $shopRef,
@@ -88,10 +111,14 @@ class OmnichannelOrderStockPostPresenter
                 $rawLine,
                 $index,
                 $listingBuffer,
+                $urlChannelLower,
+                $reconcileReady,
+                $canOnOrderOps,
+                $orderPosted,
             );
         }
 
-        $urlChannel = strtolower($urlChannel);
+        $urlChannel = $urlChannelLower;
         $opsFinishedAt = $order->ops_manually_finished_at;
         $opsFinishedAtIso = $opsFinishedAt !== null ? $opsFinishedAt->toIso8601String() : null;
 
@@ -111,6 +138,19 @@ class OmnichannelOrderStockPostPresenter
                 'orderRef' => (string) $order->order_ref,
             ]),
             'ops_manually_finished_at' => $opsFinishedAtIso,
+            'reconcile_ready' => $reconcileReady,
+            'can_on_order_ops' => $canOnOrderOps,
+            'tools_on_order_url' => Omnichannel::userCanTools($viewer)
+                ? route('omnichannel.tools.index', array_filter([
+                    'warehouse_id' => $warehouseId > 0 ? $warehouseId : null,
+                ]))
+                : null,
+            'release_stale_reservations_url' => route('omnichannel.orders.release-stale-on-order-reservations', [
+                'channel' => $urlChannel,
+                'orderRef' => (string) $order->order_ref,
+            ]),
+            'can_release_stale_reservations' => $canOnOrderOps && $orderHasStaleReservations,
+            'order_has_stale_reservations' => $orderHasStaleReservations,
         ];
     }
 
@@ -126,7 +166,10 @@ class OmnichannelOrderStockPostPresenter
             return false;
         }
         if ($this->eligibility->alreadyPosted($order) && ! $this->hasVisiblePostSellErrorState($order)) {
-            return false;
+            if (! $this->staleReservationRelease->orderHasStaleReservations($order)
+                && ! $this->orderHasOnOrderDriftForAnyLine($order)) {
+                return false;
+            }
         }
         if ($this->eligibility->orderIsCancelled($order)) {
             return false;
@@ -196,6 +239,7 @@ class OmnichannelOrderStockPostPresenter
      * @return array<string, mixed>
      */
     private function buildLineRow(
+        MarketplaceChannelOrder $order,
         string $channel,
         string $orderRef,
         string $shopRef,
@@ -204,6 +248,10 @@ class OmnichannelOrderStockPostPresenter
         array $rawLine,
         int $index,
         int $listingBuffer,
+        string $urlChannel,
+        bool $reconcileReady,
+        bool $canOnOrderOps,
+        bool $orderPosted,
     ): array {
         $qtyNeeded = (float) ($rawLine['qty'] ?? 0);
         $marketplaceLineId = $this->marketplaceLineId($channel, $rawLine);
@@ -265,6 +313,18 @@ class OmnichannelOrderStockPostPresenter
             $itemCodeUrl = Item::catalogIndexSearchUrlForCode($marketplaceSku, null, true);
         }
 
+        $onOrderActions = $this->onOrderLineActions(
+            $order,
+            $urlChannel,
+            $warehouseId,
+            $itemId,
+            $onOrder,
+            $reservationQty,
+            $reconcileReady,
+            $canOnOrderOps,
+            $orderPosted,
+        );
+
         return [
             'line_index' => $index,
             'marketplace_line_id' => $marketplaceLineId,
@@ -291,7 +351,134 @@ class OmnichannelOrderStockPostPresenter
                 ? route('jubelio.stock.cek', ['item_id' => $itemId])
                 : null,
             'sell_create_url' => route('transactions.create', ['type' => 'sell']),
+            'on_order_actions' => $onOrderActions,
         ];
+    }
+
+    private function orderHasOnOrderDriftForAnyLine(MarketplaceChannelOrder $order): bool
+    {
+        if (! $this->onOrderReconcile->ready()) {
+            return false;
+        }
+
+        $warehouseId = $this->flexiSellWarehouseResolver->resolveSellWarehouseId($order);
+        if ($warehouseId <= 0) {
+            return false;
+        }
+
+        $rawLines = $this->lineResolver->persistedLinesForOrder($order);
+        if ($rawLines === []) {
+            return false;
+        }
+
+        $shopRef = (string) ($order->shop_ref ?? '');
+        $channel = (string) $order->channel;
+
+        foreach ($rawLines as $rawLine) {
+            $match = $this->itemMatcher->match($channel, [$rawLine], $shopRef);
+            if ($match['error'] !== null || $match['items'] === []) {
+                continue;
+            }
+
+            $itemId = (int) $match['items'][0]['itemId'];
+            if ($itemId <= 0) {
+                continue;
+            }
+
+            if ($this->onOrderReconcile->buildDriftRows($warehouseId, $itemId, 1)->isNotEmpty()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function onOrderLineActions(
+        MarketplaceChannelOrder $order,
+        string $urlChannel,
+        int $warehouseId,
+        int $itemId,
+        ?float $onOrder,
+        ?float $reservationQty,
+        bool $reconcileReady,
+        bool $canOnOrderOps,
+        bool $orderPosted,
+    ): array {
+        $empty = [
+            'show' => false,
+            'global_drift' => false,
+            'stale_order_reservation' => false,
+            'can_reconcile_sku' => false,
+            'reconcile_requires_force' => false,
+            'reconcile_one_click' => false,
+            'reconcile_url' => null,
+            'tools_url' => null,
+            'target_on_order' => null,
+            'delta_on_order' => null,
+        ];
+
+        if ($itemId <= 0 || $warehouseId <= 0 || ! $canOnOrderOps) {
+            return $empty;
+        }
+
+        $globalDrift = false;
+        $requiresForce = false;
+        $oneClick = false;
+        $target = null;
+        $delta = null;
+
+        if ($reconcileReady) {
+            $driftRows = $this->onOrderReconcile->buildDriftRows($warehouseId, $itemId, 1);
+            if ($driftRows->isNotEmpty()) {
+                $row = $driftRows->first();
+                $globalDrift = true;
+                $requiresForce = (bool) $row->requires_force;
+                $oneClick = ! $requiresForce;
+                $target = (float) $row->target_on_order;
+                $delta = (float) $row->delta;
+            }
+        }
+
+        $staleOrderReservation = $orderPosted
+            && $reservationQty !== null
+            && $reservationQty > OmnichannelOnOrderJubelioAuditService::QTY_EPSILON;
+
+        $show = $globalDrift || $staleOrderReservation;
+
+        if (! $show) {
+            return $empty;
+        }
+
+        $toolsQuery = [
+            'warehouse_id' => $warehouseId,
+            'item_id' => $itemId,
+        ];
+
+        return [
+            'show' => true,
+            'global_drift' => $globalDrift,
+            'stale_order_reservation' => $staleOrderReservation,
+            'can_reconcile_sku' => $reconcileReady && $globalDrift,
+            'reconcile_requires_force' => $requiresForce,
+            'reconcile_one_click' => $oneClick,
+            'reconcile_url' => route('omnichannel.orders.reconcile-on-order-line', [
+                'channel' => strtolower($urlChannel),
+                'orderRef' => (string) $order->order_ref,
+            ]),
+            'tools_url' => route('omnichannel.tools.index', $toolsQuery),
+            'target_on_order' => $target,
+            'delta_on_order' => $delta,
+            'warehouse_id' => $warehouseId,
+            'item_id' => $itemId,
+        ];
+    }
+
+    private function viewerCanOnOrderOps(?User $viewer): bool
+    {
+        return Omnichannel::userCanOrders($viewer) || Omnichannel::userCanTools($viewer);
     }
 
     /**
