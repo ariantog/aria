@@ -31,6 +31,7 @@ class OmnichannelOrderDetailReader
         protected OmnichannelPostSellLineResolver $postSellLineResolver,
         protected OmnichannelMarketplaceOrderTrackingPersist $orderTrackingPersist,
         protected OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
+        protected MarketplaceChannelOrderWarehouseRelocation $warehouseRelocation,
     ) {}
 
     /**
@@ -142,12 +143,14 @@ class OmnichannelOrderDetailReader
         $jubelioOrder = $this->resolveJubelioOrder($channel, $orderRef, $shadowModel);
 
         $warehouse = $this->resolveWarehouseForDetail($channel, $channelOrder, $webhookEvents, $shadowModel);
+        $warehouseRelocation = $this->warehouseRelocation->displayForOrder($channelOrder);
 
         $payload = [
             'channel' => $channel,
             'order_ref' => $orderRef,
             'commerce_platform' => $commercePlatform,
             'warehouse' => $warehouse,
+            'warehouse_relocation' => $warehouseRelocation,
             'webhook_events' => $webhookEvents,
             'shadow' => $shadow,
             'ingress' => $ingress,

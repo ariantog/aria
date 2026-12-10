@@ -53,7 +53,30 @@ $apiDetail = $detail['api_detail'] ?? null;
     </div>
     @endif
 
-    @php $warehouse = $detail['warehouse'] ?? []; @endphp
+    @php
+        $warehouse = $detail['warehouse'] ?? [];
+        $warehouseRelocation = $detail['warehouse_relocation'] ?? null;
+    @endphp
+    @if(is_array($warehouseRelocation) && !empty($warehouseRelocation['latest_at_formatted']))
+    <div class="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-950"
+         data-testid="omnichannel-order-warehouse-relocation-warning">
+        <p class="font-semibold">Gudang berubah (ingest Shopee terbaru)</p>
+        <p class="mt-1 text-amber-900">
+            {{ $warehouseRelocation['latest_at_formatted'] }} —
+            <span class="font-medium">{{ $warehouseRelocation['from_aria_name'] ?? $warehouseRelocation['from_platform_label'] ?? '—' }}</span>
+            →
+            <span class="font-medium">{{ $warehouseRelocation['to_aria_name'] ?? $warehouseRelocation['to_platform_label'] ?? '—' }}</span>
+        </p>
+        @if(!empty($warehouseRelocation['from_platform_label']) || !empty($warehouseRelocation['to_platform_label']))
+        <p class="mt-0.5 font-mono text-[10px] text-amber-800">
+            Lokasi platform:
+            {{ $warehouseRelocation['from_platform_label'] ?? '—' }}
+            →
+            {{ $warehouseRelocation['to_platform_label'] ?? '—' }}
+        </p>
+        @endif
+    </div>
+    @endif
     @if(!empty($warehouse['aria_name']) || !empty($warehouse['platform_label']) || !empty($warehouse['unmapped']))
     <div class="rounded-lg border border-gray-200 bg-white p-3" data-testid="omnichannel-order-warehouse">
         <p class="text-[10px] font-semibold uppercase text-gray-500">Warehouse</p>

@@ -836,6 +836,8 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                         $gudangName = $warehouseDisplay['aria_name'];
                         $platformWhLabel = $warehouseDisplay['platform_label'];
                         $gudangUnmapped = $warehouseDisplay['unmapped'];
+                        $warehouseRelocationChip = app(\App\Services\Marketplace\MarketplaceChannelOrderWarehouseRelocation::class)
+                            ->listChipForOrder($row);
                         $detailUrl = route('omnichannel.orders.show', ['channel' => $row->channel, 'orderRef' => $row->order_ref]);
                         $channelDetailPageUrl = OmnichannelChannelOrderDetailUrl::pageUrl(
                             (string) $row->channel,
@@ -1025,6 +1027,11 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             <span class="font-medium">{{ $gudangName }}</span>
                             @if(filled($platformWhLabel))
                             <span class="block text-[10px] text-gray-500">{{ $platformWhLabel }}</span>
+                            @endif
+                            @if(!empty($warehouseRelocationChip['show_chip']))
+                            <span class="mt-0.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900"
+                                  title="{{ $warehouseRelocationChip['title'] ?? '' }}"
+                                  data-testid="omnichannel-order-gudang-moved-{{ $row->id }}">Gudang pindah</span>
                             @endif
                             @elseif($gudangUnmapped)
                             <span title="Pickup/location belum terpetakan ke gudang Aria">—</span>

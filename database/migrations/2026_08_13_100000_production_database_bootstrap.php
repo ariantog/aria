@@ -130,6 +130,7 @@ return new class extends Migration
         (require __DIR__.'/2026_12_05_200000_add_ready_to_ship_cleared_columns_to_marketplace_channel_orders.php')->up();
         (require __DIR__.'/2026_12_05_210000_add_ops_manually_finished_columns_to_marketplace_channel_orders.php')->up();
         (require __DIR__.'/2026_12_09_180000_add_flexi_escrow_post_blocked_at_to_marketplace_channel_orders.php')->up();
+        (require __DIR__.'/2026_12_10_120000_add_warehouse_relocation_log_to_marketplace_channel_orders.php')->up();
         (require __DIR__.'/2026_12_08_130000_create_omnichannel_stats_table.php')->up();
         (require __DIR__.'/2026_12_08_140000_drop_omnichannel_orders_dashboard_snapshots_table.php')->up();
         (require __DIR__.'/2026_12_09_120000_install_omnichannel_return_jubelio_stock_pushes_table.php')->up();
