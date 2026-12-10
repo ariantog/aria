@@ -21,6 +21,7 @@ class MarketplaceChannelOrderWarehousePersist
         private MarketplaceShippingAgentResolver $shippingAgentResolver,
         private ShopeeSyncWarehouseResolver $shopeeSyncWarehouseResolver,
         private MarketplaceChannelOrderWarehouseRelocation $warehouseRelocation,
+        private MarketplaceShopeePickupOnOrderRealign $pickupOnOrderRealign,
     ) {}
 
     public function hasPersistedWarehouseSnapshot(MarketplaceChannelOrder $order): bool
@@ -47,7 +48,9 @@ class MarketplaceChannelOrderWarehousePersist
             return;
         }
 
+        $previousAriaWarehouseId = (int) ($order->aria_warehouse_id ?? 0);
         $this->applyResolvedFields($order, $payload, save: true);
+        $this->realignOnOrderIfPickupWarehouseMoved($order, $previousAriaWarehouseId);
     }
 
     /**
@@ -60,8 +63,10 @@ class MarketplaceChannelOrderWarehousePersist
         array $payload,
         ?string $commercePlatform = null,
     ): void {
+        $previousAriaWarehouseId = (int) ($order->aria_warehouse_id ?? 0);
         $this->applyResolvedFields($order, $payload, save: true);
         $this->backfillAriaWarehouseFromPersistedPlatform($order);
+        $this->realignOnOrderIfPickupWarehouseMoved($order, $previousAriaWarehouseId);
 
         if (filled($commercePlatform)
             && Schema::hasColumn('marketplace_channel_orders', 'commerce_platform')
@@ -554,6 +559,31 @@ class MarketplaceChannelOrderWarehousePersist
         }
 
         return $dirty;
+    }
+
+    private function realignOnOrderIfPickupWarehouseMoved(
+        MarketplaceChannelOrder $order,
+        int $previousAriaWarehouseId,
+    ): void {
+        if ($previousAriaWarehouseId <= 0) {
+            return;
+        }
+
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return;
+        }
+
+        $order->refresh();
+        $newAriaWarehouseId = (int) ($order->aria_warehouse_id ?? 0);
+        if ($newAriaWarehouseId <= 0 || $newAriaWarehouseId === $previousAriaWarehouseId) {
+            return;
+        }
+
+        $this->pickupOnOrderRealign->realignAfterPickupMove(
+            $order,
+            $previousAriaWarehouseId,
+            $newAriaWarehouseId,
+        );
     }
 
     private function normalizePlatformLocationForLog(mixed $value): ?string

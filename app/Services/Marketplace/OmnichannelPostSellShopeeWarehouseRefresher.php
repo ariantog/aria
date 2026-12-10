@@ -5,7 +5,6 @@ namespace App\Services\Marketplace;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
-use App\Models\WarehouseItem;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
@@ -20,6 +19,7 @@ class OmnichannelPostSellShopeeWarehouseRefresher
         private ShopeeOrderShadowRecorder $shadowRecorder,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
         private ShopeePushWebhookOnOrderApplicator $shopeeOnOrderApplicator,
+        private MarketplaceShopeePickupOnOrderRealign $pickupOnOrderRealign,
     ) {}
 
     /**
@@ -53,7 +53,11 @@ class OmnichannelPostSellShopeeWarehouseRefresher
         if ($previousWarehouseId > 0
             && $newWarehouseId > 0
             && $previousWarehouseId !== $newWarehouseId) {
-            $realignError = $this->realignOnOrderReservations($order, $previousWarehouseId, $newWarehouseId);
+            $realignError = $this->pickupOnOrderRealign->realignOrReportError(
+                $order,
+                $previousWarehouseId,
+                $newWarehouseId,
+            );
             if ($realignError !== null) {
                 return ['order' => $order, 'error' => $realignError];
             }
@@ -170,71 +174,6 @@ class OmnichannelPostSellShopeeWarehouseRefresher
         $pickup = app(ShopeeOrderPickupLocation::class)->extract($pushData, $detailRow);
 
         return $pickup !== null;
-    }
-
-    private function realignOnOrderReservations(
-        MarketplaceChannelOrder $order,
-        int $fromWarehouseId,
-        int $toWarehouseId,
-    ): ?string {
-        if (! Schema::hasTable('marketplace_on_order_reservations')) {
-            return null;
-        }
-
-        $orderRef = trim((string) $order->order_ref);
-        if ($orderRef === '') {
-            return null;
-        }
-
-        $stale = MarketplaceOnOrderReservation::query()
-            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-            ->where('order_ref', $orderRef)
-            ->where('warehouse_id', $fromWarehouseId)
-            ->get();
-
-        if ($stale->isEmpty()) {
-            return null;
-        }
-
-        if (! Schema::hasColumn('warehouse_item', 'on_order')) {
-            return 'Reservasi on_order masih di gudang lama; kolom on_order tidak tersedia untuk realign.';
-        }
-
-        foreach ($stale as $reservation) {
-            $qty = (float) $reservation->qty;
-            $itemId = (int) $reservation->item_id;
-            if ($qty <= 0 || $itemId <= 0) {
-                $reservation->delete();
-
-                continue;
-            }
-
-            WarehouseItem::applyOnOrderDelta($fromWarehouseId, $itemId, -$qty);
-
-            $existingAtTarget = MarketplaceOnOrderReservation::query()
-                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-                ->where('order_ref', $orderRef)
-                ->where('warehouse_id', $toWarehouseId)
-                ->where('item_id', $itemId)
-                ->first();
-
-            if ($existingAtTarget !== null) {
-                $existingAtTarget->update(['qty' => (float) $existingAtTarget->qty + $qty]);
-            } else {
-                MarketplaceOnOrderReservation::query()->create([
-                    'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-                    'order_ref' => $orderRef,
-                    'warehouse_id' => $toWarehouseId,
-                    'item_id' => $itemId,
-                    'qty' => $qty,
-                ]);
-            }
-
-            WarehouseItem::applyOnOrderDelta($toWarehouseId, $itemId, $qty);
-            $reservation->delete();
-        }
-
-        return null;
     }
 
     private function applyOnOrderAtNewWarehouse(MarketplaceChannelOrder $order, int $warehouseId): void
