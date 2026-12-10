@@ -330,3 +330,238 @@ it('reapplies terminal cancel when summary last_webhook_event_id was advanced wi
         ->toBe((int) $cancelEvent->id)
         ->and((int) $awaitingEvent->id)->toBeGreaterThan(0);
 });
+
+it('applies shopee cancelled webhook to channel order and drops unprocessed list', function () {
+    $recorder = app(MarketplaceWebhookRecorder::class);
+    $shopId = 501;
+    $orderRef = 'SHP-CANCEL-OPS-1';
+
+    $recorder->recordShopee(
+        [
+            'code' => 3,
+            'shop_id' => $shopId,
+            'timestamp' => 1_700_000_000,
+            'data' => ['ordersn' => $orderRef, 'status' => 'READY_TO_SHIP'],
+        ],
+        true,
+        $shopId,
+        3,
+        $orderRef,
+        'READY_TO_SHIP',
+    );
+
+    $recorder->recordShopee(
+        [
+            'code' => 3,
+            'shop_id' => $shopId,
+            'timestamp' => 1_700_000_100,
+            'data' => ['ordersn' => $orderRef, 'status' => 'CANCELLED'],
+        ],
+        true,
+        $shopId,
+        3,
+        $orderRef,
+        'CANCELLED',
+    );
+
+    $order = MarketplaceChannelOrder::query()
+        ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+        ->where('order_ref', $orderRef)
+        ->first();
+
+    expect($order)->not->toBeNull()
+        ->and($order->order_status)->toBe('CANCELLED');
+
+    if (Schema::hasColumn('marketplace_channel_orders', 'ops_bucket_code')) {
+        expect($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED);
+    }
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    expect($ops->resolveOpsBucketCodeForOrder($order->fresh()))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED);
+
+    $now = now();
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+    $filters = $inbox->parseFilters(Request::create('/', 'GET', [
+        'view' => 'orders',
+        'date_from' => $now->copy()->subDays(7)->format('Y-m-d'),
+        'date_to' => $now->format('Y-m-d'),
+    ]));
+
+    $unprocessedRefs = $inbox->ordersQuery($filters)->pluck('order_ref')->all();
+
+    expect($unprocessedRefs)->not->toContain($orderRef);
+});
+
+it('replays shopee channel order upsert when webhook event row existed before summary applied', function () {
+    $recorder = app(MarketplaceWebhookRecorder::class);
+    $shopId = 88;
+    $orderRef = 'SHP-CANCEL-REPLAY';
+
+    $recorder->recordShopee(
+        [
+            'code' => 3,
+            'shop_id' => $shopId,
+            'timestamp' => 1_700_000_200,
+            'data' => ['ordersn' => $orderRef, 'status' => 'READY_TO_SHIP'],
+        ],
+        true,
+        $shopId,
+        3,
+        $orderRef,
+        'READY_TO_SHIP',
+    );
+
+    $cancelPayload = [
+        'code' => 3,
+        'shop_id' => $shopId,
+        'timestamp' => 1_700_000_300,
+        'data' => ['ordersn' => $orderRef, 'status' => 'CANCELLED'],
+    ];
+
+    $cancelKey = MarketplaceWebhookRecorder::shopeeIdempotencyKey(
+        $shopId,
+        3,
+        $orderRef,
+        $cancelPayload,
+        'CANCELLED',
+    );
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'idempotency_key' => $cancelKey,
+        'event_type' => '3',
+        'shop_ref' => (string) $shopId,
+        'order_ref' => $orderRef,
+        'order_status' => 'CANCELLED',
+        'signature_ok' => true,
+        'payload' => $cancelPayload,
+        'received_at' => now(),
+    ]);
+
+    expect(MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->value('order_status'))
+        ->toBe('READY_TO_SHIP');
+
+    $recorder->recordShopee(
+        $cancelPayload,
+        true,
+        $shopId,
+        3,
+        $orderRef,
+        'CANCELLED',
+    );
+
+    expect(MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->value('order_status'))
+        ->toBe('CANCELLED');
+});
+
+it('reapplies shopee terminal cancel when summary last_webhook_event_id was advanced without status change', function () {
+    $shopId = 77;
+    $orderRef = 'SHP-CANCEL-LAG-POINTER';
+    $cancelPayload = [
+        'code' => 3,
+        'shop_id' => $shopId,
+        'timestamp' => 1_700_000_400,
+        'data' => ['ordersn' => $orderRef, 'status' => 'CANCELLED'],
+    ];
+    $cancelKey = MarketplaceWebhookRecorder::shopeeIdempotencyKey(
+        $shopId,
+        3,
+        $orderRef,
+        $cancelPayload,
+        'CANCELLED',
+    );
+
+    $awaitingEvent = MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'idempotency_key' => 'shopee:77:3:'. $orderRef .':1700000100:READY_TO_SHIP',
+        'event_type' => '3',
+        'shop_ref' => (string) $shopId,
+        'order_ref' => $orderRef,
+        'order_status' => 'READY_TO_SHIP',
+        'signature_ok' => true,
+        'payload' => [
+            'code' => 3,
+            'data' => ['ordersn' => $orderRef, 'status' => 'READY_TO_SHIP'],
+            'timestamp' => 1_700_000_100,
+        ],
+        'received_at' => now()->subDay(),
+    ]);
+
+    $cancelEvent = MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'idempotency_key' => $cancelKey,
+        'event_type' => '3',
+        'shop_ref' => (string) $shopId,
+        'order_ref' => $orderRef,
+        'order_status' => 'CANCELLED',
+        'signature_ok' => true,
+        'payload' => $cancelPayload,
+        'received_at' => now()->subDay(),
+    ]);
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => (string) $shopId,
+        'order_status' => 'READY_TO_SHIP',
+        'last_webhook_event_id' => $cancelEvent->id,
+        'last_event_at' => now()->subDay(),
+        'first_received_at' => now()->subDays(2),
+        'marketplace_ordered_at' => now()->subDays(2),
+    ]);
+
+    app(MarketplaceWebhookRecorder::class)->recordShopee(
+        $cancelPayload,
+        true,
+        $shopId,
+        3,
+        $orderRef,
+        'CANCELLED',
+    );
+
+    expect(MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->value('order_status'))
+        ->toBe('CANCELLED')
+        ->and((int) MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->value('last_webhook_event_id'))
+        ->toBe((int) $cancelEvent->id)
+        ->and((int) $awaitingEvent->id)->toBeGreaterThan(0);
+});
+
+it('dedupes duplicate shopee cancel webhook delivery by idempotency key but still heals lagging summary', function () {
+    $recorder = app(MarketplaceWebhookRecorder::class);
+    $shopId = 66;
+    $orderRef = 'SHP-CANCEL-DEDUPE';
+
+    $recorder->recordShopee(
+        [
+            'code' => 3,
+            'shop_id' => $shopId,
+            'timestamp' => 1_700_000_500,
+            'data' => ['ordersn' => $orderRef, 'status' => 'READY_TO_SHIP'],
+        ],
+        true,
+        $shopId,
+        3,
+        $orderRef,
+        'READY_TO_SHIP',
+    );
+
+    $cancelPayload = [
+        'code' => 3,
+        'shop_id' => $shopId,
+        'timestamp' => 1_700_000_600,
+        'data' => ['ordersn' => $orderRef, 'status' => 'CANCELLED'],
+    ];
+
+    $recorder->recordShopee($cancelPayload, true, $shopId, 3, $orderRef, 'CANCELLED');
+
+    MarketplaceChannelOrder::query()
+        ->where('order_ref', $orderRef)
+        ->update(['order_status' => 'READY_TO_SHIP']);
+
+    $recorder->recordShopee($cancelPayload, true, $shopId, 3, $orderRef, 'CANCELLED');
+
+    expect(MarketplaceWebhookEvent::query()->where('order_ref', $orderRef)->count())->toBe(2)
+        ->and(MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->value('order_status'))
+        ->toBe('CANCELLED');
+});
