@@ -21,6 +21,11 @@ $filters = $filters ?? ['warehouse_id' => null, 'item_id' => null, 'limit' => nu
         <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
             Permission: <code>omnichannel-tools</code> atau superadmin.
         </p>
+        <p class="mt-3">
+            <a href="{{ route('omnichannel.tools.panduan-pdf') }}"
+               class="inline-flex h-9 items-center rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-medium text-blue-900 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-100 dark:hover:bg-blue-950/60"
+               data-testid="omnichannel-tools-download-panduan-pdf">Unduh panduan Tools (PDF)</a>
+        </p>
     </div>
 
     @if(($flash['success'] ?? null))

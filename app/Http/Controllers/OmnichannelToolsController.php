@@ -9,13 +9,22 @@ use App\Services\Marketplace\OmnichannelOnOrderJubelioAuditService;
 use App\Services\Marketplace\OmnichannelOnOrderReconcileDiagnostics;
 use App\Services\Marketplace\OmnichannelOnOrderReconcileService;
 use App\Services\Marketplace\OmnichannelOnOrderReservationBackfillService;
+use App\Services\Omnichannel\OmnichannelToolsPanduanPdfService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
 
 class OmnichannelToolsController extends Controller
 {
+    public function panduanPdf(Request $request, OmnichannelToolsPanduanPdfService $pdf): Response
+    {
+        abort_unless(Omnichannel::userCanTools($request->user()), 403);
+
+        return $pdf->download();
+    }
+
     public function index(
         Request $request,
         OmnichannelOnOrderReconcileService $reconcile,

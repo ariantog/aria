@@ -114,6 +114,8 @@ Temporary web mirror of `php artisan omnichannel:reconcile-on-order` — calls `
 
 Aligns `warehouse_item.on_order` with the active reservation ledger only. When the ledger is empty for open orders, run backfill first. After deploy: `generateForModule('Omnichannel')` and assign **`omnichannel-tools`** to maintainer roles.
 
+**Panduan ops (PDF):** `GET /omnichannel/tools/panduan.pdf` (`omnichannel.tools.panduan-pdf`) — `doc/panduan-omnichannel-tools-id.md` / `resources/views/omnichannel/pdf/tools-panduan.blade.php`; tautan unduh di halaman Tools.
+
 **Listing qty push (maintainer):** **Omnichannel → Listing qty push** (`/omnichannel/listing-qty-push`). Search any **linked** SKU + mapped gudang; **Set qty**, **Tambah (+N)**, or **Kurangi (−N)**. Requires `omnichannel-listing-push` (or `omnichannel-settings`). Listing-only API — never `warehouse_item`; audit on **Settings → Listing sync**.
 
 **Legacy route:** `/omnichannel` (Shopee Jubelio compare index)
