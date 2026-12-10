@@ -141,6 +141,16 @@ return [
             env('OMNICHANNEL_POST_SELL_PREFETCH_LINES', true),
             FILTER_VALIDATE_BOOLEAN
         ),
+        /** Re-apply Shopee pickup / aria gudang from shadow or API immediately before native SELL post. */
+        'refresh_shopee_warehouse_before_post' => filter_var(
+            env('OMNICHANNEL_POST_SELL_REFRESH_SHOPEE_WAREHOUSE', true),
+            FILTER_VALIDATE_BOOLEAN
+        ),
+        /** When stored shadow detail is missing or stale, call get_order_detail during post-sell refresh. */
+        'refresh_shopee_warehouse_api_on_post' => filter_var(
+            env('OMNICHANNEL_POST_SELL_REFRESH_SHOPEE_WAREHOUSE_API', true),
+            FILTER_VALIDATE_BOOLEAN
+        ),
 
         /**
          * TikTok Get Order Detail only: when true, missing line_items quantity → qty 1 per row (202507 unit-row shape).

@@ -57,7 +57,7 @@ Uses ops buckets from `MarketplaceChannelOrderOpsBucket` / webhook status map:
   - **On-order reservations** carry `item_id`; the matcher still requires Shopee/TikTok link columns on that row.
   - If marketplace IDs are present but no linked item → post the whole order fails (e.g. `SKU belum terhubung Shopee: model_id …`, `Item tidak ditemukan untuk tiktok_shop_sku_id …`).
   - Seller SKU alone with an **unlinked** catalog row → error (never silent code match).
-- Warehouse: `aria_warehouse_id` on the channel order row.
+- Warehouse: `aria_warehouse_id` on the channel order row. Shopee cron re-applies pickup from stored shadow (and `get_order_detail` when shadow detail is missing/stale) in `OmnichannelPostSellShopeeWarehouseRefresher` immediately before post — so a WTC→Citos pickup change after on_order reserve does not post from the old gudang. Config: `OMNICHANNEL_POST_SELL_REFRESH_SHOPEE_WAREHOUSE` (default on), `OMNICHANNEL_POST_SELL_REFRESH_SHOPEE_WAREHOUSE_API` (default on).
 - Customer: `jubeliosyncs.customer_id` for that warehouse (same pattern as FLEXI prefill).
 - Invoice: `ShopeeSyncInvoicePrefix` (`SP-{ordersn}`, flexi prefixes); TikTok Shop `TT-{order_ref}` and Tokopedia (same channel row) `TP-{order_ref}`, each with optional `-{jubelio_store_id}` when `jubeliosyncs` maps the order's `aria_warehouse_id` — same rule as Jubelio inbound / mobile resi scan (`MarketplaceSellPostGuard::resolveCanonicalSellInvoice`, `config/jubelio_resi_scan`). Legacy bare prefixes still match for duplicate detection; new native posts use the suffixed form when store id is known.
 - `submit_type` = `Transaction::SUBMIT_TYPE_MARKETPLACE` (3).
