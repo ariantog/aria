@@ -1,13 +1,16 @@
 <?php
 
 use App\Models\Addrbook;
+use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\Shopeesync;
 use App\Models\User;
 use App\Models\Setting;
+use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
@@ -303,6 +306,95 @@ it('overwrites wrong wtc mapping when shopee item_list carries citos pickup', fu
     $order->refresh();
     expect($order->platform_location_id)->toBe('ID00XPBYZ')
         ->and((int) $order->aria_warehouse_id)->toBe($citos->id);
+});
+
+it('realigns on_order reservations when shopee pickup moves from wtc to citos on persist', function () {
+    config(['marketplace.on_order.enabled' => true]);
+
+    $wtc = Addrbook::factory()->warehouse()->create(['name' => 'Online - WTC']);
+    $citos = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS']);
+    $shopRef = '76610113';
+    $orderRef = '261210REALIGN01';
+
+    foreach ([[$wtc, 'ID00UUL4Z'], [$citos, 'ID00XPBYZ']] as [$wh, $loc]) {
+        Shopeesync::create([
+            'warehouse_id' => $wh->id,
+            'shop_id' => 0,
+            'shopee_location_id' => $loc,
+            'shopee_warehouse_id' => $loc === 'ID00UUL4Z' ? 1497 : 100028423,
+            'shopee_warehouse_name' => $loc === 'ID00UUL4Z' ? 'WTC' : 'CITOS',
+        ]);
+    }
+
+    $item = Item::factory()->create(['code' => 'REALIGN-SKU-1']);
+
+    WarehouseItem::create([
+        'warehouse_id' => $wtc->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 2,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $citos->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 0,
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $wtc->id,
+        'item_id' => $item->id,
+        'qty' => 2,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'platform_location_id' => 'ID00UUL4Z',
+        'aria_warehouse_id' => $wtc->id,
+    ]);
+
+    app(MarketplaceChannelOrderWarehousePersist::class)->persistFromDetail($order, [
+        'item_list' => [
+            ['product_location_id' => ['ID00XPBYZ']],
+        ],
+    ]);
+
+    $order->refresh();
+    expect((int) $order->aria_warehouse_id)->toBe($citos->id);
+
+    expect(MarketplaceOnOrderReservation::query()
+        ->where('order_ref', $orderRef)
+        ->where('warehouse_id', $wtc->id)
+        ->exists())->toBeFalse();
+
+    $reservation = MarketplaceOnOrderReservation::query()
+        ->where('order_ref', $orderRef)
+        ->where('warehouse_id', $citos->id)
+        ->first();
+    expect($reservation)->not->toBeNull()
+        ->and((float) $reservation->qty)->toBe(2.0);
+
+    $wtcStock = WarehouseItem::query()
+        ->where('warehouse_id', $wtc->id)
+        ->where('item_id', $item->id)
+        ->first();
+    expect((float) $wtcStock->quantity)->toBe(10.0)
+        ->and((float) $wtcStock->on_order)->toBe(0.0);
+
+    $citosStock = WarehouseItem::query()
+        ->where('warehouse_id', $citos->id)
+        ->where('item_id', $item->id)
+        ->first();
+    expect((float) $citosStock->quantity)->toBe(10.0)
+        ->and((float) $citosStock->on_order)->toBe(2.0);
 });
 
 it('replays shopee webhook with array pickup and overwrites wtc before post', function () {
