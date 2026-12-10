@@ -36,6 +36,7 @@ class OmnichannelShippedOrderPoster
         private OmnichannelPostSellBlockEvaluator $blockEvaluator,
         private OmnichannelPostSellPlatformTotalResolver $platformTotalResolver,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
+        private OmnichannelPostSellShopeeWarehouseRefresher $shopeeWarehouseRefresher,
     ) {}
 
     /**
@@ -204,6 +205,17 @@ class OmnichannelShippedOrderPoster
         }
 
         $invoice = $this->eligibility->resolveInvoice($order);
+
+        $warehouseRefresh = $this->shopeeWarehouseRefresher->refreshForPost($order);
+        if ($warehouseRefresh['error'] !== null) {
+            return [
+                'posted' => false,
+                'skipped' => false,
+                'dry_run' => false,
+                'error' => $warehouseRefresh['error'],
+            ];
+        }
+        $order = $warehouseRefresh['order'];
 
         $warehouseId = $this->flexiSellWarehouseResolver->resolveSellWarehouseId($order);
         $customerId = $this->customerResolver->customerIdForOrder($order);
