@@ -317,13 +317,23 @@ class ItemMarketplaceLinkResolver
             return $item;
         }
 
-        return Item::query()
+        $item = $this->resolveShopeeFromLinkTableWhenModelIdMissing($shopeeItemId, $shopRef);
+        if ($item !== null) {
+            return $item;
+        }
+
+        $legacyItemIdOnly = Item::query()
             ->where('shopee_item_id', $shopeeItemId)
             ->where(function ($q) {
                 $q->whereNull('shopee_model_id')->orWhere('shopee_model_id', '<=', 0);
             })
             ->orderBy('id')
             ->first();
+        if ($legacyItemIdOnly !== null) {
+            return $legacyItemIdOnly;
+        }
+
+        return $this->resolveShopeeLegacyWhenModelIdMissing($shopeeItemId);
     }
 
     /**
@@ -390,12 +400,16 @@ class ItemMarketplaceLinkResolver
                 }
             }
 
+            foreach ($this->shopeeLinkRowsForShopeeItemId($shopeeItemId, $shopRef) as $row) {
+                $item = Item::query()->find((int) $row->item_id);
+                if ($item !== null && $this->sellerSkuMatchesItemCode($sellerSku, $item)) {
+                    return $item;
+                }
+            }
+
             foreach (
                 Item::query()
                     ->where('shopee_item_id', $shopeeItemId)
-                    ->where(function ($q) {
-                        $q->whereNull('shopee_model_id')->orWhere('shopee_model_id', '<=', 0);
-                    })
                     ->orderBy('id')
                     ->get() as $item
             ) {
@@ -486,6 +500,48 @@ class ItemMarketplaceLinkResolver
     }
 
     /**
+     * Shopee API may send model_id 0 while catalog links store real model_ids on the same item_id.
+     */
+    private function resolveShopeeFromLinkTableWhenModelIdMissing(int $shopeeItemId, ?string $shopRef): ?Item
+    {
+        if (! $this->tableReady()) {
+            return null;
+        }
+
+        $rows = $this->shopeeLinkRowsForShopeeItemId($shopeeItemId, $shopRef);
+        if ($rows === []) {
+            return null;
+        }
+
+        $itemIds = [];
+        foreach ($rows as $row) {
+            $itemIds[(int) $row->item_id] = true;
+        }
+
+        if (count($itemIds) !== 1) {
+            return null;
+        }
+
+        $itemId = (int) array_key_first($itemIds);
+
+        return Item::query()->find($itemId);
+    }
+
+    private function resolveShopeeLegacyWhenModelIdMissing(int $shopeeItemId): ?Item
+    {
+        $items = Item::query()
+            ->where('shopee_item_id', $shopeeItemId)
+            ->orderBy('id')
+            ->get();
+
+        if ($items->count() !== 1) {
+            return null;
+        }
+
+        return $items->first();
+    }
+
+    /**
      * @return list<ItemMarketplaceLink>
      */
     private function shopeeLinkRowsForItemIdOnly(int $shopeeItemId, ?string $shopRef): array
@@ -512,6 +568,37 @@ class ItemMarketplaceLinkResolver
         }
 
         return (clone $base)->where('shop_ref', '')->orderBy('id')->get()->all();
+    }
+
+    /**
+     * All Shopee link rows for a catalog item_id (any model_id), shop-scoped when possible.
+     *
+     * @return list<ItemMarketplaceLink>
+     */
+    private function shopeeLinkRowsForShopeeItemId(int $shopeeItemId, ?string $shopRef): array
+    {
+        if (! $this->tableReady()) {
+            return [];
+        }
+
+        $shopRef = $this->normalizeShopRef($shopRef);
+        $base = ItemMarketplaceLink::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('shopee_item_id', $shopeeItemId)
+            ->where('shopee_model_id', '>', 0)
+            ->orderByRaw('CASE WHEN label IS NULL OR label = ? OR LOWER(label) = ? THEN 0 ELSE 1 END', ['', 'utama'])
+            ->orderBy('id');
+
+        if ($shopRef === '') {
+            return $base->where('shop_ref', '')->get()->all();
+        }
+
+        $shopRows = (clone $base)->where('shop_ref', $shopRef)->get();
+        if ($shopRows->isNotEmpty()) {
+            return $shopRows->all();
+        }
+
+        return (clone $base)->where('shop_ref', '')->get()->all();
     }
 
     private function sellerSkuMatchesItemCode(string $sellerSku, Item $item): bool

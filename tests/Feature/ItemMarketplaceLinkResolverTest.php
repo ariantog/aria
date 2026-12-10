@@ -150,6 +150,98 @@ it('matches shopee native post lines with catalog item_id only and null model_id
         ->and($result['items'][0]['code'])->toBe('KNEESTRAP-01-BLACK');
 });
 
+it('resolves shopee order line with model_id zero when catalog links use real model_ids', function () {
+    $shopeeCatalogItemId = 42831947179;
+    $primaryModelId = 371832093519;
+    $extraModelId = 287722653301;
+
+    $item = Item::factory()->create([
+        'code' => 'KNEESTRAP-01-BLACK',
+        'shopee_item_id' => $shopeeCatalogItemId,
+        'shopee_model_id' => $primaryModelId,
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => $shopeeCatalogItemId,
+        'shopee_model_id' => $primaryModelId,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $item->id,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => $shopeeCatalogItemId,
+        'shopee_model_id' => $extraModelId,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $item->id,
+        'label' => 'utama',
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    $result = app(OmnichannelPostSellItemMatcher::class)->match(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        [[
+            'sku' => 'KNEESTRAP-01-BLACK',
+            'qty' => 1,
+            'shopee_item_id' => $shopeeCatalogItemId,
+            'shopee_model_id' => 0,
+        ]],
+    );
+
+    expect($result['error'])->toBeNull()
+        ->and($result['items'])->toHaveCount(1)
+        ->and($result['items'][0]['itemId'])->toBe((int) $item->id)
+        ->and($result['items'][0]['code'])->toBe('KNEESTRAP-01-BLACK');
+});
+
+it('disambiguates shopee model_id zero on shared item_id via seller sku across colorways', function () {
+    $shopeeCatalogItemId = 42831947180;
+    $blackModelId = 371832093520;
+    $whiteModelId = 371832093521;
+
+    $black = Item::factory()->create([
+        'code' => 'KNEESTRAP-01-BLACK',
+        'shopee_item_id' => $shopeeCatalogItemId,
+        'shopee_model_id' => $blackModelId,
+    ]);
+    $white = Item::factory()->create([
+        'code' => 'KNEESTRAP-01-WHITE',
+        'shopee_item_id' => $shopeeCatalogItemId,
+        'shopee_model_id' => $whiteModelId,
+    ]);
+
+    foreach ([[$black, $blackModelId], [$white, $whiteModelId]] as [$linkedItem, $modelId]) {
+        ItemMarketplaceLink::query()->create([
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            'shop_ref' => '',
+            'shopee_item_id' => $shopeeCatalogItemId,
+            'shopee_model_id' => $modelId,
+            'tiktok_shop_product_id' => '',
+            'tiktok_shop_sku_id' => '',
+            'item_id' => (int) $linkedItem->id,
+            'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+        ]);
+    }
+
+    $result = app(OmnichannelPostSellItemMatcher::class)->match(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        [[
+            'sku' => 'KNEESTRAP-01-WHITE',
+            'qty' => 1,
+            'shopee_item_id' => $shopeeCatalogItemId,
+            'shopee_model_id' => 0,
+        ]],
+    );
+
+    expect($result['error'])->toBeNull()
+        ->and($result['items'][0]['itemId'])->toBe((int) $white->id);
+});
+
 it('falls back to legacy items columns when link row is missing', function () {
     $item = Item::factory()->create([
         'code' => 'LEGACY-ONLY-LINK',
