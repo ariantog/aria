@@ -4,7 +4,10 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\ShopeePushInbox;
 use App\Models\TikTokShopWebhookInbox;
+use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
+use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
 
@@ -172,4 +175,158 @@ it('does not write unified tables when unified storage is disabled', function ()
     ]);
 
     expect(MarketplaceWebhookEvent::count())->toBe(0);
+});
+
+it('applies tiktok cancelled webhook to channel order and drops unprocessed list', function () {
+    $recorder = app(MarketplaceWebhookRecorder::class);
+    $orderRef = '587641805274776784';
+
+    $recorder->recordTikTok([
+        'type' => 1,
+        'tts_notification_id' => 'tiktok-await-1',
+        'shop_id' => '32327',
+        'data' => [
+            'order_id' => $orderRef,
+            'order_status' => 'AWAITING_SHIPMENT',
+        ],
+    ], true);
+
+    $recorder->recordTikTok([
+        'type' => 1,
+        'tts_notification_id' => 'tiktok-cancel-1',
+        'shop_id' => '32327',
+        'data' => [
+            'order_id' => $orderRef,
+            'order_status' => 'CANCELLED',
+        ],
+    ], true);
+
+    $order = MarketplaceChannelOrder::query()
+        ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+        ->where('order_ref', $orderRef)
+        ->first();
+
+    expect($order)->not->toBeNull()
+        ->and($order->order_status)->toBe('CANCELLED');
+
+    if (Schema::hasColumn('marketplace_channel_orders', 'ops_bucket_code')) {
+        expect($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED);
+    }
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    expect($ops->resolveOpsBucketCodeForOrder($order->fresh()))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED);
+
+    $now = now();
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+    $filters = $inbox->parseFilters(Request::create('/', 'GET', [
+        'view' => 'orders',
+        'date_from' => $now->copy()->subDays(7)->format('Y-m-d'),
+        'date_to' => $now->format('Y-m-d'),
+    ]));
+
+    $unprocessedRefs = $inbox->ordersQuery($filters)->pluck('order_ref')->all();
+
+    expect($unprocessedRefs)->not->toContain($orderRef);
+});
+
+it('replays tiktok channel order upsert when webhook event row existed before summary applied', function () {
+    $recorder = app(MarketplaceWebhookRecorder::class);
+    $orderRef = 'TT-CANCEL-REPLAY';
+
+    $recorder->recordTikTok([
+        'type' => 1,
+        'tts_notification_id' => 'tiktok-await-replay',
+        'shop_id' => '99',
+        'data' => [
+            'order_id' => $orderRef,
+            'order_status' => 'AWAITING_SHIPMENT',
+        ],
+    ], true);
+
+    $cancelPayload = [
+        'type' => 1,
+        'tts_notification_id' => 'tiktok-cancel-replay',
+        'shop_id' => '99',
+        'data' => [
+            'order_id' => $orderRef,
+            'order_status' => 'CANCELLED',
+        ],
+    ];
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'idempotency_key' => MarketplaceWebhookRecorder::tikTokIdempotencyKey('tiktok-cancel-replay'),
+        'event_type' => '1',
+        'shop_ref' => '99',
+        'order_ref' => $orderRef,
+        'order_status' => 'CANCELLED',
+        'signature_ok' => true,
+        'payload' => $cancelPayload,
+        'received_at' => now(),
+    ]);
+
+    expect(MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->value('order_status'))
+        ->toBe('AWAITING_SHIPMENT');
+
+    $recorder->recordTikTok($cancelPayload, true);
+
+    expect(MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->value('order_status'))
+        ->toBe('CANCELLED');
+});
+
+it('reapplies terminal cancel when summary last_webhook_event_id was advanced without status change', function () {
+    $orderRef = 'TT-CANCEL-LAG-POINTER';
+    $cancelPayload = [
+        'type' => 1,
+        'tts_notification_id' => 'tiktok-cancel-lag',
+        'shop_id' => '77',
+        'data' => [
+            'order_id' => $orderRef,
+            'order_status' => 'CANCELLED',
+        ],
+    ];
+
+    $awaitingEvent = MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'idempotency_key' => 'tiktok:await-lag',
+        'event_type' => '1',
+        'shop_ref' => '77',
+        'order_ref' => $orderRef,
+        'order_status' => 'AWAITING_SHIPMENT',
+        'signature_ok' => true,
+        'payload' => ['type' => 1, 'data' => ['order_id' => $orderRef, 'order_status' => 'AWAITING_SHIPMENT']],
+        'received_at' => now()->subDay(),
+    ]);
+
+    $cancelEvent = MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'idempotency_key' => MarketplaceWebhookRecorder::tikTokIdempotencyKey('tiktok-cancel-lag'),
+        'event_type' => '1',
+        'shop_ref' => '77',
+        'order_ref' => $orderRef,
+        'order_status' => 'CANCELLED',
+        'signature_ok' => true,
+        'payload' => $cancelPayload,
+        'received_at' => now()->subDay(),
+    ]);
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'shop_ref' => '77',
+        'order_status' => 'AWAITING_SHIPMENT',
+        'last_webhook_event_id' => $cancelEvent->id,
+        'last_event_at' => now()->subDay(),
+        'first_received_at' => now()->subDays(2),
+        'marketplace_ordered_at' => now()->subDays(2),
+    ]);
+
+    app(MarketplaceWebhookRecorder::class)->recordTikTok($cancelPayload, true);
+
+    expect(MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->value('order_status'))
+        ->toBe('CANCELLED')
+        ->and((int) MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->value('last_webhook_event_id'))
+        ->toBe((int) $cancelEvent->id)
+        ->and((int) $awaitingEvent->id)->toBeGreaterThan(0);
 });

@@ -248,11 +248,13 @@ class MarketplaceWebhookRecorder
         }
 
         if (! $event->wasRecentlyCreated) {
-            $orderExists = MarketplaceChannelOrder::query()
+            $existingOrder = MarketplaceChannelOrder::query()
                 ->where('channel', $channel)
                 ->where('order_ref', $event->order_ref)
-                ->exists();
-            if ($orderExists) {
+                ->first();
+            if ($existingOrder !== null
+                && (int) $existingOrder->last_webhook_event_id === (int) $event->id
+                && ! $this->channelOrderSummaryLagsWebhookEvent($existingOrder, $event)) {
                 return;
             }
         }
@@ -315,11 +317,13 @@ class MarketplaceWebhookRecorder
 
         $order->shop_ref = $event->shop_ref;
         $payload = is_array($event->payload) ? $event->payload : [];
+        $ingestStatus = $this->resolveEventIngestStatus($event, $payload);
         $summaryStatus = $this->statusPresenter->resolveSummaryStatusForChannelOrder(
             (string) $event->channel,
-            $event->order_status,
+            $ingestStatus,
             $payload,
         );
+        $statusReplaced = false;
         if ($summaryStatus !== null
             && $this->statusPresenter->shouldReplaceChannelOrderStatus(
                 (string) $event->channel,
@@ -327,10 +331,15 @@ class MarketplaceWebhookRecorder
                 $summaryStatus,
             )) {
             $order->order_status = $summaryStatus;
+            $statusReplaced = true;
         }
         $order->last_event_at = $receivedAt;
-        $order->last_webhook_event_id = $event->id;
         $order->updated_at = $receivedAt;
+        if ($statusReplaced
+            || ($summaryStatus !== null
+                && strtoupper(trim((string) $order->order_status)) === strtoupper(trim($summaryStatus)))) {
+            $order->last_webhook_event_id = $event->id;
+        }
 
         if (Schema::hasColumn('marketplace_channel_orders', 'marketplace_ordered_at')) {
             $orderedAt = $this->orderedAtResolver->resolveFromWebhookPayload(
@@ -355,6 +364,60 @@ class MarketplaceWebhookRecorder
     protected function unifiedStorageEnabled(): bool
     {
         return (bool) config('marketplace.webhook.unified_storage', false);
+    }
+
+    /**
+     * True when the channel order summary should still be advanced from this stored event (stuck AWAITING + terminal cancel event).
+     */
+    protected function channelOrderSummaryLagsWebhookEvent(
+        MarketplaceChannelOrder $order,
+        MarketplaceWebhookEvent $event,
+    ): bool {
+        $payload = is_array($event->payload) ? $event->payload : [];
+        $ingestStatus = $this->resolveEventIngestStatus($event, $payload);
+        $summaryStatus = $this->statusPresenter->resolveSummaryStatusForChannelOrder(
+            (string) $event->channel,
+            $ingestStatus,
+            $payload,
+        );
+
+        if ($summaryStatus === null
+            || $this->statusPresenter->skipsChannelOrderStatusUpsert($summaryStatus)) {
+            return false;
+        }
+
+        if (! $this->statusPresenter->shouldReplaceChannelOrderStatus(
+            (string) $event->channel,
+            $order->order_status,
+            $summaryStatus,
+        )) {
+            return false;
+        }
+
+        $stored = strtoupper(trim((string) ($order->order_status ?? '')));
+        $target = strtoupper(trim($summaryStatus));
+
+        return $stored !== $target;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    protected function resolveEventIngestStatus(MarketplaceWebhookEvent $event, array $payload): ?string
+    {
+        $fromPayload = $this->statusPresenter->resolveIngestStatus(
+            (string) $event->channel,
+            $event->event_type,
+            $payload,
+        );
+
+        if ($fromPayload !== null && trim($fromPayload) !== '') {
+            return $fromPayload;
+        }
+
+        $stored = $event->order_status;
+
+        return filled($stored) ? (string) $stored : null;
     }
 
     /**
