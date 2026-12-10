@@ -9,6 +9,7 @@ use App\Models\Shopeesync;
 use App\Models\User;
 use App\Models\Setting;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use Illuminate\Support\Facades\Http;
@@ -300,6 +301,189 @@ it('overwrites wrong wtc mapping when shopee item_list carries citos pickup', fu
     ], save: true);
 
     $order->refresh();
+    expect($order->platform_location_id)->toBe('ID00XPBYZ')
+        ->and((int) $order->aria_warehouse_id)->toBe($citos->id);
+});
+
+it('replays shopee webhook with array pickup and overwrites wtc before post', function () {
+    $wtc = Addrbook::factory()->warehouse()->create(['name' => 'Online - WTC']);
+    $citos = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS']);
+    $shopRef = '76610113';
+    $orderRef = '261203UH3RU99V';
+
+    Shopeesync::create([
+        'warehouse_id' => $wtc->id,
+        'shop_id' => 0,
+        'shopee_location_id' => 'ID00UUL4Z',
+        'shopee_warehouse_id' => 1497,
+        'shopee_warehouse_name' => 'WTC',
+    ]);
+
+    Shopeesync::create([
+        'warehouse_id' => $citos->id,
+        'shop_id' => 0,
+        'shopee_location_id' => 'ID00XPBYZ',
+        'shopee_warehouse_id' => 100028423,
+        'shopee_warehouse_name' => 'CITOS',
+    ]);
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now()->subHour(),
+        'first_received_at' => now()->subDay(),
+        'platform_location_id' => 'ID00UUL4Z',
+        'aria_warehouse_id' => $wtc->id,
+    ]);
+
+    $recorder = app(MarketplaceWebhookRecorder::class);
+
+    $recorder->recordShopee(
+        [
+            'code' => 3,
+            'shop_id' => (int) $shopRef,
+            'timestamp' => 1_796_345_725,
+            'data' => [
+                'ordersn' => $orderRef,
+                'status' => 'PROCESSED',
+                'update_time' => 1_796_345_725,
+            ],
+        ],
+        true,
+        (int) $shopRef,
+        3,
+        $orderRef,
+        'PROCESSED',
+    );
+
+    $recorder->recordShopee(
+        [
+            'code' => 3,
+            'shop_id' => (int) $shopRef,
+            'timestamp' => 1_796_347_187,
+            'data' => [
+                'ordersn' => $orderRef,
+                'status' => 'PROCESSED',
+                'update_time' => 1_796_347_187,
+                'item_list' => [
+                    [
+                        'model_sku' => 'FABRICBAND-04-WHITEMARBLE-LIGHT',
+                        'model_quantity_purchased' => 1,
+                        'product_location_id' => ['ID00XPBYZ'],
+                    ],
+                ],
+            ],
+        ],
+        true,
+        (int) $shopRef,
+        3,
+        $orderRef,
+        'PROCESSED',
+    );
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->first();
+    expect($order)->not->toBeNull()
+        ->and($order->platform_location_id)->toBe('ID00XPBYZ')
+        ->and((int) $order->aria_warehouse_id)->toBe($citos->id);
+});
+
+it('parses json string product_location_id array on shopee webhook item_list', function () {
+    $citos = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS']);
+    $shopRef = '76610113';
+    $orderRef = '261203JSONPICK1';
+
+    Shopeesync::create([
+        'warehouse_id' => $citos->id,
+        'shop_id' => 0,
+        'shopee_location_id' => 'ID00XPBYZ',
+        'shopee_warehouse_id' => 100028423,
+        'shopee_warehouse_name' => 'CITOS',
+    ]);
+
+    app(MarketplaceWebhookRecorder::class)->recordShopee(
+        [
+            'code' => 3,
+            'shop_id' => (int) $shopRef,
+            'timestamp' => 1_796_347_200,
+            'data' => [
+                'ordersn' => $orderRef,
+                'status' => 'PROCESSED',
+                'item_list' => [
+                    [
+                        'model_quantity_purchased' => 1,
+                        'product_location_id' => '["ID00XPBYZ"]',
+                    ],
+                ],
+            ],
+        ],
+        true,
+        (int) $shopRef,
+        3,
+        $orderRef,
+        'PROCESSED',
+    );
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->first();
+    expect($order)->not->toBeNull()
+        ->and($order->platform_location_id)->toBe('ID00XPBYZ')
+        ->and((int) $order->aria_warehouse_id)->toBe($citos->id);
+});
+
+it('prefers push item_list pickup over stale order_detail on webhook payload', function () {
+    $wtc = Addrbook::factory()->warehouse()->create(['name' => 'Online - WTC']);
+    $citos = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS']);
+    $shopRef = '76610113';
+    $orderRef = '261203PICKPREC';
+
+    foreach ([$wtc, $citos] as $idx => $wh) {
+        Shopeesync::create([
+            'warehouse_id' => $wh->id,
+            'shop_id' => 0,
+            'shopee_location_id' => $idx === 0 ? 'ID00UUL4Z' : 'ID00XPBYZ',
+            'shopee_warehouse_id' => $idx === 0 ? 1497 : 100028423,
+            'shopee_warehouse_name' => $idx === 0 ? 'WTC' : 'CITOS',
+        ]);
+    }
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'READY_TO_SHIP',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'platform_location_id' => 'ID00UUL4Z',
+        'aria_warehouse_id' => $wtc->id,
+    ]);
+
+    app(MarketplaceWebhookRecorder::class)->recordShopee(
+        [
+            'code' => 3,
+            'shop_id' => (int) $shopRef,
+            'timestamp' => 1_796_347_300,
+            'data' => [
+                'ordersn' => $orderRef,
+                'status' => 'PROCESSED',
+                'item_list' => [
+                    ['product_location_id' => ['ID00XPBYZ']],
+                ],
+                'order_detail' => [
+                    'item_list' => [
+                        ['product_location_id' => 'ID00UUL4Z'],
+                    ],
+                ],
+            ],
+        ],
+        true,
+        (int) $shopRef,
+        3,
+        $orderRef,
+        'PROCESSED',
+    );
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->first();
     expect($order->platform_location_id)->toBe('ID00XPBYZ')
         ->and((int) $order->aria_warehouse_id)->toBe($citos->id);
 });
