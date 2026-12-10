@@ -59,8 +59,8 @@ class ItemMarketplaceLinkResolver
 
         $legacyItemId = (int) ($item->shopee_item_id ?? 0);
         $legacyModelId = (int) ($item->shopee_model_id ?? 0);
-        if ($legacyItemId > 0 && $legacyModelId > 0) {
-            $key = $legacyItemId.'-'.$legacyModelId;
+        if ($legacyItemId > 0) {
+            $key = $legacyItemId.'-'.max(0, $legacyModelId);
             $pairs[$key] = [
                 'shopee_item_id' => $legacyItemId,
                 'shopee_model_id' => $legacyModelId,
@@ -72,6 +72,10 @@ class ItemMarketplaceLinkResolver
 
     public function itemHasShopeeCatalogLink(Item $item): bool
     {
+        if ((int) ($item->shopee_item_id ?? 0) > 0) {
+            return true;
+        }
+
         foreach ($this->shopeePairsForItem($item) as $pair) {
             if ((int) $pair['shopee_item_id'] > 0 && (int) $pair['shopee_model_id'] > 0) {
                 return true;
@@ -291,18 +295,33 @@ class ItemMarketplaceLinkResolver
     {
         $shopeeItemId = isset($ids['shopee_item_id']) ? (int) $ids['shopee_item_id'] : 0;
         $shopeeModelId = isset($ids['shopee_model_id']) ? (int) $ids['shopee_model_id'] : 0;
-        if ($shopeeItemId <= 0 || $shopeeModelId <= 0) {
+        if ($shopeeItemId <= 0) {
             return null;
         }
 
-        $item = $this->resolveShopeeFromLinkTable($shopeeItemId, $shopeeModelId, $shopRef);
+        if ($shopeeModelId > 0) {
+            $item = $this->resolveShopeeFromLinkTable($shopeeItemId, $shopeeModelId, $shopRef);
+            if ($item !== null) {
+                return $item;
+            }
+
+            return Item::query()
+                ->where('shopee_item_id', $shopeeItemId)
+                ->where('shopee_model_id', $shopeeModelId)
+                ->orderBy('id')
+                ->first();
+        }
+
+        $item = $this->resolveShopeeItemIdOnlyFromLinkTable($shopeeItemId, $shopRef);
         if ($item !== null) {
             return $item;
         }
 
         return Item::query()
             ->where('shopee_item_id', $shopeeItemId)
-            ->where('shopee_model_id', $shopeeModelId)
+            ->where(function ($q) {
+                $q->whereNull('shopee_model_id')->orWhere('shopee_model_id', '<=', 0);
+            })
             ->orderBy('id')
             ->first();
     }
@@ -354,7 +373,37 @@ class ItemMarketplaceLinkResolver
         string $sellerSku,
         ?string $shopRef = null,
     ): ?Item {
-        if ($shopeeItemId <= 0 || $shopeeModelId <= 0) {
+        if ($shopeeItemId <= 0) {
+            return null;
+        }
+
+        if ($shopeeModelId <= 0) {
+            $sellerSku = strtoupper(trim($sellerSku));
+            if ($sellerSku === '') {
+                return null;
+            }
+
+            foreach ($this->shopeeLinkRowsForItemIdOnly($shopeeItemId, $shopRef) as $row) {
+                $item = Item::query()->find((int) $row->item_id);
+                if ($item !== null && $this->sellerSkuMatchesItemCode($sellerSku, $item)) {
+                    return $item;
+                }
+            }
+
+            foreach (
+                Item::query()
+                    ->where('shopee_item_id', $shopeeItemId)
+                    ->where(function ($q) {
+                        $q->whereNull('shopee_model_id')->orWhere('shopee_model_id', '<=', 0);
+                    })
+                    ->orderBy('id')
+                    ->get() as $item
+            ) {
+                if ($this->sellerSkuMatchesItemCode($sellerSku, $item)) {
+                    return $item;
+                }
+            }
+
             return null;
         }
 
@@ -419,6 +468,50 @@ class ItemMarketplaceLinkResolver
         $rows = $this->shopeeLinkRowsForPair($shopeeItemId, $shopeeModelId, $shopRef);
 
         return $rows[0] ?? null;
+    }
+
+    private function resolveShopeeItemIdOnlyFromLinkTable(int $shopeeItemId, ?string $shopRef): ?Item
+    {
+        if (! $this->tableReady()) {
+            return null;
+        }
+
+        $rows = $this->shopeeLinkRowsForItemIdOnly($shopeeItemId, $shopRef);
+        $row = $rows[0] ?? null;
+        if ($row === null) {
+            return null;
+        }
+
+        return Item::query()->find((int) $row->item_id);
+    }
+
+    /**
+     * @return list<ItemMarketplaceLink>
+     */
+    private function shopeeLinkRowsForItemIdOnly(int $shopeeItemId, ?string $shopRef): array
+    {
+        if (! $this->tableReady()) {
+            return [];
+        }
+
+        $shopRef = $this->normalizeShopRef($shopRef);
+        $base = ItemMarketplaceLink::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('shopee_item_id', $shopeeItemId)
+            ->where(function ($q) {
+                $q->where('shopee_model_id', '<=', 0);
+            });
+
+        if ($shopRef === '') {
+            return $base->where('shop_ref', '')->orderBy('id')->get()->all();
+        }
+
+        $shopRows = (clone $base)->where('shop_ref', $shopRef)->orderBy('id')->get();
+        if ($shopRows->isNotEmpty()) {
+            return $shopRows->all();
+        }
+
+        return (clone $base)->where('shop_ref', '')->orderBy('id')->get()->all();
     }
 
     private function sellerSkuMatchesItemCode(string $sellerSku, Item $item): bool

@@ -106,7 +106,7 @@ class OmnichannelPostSellItemMatcher
 
         $shopeeItemId = isset($line['shopee_item_id']) ? (int) $line['shopee_item_id'] : 0;
         $shopeeModelId = isset($line['shopee_model_id']) ? (int) $line['shopee_model_id'] : 0;
-        if ($shopeeItemId > 0 && $shopeeModelId > 0) {
+        if ($shopeeItemId > 0) {
             return $this->marketplaceLinkResolver->resolveItemForLine(
                 MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
                 [
@@ -159,7 +159,7 @@ class OmnichannelPostSellItemMatcher
             return $this->resolveShopeeFlexiBySku($line, $itemId);
         }
 
-        if ($shopeeItemId > 0 && $shopeeModelId > 0) {
+        if ($shopeeItemId > 0) {
             $item = $this->marketplaceLinkResolver->resolveItemForLine(
                 MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
                 [
@@ -170,7 +170,11 @@ class OmnichannelPostSellItemMatcher
             );
 
             if ($item === null) {
-                return ['error' => 'SKU belum terhubung Shopee: model_id '.$shopeeModelId.' (item_id '.$shopeeItemId.').', 'item' => null];
+                if ($shopeeModelId > 0) {
+                    return ['error' => 'SKU belum terhubung Shopee: model_id '.$shopeeModelId.' (item_id '.$shopeeItemId.').', 'item' => null];
+                }
+
+                return ['error' => 'SKU belum terhubung Shopee: item_id '.$shopeeItemId.'.', 'item' => null];
             }
 
             if ($itemId > 0 && (int) $item->id !== $itemId) {

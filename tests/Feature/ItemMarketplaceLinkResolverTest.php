@@ -123,6 +123,33 @@ it('accepts on_order reservation item_id when sku has any shopee link row', func
         ->and($result['items'][0]['itemId'])->toBe((int) $item->id);
 });
 
+it('matches shopee native post lines with catalog item_id only and null model_id', function () {
+    $shopeeCatalogItemId = 42831947179;
+    $item = Item::factory()->create([
+        'code' => 'KNEESTRAP-01-BLACK',
+        'shopee_item_id' => $shopeeCatalogItemId,
+        'shopee_model_id' => null,
+    ]);
+
+    $lineSummaryShape = [
+        'sku' => 'KNEESTRAP-01-BLACK',
+        'qty' => 1,
+        'amount' => 125000.0,
+        'shopee_item_id' => $shopeeCatalogItemId,
+        'shopee_model_id' => null,
+    ];
+
+    $result = app(OmnichannelPostSellItemMatcher::class)->match(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        [$lineSummaryShape],
+    );
+
+    expect($result['error'])->toBeNull()
+        ->and($result['items'])->toHaveCount(1)
+        ->and($result['items'][0]['itemId'])->toBe((int) $item->id)
+        ->and($result['items'][0]['code'])->toBe('KNEESTRAP-01-BLACK');
+});
+
 it('falls back to legacy items columns when link row is missing', function () {
     $item = Item::factory()->create([
         'code' => 'LEGACY-ONLY-LINK',
