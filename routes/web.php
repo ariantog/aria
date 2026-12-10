@@ -202,6 +202,12 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/orders/{channel}/{orderRef}/adjust-on-order', [App\Http\Controllers\OmnichannelOrdersController::class, 'adjustOnOrder'])
         ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
         ->name('omnichannel.orders.adjust-on-order');
+    Route::post('omnichannel/orders/{channel}/{orderRef}/reconcile-on-order-line', [App\Http\Controllers\OmnichannelOrdersController::class, 'reconcileOnOrderLine'])
+        ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
+        ->name('omnichannel.orders.reconcile-on-order-line');
+    Route::post('omnichannel/orders/{channel}/{orderRef}/release-stale-on-order-reservations', [App\Http\Controllers\OmnichannelOrdersController::class, 'releaseStaleOnOrderReservations'])
+        ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
+        ->name('omnichannel.orders.release-stale-on-order-reservations');
     Route::post('omnichannel/orders/shipping-documents/request', [App\Http\Controllers\OmnichannelOrdersController::class, 'requestShippingDocuments'])
         ->name('omnichannel.orders.shipping-documents.request');
     Route::post('omnichannel/orders/shipping-documents', [App\Http\Controllers\OmnichannelOrdersController::class, 'downloadShippingDocuments'])
