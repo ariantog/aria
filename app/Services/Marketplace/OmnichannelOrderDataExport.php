@@ -1,0 +1,459 @@
+<?php
+
+namespace App\Services\Marketplace;
+
+use App\Models\Addrbook;
+use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOrderShadow;
+use App\Models\MarketplaceWebhookEvent;
+use App\Models\User;
+use App\Services\TikTokShop\TikTokShopOpenApiService;
+use Carbon\Carbon;
+use Generator;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Schema;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+/**
+ * CTS-style omnichannel order line export (sheet Data1) — one row per linked Aria SKU line.
+ */
+class OmnichannelOrderDataExport
+{
+    /** @var list<string> */
+    public const HEADERS = [
+        'Tanggal',
+        'No Pesanan',
+        'REF',
+        'SKU',
+        'Channel',
+        'Nama Toko',
+        'Lokasi',
+        'Pelanggan',
+        'No Telp',
+        'Kurir',
+        'Status',
+        'QTY',
+        'Harga',
+        'Diskon',
+        'Pajak',
+        'Diskon Lainnya',
+        'Potongan Biaya',
+        'Biaya Lainnya',
+        'Ongkir',
+        'Asuransi',
+        'Total',
+        'Grand Total',
+    ];
+
+    /** @var array<string, MarketplaceOrderShadow|null> */
+    private array $shadowByOrderRef = [];
+
+    /** @var array<string, string|null> */
+    private array $shopNameByKey = [];
+
+    public function __construct(
+        private MarketplaceWebhookInboxQuery $inboxQuery,
+        private OmnichannelPostSellLineResolver $lineResolver,
+        private OmnichannelPostSellItemMatcher $itemMatcher,
+        private MarketplaceSellPostGuard $sellPostGuard,
+        private OmnichannelPostSellPlatformTotalResolver $platformTotalResolver,
+        private OmnichannelOrderDataExportFinancialBuilder $financialBuilder,
+        private OmnichannelOrderDataExportStatusMapper $statusMapper,
+        private MarketplaceWebhookShopWarehouseResolver $shopResolver,
+        private OmnichannelUserWarehouseScope $warehouseScope,
+    ) {}
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return Generator<int, list<mixed>>
+     */
+    public function rows(array $filters, ?User $viewer = null): Generator
+    {
+        $query = $this->inboxQuery->ordersQuery($filters, $viewer);
+        $this->stripPaginationFromQuery($query);
+
+        /** @var MarketplaceChannelOrder $order */
+        foreach ($query->lazyById(50, 'id') as $order) {
+            $this->primeShadowForOrder($order);
+            foreach ($this->rowsForOrder($order, $viewer) as $row) {
+                yield $row;
+            }
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     */
+    public function download(array $filters, ?User $viewer = null): StreamedResponse
+    {
+        $spreadsheet = new Spreadsheet;
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Data1');
+        $sheet->fromArray(self::HEADERS, null, 'A1');
+        $lastCol = 'V';
+        $sheet->getStyle('A1:'.$lastCol.'1')->getFont()->setBold(true);
+
+        $rowNum = 2;
+        foreach ($this->rows($filters, $viewer) as $row) {
+            $sheet->fromArray($row, null, 'A'.$rowNum);
+            $rowNum++;
+        }
+
+        foreach (range('A', $lastCol) as $col) {
+            $sheet->getColumnDimension($col)->setAutoSize(true);
+        }
+
+        $filename = $this->downloadFilename($filters);
+
+        return new StreamedResponse(function () use ($spreadsheet): void {
+            (new Xlsx($spreadsheet))->save('php://output');
+        }, 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+            'Cache-Control' => 'max-age=0',
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     */
+    public function downloadFilename(array $filters): string
+    {
+        return 'CTS '.$this->filenameDateSuffix($filters).'.xlsx';
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     */
+    public function filenameDateSuffix(array $filters): string
+    {
+        $raw = filled($filters['date_to'] ?? null)
+            ? (string) $filters['date_to']
+            : (filled($filters['date_from'] ?? null)
+                ? (string) $filters['date_from']
+                : now()->toDateString());
+
+        return Carbon::parse($raw)->format('md Hi');
+    }
+
+    /**
+     * @return Generator<int, list<mixed>>
+     */
+    private function rowsForOrder(MarketplaceChannelOrder $order, ?User $viewer): Generator
+    {
+        $channel = strtolower((string) $order->channel);
+        $lines = $this->lineResolver->persistedLinesForOrder($order);
+        if ($lines === []) {
+            return;
+        }
+
+        $platformTotal = $this->platformTotalResolver->totalAmountForOrder($order, allowLiveMarketplaceApi: false);
+        $shopeeRow = $this->shopeeOrderRowFor($order);
+        $tiktokRow = $this->tiktokOrderRowFor($order);
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $feeBundle = $this->financialBuilder->orderFeesFromShopeeRow($shopeeRow, $lines, $platformTotal);
+        } else {
+            $feeBundle = $this->financialBuilder->orderFeesFromTikTokRow($tiktokRow, $lines, $platformTotal);
+        }
+
+        $catalog = $feeBundle['_catalog'] ?? $this->financialBuilder->catalogLinesFromResolved($lines);
+        unset($feeBundle['_catalog']);
+
+        $moneyLines = $this->financialBuilder->allocateLines($catalog, $feeBundle);
+        if ($moneyLines === []) {
+            return;
+        }
+
+        $invoice = $this->sellPostGuard->resolveNativeInvoice($order);
+        $tanggal = $order->marketplace_ordered_at
+            ?? $order->first_received_at
+            ?? $order->last_event_at
+            ?? now();
+        $shopName = $this->shopNameForOrder($order);
+        $lokasi = $this->warehouseLabelForOrder($order, $viewer);
+        $buyer = $this->buyerNameFor($channel, $shopeeRow, $tiktokRow);
+        $phone = $this->buyerPhoneFor($channel, $shopeeRow, $tiktokRow);
+        $exportChannel = $this->exportChannelLabel($order);
+        $status = $this->statusMapper->map($order);
+        $kurir = trim((string) ($order->shipping_agent ?? ''));
+
+        foreach ($moneyLines as $index => $money) {
+            $line = $catalog[$index] ?? null;
+            if ($line === null) {
+                continue;
+            }
+
+            $sku = $this->resolveAriaSku($channel, $line, $lines);
+            if ($sku === '') {
+                continue;
+            }
+
+            yield [
+                $tanggal instanceof Carbon ? $tanggal : Carbon::parse($tanggal),
+                $invoice,
+                (string) $order->order_ref,
+                $sku,
+                $exportChannel,
+                $shopName,
+                $lokasi,
+                $buyer,
+                $phone,
+                $kurir,
+                $status,
+                $money['qty'],
+                $money['harga'],
+                $money['diskon'],
+                $money['pajak'],
+                $money['diskon_lainnya'],
+                $money['potongan_biaya'],
+                $money['biaya_lainnya'],
+                $money['ongkir'],
+                $money['asuransi'],
+                $money['total'],
+                $money['grand_total'],
+            ];
+        }
+    }
+
+  /**
+     * @param  array{sku: string, qty: float, unit_price: float, line_key: string}  $catalogLine
+     * @param  list<array<string, mixed>>  $resolvedLines
+     */
+    private function resolveAriaSku(string $channel, array $catalogLine, array $resolvedLines): string
+    {
+        foreach ($resolvedLines as $candidate) {
+            if (strtoupper((string) ($candidate['sku'] ?? '')) !== $catalogLine['sku']) {
+                continue;
+            }
+            $matched = $this->itemMatcher->match($channel, [$candidate]);
+            if ($matched['error'] === null && isset($matched['items'][0]['code'])) {
+                return strtoupper(trim((string) $matched['items'][0]['code']));
+            }
+        }
+
+        $matched = $this->itemMatcher->match($channel, [
+            ['sku' => $catalogLine['sku'], 'qty' => $catalogLine['qty']],
+        ]);
+        if ($matched['error'] === null && isset($matched['items'][0]['code'])) {
+            return strtoupper(trim((string) $matched['items'][0]['code']));
+        }
+
+        return $catalogLine['sku'];
+    }
+
+    private function exportChannelLabel(MarketplaceChannelOrder $order): string
+    {
+        $channel = strtolower((string) $order->channel);
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return 'SHOPEE';
+        }
+
+        $commerce = strtoupper(trim((string) ($order->commerce_platform ?? '')));
+        if ($commerce === 'TOKOPEDIA') {
+            if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+                return 'Shop | Tokopedia';
+            }
+
+            return 'TOKOPEDIA';
+        }
+
+        return 'TIKTOK';
+    }
+
+    private function shopNameForOrder(MarketplaceChannelOrder $order): string
+    {
+        $channel = strtolower((string) $order->channel);
+        $shopRef = trim((string) ($order->shop_ref ?? ''));
+        $key = $channel.'|'.$shopRef;
+        if (array_key_exists($key, $this->shopNameByKey)) {
+            return (string) ($this->shopNameByKey[$key] ?? '');
+        }
+
+        $name = '';
+        if ($shopRef !== '' && Schema::hasTable('marketplace_warehouse_syncs')) {
+            $row = \App\Models\MarketplaceWarehouseSync::query()
+                ->where('channel', $channel)
+                ->where('shop_ref', $shopRef)
+                ->where('shop_name', '!=', '')
+                ->orderByDesc('id')
+                ->first(['shop_name']);
+            if ($row !== null && filled($row->shop_name)) {
+                $name = (string) $row->shop_name;
+            }
+        }
+
+        $this->shopNameByKey[$key] = $name;
+
+        return $name;
+    }
+
+    private function warehouseLabelForOrder(MarketplaceChannelOrder $order, ?User $viewer): string
+    {
+        $warehouseOptions = $this->warehouseScope->filterWarehouseOptionsForUser(
+            $this->shopResolver->warehouseOptions(),
+            $viewer,
+        );
+        $shopMap = $this->shopResolver->shopRefToWarehouseMap();
+        $name = $this->shopResolver->warehouseNameForListRow($order, $shopMap, $warehouseOptions);
+
+        if ($name !== null && $name !== '') {
+            return $name;
+        }
+
+        $warehouseId = (int) ($order->aria_warehouse_id ?? 0);
+        if ($warehouseId > 0) {
+            $label = Addrbook::query()->whereKey($warehouseId)->value('name');
+            if (filled($label)) {
+                return (string) $label;
+            }
+        }
+
+        return '';
+    }
+
+  /**
+     * @param  array<string, mixed>|null  $shopeeRow
+     * @param  array<string, mixed>|null  $tiktokRow
+     */
+    private function buyerNameFor(string $channel, ?array $shopeeRow, ?array $tiktokRow): string
+    {
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && is_array($shopeeRow)) {
+            $recipient = is_array($shopeeRow['recipient_address'] ?? null) ? $shopeeRow['recipient_address'] : [];
+            $name = trim((string) ($recipient['name'] ?? $shopeeRow['buyer_username'] ?? ''));
+
+            return $this->maskName($name);
+        }
+
+        if (is_array($tiktokRow)) {
+            $recipient = is_array($tiktokRow['recipient_address'] ?? null) ? $tiktokRow['recipient_address'] : [];
+            $name = trim((string) ($recipient['name'] ?? $recipient['full_name'] ?? ''));
+
+            return $this->maskName($name);
+        }
+
+        return '';
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $shopeeRow
+     * @param  array<string, mixed>|null  $tiktokRow
+     */
+    private function buyerPhoneFor(string $channel, ?array $shopeeRow, ?array $tiktokRow): string
+    {
+        $phone = '';
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && is_array($shopeeRow)) {
+            $recipient = is_array($shopeeRow['recipient_address'] ?? null) ? $shopeeRow['recipient_address'] : [];
+            $phone = trim((string) ($recipient['phone'] ?? ''));
+        } elseif (is_array($tiktokRow)) {
+            $recipient = is_array($tiktokRow['recipient_address'] ?? null) ? $tiktokRow['recipient_address'] : [];
+            $phone = trim((string) ($recipient['phone_number'] ?? $recipient['phone'] ?? ''));
+        }
+
+        return $phone;
+    }
+
+    private function maskName(string $name): string
+    {
+        $name = trim($name);
+        if ($name === '' || mb_strlen($name) <= 2) {
+            return $name;
+        }
+
+        if (preg_match('/\*+/', $name)) {
+            return $name;
+        }
+
+        $first = mb_substr($name, 0, 1);
+        $last = mb_substr($name, -1);
+
+        return $first.str_repeat('*', max(1, mb_strlen($name) - 2)).$last;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function shopeeOrderRowFor(MarketplaceChannelOrder $order): ?array
+    {
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return null;
+        }
+
+        $shadow = $this->shadowForOrder((string) $order->order_ref);
+        if ($shadow === null) {
+            return null;
+        }
+
+        $row = $shadow->channel_payload['response']['order_list'][0] ?? null;
+
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function tiktokOrderRowFor(MarketplaceChannelOrder $order): ?array
+    {
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            return null;
+        }
+
+        if (! Schema::hasTable('marketplace_webhook_events')) {
+            return null;
+        }
+
+        $events = MarketplaceWebhookEvent::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('order_ref', $order->order_ref)
+            ->orderByDesc('received_at')
+            ->orderByDesc('id')
+            ->limit(15)
+            ->get();
+
+        $openApi = app(TikTokShopOpenApiService::class);
+        foreach ($events as $event) {
+            if (! is_array($event->payload)) {
+                continue;
+            }
+            $orderRow = $openApi->extractFirstOrder($event->payload);
+            if (is_array($orderRow) && $orderRow !== []) {
+                return $orderRow;
+            }
+        }
+
+        return null;
+    }
+
+    private function primeShadowForOrder(MarketplaceChannelOrder $order): void
+    {
+        $ref = trim((string) $order->order_ref);
+        if ($ref === '' || isset($this->shadowByOrderRef[$ref])) {
+            return;
+        }
+
+        if (! Schema::hasTable('marketplace_order_shadows')
+            || strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $this->shadowByOrderRef[$ref] = null;
+
+            return;
+        }
+
+        $this->shadowByOrderRef[$ref] = MarketplaceOrderShadow::query()
+            ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
+            ->where('external_order_sn', $ref)
+            ->first();
+    }
+
+    private function shadowForOrder(string $orderRef): ?MarketplaceOrderShadow
+    {
+        return $this->shadowByOrderRef[$orderRef] ?? null;
+    }
+
+    private function stripPaginationFromQuery(Builder $query): void
+    {
+        $query->getQuery()->limit = null;
+        $query->getQuery()->offset = null;
+    }
+}
