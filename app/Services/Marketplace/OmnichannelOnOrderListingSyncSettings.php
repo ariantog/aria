@@ -33,6 +33,26 @@ class OmnichannelOnOrderListingSyncSettings
         return (bool) config('marketplace.flexi.on_order_listing_sync', true);
     }
 
+    /**
+     * Hook 2: push sellable to other channels for old + new gudang after Shopee pickup realign.
+     * Requires master {@see crossChannelEnabled()} and this DB toggle (default off when unset).
+     */
+    public function pickupRealignCrossChannelEnabled(): bool
+    {
+        if (! $this->crossChannelEnabled()) {
+            return false;
+        }
+
+        if (! $this->settings->tableExists()) {
+            return false;
+        }
+
+        return $this->settings->getString(
+            OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC_SHOPEE_PICKUP_REALIGN,
+            '0',
+        ) === '1';
+    }
+
     public function __construct(
         private OmnichannelSettingStore $settings,
     ) {}

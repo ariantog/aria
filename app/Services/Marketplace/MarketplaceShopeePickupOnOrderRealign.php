@@ -16,6 +16,7 @@ class MarketplaceShopeePickupOnOrderRealign
 {
     public function __construct(
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
+        private OmnichannelOnOrderCrossChannelListingSync $crossChannelListingSync,
     ) {}
 
     public function enabledForOrder(MarketplaceChannelOrder $order): bool
@@ -73,24 +74,41 @@ class MarketplaceShopeePickupOnOrderRealign
         }
 
         try {
-            return $this->realignReservations($order, $fromWarehouseId, $toWarehouseId);
+            $itemIds = $this->realignReservations($order, $fromWarehouseId, $toWarehouseId);
+            if (is_string($itemIds)) {
+                return $itemIds;
+            }
+
+            if ($itemIds !== []) {
+                $this->runCrossChannelListingSyncAfterRealign(
+                    $order,
+                    $fromWarehouseId,
+                    $toWarehouseId,
+                    $itemIds,
+                );
+            }
+
+            return null;
         } catch (Throwable $e) {
             return $e->getMessage();
         }
     }
 
+    /**
+     * @return list<int>|non-empty-string Moved item ids, or error message
+     */
     private function realignReservations(
         MarketplaceChannelOrder $order,
         int $fromWarehouseId,
         int $toWarehouseId,
-    ): ?string {
+    ): array|string {
         if (! Schema::hasTable('marketplace_on_order_reservations')) {
-            return null;
+            return [];
         }
 
         $orderRef = trim((string) $order->order_ref);
         if ($orderRef === '') {
-            return null;
+            return [];
         }
 
         $stale = MarketplaceOnOrderReservation::query()
@@ -100,12 +118,14 @@ class MarketplaceShopeePickupOnOrderRealign
             ->get();
 
         if ($stale->isEmpty()) {
-            return null;
+            return [];
         }
 
         if (! Schema::hasColumn('warehouse_item', 'on_order')) {
             return 'Reservasi on_order masih di gudang lama; kolom on_order tidak tersedia untuk realign.';
         }
+
+        $movedItemIds = [];
 
         foreach ($stale as $reservation) {
             $qty = (float) $reservation->qty;
@@ -139,8 +159,40 @@ class MarketplaceShopeePickupOnOrderRealign
 
             WarehouseItem::applyOnOrderDelta($toWarehouseId, $itemId, $qty);
             $reservation->delete();
+            $movedItemIds[] = $itemId;
         }
 
-        return null;
+        return array_values(array_unique(array_map('intval', $movedItemIds)));
+    }
+
+    /**
+     * @param  list<int>  $itemIds
+     */
+    private function runCrossChannelListingSyncAfterRealign(
+        MarketplaceChannelOrder $order,
+        int $fromWarehouseId,
+        int $toWarehouseId,
+        array $itemIds,
+    ): void {
+        $shopRef = trim((string) ($order->shop_ref ?? ''));
+        $orderRef = trim((string) ($order->order_ref ?? ''));
+
+        try {
+            $this->crossChannelListingSync->pushAfterPickupRealign(
+                MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                $shopRef !== '' ? $shopRef : null,
+                $fromWarehouseId,
+                $toWarehouseId,
+                $itemIds,
+                $orderRef !== '' ? $orderRef : null,
+            );
+        } catch (Throwable $e) {
+            Log::warning('Shopee pickup realign cross-channel listing sync failed', [
+                'order_ref' => $orderRef !== '' ? $orderRef : null,
+                'from_warehouse_id' => $fromWarehouseId,
+                'to_warehouse_id' => $toWarehouseId,
+                'message' => $e->getMessage(),
+            ]);
+        }
     }
 }

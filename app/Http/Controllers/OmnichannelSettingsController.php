@@ -112,6 +112,10 @@ class OmnichannelSettingsController extends Controller
         );
         $onOrderCrossChannelListingSync = app(OmnichannelOnOrderListingSyncSettings::class)
             ->crossChannelEnabled();
+        $onOrderPickupRealignCrossChannelListingSync = $settings->getString(
+            OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC_SHOPEE_PICKUP_REALIGN,
+            '0',
+        ) === '1';
         $flexiPostMoveSync = app(OmnichannelFlexiStagingMovePostSyncSettings::class);
         $flexiStagingMoveSyncJubelio = $flexiPostMoveSync->jubelioEnabled();
         $flexiStagingMoveSyncTiktok = $flexiPostMoveSync->tiktokEnabled();
@@ -147,6 +151,7 @@ class OmnichannelSettingsController extends Controller
             'tokopediaNotes' => $tokopediaNotes ?? '',
             'flexiStagingWarehouseId' => $flexiStagingWarehouseId,
             'onOrderCrossChannelListingSync' => $onOrderCrossChannelListingSync,
+            'onOrderPickupRealignCrossChannelListingSync' => $onOrderPickupRealignCrossChannelListingSync,
             'flexiStagingMoveSyncJubelio' => $flexiStagingMoveSyncJubelio,
             'flexiStagingMoveSyncTiktok' => $flexiStagingMoveSyncTiktok,
             'physicalWarehouses' => $physicalWarehouses,
@@ -309,11 +314,16 @@ class OmnichannelSettingsController extends Controller
 
         $validated = $request->validate([
             'on_order_cross_channel_listing_sync' => ['required', 'in:0,1'],
+            'on_order_cross_channel_listing_sync_shopee_pickup_realign' => ['required', 'in:0,1'],
         ]);
 
         $settings->set(
             OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC,
             $validated['on_order_cross_channel_listing_sync'] === '1' ? '1' : '0',
+        );
+        $settings->set(
+            OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC_SHOPEE_PICKUP_REALIGN,
+            $validated['on_order_cross_channel_listing_sync_shopee_pickup_realign'] === '1' ? '1' : '0',
         );
 
         return redirect()
