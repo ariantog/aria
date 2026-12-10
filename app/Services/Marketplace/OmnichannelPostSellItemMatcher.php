@@ -169,6 +169,15 @@ class OmnichannelPostSellItemMatcher
                 $shopRef !== '' ? $shopRef : null,
             );
 
+            if ($item === null && $sku !== '') {
+                $item = $this->marketplaceLinkResolver->resolveShopeeItemForSellerSku(
+                    $shopeeItemId,
+                    $shopeeModelId,
+                    $sku,
+                    $shopRef !== '' ? $shopRef : null,
+                );
+            }
+
             if ($item === null) {
                 if ($shopeeModelId > 0) {
                     return ['error' => 'SKU belum terhubung Shopee: model_id '.$shopeeModelId.' (item_id '.$shopeeItemId.').', 'item' => null];
