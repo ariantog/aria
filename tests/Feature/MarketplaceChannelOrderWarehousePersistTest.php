@@ -387,6 +387,13 @@ it('replays shopee webhook with array pickup and overwrites wtc before post', fu
     expect($order)->not->toBeNull()
         ->and($order->platform_location_id)->toBe('ID00XPBYZ')
         ->and((int) $order->aria_warehouse_id)->toBe($citos->id);
+
+    $log = is_array($order->warehouse_relocation_log) ? $order->warehouse_relocation_log : [];
+    expect($log)->not->toBeEmpty()
+        ->and((int) ($log[0]['prev_aria_warehouse_id'] ?? 0))->toBe($wtc->id)
+        ->and((int) ($log[0]['aria_warehouse_id'] ?? 0))->toBe($citos->id)
+        ->and($log[0]['prev_platform_location_id'] ?? null)->toBe('ID00UUL4Z')
+        ->and($log[0]['platform_location_id'] ?? null)->toBe('ID00XPBYZ');
 });
 
 it('parses json string product_location_id array on shopee webhook item_list', function () {

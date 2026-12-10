@@ -20,6 +20,7 @@ class MarketplaceChannelOrderWarehousePersist
         private MarketplaceWarehouseSyncResolver $warehouseSyncResolver,
         private MarketplaceShippingAgentResolver $shippingAgentResolver,
         private ShopeeSyncWarehouseResolver $shopeeSyncWarehouseResolver,
+        private MarketplaceChannelOrderWarehouseRelocation $warehouseRelocation,
     ) {}
 
     public function hasPersistedWarehouseSnapshot(MarketplaceChannelOrder $order): bool
@@ -237,6 +238,19 @@ class MarketplaceChannelOrderWarehousePersist
         if ($resolved === $current) {
             return false;
         }
+
+        $previousPlatformLocationId = $this->hasPlatformLocationColumn()
+            ? (string) ($order->platform_location_id ?? '')
+            : '';
+        $this->warehouseRelocation->recordPickupRelocation(
+            $order,
+            $current,
+            $previousPlatformLocationId !== '' ? $previousPlatformLocationId : null,
+            $resolved,
+            $this->hasPlatformLocationColumn()
+                ? $this->normalizePlatformLocationForLog($order->platform_location_id ?? null)
+                : null,
+        );
 
         $order->aria_warehouse_id = $resolved;
         if ($save) {
@@ -461,11 +475,19 @@ class MarketplaceChannelOrderWarehousePersist
         }
 
         $dirty = false;
+        $relocationPreviousCaptured = false;
+        $relocationPrevAria = 0;
+        $relocationPrevLoc = null;
 
         if ($warehouseId > 0 && $this->hasAriaWarehouseColumn()) {
             $currentAria = (int) ($order->aria_warehouse_id ?? 0);
             if ($shopeePickupAuthoritative || $currentAria <= 0) {
                 if ($currentAria !== $warehouseId) {
+                    if ($shopeePickupAuthoritative && ! $relocationPreviousCaptured) {
+                        $relocationPrevAria = $currentAria;
+                        $relocationPrevLoc = $this->normalizePlatformLocationForLog($order->platform_location_id ?? null);
+                        $relocationPreviousCaptured = true;
+                    }
                     $order->aria_warehouse_id = $warehouseId;
                     $dirty = true;
                 }
@@ -476,10 +498,25 @@ class MarketplaceChannelOrderWarehousePersist
             $currentLoc = strtoupper(trim((string) ($order->platform_location_id ?? '')));
             if ($shopeePickupAuthoritative || $currentLoc === '') {
                 if ($currentLoc !== $platformLocationId) {
+                    if ($shopeePickupAuthoritative && ! $relocationPreviousCaptured) {
+                        $relocationPrevAria = (int) ($order->aria_warehouse_id ?? 0);
+                        $relocationPrevLoc = $currentLoc !== '' ? $currentLoc : null;
+                        $relocationPreviousCaptured = true;
+                    }
                     $order->platform_location_id = $platformLocationId;
                     $dirty = true;
                 }
             }
+        }
+
+        if ($shopeePickupAuthoritative && $relocationPreviousCaptured) {
+            $this->warehouseRelocation->recordPickupRelocation(
+                $order,
+                $relocationPrevAria,
+                $relocationPrevLoc,
+                (int) ($order->aria_warehouse_id ?? 0),
+                $this->normalizePlatformLocationForLog($order->platform_location_id ?? null),
+            );
         }
 
         if (filled($platformWarehouseId) && $this->hasPlatformWarehouseColumn()) {
@@ -517,6 +554,17 @@ class MarketplaceChannelOrderWarehousePersist
         }
 
         return $dirty;
+    }
+
+    private function normalizePlatformLocationForLog(mixed $value): ?string
+    {
+        if (! filled($value)) {
+            return null;
+        }
+
+        $normalized = strtoupper(trim((string) $value));
+
+        return $normalized !== '' ? $normalized : null;
     }
 
     private function orderHasPersistedShopeePickupKey(MarketplaceChannelOrder $order): bool
