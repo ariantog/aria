@@ -86,6 +86,70 @@ it('blocks adding a shopee pair already owned by another sku', function () {
         ->and($result['message'] ?? '')->toContain('OWNER-SHP');
 });
 
+it('deletes the sole primary shopee link and clears item columns', function () {
+    $item = Item::factory()->create([
+        'code' => 'DEL-PRIMARY-ONLY',
+        'shopee_item_id' => 601001,
+        'shopee_model_id' => 501001,
+    ]);
+
+    $main = ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => 601001,
+        'shopee_model_id' => 501001,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $item->id,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    $deleted = app(ItemMarketplaceLinkManageService::class)->deleteLink($item, (int) $main->id);
+
+    expect($deleted['ok'])->toBeTrue()
+        ->and(ItemMarketplaceLink::query()->where('item_id', (int) $item->id)->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)->exists())->toBeFalse()
+        ->and($item->fresh()->shopee_item_id)->toBeNull()
+        ->and($item->fresh()->shopee_model_id)->toBeNull();
+});
+
+it('deleting primary shopee link promotes the next row by id', function () {
+    $item = Item::factory()->create([
+        'code' => 'DEL-PRIMARY-PROMO',
+        'shopee_item_id' => 701001,
+        'shopee_model_id' => 601001,
+    ]);
+
+    $wrongPrimary = ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => 701001,
+        'shopee_model_id' => 601001,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $item->id,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+    $correct = ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => 701002,
+        'shopee_model_id' => 601002,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $item->id,
+        'label' => 'fixed',
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    $deleted = app(ItemMarketplaceLinkManageService::class)->deleteLink($item, (int) $wrongPrimary->id);
+
+    expect($deleted['ok'])->toBeTrue()
+        ->and(ItemMarketplaceLink::query()->whereKey($wrongPrimary->id)->exists())->toBeFalse()
+        ->and(ItemMarketplaceLink::query()->whereKey($correct->id)->exists())->toBeTrue()
+        ->and((int) $item->fresh()->shopee_item_id)->toBe(701002)
+        ->and((int) $item->fresh()->shopee_model_id)->toBe(601002);
+});
+
 it('deletes one link row and keeps sibling rows on the sku', function () {
     $item = Item::factory()->create([
         'code' => 'DEL-ONE',
@@ -176,6 +240,62 @@ it('stores and destroys shopee links through item show routes', function () {
         ->assertSessionHas('success');
 
     expect(ItemMarketplaceLink::query()->whereKey($promoRow->id)->exists())->toBeFalse();
+});
+
+it('shows delete for sole utama shopee link on shopee tab', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo(['items-edit', 'shopee-stock-view']);
+
+    $item = Item::factory()->create([
+        'shopee_item_id' => 88001,
+        'shopee_model_id' => 99001,
+    ]);
+
+    $main = ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => 88001,
+        'shopee_model_id' => 99001,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $item->id,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('items.shopee', $item))
+        ->assertOk()
+        ->assertSee('data-testid="item-marketplace-shopee-link-delete-'.$main->id.'"', false);
+});
+
+it('destroys sole utama shopee link from shopee tab route', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo(['items-edit', 'shopee-stock-view']);
+
+    $item = Item::factory()->create([
+        'code' => 'HTTP-DEL-UTAMA',
+        'shopee_item_id' => 44081,
+        'shopee_model_id' => 55091,
+    ]);
+
+    $main = ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => 44081,
+        'shopee_model_id' => 55091,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $item->id,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    $this->actingAs($user)
+        ->post(route('items.marketplace-links.destroy', [$item, $main->id]))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    expect(ItemMarketplaceLink::query()->whereKey($main->id)->exists())->toBeFalse()
+        ->and($item->fresh()->shopee_item_id)->toBeNull();
 });
 
 it('shows additional shopee listings panel on shopee tab when user can edit and view shopee', function () {
