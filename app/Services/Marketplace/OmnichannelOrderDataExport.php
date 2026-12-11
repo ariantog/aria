@@ -63,6 +63,7 @@ class OmnichannelOrderDataExport
         private OmnichannelOrderDataExportStatusMapper $statusMapper,
         private MarketplaceWebhookShopWarehouseResolver $shopResolver,
         private OmnichannelUserWarehouseScope $warehouseScope,
+        private MarketplaceShippingAgentResolver $shippingAgentResolver,
     ) {}
 
     /**
@@ -178,7 +179,12 @@ class OmnichannelOrderDataExport
         $phone = $this->buyerPhoneFor($channel, $shopeeRow, $tiktokRow);
         $exportChannel = $this->exportChannelLabel($order);
         $status = $this->statusMapper->map($order);
-        $kurir = trim((string) ($order->shipping_agent ?? ''));
+        $kurir = $this->shippingAgentResolver->resolveKurirForExport(
+            $channel,
+            $shopeeRow,
+            $tiktokRow,
+            filled($order->shipping_agent ?? null) ? (string) $order->shipping_agent : null,
+        );
 
         foreach ($moneyLines as $index => $money) {
             $line = $catalog[$index] ?? null;

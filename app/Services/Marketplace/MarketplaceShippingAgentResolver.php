@@ -31,6 +31,21 @@ class MarketplaceShippingAgentResolver
      */
     public function extractFromShopeeDetail(array $orderRow): ?string
     {
+        $display = $this->extractDisplayFromShopeeDetail($orderRow);
+        if ($display === null) {
+            return null;
+        }
+
+        return $this->normalizeForFilter($display);
+    }
+
+    /**
+     * Shopee courier label for export / human display — keeps marketplace wording (e.g. SPX Instant).
+     *
+     * @param  array<string, mixed>  $orderRow
+     */
+    public function extractDisplayFromShopeeDetail(array $orderRow): ?string
+    {
         $fromRow = $this->stringFromKeys($orderRow, [
             'shipping_carrier',
             'shipping_carrier_name',
@@ -39,7 +54,7 @@ class MarketplaceShippingAgentResolver
             'logistics_channel_name',
         ]);
         if ($fromRow !== null) {
-            return $this->normalizeForFilter($fromRow);
+            return $this->normalizeForDisplay($fromRow);
         }
 
         $packages = $orderRow['package_list'] ?? null;
@@ -56,7 +71,7 @@ class MarketplaceShippingAgentResolver
                     'shipping_provider',
                 ]);
                 if ($fromPkg !== null) {
-                    return $this->normalizeForFilter($fromPkg);
+                    return $this->normalizeForDisplay($fromPkg);
                 }
             }
         }
@@ -113,6 +128,21 @@ class MarketplaceShippingAgentResolver
      */
     public function extractFromTikTokDetail(array $orderPayload): ?string
     {
+        $display = $this->extractDisplayFromTikTokDetail($orderPayload);
+        if ($display === null) {
+            return null;
+        }
+
+        return $this->normalizeForFilter($display);
+    }
+
+    /**
+     * TikTok courier label for export / human display — prefers provider name over generic instant bucket.
+     *
+     * @param  array<string, mixed>  $orderPayload
+     */
+    public function extractDisplayFromTikTokDetail(array $orderPayload): ?string
+    {
         $order = $this->unwrapTikTokOrder($orderPayload);
         if ($order === null) {
             return null;
@@ -121,25 +151,56 @@ class MarketplaceShippingAgentResolver
         foreach (['delivery_option_name', 'shipping_provider_name', 'shipping_provider'] as $key) {
             $value = $this->stringFromKeys($order, [$key]);
             if ($value !== null) {
-                return $this->normalizeForFilter($value);
+                return $this->normalizeForDisplay($value);
             }
         }
 
         $deliveryOption = strtolower(trim((string) ($order['delivery_option'] ?? '')));
         $deliveryType = strtolower(trim((string) ($order['delivery_type'] ?? '')));
         if ($deliveryOption !== '' && (str_contains($deliveryOption, 'instant') || str_contains($deliveryOption, 'same_day'))) {
-            return $this->normalizeForFilter('Instant');
+            return $this->normalizeForDisplay('Instant');
         }
         if ($deliveryType !== '' && (str_contains($deliveryType, 'instant') || str_contains($deliveryType, 'same_day'))) {
-            return $this->normalizeForFilter('Instant');
+            return $this->normalizeForDisplay('Instant');
         }
 
         $providerId = trim((string) ($order['shipping_provider_id'] ?? ''));
         if ($providerId !== '') {
-            return $this->normalizeForFilter($providerId);
+            return $this->normalizeForDisplay($providerId);
         }
 
         return null;
+    }
+
+    /**
+     * Kurir column for CTS export: full marketplace label when detail payload is available.
+     *
+     * @param  array<string, mixed>|null  $shopeeOrderRow
+     * @param  array<string, mixed>|null  $tiktokOrderRow
+     */
+    public function resolveKurirForExport(
+        string $channel,
+        ?array $shopeeOrderRow,
+        ?array $tiktokOrderRow,
+        ?string $storedShippingAgent,
+    ): string {
+        $channel = strtolower(trim($channel));
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && is_array($shopeeOrderRow)) {
+            $fromDetail = $this->extractDisplayFromShopeeDetail($shopeeOrderRow);
+            if (filled($fromDetail)) {
+                return $fromDetail;
+            }
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK && is_array($tiktokOrderRow)) {
+            $fromDetail = $this->extractDisplayFromTikTokDetail($tiktokOrderRow);
+            if (filled($fromDetail)) {
+                return $fromDetail;
+            }
+        }
+
+        return trim((string) ($storedShippingAgent ?? ''));
     }
 
     /**
@@ -155,6 +216,17 @@ class MarketplaceShippingAgentResolver
             MarketplaceWebhookRecorder::CHANNEL_TIKTOK => $this->extractFromTikTokDetail($payload),
             default => null,
         };
+    }
+
+    public function normalizeForDisplay(?string $raw): ?string
+    {
+        if ($raw === null) {
+            return null;
+        }
+
+        $raw = trim(preg_replace('/\s+/u', ' ', $raw) ?? '');
+
+        return $raw === '' ? null : $raw;
     }
 
     public function normalizeForFilter(?string $raw): ?string

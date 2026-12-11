@@ -39,7 +39,7 @@ it('exports xlsx with cts headers and a linked shopee line row', function () {
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
         'order_status' => 'PROCESSED',
-        'shipping_agent' => 'SPX Standard',
+        'shipping_agent' => 'Instant',
         'aria_warehouse_id' => $warehouse->id,
         'last_event_at' => now(),
         'first_received_at' => now()->subHour(),
@@ -72,6 +72,7 @@ it('exports xlsx with cts headers and a linked shopee line row', function () {
                     [
                         'order_sn' => $orderRef,
                         'order_status' => 'PROCESSED',
+                        'shipping_carrier' => 'SPX Standard',
                         'total_amount' => 109000,
                         'buyer_username' => 'Test Buyer',
                         'recipient_address' => [
@@ -124,9 +125,104 @@ it('exports xlsx with cts headers and a linked shopee line row', function () {
         ->and((string) $sheet->getCell('C2')->getValue())->toBe($orderRef)
         ->and((string) $sheet->getCell('D2')->getValue())->toBe('GLOVE-01-LAVENDER-S')
         ->and((string) $sheet->getCell('E2')->getValue())->toBe('SHOPEE')
+        ->and((string) $sheet->getCell('J2')->getValue())->toBe('SPX Standard')
         ->and((string) $sheet->getCell('K2')->getValue())->toBe('PROCESSING')
         ->and((int) $sheet->getCell('L2')->getValue())->toBe(1)
         ->and((float) $sheet->getCell('V2')->getValue())->toBe(109000.0);
+});
+
+it('exports full kurir label from shopee shadow when stored shipping_agent is normalized instant', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
+    $item = Item::factory()->create([
+        'code' => 'GLOVE-02-BLUE-M',
+        'shopee_item_id' => 7101,
+        'shopee_model_id' => 7102,
+    ]);
+
+    $orderRef = '261209EXPORT02';
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => '9002',
+        'order_status' => 'PROCESSED',
+        'shipping_agent' => 'Instant',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => '2026-11-25 11:00:00',
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => $orderRef,
+        'shop_id' => 9002,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'GLOVE-02-BLUE-M',
+                    'qty' => 1,
+                    'amount' => 99000,
+                    'shopee_item_id' => 7101,
+                    'shopee_model_id' => 7102,
+                ],
+            ],
+            'line_count' => 1,
+            'total_amount' => 99000,
+        ],
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'order_status' => 'PROCESSED',
+                        'shipping_carrier' => 'SPX Instant',
+                        'total_amount' => 99000,
+                        'item_list' => [
+                            [
+                                'model_sku' => 'GLOVE-02-BLUE-M',
+                                'model_quantity_purchased' => 1,
+                                'model_discounted_price' => 99000,
+                                'item_id' => 7101,
+                                'model_id' => 7102,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $response = $this->actingAs($this->admin)
+        ->get(route('omnichannel.export-data.download', [
+            'date_from' => '2026-11-20',
+            'date_to' => '2026-11-25',
+            'channel' => 'shopee',
+            'ops_bucket' => 'all',
+        ]));
+
+    $response->assertOk();
+
+    $tmp = tempnam(sys_get_temp_dir(), 'cts-export-kurir-').'.xlsx';
+    file_put_contents($tmp, $response->streamedContent());
+    $sheet = IOFactory::load($tmp)->getSheetByName('Data1');
+    unlink($tmp);
+
+    expect($sheet)->not->toBeNull();
+
+    $kurirCell = null;
+    for ($row = 2; $row <= (int) $sheet->getHighestRow(); $row++) {
+        if ((string) $sheet->getCell('C'.$row)->getValue() === $orderRef) {
+            $kurirCell = (string) $sheet->getCell('J'.$row)->getValue();
+            break;
+        }
+    }
+
+    expect($kurirCell)->toBe('SPX Instant');
 });
 
 it('renders export data page for orders users', function () {
