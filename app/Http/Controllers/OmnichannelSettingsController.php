@@ -314,17 +314,19 @@ class OmnichannelSettingsController extends Controller
 
         $validated = $request->validate([
             'on_order_cross_channel_listing_sync' => ['required', 'in:0,1'],
-            'on_order_cross_channel_listing_sync_shopee_pickup_realign' => ['required', 'in:0,1'],
+            'on_order_cross_channel_listing_sync_shopee_pickup_realign' => ['nullable', 'in:0,1'],
         ]);
 
         $settings->set(
             OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC,
             $validated['on_order_cross_channel_listing_sync'] === '1' ? '1' : '0',
         );
-        $settings->set(
-            OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC_SHOPEE_PICKUP_REALIGN,
-            $validated['on_order_cross_channel_listing_sync_shopee_pickup_realign'] === '1' ? '1' : '0',
-        );
+        if ($request->has('on_order_cross_channel_listing_sync_shopee_pickup_realign')) {
+            $settings->set(
+                OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC_SHOPEE_PICKUP_REALIGN,
+                ($validated['on_order_cross_channel_listing_sync_shopee_pickup_realign'] ?? '0') === '1' ? '1' : '0',
+            );
+        }
 
         return redirect()
             ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
