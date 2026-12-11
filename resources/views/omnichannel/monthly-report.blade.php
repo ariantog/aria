@@ -4,6 +4,7 @@
 
 @section('content')
 @php
+use App\Support\OmnichannelChannelOrderDetailUrl;
 require resource_path('views/partials/form-control-class-vars.php');
 $breadcrumbs = [
     ['title' => 'Omnichannel', 'href' => route('omnichannel.orders.index', ['view' => 'orders'])],
@@ -140,13 +141,31 @@ $btnOutline = 'inline-flex h-9 shrink-0 items-center justify-center rounded-lg b
             <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
                 @forelse($lineRows as $row)
                 @php
-                $detailUrl = route('omnichannel.orders.show', ['channel' => $row['channel_slug'], 'orderRef' => $row['order_ref']]);
+                $detailUrl = OmnichannelChannelOrderDetailUrl::pageUrl(
+                    (string) ($row['channel_slug'] ?? ''),
+                    (string) ($row['order_ref'] ?? ''),
+                    $row['commerce_platform'] ?? null,
+                );
                 @endphp
-                <tr>
+                <tr class="{{ $detailUrl ? 'cursor-pointer transition-colors hover:bg-gray-50/80 dark:hover:bg-gray-800/60' : '' }}"
+                    @if($detailUrl)
+                    tabindex="0"
+                    role="link"
+                    data-href="{{ $detailUrl }}"
+                    data-testid="omnichannel-monthly-report-row"
+                    onclick="window.location='{{ $detailUrl }}'"
+                    onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); window.location='{{ $detailUrl }}'; }"
+                    aria-label="Order {{ $row['order_ref'] }}, SKU {{ $row['sku'] }}"
+                    @endif
+                    >
                     <td class="{{ $td }} whitespace-nowrap text-gray-600">{{ $row['ordered_at']->format('Y-m-d H:i') }}</td>
                     <td class="{{ $td }} font-mono text-xs">{{ $row['invoice'] !== '' ? $row['invoice'] : '—' }}</td>
-                    <td class="{{ $td }}">
+                    <td class="{{ $td }}" onclick="event.stopPropagation()">
+                        @if($detailUrl)
                         <a href="{{ $detailUrl }}" class="font-mono text-xs text-blue-700 hover:underline dark:text-blue-400">{{ $row['order_ref'] }}</a>
+                        @else
+                        <span class="font-mono text-xs">{{ $row['order_ref'] }}</span>
+                        @endif
                     </td>
                     <td class="{{ $td }} font-mono text-xs">{{ $row['sku'] }}</td>
                     <td class="{{ $td }}">{{ $row['channel'] }}</td>

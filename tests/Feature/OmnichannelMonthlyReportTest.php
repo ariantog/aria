@@ -6,6 +6,7 @@ use App\Models\MarketplaceOrderShadow;
 use App\Models\User;
 use App\Services\Marketplace\OmnichannelOrderDataExport;
 use App\Services\PermissionGenerator;
+use App\Support\OmnichannelChannelOrderDetailUrl;
 
 beforeEach(function () {
     app(PermissionGenerator::class)->generateForModule('Omnichannel');
@@ -92,6 +93,9 @@ it('filters monthly report by year_month and shows a linked line row', function 
         ],
     ]);
 
+    $detailUrl = OmnichannelChannelOrderDetailUrl::pageUrl('shopee', $orderRef);
+    expect($detailUrl)->not->toBeNull();
+
     $this->actingAs($this->admin)
         ->get(route('omnichannel.monthly-report.index', ['year_month' => '2026-12']))
         ->assertOk()
@@ -99,6 +103,8 @@ it('filters monthly report by year_month and shows a linked line row', function 
         ->assertSee('GLOVE-01-LAVENDER-S')
         ->assertSee('J&T Express')
         ->assertSee('SHOPEE')
+        ->assertSee('data-href="'.e($detailUrl).'"', false)
+        ->assertSee('href="'.e($detailUrl).'"', false)
         ->assertDontSee('No linked line rows for this month and filter.');
 
     expect($item->code)->toBe('GLOVE-01-LAVENDER-S');
