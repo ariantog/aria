@@ -1,7 +1,10 @@
 <?php
 
+use App\Models\Addrbook;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceWarehouseSync;
 use App\Models\Setting;
+use Illuminate\Support\Facades\Schema;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\Shopee\ShopeeShippingDocumentService;
@@ -1188,4 +1191,93 @@ it('backfills marketplace shipping_agent when resolving AWB packages', function 
     $order = MarketplaceChannelOrder::query()->where('order_ref', $orderSn)->first();
     expect($order)->not->toBeNull()
         ->and($order->shipping_agent)->toBe('SPX Express');
+});
+
+it('does not persist fulfilment warehouse during Minta AWB package resolve', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'platform_location_id')) {
+        $this->markTestSkipped('platform_location_id column required');
+    }
+
+    $shopId = 100;
+    $orderSn = 'AWB-NO-WH-PERSIST';
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Gudang Asal']);
+    $otherWarehouse = Addrbook::factory()->warehouse()->create(['name' => 'Gudang Lain']);
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => (string) $shopId,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDZ',
+        'platform_warehouse_name' => 'Asal',
+        'warehouse_id' => $warehouse->id,
+    ]);
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => (string) $shopId,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDA',
+        'platform_warehouse_name' => 'Lain',
+        'warehouse_id' => $otherWarehouse->id,
+    ]);
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderSn,
+        'shop_ref' => (string) $shopId,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'aria_warehouse_id' => $warehouse->id,
+        'platform_location_id' => 'IDZ',
+    ]);
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderSn,
+                        'order_status' => 'PROCESSED',
+                        'shipping_carrier' => 'J&T Express',
+                        'item_list' => [
+                            [
+                                'product_location_id' => ['IDA'],
+                                'model_sku' => 'SKU-MOVE',
+                                'model_quantity_purchased' => 1,
+                            ],
+                        ],
+                        'package_list' => [],
+                    ],
+                ],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
+            'error' => '',
+            'response' => ['result_list' => []],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
+            'error' => '',
+            'response' => [
+                'result_list' => [
+                    [
+                        'order_sn' => $orderSn,
+                        'status' => 'READY',
+                    ],
+                ],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/create_shipping_document*' => Http::response([
+            'error' => '',
+            'response' => ['result_list' => []],
+        ]),
+    ]);
+
+    app(ShopeeShippingDocumentService::class)->prepareShippingDocumentsForShop($shopId, [$orderSn]);
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', $orderSn)->first();
+    expect($order)->not->toBeNull()
+        ->and((int) $order->aria_warehouse_id)->toBe($warehouse->id)
+        ->and($order->platform_location_id)->toBe('IDZ')
+        ->and($order->warehouse_relocation_log)->toBeNull();
 });
