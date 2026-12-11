@@ -22,6 +22,8 @@ class OmnichannelMarketplaceApiJsonService
         private ShopeeAdminOpenApiService $shopeeApi,
         private TikTokShopOpenApiService $tikTokOpenApi,
         private ShopeeOrderShadowRecorder $shopeeShadowRecorder,
+        private ShopeeShippingParameterSnapshot $shippingParameterSnapshot,
+        private \App\Services\Shopee\ShopeeShipOrderPayloadBuilder $shipOrderPayloadBuilder,
     ) {}
 
     /**
@@ -74,13 +76,24 @@ class OmnichannelMarketplaceApiJsonService
             ];
         }
 
+        $ariaPreview = $this->ariaShipOrderPreviewFromParameter($orderSn, $packageNumber, $body);
+        $shipBody = $this->shipOrderPayloadBuilder->fromShippingParameter($orderSn, $packageNumber, $body);
+        $this->shippingParameterSnapshot->persistForShopeeOrder(
+            $orderSn,
+            $packageNumber,
+            $query,
+            $body,
+            $shipBody,
+            'order_detail_api',
+        );
+
         return [
             'ok' => true,
             'fetched_at' => $fetchedAt,
             'source' => 'get_shipping_parameter',
             'body' => $body,
             'query' => $query,
-            'aria_ship_order_preview' => $this->ariaShipOrderPreviewFromParameter($orderSn, $packageNumber, $body),
+            'aria_ship_order_preview' => $ariaPreview,
         ];
     }
 
