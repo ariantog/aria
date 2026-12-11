@@ -43,3 +43,14 @@ it('extracts tiktok shipping provider and instant delivery', function () {
             'delivery_option' => 'INSTANT_DELIVERY',
         ]))->toBe('Instant');
 });
+
+it('keeps full courier wording for export while filters stay normalized', function () {
+    $resolver = app(MarketplaceShippingAgentResolver::class);
+
+    $row = ['shipping_carrier' => 'SPX Instant'];
+
+    expect($resolver->extractDisplayFromShopeeDetail($row))->toBe('SPX Instant')
+        ->and($resolver->extractFromShopeeDetail($row))->toBe('Instant')
+        ->and($resolver->resolveKurirForExport('shopee', $row, null, 'Instant'))->toBe('SPX Instant')
+        ->and($resolver->resolveKurirForExport('shopee', null, null, 'JNE'))->toBe('JNE');
+});
