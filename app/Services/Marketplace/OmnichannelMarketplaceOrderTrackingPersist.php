@@ -81,6 +81,8 @@ class OmnichannelMarketplaceOrderTrackingPersist
 
         $candidates = [
             $order['tracking_number'] ?? null,
+            $order['tracking_no'] ?? null,
+            $order['tracking_id'] ?? null,
         ];
 
         $packages = $order['packages'] ?? $order['package_list'] ?? [];
@@ -90,17 +92,33 @@ class OmnichannelMarketplaceOrderTrackingPersist
                     continue;
                 }
                 $candidates[] = $package['tracking_number'] ?? null;
+                $candidates[] = $package['tracking_no'] ?? null;
+                $candidates[] = $package['tracking_id'] ?? null;
             }
         }
 
-        foreach ($candidates as $value) {
-            $tracking = trim((string) $value);
-            if ($tracking !== '') {
-                return mb_substr($tracking, 0, 128);
+        $tracking = $this->firstNonEmptyTrackingCandidate($candidates);
+        if ($tracking !== '') {
+            return $tracking;
+        }
+
+        $pickupCandidates = [
+            $order['pick_up_code'] ?? null,
+            $order['pickup_code'] ?? null,
+            $order['collection_code'] ?? null,
+        ];
+        if (is_array($packages)) {
+            foreach ($packages as $package) {
+                if (! is_array($package)) {
+                    continue;
+                }
+                $pickupCandidates[] = $package['pick_up_code'] ?? null;
+                $pickupCandidates[] = $package['pickup_code'] ?? null;
+                $pickupCandidates[] = $package['collection_code'] ?? null;
             }
         }
 
-        return '';
+        return $this->firstNonEmptyTrackingCandidate($pickupCandidates);
     }
 
     /**
@@ -117,8 +135,29 @@ class OmnichannelMarketplaceOrderTrackingPersist
             return '';
         }
 
-        foreach (['tracking_number', 'tracking_no'] as $key) {
-            $tracking = trim((string) ($data[$key] ?? ''));
+        $tracking = $this->firstNonEmptyTrackingCandidate([
+            $data['tracking_number'] ?? null,
+            $data['tracking_no'] ?? null,
+            $data['tracking_id'] ?? null,
+        ]);
+        if ($tracking !== '') {
+            return $tracking;
+        }
+
+        return $this->firstNonEmptyTrackingCandidate([
+            $data['pick_up_code'] ?? null,
+            $data['pickup_code'] ?? null,
+            $data['collection_code'] ?? null,
+        ]);
+    }
+
+    /**
+     * @param  list<mixed>  $candidates
+     */
+    private function firstNonEmptyTrackingCandidate(array $candidates): string
+    {
+        foreach ($candidates as $value) {
+            $tracking = trim((string) $value);
             if ($tracking !== '') {
                 return mb_substr($tracking, 0, 128);
             }
