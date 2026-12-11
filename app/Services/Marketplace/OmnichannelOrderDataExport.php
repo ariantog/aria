@@ -194,7 +194,7 @@ class OmnichannelOrderDataExport
             'channel_slug' => strtolower((string) $order->channel),
             'commerce_platform' => $order->commerce_platform,
             'gudang' => (string) $row[6],
-            'kurir' => (string) $row[9],
+            'kurir' => $this->resolveKurirForOrder($order),
             'status' => (string) $row[10],
             'qty' => $row[11],
             'line_total' => $row[19],
@@ -299,12 +299,7 @@ class OmnichannelOrderDataExport
         $phone = $this->buyerPhoneFor($channel, $shopeeRow, $tiktokRow);
         $exportChannel = $this->exportChannelLabel($order);
         $status = $this->statusMapper->map($order);
-        $kurir = $this->shippingAgentResolver->resolveKurirForExport(
-            $channel,
-            $shopeeRow,
-            $tiktokRow,
-            filled($order->shipping_agent ?? null) ? (string) $order->shipping_agent : null,
-        );
+        $kurir = $this->resolveKurirForOrder($order, $shopeeRow, $tiktokRow);
 
         foreach ($moneyLines as $index => $money) {
             $line = $catalog[$index] ?? null;
@@ -496,6 +491,30 @@ class OmnichannelOrderDataExport
         $last = mb_substr($name, -1);
 
         return $first.str_repeat('*', max(1, mb_strlen($name) - 2)).$last;
+    }
+
+    /**
+     * Kurir label shared by CTS export and monthly report — prefers marketplace detail over stored normalized agent.
+     *
+     * @param  array<string, mixed>|null  $shopeeRow
+     * @param  array<string, mixed>|null  $tiktokRow
+     */
+    private function resolveKurirForOrder(
+        MarketplaceChannelOrder $order,
+        ?array $shopeeRow = null,
+        ?array $tiktokRow = null,
+    ): string {
+        $this->primeShadowForOrder($order);
+        $channel = strtolower((string) $order->channel);
+        $shopeeRow ??= $this->shopeeOrderRowFor($order);
+        $tiktokRow ??= $this->tiktokOrderRowFor($order);
+
+        return $this->shippingAgentResolver->resolveKurirForExport(
+            $channel,
+            $shopeeRow,
+            $tiktokRow,
+            filled($order->shipping_agent ?? null) ? (string) $order->shipping_agent : null,
+        );
     }
 
     /**
