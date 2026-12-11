@@ -2,11 +2,14 @@
 
 use App\Models\Addrbook;
 use App\Models\Item;
+use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\Shopeesync;
 use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Models\Omnichannel;
+use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceListingStockPusher;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelOnOrderCrossChannelListingSync;
@@ -230,6 +233,217 @@ it('does not push listing on duplicate reserve attempt', function () {
     $applicator->applyFromShopeeContext(66, 'DUP-RES', 'PROCESSED', ['item_list' => $lines], null, $warehouse->id);
 });
 
+it('does not push after pickup realign when realign listing toggle is off', function () {
+    app(OmnichannelSettingStore::class)->set(
+        OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC,
+        '1',
+    );
+
+    $oldWarehouse = Addrbook::factory()->warehouse()->create();
+    $newWarehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create(['code' => 'SKU-REALIGN-OFF']);
+
+    $pusher = Mockery::mock(MarketplaceListingStockPusher::class);
+    $pusher->shouldNotReceive('pushOnOrderCrossChannelTarget');
+    app()->instance(MarketplaceListingStockPusher::class, $pusher);
+
+    app(OmnichannelOnOrderCrossChannelListingSync::class)->pushAfterPickupRealign(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        '55',
+        $oldWarehouse->id,
+        $newWarehouse->id,
+        [(int) $item->id],
+        'REALIGN-LIST-OFF',
+    );
+});
+
+it('pushes both warehouses after pickup realign when toggles enabled', function () {
+    app(OmnichannelSettingStore::class)->set(
+        OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC,
+        '1',
+    );
+    app(OmnichannelSettingStore::class)->set(
+        OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC_SHOPEE_PICKUP_REALIGN,
+        '1',
+    );
+
+    $oldWarehouse = Addrbook::factory()->warehouse()->create();
+    $newWarehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create(['code' => 'SKU-REALIGN-ON']);
+
+    foreach ([$oldWarehouse, $newWarehouse] as $warehouse) {
+        MarketplaceWarehouseSync::query()->create([
+            'warehouse_id' => $warehouse->id,
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            'shop_ref' => 'peer-'.$warehouse->id,
+            'shop_cipher' => 'cipher-'.$warehouse->id,
+            'platform_warehouse_id' => 'w-'.$warehouse->id,
+        ]);
+    }
+
+    $pusher = Mockery::mock(MarketplaceListingStockPusher::class);
+    $pusher->shouldReceive('pushOnOrderCrossChannelTarget')->twice()->andReturn([
+        'pushed' => 1,
+        'skipped' => 0,
+        'errors' => [],
+    ]);
+    app()->instance(MarketplaceListingStockPusher::class, $pusher);
+
+    app(OmnichannelOnOrderCrossChannelListingSync::class)->pushAfterPickupRealign(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        '77',
+        $oldWarehouse->id,
+        $newWarehouse->id,
+        [(int) $item->id],
+        'REALIGN-LIST-ON',
+    );
+});
+
+it('does not listing sync on shopee pickup realign persist when realign toggle off', function () {
+    config(['marketplace.on_order.enabled' => true]);
+    app(OmnichannelSettingStore::class)->set(
+        OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC,
+        '1',
+    );
+
+    $wtc = Addrbook::factory()->warehouse()->create(['name' => 'Online - WTC']);
+    $citos = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS']);
+    $orderRef = '261210REALIGN-LIST-OFF';
+
+    foreach ([[$wtc, 'ID00UUL4Z'], [$citos, 'ID00XPBYZ']] as [$wh, $loc]) {
+        Shopeesync::create([
+            'warehouse_id' => $wh->id,
+            'shop_id' => 0,
+            'shopee_location_id' => $loc,
+            'shopee_warehouse_id' => $loc === 'ID00UUL4Z' ? 1497 : 100028423,
+            'shopee_warehouse_name' => $loc === 'ID00UUL4Z' ? 'WTC' : 'CITOS',
+        ]);
+    }
+
+    $item = Item::factory()->create(['code' => 'REALIGN-LIST-SKU']);
+    WarehouseItem::create([
+        'warehouse_id' => $wtc->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 1,
+    ]);
+    WarehouseItem::create([
+        'warehouse_id' => $citos->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 0,
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $wtc->id,
+        'item_id' => $item->id,
+        'qty' => 1,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '76610113',
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'platform_location_id' => 'ID00UUL4Z',
+        'aria_warehouse_id' => $wtc->id,
+    ]);
+
+    $pusher = Mockery::mock(MarketplaceListingStockPusher::class);
+    $pusher->shouldNotReceive('pushOnOrderCrossChannelTarget');
+    app()->instance(MarketplaceListingStockPusher::class, $pusher);
+
+    app(MarketplaceChannelOrderWarehousePersist::class)->persistFromDetail($order, [
+        'item_list' => [
+            ['product_location_id' => ['ID00XPBYZ']],
+        ],
+    ]);
+});
+
+it('listing syncs both warehouses on shopee pickup realign persist when realign toggle on', function () {
+    config(['marketplace.on_order.enabled' => true]);
+    app(OmnichannelSettingStore::class)->set(
+        OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC,
+        '1',
+    );
+    app(OmnichannelSettingStore::class)->set(
+        OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC_SHOPEE_PICKUP_REALIGN,
+        '1',
+    );
+
+    $wtc = Addrbook::factory()->warehouse()->create(['name' => 'Online - WTC']);
+    $citos = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS']);
+    $orderRef = '261210REALIGN-LIST-ON';
+
+    foreach ([[$wtc, 'ID00UUL4Z'], [$citos, 'ID00XPBYZ']] as [$wh, $loc]) {
+        Shopeesync::create([
+            'warehouse_id' => $wh->id,
+            'shop_id' => 0,
+            'shopee_location_id' => $loc,
+            'shopee_warehouse_id' => $loc === 'ID00UUL4Z' ? 1497 : 100028423,
+            'shopee_warehouse_name' => $loc === 'ID00UUL4Z' ? 'WTC' : 'CITOS',
+        ]);
+        MarketplaceWarehouseSync::query()->create([
+            'warehouse_id' => $wh->id,
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            'shop_ref' => 'tts-'.$wh->id,
+            'shop_cipher' => 'c-'.$wh->id,
+            'platform_warehouse_id' => 'w-'.$wh->id,
+        ]);
+    }
+
+    $item = Item::factory()->create(['code' => 'REALIGN-LIST-SKU-ON']);
+    WarehouseItem::create([
+        'warehouse_id' => $wtc->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 1,
+    ]);
+    WarehouseItem::create([
+        'warehouse_id' => $citos->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 0,
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $wtc->id,
+        'item_id' => $item->id,
+        'qty' => 1,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '76610113',
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'platform_location_id' => 'ID00UUL4Z',
+        'aria_warehouse_id' => $wtc->id,
+    ]);
+
+    $pusher = Mockery::mock(MarketplaceListingStockPusher::class);
+    $pusher->shouldReceive('pushOnOrderCrossChannelTarget')->twice()->andReturn([
+        'pushed' => 1,
+        'skipped' => 0,
+        'errors' => [],
+    ]);
+    app()->instance(MarketplaceListingStockPusher::class, $pusher);
+
+    app(MarketplaceChannelOrderWarehousePersist::class)->persistFromDetail($order, [
+        'item_list' => [
+            ['product_location_id' => ['ID00XPBYZ']],
+        ],
+    ]);
+});
+
 it('saves on order cross channel listing toggle from fulfillment settings', function () {
     $user = User::factory()->create(['id' => 901]);
     $user->givePermissionTo([
@@ -240,11 +454,16 @@ it('saves on order cross channel listing toggle from fulfillment settings', func
     $this->actingAs($user)
         ->post(route('omnichannel.settings.on-order-listing-sync.update'), [
             'on_order_cross_channel_listing_sync' => '1',
+            'on_order_cross_channel_listing_sync_shopee_pickup_realign' => '1',
         ])
         ->assertRedirect(route('omnichannel.settings.index', ['tab' => 'fulfillment']));
 
     expect(app(OmnichannelSettingStore::class)->getString(
         OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC,
     ))->toBe('1')
-        ->and(app(OmnichannelOnOrderListingSyncSettings::class)->crossChannelEnabled())->toBeTrue();
+        ->and(app(OmnichannelSettingStore::class)->getString(
+            OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC_SHOPEE_PICKUP_REALIGN,
+        ))->toBe('1')
+        ->and(app(OmnichannelOnOrderListingSyncSettings::class)->crossChannelEnabled())->toBeTrue()
+        ->and(app(OmnichannelOnOrderListingSyncSettings::class)->pickupRealignCrossChannelEnabled())->toBeTrue();
 });

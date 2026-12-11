@@ -17,6 +17,9 @@ class OmnichannelSettingStore
 
     public const KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC = 'on_order_cross_channel_listing_sync';
 
+    /** TikTok/Tokopedia listing follow-up after Shopee pickup gudang realign (hook 2). Unset = off. */
+    public const KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC_SHOPEE_PICKUP_REALIGN = 'on_order_cross_channel_listing_sync_shopee_pickup_realign';
+
     public const KEY_FLEXI_STAGING_MOVE_SYNC_JUBELIO = 'flexi_staging_move_sync_jubelio';
 
     public const KEY_FLEXI_STAGING_MOVE_SYNC_TIKTOK = 'flexi_staging_move_sync_tiktok';

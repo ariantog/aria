@@ -82,6 +82,46 @@ class OmnichannelOnOrderCrossChannelListingSync
     }
 
     /**
+     * Hook 2: after Shopee pickup moves on_order between gudang, refresh cross-channel sellable on both warehouses.
+     *
+     * @param  list<int>  $itemIds
+     * @return array{pushed: int, skipped: int, errors: list<string>}
+     */
+    public function pushAfterPickupRealign(
+        string $originChannel,
+        ?string $originShopRef,
+        int $oldWarehouseId,
+        int $newWarehouseId,
+        array $itemIds,
+        ?string $orderRef = null,
+    ): array {
+        $stats = ['pushed' => 0, 'skipped' => 0, 'errors' => []];
+
+        if (! $this->syncSettings->pickupRealignCrossChannelEnabled() || $itemIds === []) {
+            return $stats;
+        }
+
+        foreach ([$oldWarehouseId, $newWarehouseId] as $warehouseId) {
+            if ($warehouseId <= 0) {
+                continue;
+            }
+
+            $batch = $this->pushAfterReserve(
+                $originChannel,
+                $originShopRef,
+                $warehouseId,
+                $itemIds,
+                $orderRef,
+            );
+            $stats['pushed'] += $batch['pushed'];
+            $stats['skipped'] += $batch['skipped'];
+            $stats['errors'] = array_merge($stats['errors'], $batch['errors']);
+        }
+
+        return $stats;
+    }
+
+    /**
      * @return list<array{channel: string, shop_ref: string, shop_cipher: string, platform_location_id: string, platform_warehouse_id: string, warehouse_id: int, commerce_platform: string}>
      */
     public function targetsAfterReserve(string $originChannel, ?string $originShopRef, int $warehouseId): array
