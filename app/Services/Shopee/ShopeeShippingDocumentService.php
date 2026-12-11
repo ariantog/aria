@@ -1542,8 +1542,7 @@ class ShopeeShippingDocumentService
             return;
         }
 
-        $payload = $this->channelOrderWarehousePersist->shopeePersistPayloadFromOrderRow($orderRow);
-        $this->channelOrderWarehousePersist->persistFromDetail($order, $payload);
+        $this->channelOrderWarehousePersist->persistShopeeAwbLogisticsMetadataFromOrderRow($order, $orderRow);
     }
 
     /**
