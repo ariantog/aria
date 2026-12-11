@@ -192,6 +192,7 @@ class OmnichannelOrderDataExport
             'sku' => (string) $row[3],
             'channel' => (string) $row[4],
             'channel_slug' => strtolower((string) $order->channel),
+            'commerce_platform' => $order->commerce_platform,
             'gudang' => (string) $row[6],
             'kurir' => (string) $row[9],
             'status' => (string) $row[10],
