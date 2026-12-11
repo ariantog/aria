@@ -84,6 +84,7 @@ $breadcrumbs = [
             'flexiManualPost' => $flexiManualPost ?? null,
             'showDetailLink' => false,
             'canMarkFinished' => $canMarkFinished ?? false,
+            'showWarehouseRelocationProofJson' => (bool) auth()->user()?->is_superadmin,
         ])
     </div>
 

@@ -57,24 +57,83 @@ $apiDetail = $detail['api_detail'] ?? null;
         $warehouse = $detail['warehouse'] ?? [];
         $warehouseRelocation = $detail['warehouse_relocation'] ?? null;
     @endphp
-    @if(is_array($warehouseRelocation) && !empty($warehouseRelocation['latest_at_formatted']))
+    @php
+        $relocationTimeline = is_array($warehouseRelocation['entries'] ?? null)
+            ? $warehouseRelocation['entries']
+            : [];
+        $showRelocationTimeline = count($relocationTimeline) > 0;
+        $showRelocationProofJson = (bool) ($showWarehouseRelocationProofJson ?? false);
+    @endphp
+    @if($showRelocationTimeline)
     <div class="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-950"
-         data-testid="omnichannel-order-warehouse-relocation-warning">
-        <p class="font-semibold">Gudang berubah (ingest Shopee terbaru)</p>
-        <p class="mt-1 text-amber-900">
-            {{ $warehouseRelocation['latest_at_formatted'] }} —
-            <span class="font-medium">{{ $warehouseRelocation['from_aria_name'] ?? $warehouseRelocation['from_platform_label'] ?? '—' }}</span>
-            →
-            <span class="font-medium">{{ $warehouseRelocation['to_aria_name'] ?? $warehouseRelocation['to_platform_label'] ?? '—' }}</span>
-        </p>
-        @if(!empty($warehouseRelocation['from_platform_label']) || !empty($warehouseRelocation['to_platform_label']))
-        <p class="mt-0.5 font-mono text-[10px] text-amber-800">
-            Lokasi platform:
-            {{ $warehouseRelocation['from_platform_label'] ?? '—' }}
-            →
-            {{ $warehouseRelocation['to_platform_label'] ?? '—' }}
-        </p>
-        @endif
+         data-testid="omnichannel-order-warehouse-relocation-warning"
+         x-data="{ openEntry: {{ count($relocationTimeline) === 1 ? '0' : 'null' }} }">
+        <p class="font-semibold">Riwayat gudang berubah (ingest Shopee)</p>
+        <ul class="mt-2 space-y-2" data-testid="omnichannel-order-warehouse-relocation-timeline">
+            @foreach($relocationTimeline as $timelineIndex => $timelineEntry)
+            <li class="rounded border border-amber-200/90 bg-white/70 px-2 py-1.5 dark:border-amber-800 dark:bg-gray-900/30"
+                data-testid="omnichannel-order-warehouse-relocation-entry">
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                        <p class="font-medium text-amber-950">
+                            @if(!empty($timelineEntry['at_formatted']))
+                            <span class="text-amber-900">{{ $timelineEntry['at_formatted'] }}</span>
+                            <span class="text-amber-700">·</span>
+                            @endif
+                            <span>{{ $timelineEntry['from_aria_name'] ?? $timelineEntry['from_platform_label'] ?? '—' }}</span>
+                            <span class="text-amber-700">→</span>
+                            <span>{{ $timelineEntry['to_aria_name'] ?? $timelineEntry['to_platform_label'] ?? '—' }}</span>
+                        </p>
+                        @if(!empty($timelineEntry['from_platform_label']) || !empty($timelineEntry['to_platform_label']))
+                        <p class="mt-0.5 font-mono text-[10px] text-amber-800">
+                            Lokasi platform:
+                            {{ $timelineEntry['from_platform_label'] ?? '—' }}
+                            →
+                            {{ $timelineEntry['to_platform_label'] ?? '—' }}
+                        </p>
+                        @endif
+                        @if(!empty($timelineEntry['pickup_proof_before']) || !empty($timelineEntry['pickup_proof_after']))
+                        <p class="mt-1 text-[10px] text-amber-900"
+                           data-testid="omnichannel-order-warehouse-relocation-pickup-diff">
+                            <span class="font-semibold">Pickup Shopee:</span>
+                            <span class="{{ !empty($timelineEntry['pickup_proof_changed']) ? 'font-medium text-amber-950' : '' }}">
+                                {{ $timelineEntry['pickup_proof_before'] ?? '—' }}
+                                →
+                                {{ $timelineEntry['pickup_proof_after'] ?? '—' }}
+                            </span>
+                        </p>
+                        @endif
+                        @if(!empty($timelineEntry['proof_json_omitted']))
+                        <p class="mt-0.5 text-[10px] text-amber-800">Bukti JSON tidak disimpan (melebihi batas ukuran).</p>
+                        @endif
+                    </div>
+                    @if($showRelocationProofJson && !empty($timelineEntry['has_proof_json']))
+                    <button type="button"
+                            class="shrink-0 text-[10px] font-semibold uppercase text-amber-900 underline decoration-amber-400"
+                            data-testid="omnichannel-order-warehouse-relocation-entry-json-toggle"
+                            @click="openEntry = openEntry === {{ $timelineIndex }} ? null : {{ $timelineIndex }}">
+                        <span x-show="openEntry !== {{ $timelineIndex }}">JSON</span>
+                        <span x-show="openEntry === {{ $timelineIndex }}" x-cloak>Tutup</span>
+                    </button>
+                    @endif
+                </div>
+                @if($showRelocationProofJson && !empty($timelineEntry['has_proof_json']))
+                <div x-show="openEntry === {{ $timelineIndex }}" x-cloak
+                     class="mt-2 grid gap-2 border-t border-amber-100 pt-2 sm:grid-cols-2"
+                     data-testid="omnichannel-order-warehouse-relocation-proof-json">
+                    <div>
+                        <p class="text-[10px] font-semibold uppercase text-gray-500">Sebelum (before_json)</p>
+                        <pre class="mt-0.5 max-h-48 overflow-auto rounded border border-gray-200 bg-gray-50 p-2 font-mono text-[10px] text-gray-800 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200">{{ json_encode($timelineEntry['before_json'] ?? null, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</pre>
+                    </div>
+                    <div>
+                        <p class="text-[10px] font-semibold uppercase text-gray-500">Sesudah (after_json)</p>
+                        <pre class="mt-0.5 max-h-48 overflow-auto rounded border border-gray-200 bg-gray-50 p-2 font-mono text-[10px] text-gray-800 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200">{{ json_encode($timelineEntry['after_json'] ?? null, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) }}</pre>
+                    </div>
+                </div>
+                @endif
+            </li>
+            @endforeach
+        </ul>
     </div>
     @endif
     @if(!empty($warehouse['aria_name']) || !empty($warehouse['platform_label']) || !empty($warehouse['unmapped']))
