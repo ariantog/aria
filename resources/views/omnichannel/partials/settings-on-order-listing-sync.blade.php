@@ -19,7 +19,12 @@
         Table <code>omnichannel_settings</code> missing — run the omnichannel settings install migration before saving.
     </p>
     @else
-    <form method="post" action="{{ route('omnichannel.settings.on-order-listing-sync.update') }}" class="mt-4 flex flex-wrap items-end gap-3">
+    <form method="post" action="{{ route('omnichannel.settings.on-order-listing-sync.update') }}" class="mt-4 flex flex-wrap items-end gap-3"
+          x-data="{
+              masterEnabled: @js((bool) ($onOrderCrossChannelListingSync ?? false)),
+              canEdit: @js((bool) ($canEditLowStock ?? false)),
+              pickupInputDisabled() { return !this.canEdit || !this.masterEnabled; },
+          }">
         @csrf
         <div class="flex w-full flex-col gap-3">
             <label class="flex cursor-pointer items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
@@ -28,21 +33,31 @@
                        class="h-4 w-4 rounded border-gray-300 text-blue-700 focus:ring-blue-600"
                        @checked($onOrderCrossChannelListingSync ?? false)
                        @disabled(! ($canEditLowStock ?? false))
+                       @change="masterEnabled = $event.target.checked"
                        data-testid="omnichannel-settings-on-order-listing-sync-toggle">
                 <span>Enable on-order cross-channel listing sync</span>
             </label>
-            <label class="flex cursor-pointer items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
-                <input type="hidden" name="on_order_cross_channel_listing_sync_shopee_pickup_realign" value="0">
-                <input type="checkbox" name="on_order_cross_channel_listing_sync_shopee_pickup_realign" value="1"
-                       class="h-4 w-4 rounded border-gray-300 text-blue-700 focus:ring-blue-600"
-                       @checked($onOrderPickupRealignCrossChannelListingSync ?? false)
-                       @disabled(! ($canEditLowStock ?? false))
-                       data-testid="omnichannel-settings-on-order-listing-sync-pickup-realign-toggle">
-                <span>Sync listings after Shopee warehouse change (realign)</span>
-            </label>
-            <p class="text-[11px] text-gray-500 dark:text-gray-400">
-                When Shopee moves pickup gudang and reservations realign, push sellable to TikTok/Tokopedia on <strong>both</strong> the old and new gudang. Requires the master toggle above.
-            </p>
+            <div class="border-t border-gray-100 pt-3 dark:border-gray-700"
+                 data-testid="omnichannel-settings-on-order-listing-sync-pickup-realign-block">
+                <h3 class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                    Shopee pickup realign listing sync
+                </h3>
+                <label class="mt-2 flex cursor-pointer items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
+                    <input type="hidden" name="on_order_cross_channel_listing_sync_shopee_pickup_realign" value="0">
+                    <input type="checkbox" name="on_order_cross_channel_listing_sync_shopee_pickup_realign" value="1"
+                           class="h-4 w-4 rounded border-gray-300 text-blue-700 focus:ring-blue-600"
+                           @checked($onOrderPickupRealignCrossChannelListingSync ?? false)
+                           :disabled="pickupInputDisabled()"
+                           data-testid="omnichannel-settings-on-order-listing-sync-pickup-realign-toggle">
+                    <span>Sync TikTok/Tokopedia after Shopee warehouse change (realign)</span>
+                </label>
+                <p class="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
+                    When Shopee moves pickup gudang and reservations realign, push sellable to TikTok/Tokopedia on <strong>both</strong> the old and new gudang. Requires the master toggle above (greyed out when master is off).
+                </p>
+                <p class="mt-1 text-[10px] text-gray-400 dark:text-gray-500">
+                    Setting key: <code class="text-[10px]">on_order_cross_channel_listing_sync_shopee_pickup_realign</code>
+                </p>
+            </div>
         </div>
         @if($canEditLowStock ?? false)
         <button type="submit"
