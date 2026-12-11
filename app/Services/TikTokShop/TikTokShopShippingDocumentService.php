@@ -111,15 +111,20 @@ class TikTokShopShippingDocumentService
         $orderDetail = $this->fetchOrderDetailResponse($shopCipher, $orderId);
         $this->persistResolvedTrackingForOrderDetail($orderId, $orderDetail);
 
+        $needsShip = $this->orderDetailNeedsShipPackage($orderDetail);
+
         foreach ($this->extractPackageIdsFromOrder($orderDetail, $orderId) as $packageId) {
             $doc = $this->fetchShippingDocument($shopCipher, $packageId);
-            if ($doc !== null) {
-                $this->persistTrackingFromShippingDocumentJson($orderId, $doc['json'] ?? null);
 
-                continue;
+            if ($needsShip || $doc === null) {
+                $this->shipPackageWithRetry($shopCipher, $packageId, $orderDetail);
             }
 
-            $this->shipThenPollShippingDocument($shopCipher, $packageId, $orderDetail, $orderId);
+            if ($doc === null) {
+                $doc = $this->pollShippingDocument($shopCipher, $packageId);
+            }
+
+            $this->persistTrackingFromShippingDocumentJson($orderId, $doc['json'] ?? null);
         }
     }
 
@@ -480,6 +485,24 @@ class TikTokShopShippingDocumentService
             || str_contains($haystack, 'duplicate')
             || str_contains($haystack, 'arrange shipment failed')
             || str_contains($haystack, 'arrangement failed');
+    }
+
+    /**
+     * Minta AWB must call Ship Package while Partner API still reports AWAITING_SHIPMENT,
+     * even when GET shipping_documents already returns doc_url (instant / Tokopedia preview labels).
+     *
+     * @param  array<string, mixed>  $orderDetail
+     */
+    private function orderDetailNeedsShipPackage(array $orderDetail): bool
+    {
+        $order = $this->openApi->extractFirstOrder($orderDetail);
+        if ($order === null) {
+            return false;
+        }
+
+        $status = strtoupper(trim((string) ($order['order_status'] ?? $order['status'] ?? '')));
+
+        return $status === 'AWAITING_SHIPMENT';
     }
 
     /**

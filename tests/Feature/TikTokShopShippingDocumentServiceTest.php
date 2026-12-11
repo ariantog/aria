@@ -179,11 +179,64 @@ it('prepares label when arrange shipment fails but shipping document is availabl
         && $request->method() === 'POST');
 });
 
+it('ships package on minta prepare when doc url exists but order is still awaiting shipment', function (): void {
+    $orderId = '587723887523432361';
+    $packageId = 'PKG-INSTANT-TOKO';
+
+    $shipAttempted = false;
+    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderId, $packageId, &$shipAttempted) {
+        $url = (string) $request->url();
+
+        if (str_contains($url, '/order/202507/orders')) {
+            return Http::response([
+                'code' => 0,
+                'data' => [
+                    'orders' => [
+                        [
+                            'id' => $orderId,
+                            'order_status' => 'AWAITING_SHIPMENT',
+                            'commerce_platform' => 'TOKOPEDIA',
+                            'packages' => [['id' => $packageId]],
+                        ],
+                    ],
+                ],
+            ]);
+        }
+
+        if (str_contains($url, '/packages/'.$packageId.'/ship') && $request->method() === 'POST') {
+            $shipAttempted = true;
+
+            return Http::response(['code' => 0, 'message' => 'Success']);
+        }
+
+        if (str_contains($url, '/packages/'.$packageId.'/shipping_documents')) {
+            return Http::response([
+                'code' => 0,
+                'data' => [
+                    'doc_url' => 'https://label.tiktok.test/'.$packageId.'.pdf',
+                    'pick_up_code' => 'OE7127',
+                ],
+            ]);
+        }
+
+        return Http::response(['code' => 999, 'message' => 'unexpected '.$url], 400);
+    });
+
+    $service = app(TikTokShopShippingDocumentService::class);
+    $service->prepareShippingDocumentsForShop('test-shop-cipher', [$orderId]);
+
+    expect($shipAttempted)->toBeTrue();
+
+    Http::assertSent(fn ($request) => str_contains((string) $request->url(), '/packages/'.$packageId.'/ship')
+        && $request->method() === 'POST');
+});
+
 it('ships package then downloads shipping label pdf from doc_url', function (): void {
     $orderId = '5790123456789';
     $packageId = 'PKG-ABC-999';
 
-    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderId, $packageId) {
+    $shipAttempted = false;
+    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderId, $packageId, &$shipAttempted) {
         $url = (string) $request->url();
 
         if (str_contains($url, '/order/202507/orders')) {
@@ -202,6 +255,8 @@ it('ships package then downloads shipping label pdf from doc_url', function (): 
         }
 
         if (str_contains($url, '/packages/'.$packageId.'/ship') && $request->method() === 'POST') {
+            $shipAttempted = true;
+
             return Http::response(['code' => 0, 'message' => 'Success']);
         }
 
@@ -225,6 +280,8 @@ it('ships package then downloads shipping label pdf from doc_url', function (): 
     $service = app(TikTokShopShippingDocumentService::class);
 
     $service->prepareShippingDocumentsForShop('test-shop-cipher', [$orderId]);
+
+    expect($shipAttempted)->toBeTrue();
 
     $pdfs = $service->downloadPdfBatchesForShop('test-shop-cipher', [$orderId], assumeDocumentsPrepared: true);
 
