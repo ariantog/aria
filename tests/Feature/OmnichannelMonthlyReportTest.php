@@ -116,3 +116,95 @@ it('downloads csv with report headers for the selected month', function () {
     $lines = preg_split("/\r\n|\n|\r/", trim($response->streamedContent()));
     expect(str_getcsv($lines[0]))->toBe(OmnichannelOrderDataExport::REPORT_CSV_HEADERS);
 });
+
+it('filters monthly report to gudang pindah orders and shows relocation column', function () {
+    $this->admin->givePermissionTo('omnichannel-orders');
+
+    $wtc = Addrbook::factory()->warehouse()->create(['name' => 'WTC - Online']);
+    $citos = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
+    $item = Item::factory()->create([
+        'code' => 'FABRICBAND-04-WHITEMARBLE-LIGHT',
+        'shopee_item_id' => 91001,
+        'shopee_model_id' => 91002,
+    ]);
+
+    $movedRef = '261205RELOCMOVED';
+    $plainRef = '261205RELOCPLAIN';
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $movedRef,
+        'shop_ref' => '9201',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $citos->id,
+        'warehouse_relocation_log' => [
+            [
+                'at' => '2026-12-05T10:00:00+07:00',
+                'prev_aria_warehouse_id' => $wtc->id,
+                'prev_platform_location_id' => 'ID00UUL4Z',
+                'aria_warehouse_id' => $citos->id,
+                'platform_location_id' => 'ID00XPBYZ',
+            ],
+        ],
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => '2026-12-05 12:00:00',
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $plainRef,
+        'shop_ref' => '9202',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $citos->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => '2026-12-05 13:00:00',
+    ]);
+
+    foreach ([$movedRef, $plainRef] as $ref) {
+        MarketplaceOrderShadow::query()->create([
+            'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+            'external_order_sn' => $ref,
+            'shop_id' => 9201,
+            'channel_status' => 'PROCESSED',
+            'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+            'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+            'line_summary' => [
+                'lines' => [
+                    [
+                        'sku' => $item->code,
+                        'qty' => 1,
+                        'amount' => 100000,
+                        'shopee_item_id' => 91001,
+                        'shopee_model_id' => 91002,
+                    ],
+                ],
+                'line_count' => 1,
+                'total_amount' => 100000,
+            ],
+            'channel_payload' => [],
+        ]);
+    }
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.monthly-report.index', ['year_month' => '2026-12', 'gudang_pindah' => '1']))
+        ->assertOk()
+        ->assertSee($movedRef)
+        ->assertDontSee($plainRef)
+        ->assertSee('data-testid="omnichannel-monthly-report-gudang-pindah-ya"', false)
+        ->assertSee('WTC - Online → CITOS - Online');
+
+    $csv = $this->actingAs($this->admin)
+        ->get(route('omnichannel.monthly-report.download', ['year_month' => '2026-12', 'gudang_pindah' => '1']))
+        ->assertOk()
+        ->streamedContent();
+
+    $lines = preg_split("/\r\n|\n|\r/", trim($csv));
+    expect(count($lines))->toBeGreaterThanOrEqual(2);
+    $dataRow = str_getcsv($lines[1]);
+    expect($dataRow[2])->toBe($movedRef)
+        ->and($dataRow[count($dataRow) - 2])->toBe('Ya')
+        ->and($dataRow[count($dataRow) - 1])->toContain('WTC - Online')
+        ->and($dataRow[count($dataRow) - 1])->toContain('CITOS - Online');
+});

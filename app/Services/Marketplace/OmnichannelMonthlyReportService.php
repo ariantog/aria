@@ -21,6 +21,7 @@ class OmnichannelMonthlyReportService
      *     channel: string,
      *     warehouse_id: int,
      *     per_page: int,
+     *     gudang_pindah: bool,
      *     month_start: Carbon,
      *     month_end: Carbon,
      * }
@@ -52,12 +53,15 @@ class OmnichannelMonthlyReportService
 
         $warehouseId = max(0, (int) $request->query('warehouse_id', 0));
         $perPage = min(max((int) $request->query('per_page', 25), 10), 100);
+        $gudangPindahRaw = strtolower(trim((string) $request->query('gudang_pindah', '')));
+        $gudangPindah = in_array($gudangPindahRaw, ['1', 'true', 'yes', 'on'], true);
 
         return [
             'year_month' => sprintf('%04d-%02d', $year, $month),
             'channel' => $channel,
             'warehouse_id' => $warehouseId,
             'per_page' => $perPage,
+            'gudang_pindah' => $gudangPindah,
             'month_start' => $monthStart,
             'month_end' => $monthEnd,
         ];
@@ -83,6 +87,7 @@ class OmnichannelMonthlyReportService
             'channel' => $reportFilters['channel'] ?? 'all',
             'warehouse_id' => (int) ($reportFilters['warehouse_id'] ?? 0),
             'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ALL,
+            'gudang_pindah' => ! empty($reportFilters['gudang_pindah']) ? '1' : '',
         ]);
 
         return $this->inboxQuery->parseFilters($filterRequest);

@@ -61,8 +61,8 @@ class OmnichannelMonthlyReportController extends Controller
             $out = fopen('php://output', 'w');
             fputcsv($out, OmnichannelOrderDataExport::REPORT_CSV_HEADERS);
 
-            foreach ($export->rows($inboxFilters, $request->user()) as $row) {
-                fputcsv($out, $export->mapNumericRowToReportCsv($row));
+            foreach ($export->monthlyReportCsvRows($inboxFilters, $request->user()) as $row) {
+                fputcsv($out, $row);
             }
 
             fclose($out);

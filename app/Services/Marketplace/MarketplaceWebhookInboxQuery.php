@@ -127,6 +127,12 @@ class MarketplaceWebhookInboxQuery
 
         $listStatus = $this->listStatusFilter->resolveFromRequest($request, $view, $opsBucket, $sellPost);
 
+        $gudangPindah = false;
+        if ($view === 'orders') {
+            $gudangPindahRaw = strtolower(trim((string) $request->query('gudang_pindah', '')));
+            $gudangPindah = in_array($gudangPindahRaw, ['1', 'true', 'yes', 'on'], true);
+        }
+
         return [
             'channel' => $channel,
             'view' => $view,
@@ -145,6 +151,7 @@ class MarketplaceWebhookInboxQuery
             'awb_state' => $awbState,
             'list_status' => $listStatus,
             'list_status_tokens' => $listStatus['tokens'] ?? [],
+            'gudang_pindah' => $gudangPindah,
         ];
     }
 
@@ -195,6 +202,10 @@ class MarketplaceWebhookInboxQuery
 
         if (filled($filters['awb_state'] ?? null)) {
             $this->awbStateOrderFilter->apply($query, $filters['awb_state']);
+        }
+
+        if (! empty($filters['gudang_pindah'])) {
+            app(MarketplaceChannelOrderWarehouseRelocation::class)->applyHasRelocationLogFilter($query);
         }
 
         $useAllBucketSort = $this->listStatusFilter->usesAllBucketSort($filters, $skipOpsBucket);
