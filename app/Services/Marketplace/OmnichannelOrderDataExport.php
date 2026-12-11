@@ -21,6 +21,21 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class OmnichannelOrderDataExport
 {
+    /** @var list<string> Columns for monthly report / CSV (subset of {@see HEADERS}). */
+    public const REPORT_CSV_HEADERS = [
+        'Tanggal',
+        'No Pesanan',
+        'REF',
+        'SKU',
+        'Channel',
+        'Lokasi',
+        'Kurir',
+        'Status',
+        'QTY',
+        'Total baris',
+        'Grand total',
+    ];
+
     /** @var list<string> */
     public const HEADERS = [
         'Tanggal',
@@ -82,6 +97,72 @@ class OmnichannelOrderDataExport
                 yield $row;
             }
         }
+    }
+
+    /**
+     * @param  iterable<int, MarketplaceChannelOrder>  $orders
+     * @return list<array<string, mixed>>
+     */
+    public function displayRowsForOrders(iterable $orders, ?User $viewer = null): array
+    {
+        $out = [];
+        foreach ($orders as $order) {
+            $this->primeShadowForOrder($order);
+            foreach ($this->rowsForOrder($order, $viewer) as $row) {
+                $out[] = $this->mapNumericRowToDisplay($row, $order);
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  list<mixed>  $row
+     * @return list<mixed>
+     */
+    public function mapNumericRowToReportCsv(array $row): array
+    {
+        $tanggal = $row[0] instanceof Carbon
+            ? $row[0]->format('Y-m-d H:i:s')
+            : (string) $row[0];
+
+        return [
+            $tanggal,
+            $row[1],
+            $row[2],
+            $row[3],
+            $row[4],
+            $row[6],
+            $row[9],
+            $row[10],
+            $row[11],
+            $row[19],
+            $row[20],
+        ];
+    }
+
+    /**
+     * @param  list<mixed>  $row
+     * @return array<string, mixed>
+     */
+    private function mapNumericRowToDisplay(array $row, MarketplaceChannelOrder $order): array
+    {
+        $tanggal = $row[0] instanceof Carbon ? $row[0] : Carbon::parse($row[0]);
+
+        return [
+            'ordered_at' => $tanggal,
+            'invoice' => (string) $row[1],
+            'order_ref' => (string) $row[2],
+            'sku' => (string) $row[3],
+            'channel' => (string) $row[4],
+            'channel_slug' => strtolower((string) $order->channel),
+            'gudang' => (string) $row[6],
+            'kurir' => (string) $row[9],
+            'status' => (string) $row[10],
+            'qty' => $row[11],
+            'line_total' => $row[19],
+            'order_grand_total' => $row[20],
+        ];
     }
 
     /**

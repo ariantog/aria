@@ -266,6 +266,7 @@ it('renders migrated GET pages with a 200', function (string $route) {
     'omnichannel missed push' => 'omnichannel/missed-push',
     'omnichannel fetch order' => 'omnichannel/fetch-order',
     'omnichannel export data' => 'omnichannel/export-data',
+    'omnichannel monthly report' => 'omnichannel/monthly-report',
     'omnichannel listing qty push' => 'omnichannel/listing-qty-push',
     'omnichannel tools' => 'omnichannel/tools',
     'omnichannel settings' => 'omnichannel/settings',

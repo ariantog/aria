@@ -169,6 +169,7 @@
         $omnichannelNavLabels[] = 'Missed push';
         $omnichannelNavLabels[] = 'Fetch order';
         $omnichannelNavLabels[] = 'Export order data';
+        $omnichannelNavLabels[] = 'Monthly order report';
     }
     if ($canOmnichannelView) {
         $omnichannelNavLabels[] = 'Compare';
@@ -646,6 +647,7 @@
     $omniMissedPushNavActive = $isActive('/omnichannel/missed-push');
     $omniFetchOrderNavActive = $isActive('/omnichannel/fetch-order');
     $omniExportDataNavActive = $isActive('/omnichannel/export-data');
+    $omniMonthlyReportNavActive = $isActive('/omnichannel/monthly-report');
     $omniListingQtyPushNavActive = $isActive('/omnichannel/listing-qty-push');
     $omniReturnsNavActive = $isActive('/omnichannel/returns');
     $omniOnOrderItemsNavActive = $isActive('/omnichannel/on-order-items');
@@ -674,6 +676,7 @@
         <a href="{{ route('omnichannel.missed-push.index') }}" x-show="navLinkVisible('Missed push', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniMissedPushNavActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Missed push</a>
         <a href="{{ route('omnichannel.fetch-order.index') }}" x-show="navLinkVisible('Fetch order', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniFetchOrderNavActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Fetch order</a>
         <a href="{{ route('omnichannel.export-data.index') }}" x-show="navLinkVisible('Export order data', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniExportDataNavActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Export order data</a>
+        <a href="{{ route('omnichannel.monthly-report.index') }}" x-show="navLinkVisible('Monthly order report', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $omniMonthlyReportNavActive ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Monthly order report</a>
         @endif
         @if($canOmnichannelView)
         <a href="{{ route('omnichannel.index') }}" x-show="navLinkVisible('Compare', 'Omnichannel')" class="block rounded-md px-2.5 py-1.5 text-sm {{ $currentUrl === 'omnichannel' || str_starts_with($currentUrl, 'omnichannel/shopee') ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-100' }}">Compare</a>
