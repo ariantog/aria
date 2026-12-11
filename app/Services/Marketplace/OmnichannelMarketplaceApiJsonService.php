@@ -6,6 +6,7 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
 
@@ -24,8 +25,65 @@ class OmnichannelMarketplaceApiJsonService
     ) {}
 
     /**
-     * @return array{ok: bool, fetched_at: string|null, source: string, body: mixed, error?: string}
+     * On-demand Shopee logistics get_shipping_parameter (courier pickup address_list — not product_location_id).
+     *
+     * @return array{ok: bool, fetched_at: string|null, source: string, body: mixed, query: array<string, string>, aria_ship_order_preview: mixed, error?: string}
      */
+    public function shopeeShippingParameterJson(
+        string $orderSn,
+        ?string $packageNumber = null,
+    ): array {
+        $orderSn = trim($orderSn);
+        if ($orderSn === '') {
+            return $this->shippingParameterFailure('ordersn kosong.', 'validation', []);
+        }
+
+        $packageNumber = filled($packageNumber) ? trim((string) $packageNumber) : null;
+        if ($packageNumber === '') {
+            $packageNumber = null;
+        }
+
+        $shopId = $this->resolveShopeeShopId($orderSn);
+        $query = ['order_sn' => $orderSn];
+        if ($packageNumber !== null) {
+            $query['package_number'] = $packageNumber;
+        }
+
+        try {
+            $response = $this->shopeeApi->shopApiGet(
+                '/api/v2/logistics/get_shipping_parameter',
+                $query,
+                $shopId,
+            );
+            $body = $this->shopeeApi->decodeShopResponse($response, 'get_shipping_parameter');
+        } catch (Throwable $e) {
+            return $this->shippingParameterFailure(mb_substr($e->getMessage(), 0, 500), 'get_shipping_parameter', $query);
+        }
+
+        $fetchedAt = now()->toIso8601String();
+
+        if ($body === null) {
+            return [
+                'ok' => false,
+                'fetched_at' => $fetchedAt,
+                'source' => 'get_shipping_parameter',
+                'body' => $this->logisticsResponseBodySnippet($response ?? null),
+                'query' => $query,
+                'aria_ship_order_preview' => null,
+                'error' => 'get_shipping_parameter gagal — cek OAuth, shop_id, atau laravel.log (Shopee logistics API).',
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'fetched_at' => $fetchedAt,
+            'source' => 'get_shipping_parameter',
+            'body' => $body,
+            'query' => $query,
+            'aria_ship_order_preview' => $this->ariaShipOrderPreviewFromParameter($orderSn, $packageNumber, $body),
+        ];
+    }
+
     public function shopeeOrderDetailJson(string $orderSn, bool $forceRefresh = false): array
     {
         $orderSn = trim($orderSn);
@@ -234,6 +292,114 @@ class OmnichannelMarketplaceApiJsonService
     /**
      * @param  array<string, mixed>  $body
      */
+    /**
+     * Mirrors ShopeeShippingDocumentService::buildShipOrderBody (first pickup address / dropoff branch only).
+     *
+     * @param  array<string, mixed>  $parameters  Decoded get_shipping_parameter body
+     * @return array<string, mixed>|null
+     */
+    private function ariaShipOrderPreviewFromParameter(
+        string $orderSn,
+        ?string $packageNumber,
+        array $parameters,
+    ): ?array {
+        $response = $parameters['response'] ?? [];
+        if (! is_array($response)) {
+            return null;
+        }
+
+        $infoNeeded = $response['info_needed'] ?? [];
+        if (! is_array($infoNeeded)) {
+            return null;
+        }
+
+        $body = ['order_sn' => $orderSn];
+        if ($packageNumber !== null && $packageNumber !== '') {
+            $body['package_number'] = $packageNumber;
+        }
+
+        $pickupFields = $infoNeeded['pickup'] ?? null;
+        if (is_array($pickupFields) && $pickupFields !== []) {
+            $pickup = $response['pickup'] ?? [];
+            if (! is_array($pickup)) {
+                return null;
+            }
+            $addressList = $pickup['address_list'] ?? [];
+            if (! is_array($addressList) || $addressList === []) {
+                return null;
+            }
+            $address = $addressList[0];
+            if (! is_array($address)) {
+                return null;
+            }
+            $addressId = $address['address_id'] ?? null;
+            $pickupTimeId = null;
+            $timeSlots = $address['time_slot_list'] ?? [];
+            if (is_array($timeSlots) && $timeSlots !== [] && is_array($timeSlots[0])) {
+                $pickupTimeId = $timeSlots[0]['pickup_time_id'] ?? null;
+            }
+            if ($addressId === null || $pickupTimeId === null) {
+                return null;
+            }
+
+            $body['pickup'] = [
+                'address_id' => (int) $addressId,
+                'pickup_time_id' => (string) $pickupTimeId,
+            ];
+            $body['_aria_note'] = 'Aria Minta AWB memakai address_list[0] — bukan product_location_id fulfilment.';
+
+            return $body;
+        }
+
+        if (array_key_exists('dropoff', $infoNeeded)) {
+            $dropoff = new \stdClass;
+            $dropoffFields = $infoNeeded['dropoff'];
+            if (is_array($dropoffFields) && in_array('branch_id', $dropoffFields, true)) {
+                $branches = $response['dropoff']['branch_list'] ?? [];
+                if (is_array($branches) && $branches !== [] && is_array($branches[0])) {
+                    $branchId = $branches[0]['branch_id'] ?? null;
+                    if ($branchId !== null) {
+                        $dropoff = ['branch_id' => (int) $branchId];
+                    }
+                }
+            }
+
+            $body['dropoff'] = $dropoff;
+
+            return $body;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, string>  $query
+     * @return array{ok: false, fetched_at: null, source: string, body: null, query: array<string, string>, aria_ship_order_preview: null, error: string}
+     */
+    private function shippingParameterFailure(string $message, string $source, array $query): array
+    {
+        return [
+            'ok' => false,
+            'fetched_at' => null,
+            'source' => $source,
+            'body' => null,
+            'query' => $query,
+            'aria_ship_order_preview' => null,
+            'error' => $message,
+        ];
+    }
+
+    private function logisticsResponseBodySnippet(?Response $response): mixed
+    {
+        if ($response === null || ! $response->successful()) {
+            return null;
+        }
+
+        $decoded = json_decode($response->body(), true);
+
+        return is_array($decoded) ? $decoded : mb_substr($response->body(), 0, 4000);
+    }
+
     private function persistShopeeOrderDetail(string $orderSn, array $body): void
     {
         if (! Schema::hasTable('marketplace_order_shadows')) {
