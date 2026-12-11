@@ -593,6 +593,32 @@ class OmnichannelOrdersController extends Controller
         return response()->json($this->filterApiJsonResponse($payload));
     }
 
+    /**
+     * Maintainer: raw Shopee get_shipping_parameter (courier pickup address_id — not fulfilment gudang).
+     */
+    public function shopeeShippingParameterJson(
+        Request $request,
+        string $ordersn,
+        OmnichannelMarketplaceApiJsonService $apiJson,
+    ): JsonResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+        abort_unless($request->user()?->is_superadmin, 403);
+
+        if (! $this->shopeeOrderExistsForApiJson($ordersn)) {
+            abort(404);
+        }
+
+        $packageNumber = $request->query('package_number');
+        $packageNumber = is_string($packageNumber) ? trim($packageNumber) : null;
+        if ($packageNumber === '') {
+            $packageNumber = null;
+        }
+
+        $payload = $apiJson->shopeeShippingParameterJson($ordersn, $packageNumber);
+
+        return response()->json($this->filterShippingParameterJsonResponse($payload));
+    }
+
     public function tikTokApiJson(
         Request $request,
         string $orderRef,
@@ -659,6 +685,9 @@ class OmnichannelOrdersController extends Controller
             'detailFetchedNow' => (bool) ($detailFetchHints['detailFetchedNow'] ?? false),
             'detailFromCache' => (bool) ($detailFetchHints['detailFromCache'] ?? false),
             'marketplaceApiJsonUrl' => $this->marketplaceApiJsonRoute($urlChannel, $orderRef),
+            'shopeeShippingParameterJsonUrl' => $request->user()?->is_superadmin
+                ? $this->shopeeShippingParameterJsonRoute($urlChannel, $orderRef)
+                : null,
             'canMarkFinished' => Omnichannel::userCanMarkFinished($request->user()),
         ]);
     }
@@ -1949,6 +1978,15 @@ class OmnichannelOrdersController extends Controller
         };
     }
 
+    private function shopeeShippingParameterJsonRoute(string $urlChannel, string $orderRef): ?string
+    {
+        if ($urlChannel !== 'shopee') {
+            return null;
+        }
+
+        return route('omnichannel.shopee.shipping-parameter-json', ['ordersn' => $orderRef]);
+    }
+
     private function shopeeOrderExistsForApiJson(string $ordersn): bool
     {
         $hasShadow = Schema::hasTable('marketplace_order_shadows')
@@ -1989,6 +2027,28 @@ class OmnichannelOrdersController extends Controller
             'fetched_at' => $payload['fetched_at'] ?? null,
             'source' => (string) ($payload['source'] ?? 'unknown'),
             'body' => $payload['body'] ?? null,
+        ];
+
+        if (filled($payload['error'] ?? null)) {
+            $out['error'] = (string) $payload['error'];
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function filterShippingParameterJsonResponse(array $payload): array
+    {
+        $out = [
+            'ok' => (bool) ($payload['ok'] ?? false),
+            'fetched_at' => $payload['fetched_at'] ?? null,
+            'source' => (string) ($payload['source'] ?? 'get_shipping_parameter'),
+            'query' => is_array($payload['query'] ?? null) ? $payload['query'] : [],
+            'body' => $payload['body'] ?? null,
+            'aria_ship_order_preview' => $payload['aria_ship_order_preview'] ?? null,
         ];
 
         if (filled($payload['error'] ?? null)) {

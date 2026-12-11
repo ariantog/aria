@@ -207,6 +207,117 @@ it('denies tiktok api json without omnichannel orders permission', function () {
         ->assertForbidden();
 });
 
+it('returns shopee shipping parameter json for superadmin with pickup preview', function () {
+    $superadmin = User::factory()->create(['id' => 1]);
+    $superadmin->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $orderRef = 'SHOPEE-SHIP-PARAM-1';
+    $shopRef = '76610113';
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_parameter*' => Http::response([
+            'error' => '',
+            'response' => [
+                'info_needed' => [
+                    'pickup' => ['address_id', 'pickup_time_id'],
+                ],
+                'pickup' => [
+                    'address_list' => [
+                        [
+                            'address_id' => 987654,
+                            'address' => 'Test pickup addr',
+                            'time_slot_list' => [
+                                ['pickup_time_id' => 'slot-1'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]),
+    ]);
+
+    $json = $this->actingAs($superadmin)
+        ->getJson(route('omnichannel.shopee.shipping-parameter-json', ['ordersn' => $orderRef]))
+        ->assertOk()
+        ->json();
+
+    expect($json['ok'])->toBeTrue()
+        ->and($json['source'])->toBe('get_shipping_parameter')
+        ->and($json['query'])->toBe(['order_sn' => $orderRef])
+        ->and($json['aria_ship_order_preview']['pickup']['address_id'])->toBe(987654)
+        ->and($json['aria_ship_order_preview']['pickup']['pickup_time_id'])->toBe('slot-1');
+});
+
+it('denies shopee shipping parameter json for non-superadmin', function () {
+    $user = User::factory()->create(['id' => 50]);
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $orderRef = 'SHOPEE-SHIP-PARAM-403';
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => '76610113',
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $this->actingAs($user)
+        ->getJson(route('omnichannel.shopee.shipping-parameter-json', ['ordersn' => $orderRef]))
+        ->assertForbidden();
+});
+
+it('renders shopee shipping parameter panel only for superadmin on detail page', function () {
+    $orderRef = 'SHOPEE-SHIP-PARAM-PANEL';
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => '76610113',
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'shop_id' => 76610113,
+        'last_push_code' => 3,
+        'last_event_at' => now(),
+    ]);
+
+    $regular = User::factory()->create(['id' => 51]);
+    $regular->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $this->actingAs($regular)
+        ->get(route('omnichannel.shopee.show', ['ordersn' => $orderRef]))
+        ->assertOk()
+        ->assertDontSee('data-testid="omnichannel-shopee-shipping-parameter-load"', false);
+
+    $superadmin = User::factory()->create(['id' => 1]);
+    $superadmin->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $this->actingAs($superadmin)
+        ->get(route('omnichannel.shopee.show', ['ordersn' => $orderRef]))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-shopee-shipping-parameter-load"', false)
+        ->assertSee('Lihat parameter pengiriman', false);
+});
+
 it('renders marketplace api json panel on shopee detail page', function () {
     $user = User::factory()->create();
     $user->givePermissionTo(Omnichannel::getPermissions()['orders']);

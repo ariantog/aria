@@ -274,6 +274,9 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::match(['get', 'post'], 'omnichannel/shopee/{ordersn}/api-json', [App\Http\Controllers\OmnichannelOrdersController::class, 'shopeeApiJson'])
         ->where('ordersn', '[A-Za-z0-9_-]+')
         ->name('omnichannel.shopee.api-json');
+    Route::get('omnichannel/shopee/{ordersn}/shipping-parameter-json', [App\Http\Controllers\OmnichannelOrdersController::class, 'shopeeShippingParameterJson'])
+        ->where('ordersn', '[A-Za-z0-9_-]+')
+        ->name('omnichannel.shopee.shipping-parameter-json');
     Route::get('omnichannel/shopee/{ordersn}', [App\Http\Controllers\OmnichannelOrdersController::class, 'showShopeePage'])
         ->where('ordersn', '[A-Za-z0-9_-]+')
         ->name('omnichannel.shopee.show');

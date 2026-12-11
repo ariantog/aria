@@ -90,5 +90,9 @@ $breadcrumbs = [
     @if(!empty($marketplaceApiJsonUrl))
     @include('omnichannel.partials.marketplace-api-json', ['apiJsonUrl' => $marketplaceApiJsonUrl])
     @endif
+
+    @if(!empty($shopeeShippingParameterJsonUrl))
+    @include('omnichannel.partials.shopee-shipping-parameter-json', ['shippingParameterJsonUrl' => $shopeeShippingParameterJsonUrl])
+    @endif
 </div>
 @endsection
