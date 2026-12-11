@@ -110,6 +110,102 @@ it('filters monthly report by year_month and shows a linked line row', function 
     expect($item->code)->toBe('GLOVE-01-LAVENDER-S');
 });
 
+it('shows full kurir from shopee shadow when stored shipping_agent is normalized instant', function () {
+    $this->admin->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
+    Item::factory()->create([
+        'code' => 'GLOVE-02-BLUE-M',
+        'shopee_item_id' => 7101,
+        'shopee_model_id' => 7102,
+    ]);
+
+    $orderRef = '261209MONTHLY02';
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => '9002',
+        'order_status' => 'PROCESSED',
+        'shipping_agent' => 'Instant',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => '2026-11-25 11:00:00',
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => $orderRef,
+        'shop_id' => 9002,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'GLOVE-02-BLUE-M',
+                    'qty' => 1,
+                    'amount' => 99000,
+                    'shopee_item_id' => 7101,
+                    'shopee_model_id' => 7102,
+                ],
+            ],
+            'line_count' => 1,
+            'total_amount' => 99000,
+        ],
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'order_status' => 'PROCESSED',
+                        'shipping_carrier' => 'SPX Instant',
+                        'total_amount' => 99000,
+                        'item_list' => [
+                            [
+                                'model_sku' => 'GLOVE-02-BLUE-M',
+                                'model_quantity_purchased' => 1,
+                                'model_discounted_price' => 99000,
+                                'item_id' => 7101,
+                                'model_id' => 7102,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.monthly-report.index', ['year_month' => '2026-11']))
+        ->assertOk()
+        ->assertSee($orderRef)
+        ->assertSee('SPX Instant');
+
+    $csv = $this->actingAs($this->admin)
+        ->get(route('omnichannel.monthly-report.download', ['year_month' => '2026-11']))
+        ->assertOk()
+        ->streamedContent();
+
+    $lines = preg_split("/\r\n|\n|\r/", trim($csv));
+    $dataRow = null;
+    foreach ($lines as $line) {
+        if ($line === '' || str_starts_with($line, 'Tanggal,')) {
+            continue;
+        }
+        $parsed = str_getcsv($line);
+        if (($parsed[2] ?? '') === $orderRef) {
+            $dataRow = $parsed;
+            break;
+        }
+    }
+
+    expect($dataRow)->not->toBeNull()
+        ->and($dataRow[6])->toBe('SPX Instant');
+});
+
 it('downloads csv with report headers for the selected month', function () {
     $this->admin->givePermissionTo('omnichannel-orders');
 
