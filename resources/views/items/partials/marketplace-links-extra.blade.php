@@ -64,8 +64,18 @@
                                     </td>
                                     <td class="py-2 pr-3">{{ $link->label ?: '—' }}</td>
                                     <td class="py-2 pr-3 text-right">
-                                        @if($canManageMultiLinks && $shopeeLinks->count() > 1 && (int) $link->id !== (int) $primaryShopeeLinkId)
-                                            <form method="POST" action="{{ route('items.marketplace-links.destroy', [$item, $link->id]) }}" class="inline" data-testid="item-marketplace-shopee-link-delete-{{ $link->id }}" onsubmit="return confirm('Hapus baris link Shopee {{ $link->shopee_item_id }}/{{ $link->shopee_model_id }}?');">
+                                        @if($canManageMultiLinks)
+                                            @php
+                                                $isPrimaryShopeeLink = (int) $link->id === (int) $primaryShopeeLinkId;
+                                                if ($isPrimaryShopeeLink && $shopeeLinks->count() > 1) {
+                                                    $shopeeDeleteConfirm = 'Hapus link utama Shopee? Baris berikutnya (ID terkecil) menjadi utama.';
+                                                } elseif ($isPrimaryShopeeLink) {
+                                                    $shopeeDeleteConfirm = 'Hapus link Shopee '.$link->shopee_item_id.'/'.$link->shopee_model_id.'? Kolom SKU akan dikosongkan.';
+                                                } else {
+                                                    $shopeeDeleteConfirm = 'Hapus baris link Shopee '.$link->shopee_item_id.'/'.$link->shopee_model_id.'?';
+                                                }
+                                            @endphp
+                                            <form method="POST" action="{{ route('items.marketplace-links.destroy', [$item, $link->id]) }}" class="inline" data-testid="item-marketplace-shopee-link-delete-{{ $link->id }}" onsubmit="return confirm(@js($shopeeDeleteConfirm));">
                                                 @csrf
                                                 <button type="submit" class="text-xs font-medium text-red-700 hover:text-red-900">Hapus</button>
                                             </form>
@@ -149,8 +159,18 @@
                                     </td>
                                     <td class="py-2 pr-3">{{ $link->label ?: '—' }}</td>
                                     <td class="py-2 pr-3 text-right">
-                                        @if($canManageMultiLinks && $tiktokLinks->count() > 1 && (int) $link->id !== (int) $primaryTiktokLinkId)
-                                            <form method="POST" action="{{ route('items.marketplace-links.destroy', [$item, $link->id]) }}" class="inline" data-testid="item-marketplace-tiktok-link-delete-{{ $link->id }}" onsubmit="return confirm('Hapus baris link TikTok ini?');">
+                                        @if($canManageMultiLinks)
+                                            @php
+                                                $isPrimaryTiktokLink = (int) $link->id === (int) $primaryTiktokLinkId;
+                                                if ($isPrimaryTiktokLink && $tiktokLinks->count() > 1) {
+                                                    $tiktokDeleteConfirm = 'Hapus link utama TikTok? Baris berikutnya (ID terkecil) menjadi utama.';
+                                                } elseif ($isPrimaryTiktokLink) {
+                                                    $tiktokDeleteConfirm = 'Hapus link TikTok ini? Kolom SKU akan dikosongkan.';
+                                                } else {
+                                                    $tiktokDeleteConfirm = 'Hapus baris link TikTok ini?';
+                                                }
+                                            @endphp
+                                            <form method="POST" action="{{ route('items.marketplace-links.destroy', [$item, $link->id]) }}" class="inline" data-testid="item-marketplace-tiktok-link-delete-{{ $link->id }}" onsubmit="return confirm(@js($tiktokDeleteConfirm));">
                                                 @csrf
                                                 <button type="submit" class="text-xs font-medium text-red-700 hover:text-red-900">Hapus</button>
                                             </form>
