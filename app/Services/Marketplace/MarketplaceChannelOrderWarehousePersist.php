@@ -247,6 +247,9 @@ class MarketplaceChannelOrderWarehousePersist
         $previousPlatformLocationId = $this->hasPlatformLocationColumn()
             ? (string) ($order->platform_location_id ?? '')
             : '';
+        $previousPlatformWarehouseId = $this->hasPlatformWarehouseColumn()
+            ? trim((string) ($order->platform_warehouse_id ?? ''))
+            : '';
         $this->warehouseRelocation->recordPickupRelocation(
             $order,
             $current,
@@ -255,6 +258,10 @@ class MarketplaceChannelOrderWarehousePersist
             $this->hasPlatformLocationColumn()
                 ? $this->normalizePlatformLocationForLog($order->platform_location_id ?? null)
                 : null,
+            proofContext: [
+                'prev_platform_warehouse_id' => $previousPlatformWarehouseId !== '' ? $previousPlatformWarehouseId : null,
+                'new_platform_warehouse_id' => $previousPlatformWarehouseId !== '' ? $previousPlatformWarehouseId : null,
+            ],
         );
 
         $order->aria_warehouse_id = $resolved;
@@ -483,6 +490,7 @@ class MarketplaceChannelOrderWarehousePersist
         $relocationPreviousCaptured = false;
         $relocationPrevAria = 0;
         $relocationPrevLoc = null;
+        $relocationPrevPlatformWh = null;
 
         if ($warehouseId > 0 && $this->hasAriaWarehouseColumn()) {
             $currentAria = (int) ($order->aria_warehouse_id ?? 0);
@@ -491,6 +499,7 @@ class MarketplaceChannelOrderWarehousePersist
                     if ($shopeePickupAuthoritative && ! $relocationPreviousCaptured) {
                         $relocationPrevAria = $currentAria;
                         $relocationPrevLoc = $this->normalizePlatformLocationForLog($order->platform_location_id ?? null);
+                        $relocationPrevPlatformWh = $this->normalizePlatformWarehouseForLog($order->platform_warehouse_id ?? null);
                         $relocationPreviousCaptured = true;
                     }
                     $order->aria_warehouse_id = $warehouseId;
@@ -506,6 +515,7 @@ class MarketplaceChannelOrderWarehousePersist
                     if ($shopeePickupAuthoritative && ! $relocationPreviousCaptured) {
                         $relocationPrevAria = (int) ($order->aria_warehouse_id ?? 0);
                         $relocationPrevLoc = $currentLoc !== '' ? $currentLoc : null;
+                        $relocationPrevPlatformWh = $this->normalizePlatformWarehouseForLog($order->platform_warehouse_id ?? null);
                         $relocationPreviousCaptured = true;
                     }
                     $order->platform_location_id = $platformLocationId;
@@ -521,6 +531,11 @@ class MarketplaceChannelOrderWarehousePersist
                 $relocationPrevLoc,
                 (int) ($order->aria_warehouse_id ?? 0),
                 $this->normalizePlatformLocationForLog($order->platform_location_id ?? null),
+                proofContext: [
+                    'ingest_payload' => $payload,
+                    'prev_platform_warehouse_id' => $relocationPrevPlatformWh,
+                    'new_platform_warehouse_id' => $this->normalizePlatformWarehouseForLog($order->platform_warehouse_id ?? null),
+                ],
             );
         }
 
@@ -593,6 +608,17 @@ class MarketplaceChannelOrderWarehousePersist
         }
 
         $normalized = strtoupper(trim((string) $value));
+
+        return $normalized !== '' ? $normalized : null;
+    }
+
+    private function normalizePlatformWarehouseForLog(mixed $value): ?string
+    {
+        if (! filled($value)) {
+            return null;
+        }
+
+        $normalized = trim((string) $value);
 
         return $normalized !== '' ? $normalized : null;
     }

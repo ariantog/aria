@@ -37,6 +37,8 @@ Production registers the **Cron enrich** task in Cron Manager via migration `202
 
 **No fallback warehouse (Shopee):** `aria_warehouse_id` is set **only** when pickup/`product_location_id` (or persisted platform keys from a detail write) resolves through **`marketplace_warehouse_syncs` / matrix** — not from sole-shop `shopee_syncs`, not from `shopRefToWarehouseMap`, and not from “first mapped row wins”. `POST /omnichannel/orders/warehouse-labels` remains DB/shadow/webhook hydrate only (no API).
 
+**Gudang pindah (Shopee ingest):** When authoritative pickup ingest changes `platform_location_id` and/or `aria_warehouse_id`, Aria appends to `marketplace_channel_orders.warehouse_relocation_log` (facts: timestamp, prev/new Aria gudang + platform location). Optional **temporary** trimmed `before_json` / `after_json` proof slices come from the ingest payload only (size-capped; no extra API call) — order detail shows a readable timeline for `omnichannel-orders`; raw JSON blocks are superadmin-only. Planned **removal or external export** once ops no longer need inline JSON; maintainer cleanup: `php artisan omnichannel:purge-warehouse-relocation-json` (dry-run default, `--execute` strips proof keys only).
+
 **Current orders list load:** Summary from `marketplace_channel_orders` only on first paint — no per-row Shopee/TikTok API.
 
 **Unified storage flag:** `MARKETPLACE_WEBHOOK_UNIFIED_STORAGE` (`config/marketplace.php`) — dual-write **on** when unset (config default `true`); set `false` in env only to roll back. The UI reads unified tables whenever rows exist (backfill or flag on).

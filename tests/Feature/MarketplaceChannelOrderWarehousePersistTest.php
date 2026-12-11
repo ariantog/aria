@@ -7,9 +7,9 @@ use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\MarketplaceWebhookEvent;
+use App\Models\Setting;
 use App\Models\Shopeesync;
 use App\Models\User;
-use App\Models\Setting;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
@@ -486,6 +486,14 @@ it('replays shopee webhook with array pickup and overwrites wtc before post', fu
         ->and((int) ($log[0]['aria_warehouse_id'] ?? 0))->toBe($citos->id)
         ->and($log[0]['prev_platform_location_id'] ?? null)->toBe('ID00UUL4Z')
         ->and($log[0]['platform_location_id'] ?? null)->toBe('ID00XPBYZ');
+
+    $beforeJson = is_array($log[0]['before_json'] ?? null) ? $log[0]['before_json'] : [];
+    $afterJson = is_array($log[0]['after_json'] ?? null) ? $log[0]['after_json'] : [];
+    expect((int) ($beforeJson['aria_warehouse_id'] ?? 0))->toBe($wtc->id)
+        ->and($beforeJson['platform_location_id'] ?? null)->toBe('ID00UUL4Z')
+        ->and((int) ($afterJson['aria_warehouse_id'] ?? 0))->toBe($citos->id)
+        ->and($afterJson['platform_location_id'] ?? null)->toBe('ID00XPBYZ')
+        ->and($afterJson['shopee']['product_location_ids'] ?? null)->toBe(['ID00XPBYZ']);
 });
 
 it('parses json string product_location_id array on shopee webhook item_list', function () {
