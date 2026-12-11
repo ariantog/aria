@@ -147,6 +147,8 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::get('omnichannel', [App\Http\Controllers\OmnichannelController::class, 'index'])->name('omnichannel.index');
     Route::get('omnichannel/export-data', [App\Http\Controllers\OmnichannelExportDataController::class, 'index'])->name('omnichannel.export-data.index');
     Route::get('omnichannel/export-data/download', [App\Http\Controllers\OmnichannelExportDataController::class, 'download'])->name('omnichannel.export-data.download');
+    Route::get('omnichannel/monthly-report', [App\Http\Controllers\OmnichannelMonthlyReportController::class, 'index'])->name('omnichannel.monthly-report.index');
+    Route::get('omnichannel/monthly-report/download', [App\Http\Controllers\OmnichannelMonthlyReportController::class, 'download'])->name('omnichannel.monthly-report.download');
     Route::get('omnichannel/fetch-order', [App\Http\Controllers\OmnichannelFetchOrderController::class, 'index'])->name('omnichannel.fetch-order.index');
     Route::post('omnichannel/fetch-order', [App\Http\Controllers\OmnichannelFetchOrderController::class, 'store'])->name('omnichannel.fetch-order.store');
     Route::get('omnichannel/missed-push', [App\Http\Controllers\OmnichannelOrdersController::class, 'missedPushIndex'])->name('omnichannel.missed-push.index');
