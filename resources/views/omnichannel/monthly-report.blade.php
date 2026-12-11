@@ -12,8 +12,14 @@ $breadcrumbs = [
 $th = 'px-2 py-2 text-[10px] font-semibold tracking-wide text-gray-500 uppercase whitespace-nowrap';
 $td = 'px-2 py-2 align-top text-sm text-gray-900';
 $monthInputValue = $filters['year_month'];
+$gudangPindahOnly = (bool) ($filters['gudang_pindah'] ?? false);
 $queryForCsv = request()->query();
 unset($queryForCsv['page']);
+$queryAllOrders = $queryForCsv;
+unset($queryAllOrders['gudang_pindah'], $queryAllOrders['page']);
+$queryGudangPindah = array_merge($queryAllOrders, ['gudang_pindah' => '1']);
+$btnPrimary = 'inline-flex h-9 shrink-0 items-center justify-center rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium leading-none text-white hover:bg-blue-800';
+$btnOutline = 'inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium leading-none text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700';
 @endphp
 
 <div class="flex flex-col gap-4 p-2 sm:gap-6 sm:p-4" data-testid="omnichannel-monthly-report-page">
@@ -38,7 +44,7 @@ unset($queryForCsv['page']);
         </div>
         <form method="get"
               action="{{ route('omnichannel.monthly-report.index') }}"
-              class="flex flex-wrap items-end gap-2 p-3"
+              class="flex flex-wrap items-end gap-3 p-3"
               data-testid="omnichannel-monthly-report-filters">
             <label class="flex min-w-[9rem] flex-col gap-1">
                 <span class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Month</span>
@@ -68,18 +74,27 @@ unset($queryForCsv['page']);
                     @endforeach
                 </select>
             </label>
+            <label class="flex h-9 shrink-0 items-center gap-2 self-end rounded-lg border border-gray-200 px-3 dark:border-gray-600">
+                <input type="checkbox"
+                       name="gudang_pindah"
+                       value="1"
+                       class="rounded border-gray-300 text-blue-700 focus:ring-blue-600"
+                       @checked($gudangPindahOnly)
+                       data-testid="omnichannel-monthly-report-gudang-pindah-filter">
+                <span class="text-sm leading-none text-gray-700 dark:text-gray-200">Hanya gudang pindah</span>
+            </label>
             <button type="submit"
-                    class="h-9 rounded-lg bg-blue-700 px-4 text-sm font-medium text-white hover:bg-blue-800"
+                    class="{{ $btnPrimary }}"
                     data-testid="omnichannel-monthly-report-filter-submit">
                 Apply
             </button>
             <a href="{{ route('omnichannel.monthly-report.index') }}"
-               class="h-9 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
+               class="{{ $btnOutline }}">
                 Reset
             </a>
             @if($tableReady)
             <a href="{{ route('omnichannel.monthly-report.download', $queryForCsv) }}"
-               class="h-9 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+               class="{{ $btnOutline }}"
                data-testid="omnichannel-monthly-report-csv-link">
                 Download CSV
             </a>
@@ -92,6 +107,18 @@ unset($queryForCsv['page']);
     </div>
 
     @if($tableReady)
+    <div class="flex flex-wrap gap-2 text-sm" data-testid="omnichannel-monthly-report-view-tabs">
+        <a href="{{ route('omnichannel.monthly-report.index', $queryAllOrders) }}"
+           class="rounded-lg border px-3 py-1.5 font-medium {{ $gudangPindahOnly ? 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200' : 'border-blue-700 bg-blue-50 text-blue-800 dark:border-blue-500 dark:bg-blue-950/40 dark:text-blue-200' }}"
+           data-testid="omnichannel-monthly-report-tab-all">
+            Semua order
+        </a>
+        <a href="{{ route('omnichannel.monthly-report.index', $queryGudangPindah) }}"
+           class="rounded-lg border px-3 py-1.5 font-medium {{ $gudangPindahOnly ? 'border-amber-600 bg-amber-50 text-amber-900 dark:border-amber-500 dark:bg-amber-950/40 dark:text-amber-100' : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200' }}"
+           data-testid="omnichannel-monthly-report-tab-gudang-pindah">
+            Gudang pindah saja
+        </a>
+    </div>
     <div class="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800/50">
         <table class="w-full min-w-[64rem] text-left" data-testid="omnichannel-monthly-report-table">
             <thead class="border-b border-gray-100 bg-gray-50 dark:border-gray-700 dark:bg-gray-900/40">
@@ -102,6 +129,7 @@ unset($queryForCsv['page']);
                     <th class="{{ $th }}">SKU</th>
                     <th class="{{ $th }}">Channel</th>
                     <th class="{{ $th }}">Gudang</th>
+                    <th class="{{ $th }}">Gudang pindah</th>
                     <th class="{{ $th }}">Kurir</th>
                     <th class="{{ $th }}">Status</th>
                     <th class="{{ $th }} text-right">Qty</th>
@@ -123,6 +151,17 @@ unset($queryForCsv['page']);
                     <td class="{{ $td }} font-mono text-xs">{{ $row['sku'] }}</td>
                     <td class="{{ $td }}">{{ $row['channel'] }}</td>
                     <td class="{{ $td }}">{{ $row['gudang'] !== '' ? $row['gudang'] : '—' }}</td>
+                    <td class="{{ $td }}">
+                        @if(!empty($row['gudang_pindah']))
+                        <span class="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-100"
+                              data-testid="omnichannel-monthly-report-gudang-pindah-ya">Ya</span>
+                        @if(filled($row['gudang_pindah_detail'] ?? null))
+                        <span class="mt-0.5 block text-[10px] text-gray-600 dark:text-gray-400">{{ $row['gudang_pindah_detail'] }}</span>
+                        @endif
+                        @else
+                        <span class="text-gray-400">Tidak</span>
+                        @endif
+                    </td>
                     <td class="{{ $td }}">{{ $row['kurir'] !== '' ? $row['kurir'] : '—' }}</td>
                     <td class="{{ $td }}">{{ $row['status'] }}</td>
                     <td class="{{ $td }} text-right tabular-nums">{{ number_format((float) $row['qty'], 0, ',', '.') }}</td>
@@ -131,7 +170,7 @@ unset($queryForCsv['page']);
                 </tr>
                 @empty
                 <tr>
-                    <td colspan="11" class="px-4 py-8 text-center text-sm text-gray-500">No linked line rows for this month and filter.</td>
+                    <td colspan="12" class="px-4 py-8 text-center text-sm text-gray-500">No linked line rows for this month and filter.</td>
                 </tr>
                 @endforelse
             </tbody>

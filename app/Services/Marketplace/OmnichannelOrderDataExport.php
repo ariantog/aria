@@ -34,6 +34,8 @@ class OmnichannelOrderDataExport
         'QTY',
         'Total baris',
         'Grand total',
+        'Gudang pindah',
+        'Perpindahan gudang',
     ];
 
     /** @var list<string> */
@@ -79,6 +81,7 @@ class OmnichannelOrderDataExport
         private MarketplaceWebhookShopWarehouseResolver $shopResolver,
         private OmnichannelUserWarehouseScope $warehouseScope,
         private MarketplaceShippingAgentResolver $shippingAgentResolver,
+        private MarketplaceChannelOrderWarehouseRelocation $warehouseRelocation,
     ) {}
 
     /**
@@ -143,11 +146,44 @@ class OmnichannelOrderDataExport
 
     /**
      * @param  list<mixed>  $row
+     * @return list<mixed>
+     */
+    public function mapNumericRowToMonthlyReportCsv(array $row, MarketplaceChannelOrder $order): array
+    {
+        $summary = $this->warehouseRelocation->reportSummaryForOrder($order);
+
+        return array_merge($this->mapNumericRowToReportCsv($row), [
+            $summary['yes'] ? 'Ya' : 'Tidak',
+            $summary['detail'] ?? '',
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return Generator<int, list<mixed>>
+     */
+    public function monthlyReportCsvRows(array $filters, ?User $viewer = null): Generator
+    {
+        $query = $this->inboxQuery->ordersQuery($filters, $viewer);
+        $this->stripPaginationFromQuery($query);
+
+        /** @var MarketplaceChannelOrder $order */
+        foreach ($query->lazyById(50, 'id') as $order) {
+            $this->primeShadowForOrder($order);
+            foreach ($this->rowsForOrder($order, $viewer) as $row) {
+                yield $this->mapNumericRowToMonthlyReportCsv($row, $order);
+            }
+        }
+    }
+
+    /**
+     * @param  list<mixed>  $row
      * @return array<string, mixed>
      */
     private function mapNumericRowToDisplay(array $row, MarketplaceChannelOrder $order): array
     {
         $tanggal = $row[0] instanceof Carbon ? $row[0] : Carbon::parse($row[0]);
+        $relocation = $this->warehouseRelocation->reportSummaryForOrder($order);
 
         return [
             'ordered_at' => $tanggal,
@@ -162,6 +198,8 @@ class OmnichannelOrderDataExport
             'qty' => $row[11],
             'line_total' => $row[19],
             'order_grand_total' => $row[20],
+            'gudang_pindah' => $relocation['yes'],
+            'gudang_pindah_detail' => $relocation['detail'],
         ];
     }
 

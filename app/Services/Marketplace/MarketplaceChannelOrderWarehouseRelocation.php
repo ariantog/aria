@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\Addrbook;
 use App\Models\MarketplaceChannelOrder;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Schema;
 
@@ -127,6 +128,38 @@ class MarketplaceChannelOrderWarehouseRelocation
     /**
      * @return array{show_chip: bool, title: string}|null
      */
+    /**
+     * @return array{yes: bool, detail: string|null}
+     */
+    public function reportSummaryForOrder(MarketplaceChannelOrder $order): array
+    {
+        $display = $this->displayForOrder($order);
+        if ($display === null) {
+            return ['yes' => false, 'detail' => null];
+        }
+
+        $from = $display['from_aria_name'] ?? $display['from_platform_label'] ?? '?';
+        $to = $display['to_aria_name'] ?? $display['to_platform_label'] ?? '?';
+
+        return [
+            'yes' => true,
+            'detail' => sprintf('%s → %s', $from, $to),
+        ];
+    }
+
+    public function applyHasRelocationLogFilter(Builder $query): void
+    {
+        if (! $this->logColumnAvailable()) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+
+        $query->whereNotNull('warehouse_relocation_log')
+            ->where('warehouse_relocation_log', '!=', 'null')
+            ->where('warehouse_relocation_log', '!=', '[]');
+    }
+
     public function listChipForOrder(MarketplaceChannelOrder $order): ?array
     {
         $display = $this->displayForOrder($order);
