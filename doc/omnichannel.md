@@ -116,6 +116,8 @@ Aligns `warehouse_item.on_order` with the active reservation ledger only. When t
 
 **Panduan ops (PDF):** `GET /omnichannel/tools/panduan.pdf` (`omnichannel.tools.panduan-pdf`) — `doc/panduan-omnichannel-tools-id.md` / `resources/views/omnichannel/pdf/tools-panduan.blade.php`; tautan unduh di halaman Tools.
 
+**Shopee logistics API (maintainer):** **Omnichannel → Tools → Shopee logistics API** (`GET /omnichannel/tools/shopee-logistics-api`, permission `omnichannel-tools`). Calls read-only Shopee logistics v2 presets (`get_shipping_parameter`, `get_tracking_number`, shipping-document parameter/result/create/download) with raw JSON (plus one-click binary download for PDF AWB). No Aria DB writes. Optional `shop_id`; otherwise resolved from shadow/channel order. For **unsplit** orders leave `package_number` blank — only send it per split package.
+
 **Listing qty push (maintainer):** **Omnichannel → Listing qty push** (`/omnichannel/listing-qty-push`). Search any **linked** SKU + mapped gudang; **Set qty**, **Tambah (+N)**, or **Kurangi (−N)**. Requires `omnichannel-listing-push` (or `omnichannel-settings`). Listing-only API — never `warehouse_item`; audit on **Settings → Listing sync**.
 
 **Legacy route:** `/omnichannel` (Shopee Jubelio compare index)
