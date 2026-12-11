@@ -255,6 +255,18 @@ it('returns shopee shipping parameter json for superadmin with pickup preview', 
         ->and($json['query'])->toBe(['order_sn' => $orderRef])
         ->and($json['aria_ship_order_preview']['pickup']['address_id'])->toBe(987654)
         ->and($json['aria_ship_order_preview']['pickup']['pickup_time_id'])->toBe('slot-1');
+
+    $order = \App\Models\MarketplaceChannelOrder::query()
+        ->where('channel', 'shopee')
+        ->where('order_ref', $orderRef)
+        ->first();
+    $entry = app(\App\Services\Marketplace\ShopeeShippingParameterSnapshot::class)->entryForPackage(
+        $order?->shopee_shipping_parameter_snapshot,
+        null,
+    );
+    expect($entry)->not->toBeNull()
+        ->and($entry['captured_via'])->toBe('order_detail_api')
+        ->and($entry['aria_ship_order_body']['pickup']['address_id'])->toBe(987654);
 });
 
 it('denies shopee shipping parameter json for non-superadmin', function () {

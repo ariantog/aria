@@ -5,6 +5,7 @@ namespace App\Services\Shopee;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\ShopeeShippingParameterSnapshot;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
@@ -50,6 +51,8 @@ class ShopeeLogisticsApiToolsService
     public function __construct(
         private ShopeeAdminOpenApiService $shopeeApi,
         private ShopeeShippingDocumentTypeResolver $documentTypeResolver,
+        private ShopeeShippingParameterSnapshot $shippingParameterSnapshot,
+        private ShopeeShipOrderPayloadBuilder $shipOrderPayloadBuilder,
     ) {}
 
     /**
@@ -141,6 +144,29 @@ class ShopeeLogisticsApiToolsService
         $error = null;
         if (! $ok) {
             $error = $this->summarizeError($response, $body);
+        }
+
+        if (
+            $preset === self::PRESET_GET_SHIPPING_PARAMETER
+            && $ok
+            && is_array($query)
+        ) {
+            $decoded = $this->shopeeApi->decodeShopResponse($response, 'get_shipping_parameter');
+            if ($decoded !== null) {
+                $shipBody = $this->shipOrderPayloadBuilder->fromShippingParameter(
+                    $orderSn,
+                    $packageNumber,
+                    $decoded,
+                );
+                $this->shippingParameterSnapshot->persistForShopeeOrder(
+                    $orderSn,
+                    $packageNumber,
+                    $query,
+                    $decoded,
+                    $shipBody,
+                    'logistics_tools',
+                );
+            }
         }
 
         return [

@@ -92,7 +92,10 @@ $breadcrumbs = [
     @endif
 
     @if(!empty($shopeeShippingParameterJsonUrl))
-    @include('omnichannel.partials.shopee-shipping-parameter-json', ['shippingParameterJsonUrl' => $shopeeShippingParameterJsonUrl])
+    @include('omnichannel.partials.shopee-shipping-parameter-json', [
+        'shippingParameterJsonUrl' => $shopeeShippingParameterJsonUrl,
+        'shopeeShippingParameterSavedSnapshot' => $shopeeShippingParameterSavedSnapshot ?? null,
+    ])
     @endif
 </div>
 @endsection

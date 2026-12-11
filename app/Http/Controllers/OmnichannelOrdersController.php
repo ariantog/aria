@@ -49,6 +49,7 @@ use App\Models\MarketplaceMissedPushGap;
 use App\Support\OmnichannelChannelOrderDetailUrl;
 use App\Services\Marketplace\MarketplaceMissedPushGapQuery;
 use App\Services\Marketplace\ShopeeMissedPushReconcileService;
+use App\Services\Marketplace\ShopeeShippingParameterSnapshot;
 use App\Services\Omnichannel\OmnichannelOrderErrorsGuidePdfService;
 use App\Services\Omnichannel\OmnichannelStockPostPanelGuidePdfService;
 use App\Services\Shopee\ShopeeShippingDocumentService;
@@ -670,6 +671,15 @@ class OmnichannelOrdersController extends Controller
 
         $urlChannel = strtolower($channel);
 
+        $shopeeShippingParameterSavedSnapshot = null;
+        if (
+            $storageChannel === 'shopee'
+            && $request->user()?->is_superadmin
+        ) {
+            $shopeeShippingParameterSavedSnapshot = app(ShopeeShippingParameterSnapshot::class)
+                ->loadSnapshotForOrderRef($orderRef);
+        }
+
         return view('omnichannel.channel-order-show', [
             'channelLabel' => $channel === 'tokopedia' ? 'Tokopedia' : ucfirst($storageChannel),
             'storageChannel' => $storageChannel,
@@ -688,6 +698,7 @@ class OmnichannelOrdersController extends Controller
             'shopeeShippingParameterJsonUrl' => $request->user()?->is_superadmin
                 ? $this->shopeeShippingParameterJsonRoute($urlChannel, $orderRef)
                 : null,
+            'shopeeShippingParameterSavedSnapshot' => $shopeeShippingParameterSavedSnapshot,
             'canMarkFinished' => Omnichannel::userCanMarkFinished($request->user()),
         ]);
     }
