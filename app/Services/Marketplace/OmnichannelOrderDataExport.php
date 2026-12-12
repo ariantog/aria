@@ -104,8 +104,7 @@ class OmnichannelOrderDataExport
      */
     public function rows(array $filters, ?User $viewer = null): Generator
     {
-        $query = $this->inboxQuery->ordersQuery($filters, $viewer);
-        $this->stripPaginationFromQuery($query);
+        $query = $this->prepareOrdersExportQuery($filters, $viewer);
 
         /** @var MarketplaceChannelOrder $order */
         foreach ($query->lazyById(self::ORDER_QUERY_CHUNK, 'id') as $order) {
@@ -183,8 +182,7 @@ class OmnichannelOrderDataExport
      */
     public function monthlyReportCsvRows(array $filters, ?User $viewer = null): Generator
     {
-        $query = $this->inboxQuery->ordersQuery($filters, $viewer);
-        $this->stripPaginationFromQuery($query);
+        $query = $this->prepareOrdersExportQuery($filters, $viewer);
 
         /** @var MarketplaceChannelOrder $order */
         foreach ($query->lazyById(self::ORDER_QUERY_CHUNK, 'id') as $order) {
@@ -673,6 +671,20 @@ class OmnichannelOrderDataExport
     private function shadowForOrder(string $orderRef): ?MarketplaceOrderShadow
     {
         return $this->shadowByOrderRef[$orderRef] ?? null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return Builder<MarketplaceChannelOrder>
+     */
+    private function prepareOrdersExportQuery(array $filters, ?User $viewer): Builder
+    {
+        $query = $this->inboxQuery->ordersQuery($filters, $viewer);
+        $this->stripPaginationFromQuery($query);
+        // lazyById chunks on id; list sort (ops-bucket priority, last_event_at) would skip lower-id rows.
+        $query->reorder('id');
+
+        return $query;
     }
 
     private function stripPaginationFromQuery(Builder $query): void
