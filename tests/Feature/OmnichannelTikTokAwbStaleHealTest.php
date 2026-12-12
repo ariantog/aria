@@ -110,6 +110,40 @@ it('clears awb requested when tiktok minta awb prepare fails', function () {
         ->and($order->awb_document_ready_at)->toBeNull();
 });
 
+it('unduh awb selection auto heals stale tiktok menunggu rows', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    config(['tiktok_shop.driver' => 'mock', 'tiktok_shop.shop_cipher' => 'MOCK_TTS_SHOP_CIPHER']);
+
+    $orderId = 'TT-UNDUH-HEAL-STALE';
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => $orderId,
+        'shop_ref' => 'MOCK_TTS_SHOP_CIPHER',
+        'order_status' => 'AWAITING_COLLECTION',
+        'tracking_number' => 'JY-HEAL-UNDUH',
+        'awb_document_requested_at' => now()->subDay(),
+        'awb_document_ready_at' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(2),
+    ]);
+
+    Http::fake([
+        'https://mock.tiktok.local/*' => Http::response('%PDF-1.4 mock-tiktok-label', 200, ['Content-Type' => 'application/pdf']),
+    ]);
+
+    $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => [
+            ['channel' => 'tiktok', 'order_ref' => $orderId, 'shop_ref' => 'MOCK_TTS_SHOP_CIPHER'],
+        ],
+    ])->assertOk();
+
+    expect(MarketplaceChannelOrder::query()->where('order_ref', $orderId)->value('awb_document_ready_at'))
+        ->not->toBeNull();
+});
+
 it('heals awaiting collection with tracking into awb ready', function () {
     $order = createMarketplaceChannelOrder([
         'channel' => 'tiktok',
