@@ -21,6 +21,11 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class OmnichannelOrderDataExport
 {
+    /** Skip PhpSpreadsheet column autosize above this many data rows (autosize is O(rows×cols) and causes gateway timeouts). */
+    public const AUTOSIZE_MAX_DATA_ROWS = 500;
+
+    private const ORDER_QUERY_CHUNK = 200;
+
     /** @var list<string> Columns for monthly report / CSV (subset of {@see HEADERS}). */
     public const REPORT_CSV_HEADERS = [
         'Tanggal',
@@ -70,6 +75,15 @@ class OmnichannelOrderDataExport
     /** @var array<string, string|null> */
     private array $shopNameByKey = [];
 
+    /** @var array<int, string>|null */
+    private ?array $warehouseOptionsForViewer = null;
+
+    /** @var array<string, int>|null */
+    private ?array $shopRefToWarehouseMapCached = null;
+
+    /** @var array<int, string> */
+    private array $warehouseNameById = [];
+
     public function __construct(
         private MarketplaceWebhookInboxQuery $inboxQuery,
         private OmnichannelPostSellLineResolver $lineResolver,
@@ -94,12 +108,17 @@ class OmnichannelOrderDataExport
         $this->stripPaginationFromQuery($query);
 
         /** @var MarketplaceChannelOrder $order */
-        foreach ($query->lazyById(50, 'id') as $order) {
+        foreach ($query->lazyById(self::ORDER_QUERY_CHUNK, 'id') as $order) {
             $this->primeShadowForOrder($order);
             foreach ($this->rowsForOrder($order, $viewer) as $row) {
                 yield $row;
             }
         }
+    }
+
+    public static function shouldAutoSizeColumnDimensions(int $dataRowCount): bool
+    {
+        return $dataRowCount <= self::AUTOSIZE_MAX_DATA_ROWS;
     }
 
     /**
@@ -168,7 +187,7 @@ class OmnichannelOrderDataExport
         $this->stripPaginationFromQuery($query);
 
         /** @var MarketplaceChannelOrder $order */
-        foreach ($query->lazyById(50, 'id') as $order) {
+        foreach ($query->lazyById(self::ORDER_QUERY_CHUNK, 'id') as $order) {
             $this->primeShadowForOrder($order);
             foreach ($this->rowsForOrder($order, $viewer) as $row) {
                 yield $this->mapNumericRowToMonthlyReportCsv($row, $order);
@@ -209,32 +228,75 @@ class OmnichannelOrderDataExport
      */
     public function download(array $filters, ?User $viewer = null): StreamedResponse
     {
-        $spreadsheet = new Spreadsheet;
-        $sheet = $spreadsheet->getActiveSheet();
-        $sheet->setTitle('Data1');
-        $sheet->fromArray(self::HEADERS, null, 'A1');
-        $lastCol = 'V';
-        $sheet->getStyle('A1:'.$lastCol.'1')->getFont()->setBold(true);
-
-        $rowNum = 2;
-        foreach ($this->rows($filters, $viewer) as $row) {
-            $sheet->fromArray($row, null, 'A'.$rowNum);
-            $rowNum++;
-        }
-
-        foreach (range('A', $lastCol) as $col) {
-            $sheet->getColumnDimension($col)->setAutoSize(true);
-        }
-
         $filename = $this->downloadFilename($filters);
 
-        return new StreamedResponse(function () use ($spreadsheet): void {
+        return new StreamedResponse(function () use ($filters, $viewer, $filename): void {
+            set_time_limit(0);
+
+            $spreadsheet = new Spreadsheet;
+            $sheet = $spreadsheet->getActiveSheet();
+            $sheet->setTitle('Data1');
+            $sheet->fromArray(self::HEADERS, null, 'A1');
+            $lastCol = 'V';
+            $sheet->getStyle('A1:'.$lastCol.'1')->getFont()->setBold(true);
+
+            $rowNum = 2;
+            $dataRowCount = 0;
+            foreach ($this->rows($filters, $viewer) as $row) {
+                $sheet->fromArray($row, null, 'A'.$rowNum);
+                $rowNum++;
+                $dataRowCount++;
+            }
+
+            if (self::shouldAutoSizeColumnDimensions($dataRowCount)) {
+                foreach (range('A', $lastCol) as $col) {
+                    $sheet->getColumnDimension($col)->setAutoSize(true);
+                }
+            } else {
+                $this->applyDefaultColumnWidths($sheet, $lastCol);
+            }
+
             (new Xlsx($spreadsheet))->save('php://output');
+            $spreadsheet->disconnectWorksheets();
         }, 200, [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             'Content-Disposition' => 'attachment; filename="'.$filename.'"',
             'Cache-Control' => 'max-age=0',
         ]);
+    }
+
+    private function applyDefaultColumnWidths(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, string $lastCol): void
+    {
+        $widths = [
+            'A' => 18,
+            'B' => 16,
+            'C' => 14,
+            'D' => 22,
+            'E' => 14,
+            'F' => 16,
+            'G' => 16,
+            'H' => 14,
+            'I' => 14,
+            'J' => 16,
+            'K' => 12,
+            'L' => 8,
+            'M' => 12,
+            'N' => 10,
+            'O' => 10,
+            'P' => 12,
+            'Q' => 12,
+            'R' => 12,
+            'S' => 10,
+            'T' => 10,
+            'U' => 12,
+            'V' => 14,
+        ];
+
+        foreach (range('A', $lastCol) as $col) {
+            $dimension = $sheet->getColumnDimension($col);
+            $dimension->setAutoSize(false);
+            $dimension->setWidth($widths[$col] ?? 12);
+        }
     }
 
     /**
@@ -413,12 +475,12 @@ class OmnichannelOrderDataExport
 
     private function warehouseLabelForOrder(MarketplaceChannelOrder $order, ?User $viewer): string
     {
-        $warehouseOptions = $this->warehouseScope->filterWarehouseOptionsForUser(
-            $this->shopResolver->warehouseOptions(),
-            $viewer,
+        $this->primeWarehouseResolverContext($viewer);
+        $name = $this->shopResolver->warehouseNameForListRow(
+            $order,
+            $this->shopRefToWarehouseMapCached ?? [],
+            $this->warehouseOptionsForViewer ?? [],
         );
-        $shopMap = $this->shopResolver->shopRefToWarehouseMap();
-        $name = $this->shopResolver->warehouseNameForListRow($order, $shopMap, $warehouseOptions);
 
         if ($name !== null && $name !== '') {
             return $name;
@@ -426,13 +488,30 @@ class OmnichannelOrderDataExport
 
         $warehouseId = (int) ($order->aria_warehouse_id ?? 0);
         if ($warehouseId > 0) {
-            $label = Addrbook::query()->whereKey($warehouseId)->value('name');
-            if (filled($label)) {
-                return (string) $label;
+            if (! array_key_exists($warehouseId, $this->warehouseNameById)) {
+                $label = Addrbook::query()->whereKey($warehouseId)->value('name');
+                $this->warehouseNameById[$warehouseId] = filled($label) ? (string) $label : '';
+            }
+
+            if ($this->warehouseNameById[$warehouseId] !== '') {
+                return $this->warehouseNameById[$warehouseId];
             }
         }
 
         return '';
+    }
+
+    private function primeWarehouseResolverContext(?User $viewer): void
+    {
+        if ($this->warehouseOptionsForViewer !== null) {
+            return;
+        }
+
+        $this->warehouseOptionsForViewer = $this->warehouseScope->filterWarehouseOptionsForUser(
+            $this->shopResolver->warehouseOptions(),
+            $viewer,
+        );
+        $this->shopRefToWarehouseMapCached = $this->shopResolver->shopRefToWarehouseMap();
     }
 
   /**

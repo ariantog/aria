@@ -95,6 +95,7 @@ $selectedStatuses = $filters['list_status_tokens'] ?? [];
             </div>
             <p class="mt-2 text-[10px] text-gray-500 dark:text-gray-400">
                 Uses the same order query as Current orders (date window on marketplace order time). Financial columns follow stored Shopee shadow / TikTok webhook JSON when present; see PR notes for approximations.
+                For reliable download within gateway limits, keep the date range to about <strong>31 days</strong> or narrow channel/gudang filters; exports with more than 500 line rows still download but use fixed column widths instead of autosize.
             </p>
         </form>
     </div>

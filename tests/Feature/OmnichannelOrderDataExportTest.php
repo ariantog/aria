@@ -231,3 +231,8 @@ it('renders export data page for orders users', function () {
         ->assertOk()
         ->assertSee('Export order data', false);
 });
+
+it('disables column autosize above the export row threshold', function () {
+    expect(OmnichannelOrderDataExport::shouldAutoSizeColumnDimensions(500))->toBeTrue()
+        ->and(OmnichannelOrderDataExport::shouldAutoSizeColumnDimensions(501))->toBeFalse();
+});
