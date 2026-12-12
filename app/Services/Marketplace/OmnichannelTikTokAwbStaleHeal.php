@@ -36,41 +36,6 @@ class OmnichannelTikTokAwbStaleHeal
     }
 
     /**
-     * @param  list<string>  $orderRefs
-     * @return list<string> order_ref values marked awb_document_ready_at
-     */
-    public function attemptHealOrderRefs(array $orderRefs): array
-    {
-        if (! $this->awbColumnsReady()) {
-            return [];
-        }
-
-        $orderRefs = array_values(array_unique(array_filter(array_map(
-            static fn ($ref) => trim((string) $ref),
-            $orderRefs,
-        ))));
-
-        if ($orderRefs === []) {
-            return [];
-        }
-
-        $healed = [];
-        $orders = MarketplaceChannelOrder::query()
-            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
-            ->whereIn('order_ref', $orderRefs)
-            ->whereNull('awb_document_ready_at')
-            ->get();
-
-        foreach ($orders as $order) {
-            if ($this->healOrder($order->fresh() ?? $order)) {
-                $healed[] = trim((string) $order->order_ref);
-            }
-        }
-
-        return array_values(array_unique($healed));
-    }
-
-    /**
      * @param  array<string, mixed>|null  $apiResponse  TikTok getOrderDetail body
      */
     public function healFromApiDetail(MarketplaceChannelOrder $order, ?array $apiResponse): bool

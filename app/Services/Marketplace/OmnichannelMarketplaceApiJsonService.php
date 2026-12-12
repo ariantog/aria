@@ -76,19 +76,8 @@ class OmnichannelMarketplaceApiJsonService
             ];
         }
 
-        $pickupHints = $this->pickupHintsForShopeeOrderSn($orderSn, (int) ($shopId ?? 0));
-        $shipBody = $this->shipOrderPayloadBuilder->fromShippingParameter(
-            $orderSn,
-            $packageNumber,
-            $body,
-            $shopId > 0 ? $shopId : null,
-            $pickupHints,
-        );
-        $ariaPreview = is_array($shipBody)
-            ? array_merge($shipBody, [
-                '_aria_note' => 'Aria memilih pickup address_id dari fulfilment order + get_warehouse_filter_config (bukan address_list[0] buta).',
-            ])
-            : $this->ariaShipOrderPreviewFromParameter($orderSn, $packageNumber, $body);
+        $ariaPreview = $this->ariaShipOrderPreviewFromParameter($orderSn, $packageNumber, $body);
+        $shipBody = $this->shipOrderPayloadBuilder->fromShippingParameter($orderSn, $packageNumber, $body);
         $this->shippingParameterSnapshot->persistForShopeeOrder(
             $orderSn,
             $packageNumber,
@@ -276,30 +265,6 @@ class OmnichannelMarketplaceApiJsonService
         $ariaWarehouseId = (int) ($order->aria_warehouse_id ?? 0);
 
         return [$shopRef, $ariaWarehouseId > 0 ? $ariaWarehouseId : null];
-    }
-
-    private function pickupHintsForShopeeOrderSn(string $orderSn, int $shopId): ?\App\Services\Shopee\ShopeeShipOrderPickupHints
-    {
-        if (! Schema::hasTable('marketplace_channel_orders')) {
-            return null;
-        }
-
-        $orderSn = trim($orderSn);
-        if ($orderSn === '') {
-            return null;
-        }
-
-        $order = MarketplaceChannelOrder::query()
-            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-            ->where('order_ref', $orderSn)
-            ->orderByDesc('last_event_at')
-            ->first();
-
-        if ($order === null) {
-            return null;
-        }
-
-        return \App\Services\Shopee\ShopeeShipOrderPickupHints::fromChannelOrder($order, $shopId);
     }
 
     private function shopRefToPositiveInt(?string $shopRef): ?int

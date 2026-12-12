@@ -153,13 +153,10 @@ class ShopeeLogisticsApiToolsService
         ) {
             $decoded = $this->shopeeApi->decodeShopResponse($response, 'get_shipping_parameter');
             if ($decoded !== null) {
-                $pickupHints = $this->pickupHintsForOrderSn($orderSn, (int) ($shopId ?? 0));
                 $shipBody = $this->shipOrderPayloadBuilder->fromShippingParameter(
                     $orderSn,
                     $packageNumber,
                     $decoded,
-                    $shopId > 0 ? $shopId : null,
-                    $pickupHints,
                 );
                 $this->shippingParameterSnapshot->persistForShopeeOrder(
                     $orderSn,
@@ -418,30 +415,6 @@ class ShopeeLogisticsApiToolsService
      *     error: string,
      * }
      */
-    private function pickupHintsForOrderSn(string $orderSn, int $shopId): ?ShopeeShipOrderPickupHints
-    {
-        if (! Schema::hasTable('marketplace_channel_orders')) {
-            return null;
-        }
-
-        $orderSn = trim($orderSn);
-        if ($orderSn === '') {
-            return null;
-        }
-
-        $order = MarketplaceChannelOrder::query()
-            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-            ->where('order_ref', $orderSn)
-            ->orderByDesc('last_event_at')
-            ->first();
-
-        if ($order === null) {
-            return null;
-        }
-
-        return ShopeeShipOrderPickupHints::fromChannelOrder($order, $shopId);
-    }
-
     private function failure(
         string $message,
         string $preset,

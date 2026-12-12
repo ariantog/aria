@@ -161,36 +161,6 @@ class ShopeeShippingDocumentService
 
     /**
      * @param  list<string>  $orderSns
-     * @return list<string> order_sn values whose every package row is READY
-     */
-    public function orderRefsWithAllPackagesReady(int $shopId, array $orderSns): array
-    {
-        $orderSns = $this->normalizeOrderSnList($orderSns);
-        if ($orderSns === []) {
-            return [];
-        }
-
-        $this->assertShopAuthorized($shopId);
-
-        $ready = [];
-        foreach (array_chunk($orderSns, self::MAX_ORDERS_PER_BATCH) as $chunk) {
-            $orderList = $this->buildOrderListForOrderSns($shopId, $chunk);
-            if ($orderList === []) {
-                continue;
-            }
-
-            $orderList = $this->enrichOrderListWithDocumentTypes($shopId, $orderList);
-            $statuses = $this->fetchShippingDocumentStatuses($shopId, $orderList);
-            foreach ($this->orderSnsWithAllPackagesReady($orderList, $statuses) as $orderSn) {
-                $ready[] = $orderSn;
-            }
-        }
-
-        return array_values(array_unique($ready));
-    }
-
-    /**
-     * @param  list<string>  $orderSns
      * @return list<string> One PDF binary string per API batch (≤50 orders each)
      */
     public function downloadPdfBatchesForShop(int $shopId, array $orderSns, bool $assumeDocumentsPrepared = false): array
@@ -1002,44 +972,6 @@ class ShopeeShippingDocumentService
     }
 
     /**
-     * @param  list<array{order_sn: string, package_number?: string, tracking_number?: string}>  $orderList
-     * @param  array<string, string>  $statuses
-     * @return list<string>
-     */
-    private function orderSnsWithAllPackagesReady(array $orderList, array $statuses): array
-    {
-        $byOrderSn = [];
-        foreach ($orderList as $row) {
-            $orderSn = trim((string) ($row['order_sn'] ?? ''));
-            if ($orderSn === '') {
-                continue;
-            }
-            $key = $this->resultKey($orderSn, $row['package_number'] ?? null);
-            $byOrderSn[$orderSn][] = strtoupper(trim((string) ($statuses[$key] ?? 'UNKNOWN')));
-        }
-
-        $ready = [];
-        foreach ($byOrderSn as $orderSn => $statusList) {
-            if ($statusList === []) {
-                continue;
-            }
-            $allReady = true;
-            foreach ($statusList as $status) {
-                if ($status !== 'READY') {
-                    $allReady = false;
-
-                    break;
-                }
-            }
-            if ($allReady) {
-                $ready[] = $orderSn;
-            }
-        }
-
-        return $ready;
-    }
-
-    /**
      * @param  array<string, string>  $statuses
      */
     private function anyFailed(array $statuses): bool
@@ -1307,7 +1239,7 @@ class ShopeeShippingDocumentService
             return;
         }
 
-        $shipBody = $this->buildShipOrderBody($shopId, $orderSn, $packageNumber, $parameters);
+        $shipBody = $this->buildShipOrderBody($orderSn, $packageNumber, $parameters);
         if ($shipBody === null) {
             Log::info('Shopee arrange shipment skipped — no ship_order payload', [
                 'shop_id' => $shopId,
@@ -1348,41 +1280,9 @@ class ShopeeShippingDocumentService
      * @param  array<string, mixed>  $parameters
      * @return array<string, mixed>|null
      */
-    private function buildShipOrderBody(int $shopId, string $orderSn, ?string $packageNumber, array $parameters): ?array
+    private function buildShipOrderBody(string $orderSn, ?string $packageNumber, array $parameters): ?array
     {
-        $hints = $this->pickupHintsForOrderSn($shopId, $orderSn);
-
-        return $this->shipOrderPayloadBuilder->fromShippingParameter(
-            $orderSn,
-            $packageNumber,
-            $parameters,
-            $shopId,
-            $hints,
-        );
-    }
-
-    private function pickupHintsForOrderSn(int $shopId, string $orderSn): ?ShopeeShipOrderPickupHints
-    {
-        if (! Schema::hasTable('marketplace_channel_orders')) {
-            return null;
-        }
-
-        $orderSn = trim($orderSn);
-        if ($orderSn === '') {
-            return null;
-        }
-
-        $order = MarketplaceChannelOrder::query()
-            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-            ->where('order_ref', $orderSn)
-            ->orderByDesc('last_event_at')
-            ->first();
-
-        if ($order === null) {
-            return null;
-        }
-
-        return ShopeeShipOrderPickupHints::fromChannelOrder($order, $shopId);
+        return $this->shipOrderPayloadBuilder->fromShippingParameter($orderSn, $packageNumber, $parameters);
     }
 
     private function exceptionSuggestsArrangeShipmentFirst(\RuntimeException $exception): bool
