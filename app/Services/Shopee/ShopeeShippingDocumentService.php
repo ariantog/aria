@@ -1239,7 +1239,7 @@ class ShopeeShippingDocumentService
             return;
         }
 
-        $shipBody = $this->buildShipOrderBody($shopId, $orderSn, $packageNumber, $parameters);
+        $shipBody = $this->buildShipOrderBody($orderSn, $packageNumber, $parameters);
         if ($shipBody === null) {
             Log::info('Shopee arrange shipment skipped — no ship_order payload', [
                 'shop_id' => $shopId,
@@ -1280,41 +1280,9 @@ class ShopeeShippingDocumentService
      * @param  array<string, mixed>  $parameters
      * @return array<string, mixed>|null
      */
-    private function buildShipOrderBody(int $shopId, string $orderSn, ?string $packageNumber, array $parameters): ?array
+    private function buildShipOrderBody(string $orderSn, ?string $packageNumber, array $parameters): ?array
     {
-        $hints = $this->pickupHintsForOrderSn($shopId, $orderSn);
-
-        return $this->shipOrderPayloadBuilder->fromShippingParameter(
-            $orderSn,
-            $packageNumber,
-            $parameters,
-            $shopId,
-            $hints,
-        );
-    }
-
-    private function pickupHintsForOrderSn(int $shopId, string $orderSn): ?ShopeeShipOrderPickupHints
-    {
-        if (! Schema::hasTable('marketplace_channel_orders')) {
-            return null;
-        }
-
-        $orderSn = trim($orderSn);
-        if ($orderSn === '') {
-            return null;
-        }
-
-        $order = MarketplaceChannelOrder::query()
-            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-            ->where('order_ref', $orderSn)
-            ->orderByDesc('last_event_at')
-            ->first();
-
-        if ($order === null) {
-            return null;
-        }
-
-        return ShopeeShipOrderPickupHints::fromChannelOrder($order, $shopId);
+        return $this->shipOrderPayloadBuilder->fromShippingParameter($orderSn, $packageNumber, $parameters);
     }
 
     private function exceptionSuggestsArrangeShipmentFirst(\RuntimeException $exception): bool
