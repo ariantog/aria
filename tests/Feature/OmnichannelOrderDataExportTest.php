@@ -4,8 +4,11 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\User;
+use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
+use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use App\Services\Marketplace\OmnichannelOrderDataExport;
 use App\Services\PermissionGenerator;
+use Illuminate\Http\Request;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
 beforeEach(function () {
@@ -235,4 +238,180 @@ it('renders export data page for orders users', function () {
 it('disables column autosize above the export row threshold', function () {
     expect(OmnichannelOrderDataExport::shouldAutoSizeColumnDimensions(500))->toBeTrue()
         ->and(OmnichannelOrderDataExport::shouldAutoSizeColumnDimensions(501))->toBeFalse();
+});
+
+/**
+ * @param  array{
+ *     order_ref: string,
+ *     marketplace_ordered_at: string,
+ *     item: Item,
+ *     shopee_item_id: int,
+ *     shopee_model_id: int,
+ * }  $spec
+ */
+function seedShopeeExportOrder(array $spec): void
+{
+    $warehouseId = $spec['warehouse_id'] ?? Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online'])->id;
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $spec['order_ref'],
+        'shop_ref' => '9001',
+        'order_status' => 'PROCESSED',
+        'shipping_agent' => 'SPX Standard',
+        'aria_warehouse_id' => $warehouseId,
+        'last_event_at' => $spec['marketplace_ordered_at'],
+        'first_received_at' => $spec['marketplace_ordered_at'],
+        'marketplace_ordered_at' => $spec['marketplace_ordered_at'],
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => $spec['order_ref'],
+        'shop_id' => 9001,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => $spec['item']->code,
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => $spec['shopee_item_id'],
+                    'shopee_model_id' => $spec['shopee_model_id'],
+                ],
+            ],
+            'line_count' => 1,
+            'total_amount' => 50000,
+        ],
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $spec['order_ref'],
+                        'order_status' => 'PROCESSED',
+                        'shipping_carrier' => 'SPX Standard',
+                        'total_amount' => 50000,
+                        'item_list' => [
+                            [
+                                'model_sku' => $spec['item']->code,
+                                'model_quantity_purchased' => 1,
+                                'model_discounted_price' => 50000,
+                                'item_id' => $spec['shopee_item_id'],
+                                'model_id' => $spec['shopee_model_id'],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'last_event_at' => $spec['marketplace_ordered_at'],
+    ]);
+}
+
+it('exports shopee lines for every day in an inclusive date range', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
+    $item = Item::factory()->create([
+        'code' => 'RANGE-SKU-01',
+        'shopee_item_id' => 8201,
+        'shopee_model_id' => 8202,
+    ]);
+
+    $refs = [
+        '261120RANGE01' => '2026-11-20 09:00:00',
+        '261122RANGE02' => '2026-11-22 09:00:00',
+        '261124RANGE03' => '2026-11-24 09:00:00',
+    ];
+
+    foreach ($refs as $orderRef => $orderedAt) {
+        seedShopeeExportOrder([
+            'order_ref' => $orderRef,
+            'marketplace_ordered_at' => $orderedAt,
+            'item' => $item,
+            'shopee_item_id' => 8201,
+            'shopee_model_id' => 8202,
+            'warehouse_id' => $warehouse->id,
+        ]);
+    }
+
+    $response = $this->actingAs($this->admin)
+        ->get(route('omnichannel.export-data.download', [
+            'date_from' => '2026-11-20',
+            'date_to' => '2026-11-24',
+            'channel' => 'shopee',
+            'ops_bucket' => 'all',
+        ]));
+
+    $response->assertOk();
+
+    $tmp = tempnam(sys_get_temp_dir(), 'cts-export-range-').'.xlsx';
+    file_put_contents($tmp, $response->streamedContent());
+    $sheet = IOFactory::load($tmp)->getSheetByName('Data1');
+    unlink($tmp);
+
+    $exportedRefs = [];
+    for ($row = 2; $row <= (int) $sheet->getHighestRow(); $row++) {
+        $ref = (string) $sheet->getCell('C'.$row)->getValue();
+        if ($ref !== '') {
+            $exportedRefs[$ref] = true;
+        }
+    }
+
+    expect(array_keys($exportedRefs))->toEqualCanonicalizing(array_keys($refs));
+});
+
+it('chunks export queries by id so list sort does not drop older orders', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
+
+    $ordered = [
+        ['ref' => '261120CHUNK01', 'at' => '2026-11-20 10:00:00'],
+        ['ref' => '261122CHUNK02', 'at' => '2026-11-22 10:00:00'],
+        ['ref' => '261124CHUNK03', 'at' => '2026-11-24 10:00:00'],
+    ];
+    foreach ($ordered as $row) {
+        createMarketplaceChannelOrder([
+            'channel' => 'shopee',
+            'order_ref' => $row['ref'],
+            'shop_ref' => '9010',
+            'order_status' => 'PROCESSED',
+            'shipping_agent' => 'SPX',
+            'aria_warehouse_id' => $warehouse->id,
+            'last_event_at' => $row['at'],
+            'first_received_at' => $row['at'],
+            'marketplace_ordered_at' => $row['at'],
+        ]);
+    }
+
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+    $filters = $inbox->parseFilters(Request::create('/', 'GET', [
+        'view' => 'orders',
+        'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ALL,
+        'date_from' => '2026-11-20',
+        'date_to' => '2026-11-24',
+        'channel' => 'shopee',
+    ]));
+
+    $expectedIds = $inbox->ordersQuery($filters)->reorder('id')->pluck('id')->all();
+
+    $reorderedQuery = $inbox->ordersQuery($filters);
+    $reorderedQuery->getQuery()->limit = null;
+    $reorderedQuery->getQuery()->offset = null;
+    $reorderedQuery->reorder('id');
+    $chunkedIds = [];
+    foreach ($reorderedQuery->lazyById(1, 'id') as $order) {
+        $chunkedIds[] = $order->id;
+    }
+
+    expect($chunkedIds)->toBe($expectedIds);
+
+    $listSortQuery = $inbox->ordersQuery($filters);
+    $listSortQuery->getQuery()->limit = null;
+    $listSortQuery->getQuery()->offset = null;
+    $buggyChunkIds = [];
+    foreach ($listSortQuery->lazyById(1, 'id') as $order) {
+        $buggyChunkIds[] = $order->id;
+    }
+
+    expect($buggyChunkIds)->not->toBe($expectedIds);
 });
