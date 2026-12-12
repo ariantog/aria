@@ -10,6 +10,7 @@ use App\Support\LikeSearch;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
 
 class ExportSellQueryService
 {
@@ -156,6 +157,43 @@ class ExportSellQueryService
         return $filters;
     }
 
+    /**
+     * All matching detail lines for Excel export (never paginated by transaction page).
+     *
+     * @return Collection<int, TransactionDetail>
+     */
+    public function rowsForExport(Request $request, ?User $user, ?int $addrbookId = null): Collection
+    {
+        return $this->buildQuery($this->requestForExport($request), $user, $addrbookId)->get();
+    }
+
+    /**
+     * Query string for export links / downloads: effective filters without list pagination.
+     *
+     * @return array<string, mixed>
+     */
+    public function exportQueryFromRequest(Request $request): array
+    {
+        $filters = $this->effectiveFilters($request);
+        $params = collect($filters)
+            ->except(['per_page', 'page'])
+            ->filter(fn ($value) => $value !== null && $value !== '');
+
+        foreach ($request->query() as $key => $value) {
+            if (in_array($key, ['page', 'per_page'], true)) {
+                continue;
+            }
+
+            if ($value === null || $value === '') {
+                continue;
+            }
+
+            $params[$key] = $value;
+        }
+
+        return $params->all();
+    }
+
     public function buildQuery(Request $request, ?User $user, ?int $addrbookId = null): Builder
     {
         $filters = $this->effectiveFilters($request);
@@ -299,6 +337,29 @@ class ExportSellQueryService
 
                 return $this->applyPartyNameFilter($q, 'receiver', $term);
             });
+    }
+
+    public function requestForExport(Request $request): Request
+    {
+        $query = $request->query->all();
+        unset($query['page'], $query['per_page']);
+
+        $filters = $this->effectiveFilters($request);
+        foreach ($filters as $key => $value) {
+            if (in_array($key, ['page', 'per_page'], true)) {
+                continue;
+            }
+
+            if ($value === null || $value === '') {
+                continue;
+            }
+
+            if (! array_key_exists($key, $query) || $query[$key] === '' || $query[$key] === null) {
+                $query[$key] = $value;
+            }
+        }
+
+        return $request->duplicate(query: $query);
     }
 
     private function queryFilterFilled(Request $request, string $key): bool

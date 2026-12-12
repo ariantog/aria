@@ -468,6 +468,7 @@ class AddrbookController extends Controller
             'addrbook' => $a,
             'rows' => $rows,
             'filters' => $filters,
+            'exportQuery' => $queryService->exportQueryFromRequest($request),
             'perPage' => $perPage,
             'typeOptions' => $queryService->typeOptions(),
             'can' => [
@@ -486,9 +487,7 @@ class AddrbookController extends Controller
         Gate::authorize(Addrbook::getPermissions($this->addrbookTypeSlug($a))['item-sales']);
         $this->authorizeAddrbookLocation($a);
 
-        $rows = $queryService
-            ->buildQuery($request, Auth::user(), $a->id)
-            ->get();
+        $rows = $queryService->rowsForExport($request, Auth::user(), $a->id);
 
         return $exportService->download(
             $rows,
