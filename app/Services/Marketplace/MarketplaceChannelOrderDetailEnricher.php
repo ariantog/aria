@@ -104,12 +104,7 @@ class MarketplaceChannelOrderDetailEnricher
             $commercePlatform = $this->tikTokOpenApi->extractCommercePlatform($payload);
         }
 
-        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
-            && $this->warehousePersist->shopeeFulfilmentWarehouseLockedForEnrich($order)) {
-            $this->warehousePersist->persistShopeeLogisticsOnlyFromDetailPayload($order, $payload);
-        } else {
-            $this->warehousePersist->persistFromDetail($order, $payload, $commercePlatform);
-        }
+        $this->warehousePersist->persistFromDetail($order, $payload, $commercePlatform);
         $this->warehousePersist->markDetailEnrichAttempt($order, success: true, error: null);
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
