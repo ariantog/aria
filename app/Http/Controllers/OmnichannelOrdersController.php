@@ -33,6 +33,8 @@ use App\Services\Marketplace\OmnichannelOpsBucketStatsCache;
 use App\Services\Marketplace\OmnichannelOrderDetailReader;
 use App\Services\Marketplace\OmnichannelOrderSellPostListState;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
+use App\Services\Marketplace\OmnichannelShopeeAwbStaleHeal;
+use App\Services\Marketplace\OmnichannelTikTokAwbStaleHeal;
 use App\Services\Marketplace\OmnichannelOrderStockPostPresenter;
 use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
@@ -2075,6 +2077,8 @@ class OmnichannelOrdersController extends Controller
         TikTokShopShippingDocumentService $tiktokAwb,
         MarketplaceChannelOrderAwbPrintGuard $awbPrintGuard,
         MarketplaceChannelOrderAwbDocumentState $awbDocumentState,
+        OmnichannelShopeeAwbStaleHeal $shopeeAwbStaleHeal,
+        OmnichannelTikTokAwbStaleHeal $tikTokAwbStaleHeal,
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -2112,14 +2116,30 @@ class OmnichannelOrdersController extends Controller
             if ($batchRefs === []) {
                 continue;
             }
+            $batchFailed = false;
             try {
                 $awbDocumentState->markDocumentRequested($shopeeChannel, $batchRefs);
                 $shopeeAwb->prepareShippingDocumentsForShop((int) $shopId, $batchRefs);
                 $awbDocumentState->markDocumentReady($shopeeChannel, $batchRefs);
                 array_push($shopeePrepared, ...$batchRefs);
             } catch (\Throwable $e) {
-                $awbDocumentState->clearDocumentRequested($shopeeChannel, $batchRefs);
+                $batchFailed = true;
                 $lastError = $e;
+            }
+
+            $healedRefs = $shopeeAwbStaleHeal->attemptHealOrderRefsForShop((int) $shopId, $batchRefs);
+            if ($healedRefs !== []) {
+                array_push($shopeePrepared, ...$healedRefs);
+            }
+
+            if ($batchFailed) {
+                $stillNotReady = MarketplaceChannelOrder::query()
+                    ->where('channel', $shopeeChannel)
+                    ->whereIn('order_ref', $batchRefs)
+                    ->whereNull('awb_document_ready_at')
+                    ->pluck('order_ref')
+                    ->all();
+                $awbDocumentState->clearDocumentRequested($shopeeChannel, $stillNotReady);
             }
         }
 
@@ -2128,14 +2148,30 @@ class OmnichannelOrdersController extends Controller
             if ($batchRefs === []) {
                 continue;
             }
+            $batchFailed = false;
             try {
                 $awbDocumentState->markDocumentRequested($tiktokChannel, $batchRefs);
                 $tiktokAwb->prepareShippingDocumentsForShop((string) $shopCipher, $batchRefs);
                 $awbDocumentState->markDocumentReady($tiktokChannel, $batchRefs);
                 array_push($tiktokPrepared, ...$batchRefs);
             } catch (\Throwable $e) {
-                $awbDocumentState->clearDocumentRequested($tiktokChannel, $batchRefs);
+                $batchFailed = true;
                 $lastError = $e;
+            }
+
+            $healedRefs = $tikTokAwbStaleHeal->attemptHealOrderRefs($batchRefs);
+            if ($healedRefs !== []) {
+                array_push($tiktokPrepared, ...$healedRefs);
+            }
+
+            if ($batchFailed) {
+                $stillNotReady = MarketplaceChannelOrder::query()
+                    ->where('channel', $tiktokChannel)
+                    ->whereIn('order_ref', $batchRefs)
+                    ->whereNull('awb_document_ready_at')
+                    ->pluck('order_ref')
+                    ->all();
+                $awbDocumentState->clearDocumentRequested($tiktokChannel, $stillNotReady);
             }
         }
 
@@ -2181,6 +2217,8 @@ class OmnichannelOrdersController extends Controller
         MarketplaceChannelOrderAwbPromoter $awbStatusPromoter,
         MarketplaceChannelOrderAwbPrintGuard $awbPrintGuard,
         MarketplaceChannelOrderAwbDocumentState $awbDocumentState,
+        OmnichannelShopeeAwbStaleHeal $shopeeAwbStaleHeal,
+        OmnichannelTikTokAwbStaleHeal $tikTokAwbStaleHeal,
     ): StreamedResponse|RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -2195,6 +2233,13 @@ class OmnichannelOrdersController extends Controller
 
         $shopeeChannel = MarketplaceWebhookRecorder::CHANNEL_SHOPEE;
         $tiktokChannel = MarketplaceWebhookRecorder::CHANNEL_TIKTOK;
+
+        foreach ($shopee['by_shop'] as $shopId => $orderSns) {
+            $shopeeAwbStaleHeal->attemptHealOrderRefsForShop((int) $shopId, array_values(array_unique($orderSns)));
+        }
+        if ($tiktok['order_refs'] !== []) {
+            $tikTokAwbStaleHeal->attemptHealOrderRefs($tiktok['order_refs']);
+        }
 
         $allowedShopee = $this->filterAwbDownloadChannel(
             $shopeeChannel,

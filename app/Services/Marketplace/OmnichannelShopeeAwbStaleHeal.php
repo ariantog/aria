@@ -104,6 +104,77 @@ class OmnichannelShopeeAwbStaleHeal
         return $this->applyReadyStamp($order->fresh() ?? $order);
     }
 
+    /**
+     * Batch heal for Minta / Unduh selections (one get_shipping_document_result call per ≤50 pending orders).
+     *
+     * @param  list<string>  $orderRefs
+     * @return list<string> order_ref values marked awb_document_ready_at
+     */
+    public function attemptHealOrderRefsForShop(int $shopId, array $orderRefs): array
+    {
+        if ($shopId <= 0 || ! $this->awbDocumentState->columnsEnabled()) {
+            return [];
+        }
+
+        $orderRefs = array_values(array_unique(array_filter(array_map(
+            static fn ($ref) => trim((string) $ref),
+            $orderRefs,
+        ))));
+
+        if ($orderRefs === []) {
+            return [];
+        }
+
+        $pendingRefs = MarketplaceChannelOrder::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->whereIn('order_ref', $orderRefs)
+            ->whereNull('awb_document_ready_at')
+            ->pluck('order_ref')
+            ->all();
+
+        if ($pendingRefs === []) {
+            return [];
+        }
+
+        try {
+            $readyRefs = $this->shopeeAwb->orderRefsWithAllPackagesReady($shopId, $pendingRefs);
+        } catch (Throwable $e) {
+            Log::info('Shopee AWB stale heal batch probe skipped', [
+                'shop_id' => $shopId,
+                'message' => $e->getMessage(),
+            ]);
+
+            return [];
+        }
+
+        if ($readyRefs === []) {
+            return [];
+        }
+
+        $trackingMap = $this->shopeeAwb->collectTrackingForOrderSns($shopId, $readyRefs);
+        if ($trackingMap !== []) {
+            $this->orderTrackingPersist->persistForShopChannel(
+                MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                $trackingMap,
+            );
+        }
+
+        $channel = MarketplaceWebhookRecorder::CHANNEL_SHOPEE;
+        $this->awbDocumentState->markDocumentReady($channel, $readyRefs);
+
+        foreach ($readyRefs as $orderRef) {
+            $order = MarketplaceChannelOrder::query()
+                ->where('channel', $channel)
+                ->where('order_ref', $orderRef)
+                ->first();
+            if ($order !== null) {
+                $this->postSellFlagsRefresher->refreshOrder($order);
+            }
+        }
+
+        return array_values(array_unique($readyRefs));
+    }
+
     public function orderPendingWithoutReady(MarketplaceChannelOrder $order): bool
     {
         if (! $this->awbDocumentState->columnsEnabled()) {
