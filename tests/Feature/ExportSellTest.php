@@ -276,6 +276,88 @@ it('filters export sell lines by invoice', function () {
         ->assertDontSee('SELL-FILTER-HIDDEN', false);
 });
 
+it('exports all matching detail lines when page and per_page are in the query string', function () {
+    $today = now()->toDateString();
+    for ($i = 1; $i <= 4; $i++) {
+        $transaction = Transaction::factory()->create([
+            'type' => Transaction::TYPE_SELL,
+            'invoice' => 'SELL-MULTI-EXPORT-'.$i,
+            'date' => $today,
+        ]);
+        TransactionDetail::factory()->create([
+            'transaction_id' => $transaction->id,
+            'transaction_type' => Transaction::TYPE_SELL,
+            'date' => $today,
+        ]);
+    }
+
+    $response = $this->actingAs($this->user)->get(route('transactions.export-sell.build', [
+        'from' => $today,
+        'to' => $today,
+        'page' => 2,
+        'per_page' => 100,
+    ]));
+
+    $response->assertOk();
+
+    $tmp = tempnam(sys_get_temp_dir(), 'export-sell-');
+    file_put_contents($tmp, $response->streamedContent());
+
+    $sheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($tmp)->getActiveSheet();
+    unlink($tmp);
+
+    expect($sheet->getHighestRow())->toBeGreaterThanOrEqual(5);
+});
+
+it('exports every line on a multi-item sell invoice to excel', function () {
+    $itemA = Item::factory()->create(['code' => 'MULTI-LINE-A']);
+    $itemB = Item::factory()->create(['code' => 'MULTI-LINE-B']);
+    $itemC = Item::factory()->create(['code' => 'MULTI-LINE-C']);
+
+    $transaction = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SELL-MULTI-LINE-INV',
+        'date' => '2026-04-02',
+    ]);
+
+    foreach ([$itemA, $itemB, $itemC] as $item) {
+        TransactionDetail::factory()->create([
+            'transaction_id' => $transaction->id,
+            'transaction_type' => Transaction::TYPE_SELL,
+            'item_id' => $item->id,
+            'date' => '2026-04-02',
+        ]);
+    }
+
+    $response = $this->actingAs($this->user)->get(route('transactions.export-sell.build', [
+        'invoice' => 'SELL-MULTI-LINE-INV',
+    ]));
+
+    $response->assertOk();
+
+    $tmp = tempnam(sys_get_temp_dir(), 'export-sell-');
+    file_put_contents($tmp, $response->streamedContent());
+
+    $sheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($tmp)->getActiveSheet();
+    unlink($tmp);
+
+    expect($sheet->getHighestRow())->toBe(4)
+        ->and($sheet->getCell('E2')->getValue())->toBe('MULTI-LINE-A')
+        ->and($sheet->getCell('E3')->getValue())->toBe('MULTI-LINE-B')
+        ->and($sheet->getCell('E4')->getValue())->toBe('MULTI-LINE-C');
+});
+
+it('includes effective date filters in export query params without pagination keys', function () {
+    $service = app(ExportSellQueryService::class);
+
+    $request = request()->merge(['page' => 3, 'per_page' => 200]);
+
+    $params = $service->exportQueryFromRequest($request);
+
+    expect($params)->toHaveKeys(['from', 'to'])
+        ->and($params)->not->toHaveKeys(['page', 'per_page']);
+});
+
 it('exports filtered sell lines to excel', function () {
     $transaction = Transaction::factory()->create([
         'type' => Transaction::TYPE_SELL,

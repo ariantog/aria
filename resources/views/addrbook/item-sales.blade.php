@@ -7,7 +7,7 @@
 $baseUrl = '/' . $addrbook->type_slug . '/' . $addrbook->id . '/item-sales';
 $exportUrl = '/' . $addrbook->type_slug . '/' . $addrbook->id . '/item-sales/export';
 $perPage = $perPage ?? (int) request()->query('per_page', 100);
-$exportQuery = request()->query();
+$exportQuery = $exportQuery ?? request()->query();
 $selectedType = (string) ($filters['type'] ?? '');
 @endphp
 
