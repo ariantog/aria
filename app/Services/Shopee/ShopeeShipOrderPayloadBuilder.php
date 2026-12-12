@@ -3,16 +3,25 @@
 namespace App\Services\Shopee;
 
 /**
- * Builds logistics ship_order JSON from get_shipping_parameter response (first pickup / dropoff branch).
+ * Builds logistics ship_order JSON from get_shipping_parameter response (pickup / dropoff branch).
  */
 class ShopeeShipOrderPayloadBuilder
 {
+    public function __construct(
+        private ShopeeShipOrderPickupAddressResolver $pickupAddressResolver,
+    ) {}
+
     /**
      * @param  array<string, mixed>  $parameters  Decoded get_shipping_parameter body
      * @return array<string, mixed>|null
      */
-    public function fromShippingParameter(string $orderSn, ?string $packageNumber, array $parameters): ?array
-    {
+    public function fromShippingParameter(
+        string $orderSn,
+        ?string $packageNumber,
+        array $parameters,
+        ?int $shopId = null,
+        ?ShopeeShipOrderPickupHints $pickupHints = null,
+    ): ?array {
         $response = $parameters['response'] ?? [];
         if (! is_array($response)) {
             return null;
@@ -38,10 +47,15 @@ class ShopeeShipOrderPayloadBuilder
             if (! is_array($addressList) || $addressList === []) {
                 return null;
             }
-            $address = $addressList[0];
+
+            $address = $shopId !== null && $shopId > 0
+                ? $this->pickupAddressResolver->selectPickupAddress($shopId, $addressList, $pickupHints)
+                : ($addressList[0] ?? null);
+
             if (! is_array($address)) {
                 return null;
             }
+
             $addressId = $address['address_id'] ?? null;
             $pickupTimeId = null;
             $timeSlots = $address['time_slot_list'] ?? [];
