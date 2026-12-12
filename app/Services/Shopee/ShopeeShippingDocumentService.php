@@ -161,36 +161,6 @@ class ShopeeShippingDocumentService
 
     /**
      * @param  list<string>  $orderSns
-     * @return list<string> order_sn values whose every package row is READY
-     */
-    public function orderRefsWithAllPackagesReady(int $shopId, array $orderSns): array
-    {
-        $orderSns = $this->normalizeOrderSnList($orderSns);
-        if ($orderSns === []) {
-            return [];
-        }
-
-        $this->assertShopAuthorized($shopId);
-
-        $ready = [];
-        foreach (array_chunk($orderSns, self::MAX_ORDERS_PER_BATCH) as $chunk) {
-            $orderList = $this->buildOrderListForOrderSns($shopId, $chunk);
-            if ($orderList === []) {
-                continue;
-            }
-
-            $orderList = $this->enrichOrderListWithDocumentTypes($shopId, $orderList);
-            $statuses = $this->fetchShippingDocumentStatuses($shopId, $orderList);
-            foreach ($this->orderSnsWithAllPackagesReady($orderList, $statuses) as $orderSn) {
-                $ready[] = $orderSn;
-            }
-        }
-
-        return array_values(array_unique($ready));
-    }
-
-    /**
-     * @param  list<string>  $orderSns
      * @return list<string> One PDF binary string per API batch (≤50 orders each)
      */
     public function downloadPdfBatchesForShop(int $shopId, array $orderSns, bool $assumeDocumentsPrepared = false): array
@@ -999,44 +969,6 @@ class ShopeeShippingDocumentService
         }
 
         return $statuses !== [];
-    }
-
-    /**
-     * @param  list<array{order_sn: string, package_number?: string, tracking_number?: string}>  $orderList
-     * @param  array<string, string>  $statuses
-     * @return list<string>
-     */
-    private function orderSnsWithAllPackagesReady(array $orderList, array $statuses): array
-    {
-        $byOrderSn = [];
-        foreach ($orderList as $row) {
-            $orderSn = trim((string) ($row['order_sn'] ?? ''));
-            if ($orderSn === '') {
-                continue;
-            }
-            $key = $this->resultKey($orderSn, $row['package_number'] ?? null);
-            $byOrderSn[$orderSn][] = strtoupper(trim((string) ($statuses[$key] ?? 'UNKNOWN')));
-        }
-
-        $ready = [];
-        foreach ($byOrderSn as $orderSn => $statusList) {
-            if ($statusList === []) {
-                continue;
-            }
-            $allReady = true;
-            foreach ($statusList as $status) {
-                if ($status !== 'READY') {
-                    $allReady = false;
-
-                    break;
-                }
-            }
-            if ($allReady) {
-                $ready[] = $orderSn;
-            }
-        }
-
-        return $ready;
     }
 
     /**
