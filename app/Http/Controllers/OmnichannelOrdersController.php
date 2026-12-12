@@ -2113,6 +2113,7 @@ class OmnichannelOrdersController extends Controller
                 continue;
             }
             try {
+                $awbDocumentState->markDocumentRequested($shopeeChannel, $batchRefs);
                 $shopeeAwb->prepareShippingDocumentsForShop((int) $shopId, $batchRefs);
                 $awbDocumentState->markDocumentReady($shopeeChannel, $batchRefs);
                 array_push($shopeePrepared, ...$batchRefs);
@@ -2128,6 +2129,7 @@ class OmnichannelOrdersController extends Controller
                 continue;
             }
             try {
+                $awbDocumentState->markDocumentRequested($tiktokChannel, $batchRefs);
                 $tiktokAwb->prepareShippingDocumentsForShop((string) $shopCipher, $batchRefs);
                 $awbDocumentState->markDocumentReady($tiktokChannel, $batchRefs);
                 array_push($tiktokPrepared, ...$batchRefs);

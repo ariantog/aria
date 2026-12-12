@@ -340,7 +340,42 @@ class MarketplaceChannelOrderWarehousePersist
         array $orderRow,
     ): void {
         $payload = $this->shopeePersistPayloadFromOrderRow($orderRow);
+        $this->persistShopeeLogisticsOnlyFromDetailPayload($order, $payload);
+    }
+
+    /**
+     * Kurir + resi from a Shopee detail slice — never fulfilment gudang (Minta AWB + locked enrich).
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function persistShopeeLogisticsOnlyFromDetailPayload(
+        MarketplaceChannelOrder $order,
+        array $payload,
+    ): void {
         $this->applyResolvedFields($order, $payload, save: true, includeWarehouseFields: false);
+    }
+
+    /**
+     * Shopee order already has fulfilment gudang and ops started AWB — enrich must not relocate.
+     */
+    public function shopeeFulfilmentWarehouseLockedForEnrich(MarketplaceChannelOrder $order): bool
+    {
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return false;
+        }
+
+        if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
+            return false;
+        }
+
+        foreach (['awb_document_requested_at', 'awb_document_ready_at', 'awb_printed_at'] as $column) {
+            if (Schema::hasColumn('marketplace_channel_orders', $column)
+                && filled($order->{$column} ?? null)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
