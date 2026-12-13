@@ -943,3 +943,94 @@ it('keeps ready_to_ship on shopee enrich when api lags processed but still fills
     expect($order->order_status)->toBe('READY_TO_SHIP')
         ->and($order->shipping_agent)->toBe('SPX Express');
 });
+
+it('does not relocate shopee fulfilment gudang on enrich during awb flow', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'platform_location_id')) {
+        $this->markTestSkipped('platform_location_id column required');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Gudang WTC']);
+    $otherWarehouse = Addrbook::factory()->warehouse()->create(['name' => 'Gudang CITOS']);
+    $shopRef = '76610113';
+    $orderRef = 'ENRICH-AWB-WH-LOCK';
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDW',
+        'platform_warehouse_name' => 'WTC',
+        'warehouse_id' => $warehouse->id,
+    ]);
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDA',
+        'platform_warehouse_name' => 'CITOS',
+        'warehouse_id' => $otherWarehouse->id,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'aria_warehouse_id' => $warehouse->id,
+        'platform_location_id' => 'IDW',
+        'awb_document_requested_at' => now(),
+    ]);
+
+    config([
+        'marketplace.on_order.enabled' => false,
+        'services.shopee_admin.partner_id' => '2053195',
+        'services.shopee_admin.partner_key' => 'test-admin-partner-key',
+        'services.shopee_admin.base_url' => 'https://partner.shopeemobile.com',
+    ]);
+
+    Setting::query()->updateOrCreate(
+        ['slug' => ShopeeAdminOpenApiService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'shopee_admin',
+            'name' => 'Shopee Admin OAuth',
+            'value' => [
+                'shop_id' => (int) $shopRef,
+                'access_token' => 'access-main',
+                'refresh_token' => 'refresh-main',
+                'expires_at' => now()->addHours(2)->toIso8601String(),
+            ],
+        ]
+    );
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'order_status' => 'PROCESSED',
+                        'shipping_carrier' => 'SPX Express',
+                        'item_list' => [
+                            [
+                                'product_location_id' => ['IDA'],
+                                'model_sku' => 'SKU-DRIFT',
+                                'model_quantity_purchased' => 1,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]),
+    ]);
+
+    app(\App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher::class)->enrichOrder($order, forceRefresh: true);
+
+    $order->refresh();
+    expect((int) $order->aria_warehouse_id)->toBe($warehouse->id)
+        ->and($order->platform_location_id)->toBe('IDW')
+        ->and($order->shipping_agent)->toBe('SPX Express')
+        ->and($order->warehouse_relocation_log)->toBeNull();
+});

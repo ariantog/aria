@@ -1412,3 +1412,116 @@ it('sends ship_order pickup address_id matching order fulfilment not address_lis
         return true;
     });
 });
+
+it('sends ship_order pickup address_id from maintainer pickup_address_id on warehouse matrix', function () {
+    if (! Schema::hasColumn('marketplace_warehouse_syncs', 'pickup_address_id')) {
+        $this->artisan('migrate', ['--path' => 'database/migrations/2026_12_13_100000_install_shopee_pickup_address_mappings_table.php']);
+    }
+
+    $shopId = 100;
+    $orderSn = 'AWB-PICKUP-EXPLICIT-MATRIX';
+    $wtc = Addrbook::factory()->warehouse()->create(['name' => 'WTC Matrix']);
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => (string) $shopId,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'IDW',
+        'platform_warehouse_name' => 'WTC',
+        'warehouse_id' => $wtc->id,
+        'pickup_address_id' => 7777,
+    ]);
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderSn,
+        'shop_ref' => (string) $shopId,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'aria_warehouse_id' => $wtc->id,
+        'platform_location_id' => 'IDW',
+    ]);
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_detail*' => Http::response([
+            'error' => '',
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderSn,
+                        'order_status' => 'PROCESSED',
+                        'shipping_carrier' => 'SPX Express',
+                        'package_list' => [],
+                    ],
+                ],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_parameter*' => Http::response([
+            'error' => '',
+            'response' => [
+                'info_needed' => [
+                    'pickup' => ['address_id', 'pickup_time_id'],
+                ],
+                'pickup' => [
+                    'address_list' => [
+                        [
+                            'address_id' => 5002,
+                            'time_slot_list' => [['pickup_time_id' => 'slot-wrong']],
+                        ],
+                        [
+                            'address_id' => 7777,
+                            'time_slot_list' => [['pickup_time_id' => 'slot-matrix']],
+                        ],
+                    ],
+                ],
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/ship_order*' => Http::response([
+            'error' => '',
+            'response' => [],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
+            'error' => '',
+            'response' => ['result_list' => []],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_tracking_number*' => Http::response([
+            'error' => '',
+            'response' => ['tracking_number' => 'RESI-MATRIX'],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::sequence()
+            ->push([
+                'error' => 'logistics.shipping_document_should_print_first',
+                'message' => 'create shipping document first',
+            ])
+            ->push([
+                'error' => '',
+                'response' => [
+                    'result_list' => [
+                        ['order_sn' => $orderSn, 'status' => 'READY'],
+                    ],
+                ],
+            ]),
+        'partner.shopeemobile.com/api/v2/logistics/create_shipping_document*' => Http::response([
+            'error' => '',
+            'response' => [
+                'result_list' => [
+                    ['order_sn' => $orderSn, 'fail_error' => ''],
+                ],
+            ],
+        ]),
+    ]);
+
+    app(ShopeeShippingDocumentService::class)->prepareShippingDocumentsForShop($shopId, [$orderSn]);
+
+    Http::assertSent(function ($request) {
+        if (! str_contains($request->url(), '/api/v2/logistics/ship_order')) {
+            return false;
+        }
+        $body = $request->data();
+        expect($body['pickup']['address_id'] ?? null)->toBe(7777)
+            ->and($body['pickup']['pickup_time_id'] ?? null)->toBe('slot-matrix');
+
+        return true;
+    });
+});
