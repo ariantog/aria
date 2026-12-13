@@ -2,22 +2,25 @@
 
 uses(Tests\TestCase::class);
 
-use App\Models\ShopeePickupAddressMapping;
+use App\Models\MarketplaceWarehouseSync;
 use App\Services\Shopee\ShopeeShipOrderPickupAddressResolver;
 use App\Services\Shopee\ShopeeShipOrderPickupHints;
 use App\Services\Shopee\ShopeeShipOrderPayloadBuilder;
 
 beforeEach(function () {
+    $this->artisan('migrate', ['--path' => 'database/migrations/2026_11_23_160000_install_marketplace_warehouse_syncs_table.php']);
     $this->artisan('migrate', ['--path' => 'database/migrations/2026_12_13_100000_install_shopee_pickup_address_mappings_table.php']);
 });
 
-it('prefers explicit maintainer mapping over warehouse filter config', function () {
-    ShopeePickupAddressMapping::query()->create([
+it('prefers explicit pickup_address_id on marketplace warehouse sync row over filter config', function () {
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
         'shop_ref' => '100',
-        'shop_name' => 'Test Shop',
+        'shop_name' => 'Test',
+        'platform_location_id' => 'IDW',
+        'platform_warehouse_id' => 'wh-1',
         'warehouse_id' => 5,
         'pickup_address_id' => 333,
-        'note' => '',
     ]);
 
     $api = Mockery::mock(\App\Services\Shopee\ShopeeAdminOpenApiService::class);
@@ -53,7 +56,16 @@ it('prefers explicit maintainer mapping over warehouse filter config', function 
         ->and($body['pickup']['pickup_time_id'])->toBe('t-explicit');
 });
 
-it('falls back to filter config when explicit maintainer mapping is absent', function () {
+it('falls back to filter config when marketplace sync pickup_address_id is unset', function () {
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => '100',
+        'platform_location_id' => 'IDW',
+        'platform_warehouse_id' => 'wh-1',
+        'warehouse_id' => 5,
+        'pickup_address_id' => null,
+    ]);
+
     $api = Mockery::mock(\App\Services\Shopee\ShopeeAdminOpenApiService::class);
     $api->shouldReceive('shopApiGet')
         ->once()

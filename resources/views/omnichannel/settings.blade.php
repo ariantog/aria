@@ -124,7 +124,7 @@ $tabs = [
                 <span class="flex flex-wrap gap-3 text-xs font-medium">
                     <a href="{{ route('shopee.flexi.index') }}" class="text-orange-700 hover:underline">FLEXI shops (shop_id → prefix)</a>
                     <a href="{{ route('shopee.sync.index') }}" class="text-blue-700 hover:underline">Warehouse map →</a>
-                    <a href="{{ route('marketplace.shopee-pickup-addresses.index') }}" class="text-blue-700 hover:underline" data-testid="omnichannel-shopee-pickup-address-link">Pickup address (AWB) →</a>
+                    <a href="{{ route('marketplace.warehouse-sync.index', ['channel' => 'shopee']) }}" class="text-blue-700 hover:underline" data-testid="omnichannel-shopee-pickup-address-link">Gudang marketplace (Shopee) →</a>
                 </span>
                 @else
                 <span class="text-xs text-gray-500">Perlu permission <code>shopee-stock-sync</code></span>

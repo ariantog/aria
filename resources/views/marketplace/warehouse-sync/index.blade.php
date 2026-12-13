@@ -43,9 +43,7 @@ $channel = $channel ?? 'tiktok';
 
     @if($channel === 'shopee')
     <p class="text-sm text-gray-600 dark:text-gray-400">
-        AWB / pickup:
-        <a href="{{ route('marketplace.shopee-pickup-addresses.index') }}" class="font-medium text-blue-700 hover:underline dark:text-blue-400" data-testid="shopee-pickup-address-mappings-link">Mapping pickup address_id</a>
-        (per shop + gudang Aria, override otomatis saat Minta AWB).
+        AWB pickup <code class="text-xs">address_id</code> diisi per baris di halaman <strong>Matrix</strong> shop (kolom opsional di samping gudang Aria).
     </p>
     @endif
 

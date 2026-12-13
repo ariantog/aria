@@ -3,7 +3,6 @@
 namespace App\Services\Shopee;
 
 use App\Models\MarketplaceWarehouseSync;
-use App\Models\ShopeePickupAddressMapping;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
@@ -48,7 +47,7 @@ class ShopeeShipOrderPickupAddressResolver
 
             throw new \RuntimeException(
                 "Shopee get_shipping_parameter tidak menyertakan address_id {$explicitAddressId} "
-                .'yang dikonfigurasi di mapping pickup — cek Seller Center atau ubah mapping.'
+                .'yang dikonfigurasi di matrix gudang marketplace — cek Seller Center atau ubah pickup address ID.'
             );
         }
 
@@ -132,7 +131,8 @@ class ShopeeShipOrderPickupAddressResolver
 
     private function explicitMaintainerPickupAddressId(int $shopId, ?ShopeeShipOrderPickupHints $hints): ?int
     {
-        if ($hints === null || $hints->ariaWarehouseId <= 0 || ! Schema::hasTable('shopee_pickup_address_mappings')) {
+        if ($hints === null || ! Schema::hasTable('marketplace_warehouse_syncs')
+            || ! Schema::hasColumn('marketplace_warehouse_syncs', 'pickup_address_id')) {
             return null;
         }
 
@@ -144,14 +144,33 @@ class ShopeeShipOrderPickupAddressResolver
             return null;
         }
 
-        $addressId = ShopeePickupAddressMapping::query()
+        $baseQuery = MarketplaceWarehouseSync::query()
+            ->where('channel', MarketplaceWarehouseSync::CHANNEL_SHOPEE)
             ->where('shop_ref', $shopRef)
+            ->whereNotNull('pickup_address_id')
+            ->where('pickup_address_id', '>', 0);
+
+        if ($hints->platformLocationId !== null && $hints->platformLocationId !== '') {
+            $locationId = strtoupper(trim($hints->platformLocationId));
+            $byLocation = (clone $baseQuery)
+                ->where('platform_location_id', $locationId)
+                ->value('pickup_address_id');
+            $byLocation = (int) $byLocation;
+            if ($byLocation > 0) {
+                return $byLocation;
+            }
+        }
+
+        if ($hints->ariaWarehouseId <= 0) {
+            return null;
+        }
+
+        $byWarehouse = (clone $baseQuery)
             ->where('warehouse_id', $hints->ariaWarehouseId)
             ->value('pickup_address_id');
+        $byWarehouse = (int) $byWarehouse;
 
-        $addressId = (int) $addressId;
-
-        return $addressId > 0 ? $addressId : null;
+        return $byWarehouse > 0 ? $byWarehouse : null;
     }
 
     public function addressIdForProductLocation(int $shopId, string $productLocationId): ?int

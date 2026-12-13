@@ -364,13 +364,6 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('marketplace-warehouse-sync/tiktok/manual', [App\Http\Controllers\MarketplaceWarehouseSyncController::class, 'storeManualTikTok'])->name('marketplace.warehouse-sync.tiktok.manual');
     Route::post('marketplace-warehouse-sync/tiktok/{shopRef}/manual-row', [App\Http\Controllers\MarketplaceWarehouseSyncController::class, 'storeManualTikTokMatrixRow'])->name('marketplace.warehouse-sync.tiktok.matrix.manual-row');
 
-    Route::get('marketplace-warehouse-sync/shopee/pickup-addresses', [App\Http\Controllers\ShopeePickupAddressMappingController::class, 'index'])->name('marketplace.shopee-pickup-addresses.index');
-    Route::get('marketplace-warehouse-sync/shopee/pickup-addresses/create', [App\Http\Controllers\ShopeePickupAddressMappingController::class, 'create'])->name('marketplace.shopee-pickup-addresses.create');
-    Route::post('marketplace-warehouse-sync/shopee/pickup-addresses', [App\Http\Controllers\ShopeePickupAddressMappingController::class, 'store'])->name('marketplace.shopee-pickup-addresses.store');
-    Route::get('marketplace-warehouse-sync/shopee/pickup-addresses/{shopeePickupAddressMapping}/edit', [App\Http\Controllers\ShopeePickupAddressMappingController::class, 'edit'])->name('marketplace.shopee-pickup-addresses.edit');
-    Route::patch('marketplace-warehouse-sync/shopee/pickup-addresses/{shopeePickupAddressMapping}', [App\Http\Controllers\ShopeePickupAddressMappingController::class, 'update'])->name('marketplace.shopee-pickup-addresses.update');
-    Route::delete('marketplace-warehouse-sync/shopee/pickup-addresses/{shopeePickupAddressMapping}', [App\Http\Controllers\ShopeePickupAddressMappingController::class, 'destroy'])->name('marketplace.shopee-pickup-addresses.destroy');
-
     Route::get('tiktok-shop-sync', [App\Http\Controllers\TiktokShopSyncController::class, 'index'])->name('tiktok-shop.sync.index');
     Route::get('tiktok-shop-sync/create', [App\Http\Controllers\TiktokShopSyncController::class, 'create'])->name('tiktok-shop.sync.create');
     Route::post('tiktok-shop-sync', [App\Http\Controllers\TiktokShopSyncController::class, 'store'])->name('tiktok-shop.sync.store');

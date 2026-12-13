@@ -227,6 +227,7 @@ class MarketplaceWarehouseSyncController extends Controller
             'mappings.*.id' => ['required', 'integer'],
             'mappings.*.warehouse_id' => ['nullable', 'integer', 'min:0'],
             'mappings.*.commerce_platform' => ['nullable', 'string', 'max:32'],
+            'mappings.*.pickup_address_id' => ['nullable', 'integer', 'min:0'],
         ]);
 
         $customerId = (int) ($validated['customer_id'] ?? 0);
@@ -248,10 +249,15 @@ class MarketplaceWarehouseSyncController extends Controller
                 $commercePlatform = '';
             }
 
+            $pickupAddressId = array_key_exists('pickup_address_id', $row)
+                ? (int) ($row['pickup_address_id'] ?? 0)
+                : null;
+
             $this->syncService->applyMatrixRowUpdate(
                 $syncRow,
                 (int) ($row['warehouse_id'] ?? 0),
                 $commercePlatform,
+                $channel === MarketplaceWarehouseSync::CHANNEL_SHOPEE ? $pickupAddressId : null,
             );
         }
 

@@ -208,12 +208,25 @@ class MarketplaceWarehouseSyncService
         );
     }
 
-    public function applyMatrixRowUpdate(MarketplaceWarehouseSync $row, int $warehouseId, string $commercePlatform = ''): void
-    {
-        $row->update([
+    public function applyMatrixRowUpdate(
+        MarketplaceWarehouseSync $row,
+        int $warehouseId,
+        string $commercePlatform = '',
+        ?int $pickupAddressId = null,
+    ): void {
+        $attributes = [
             'warehouse_id' => $warehouseId,
             'commerce_platform' => $commercePlatform,
-        ]);
+        ];
+
+        if ($row->channel === MarketplaceWarehouseSync::CHANNEL_SHOPEE
+            && \Illuminate\Support\Facades\Schema::hasColumn($row->getTable(), 'pickup_address_id')) {
+            $attributes['pickup_address_id'] = $pickupAddressId !== null && $pickupAddressId > 0
+                ? $pickupAddressId
+                : null;
+        }
+
+        $row->update($attributes);
 
         if ($row->channel === MarketplaceWarehouseSync::CHANNEL_SHOPEE) {
             $legacyId = (int) (($row->meta ?? [])['legacy_shopee_sync_id'] ?? 0);
