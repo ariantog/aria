@@ -24,8 +24,8 @@ beforeEach(function () {
 
 function seedPartialReturnFixture(bool $withSell = true): array
 {
-    $warehouse = Addrbook::factory()->warehouse()->create();
-    $customer = Addrbook::factory()->customer()->create();
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'WHS-PARTIAL-RETURN']);
+    $customer = Addrbook::factory()->customer()->create(['name' => 'CUST-PARTIAL-RETURN']);
 
     $itemA = Item::factory()->create([
         'code' => 'RET-PARTIAL-A',
@@ -120,8 +120,8 @@ function seedPartialReturnFixture(bool $withSell = true): array
 
 function seedPartialReturnPartialSellOnlyFixture(): array
 {
-    $warehouse = Addrbook::factory()->warehouse()->create();
-    $customer = Addrbook::factory()->customer()->create();
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'WHS-PARTIAL-RETURN']);
+    $customer = Addrbook::factory()->customer()->create(['name' => 'CUST-PARTIAL-RETURN']);
 
     $itemA = Item::factory()->create([
         'code' => 'RET-PARTIAL-A',
