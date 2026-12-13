@@ -11,11 +11,8 @@ use Illuminate\Support\Facades\Schema;
  */
 class ShopeeShipOrderPickupAddressResolver
 {
-    /** @var array<int, list<array<string, mixed>>> */
-    private array $warehouseFiltersByShop = [];
-
     public function __construct(
-        private ShopeeAdminOpenApiService $shopeeApi,
+        private ShopeeWarehouseFilterConfigService $warehouseFilterConfig,
     ) {}
 
     /**
@@ -180,20 +177,7 @@ class ShopeeShipOrderPickupAddressResolver
             return null;
         }
 
-        foreach ($this->warehouseFilters($shopId) as $row) {
-            if (! is_array($row)) {
-                continue;
-            }
-            $loc = strtoupper(trim((string) ($row['product_location_id'] ?? '')));
-            if ($loc !== $productLocationId) {
-                continue;
-            }
-            $addressId = (int) ($row['address_id'] ?? 0);
-
-            return $addressId > 0 ? $addressId : null;
-        }
-
-        return null;
+        return $this->warehouseFilterConfig->addressIdForProductLocation($shopId, $productLocationId);
     }
 
     private function resolveTargetProductLocationId(ShopeeShipOrderPickupHints $hints): string
@@ -227,47 +211,6 @@ class ShopeeShipOrderPickupAddressResolver
         }
 
         return '';
-    }
-
-    /**
-     * @return list<array<string, mixed>>
-     */
-    private function warehouseFilters(int $shopId): array
-    {
-        if ($shopId <= 0) {
-            return [];
-        }
-
-        if (isset($this->warehouseFiltersByShop[$shopId])) {
-            return $this->warehouseFiltersByShop[$shopId];
-        }
-
-        $filters = [];
-        try {
-            $response = $this->shopeeApi->shopApiGet(
-                '/api/v2/order/get_warehouse_filter_config',
-                [],
-                $shopId,
-            );
-            $decoded = $this->shopeeApi->decodeShopResponse($response, 'get_warehouse_filter_config');
-            $raw = is_array($decoded) ? ($decoded['response']['warehouse_filters'] ?? []) : [];
-            if (is_array($raw)) {
-                foreach ($raw as $row) {
-                    if (is_array($row)) {
-                        $filters[] = $row;
-                    }
-                }
-            }
-        } catch (\Throwable $e) {
-            Log::warning('Shopee get_warehouse_filter_config failed', [
-                'shop_id' => $shopId,
-                'message' => $e->getMessage(),
-            ]);
-        }
-
-        $this->warehouseFiltersByShop[$shopId] = $filters;
-
-        return $filters;
     }
 
     /**

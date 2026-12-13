@@ -361,6 +361,8 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::get('marketplace-warehouse-sync/{channel}/{shopRef}/matrix', [App\Http\Controllers\MarketplaceWarehouseSyncController::class, 'matrix'])->name('marketplace.warehouse-sync.matrix');
     Route::patch('marketplace-warehouse-sync/{channel}/{shopRef}/matrix', [App\Http\Controllers\MarketplaceWarehouseSyncController::class, 'updateMatrix'])->name('marketplace.warehouse-sync.matrix.update');
     Route::post('marketplace-warehouse-sync/{channel}/{shopRef}/refresh', [App\Http\Controllers\MarketplaceWarehouseSyncController::class, 'refreshMatrix'])->name('marketplace.warehouse-sync.matrix.refresh');
+    Route::get('marketplace-warehouse-sync/shopee/{shopRef}/pickup-suggestions', [App\Http\Controllers\MarketplaceWarehouseSyncController::class, 'shopeePickupSuggestions'])->name('marketplace.warehouse-sync.shopee.pickup-suggestions');
+    Route::get('marketplace-warehouse-sync/shopee/{shopRef}/sample-order-pickup', [App\Http\Controllers\MarketplaceWarehouseSyncController::class, 'shopeeSampleOrderPickup'])->name('marketplace.warehouse-sync.shopee.sample-order-pickup');
     Route::post('marketplace-warehouse-sync/tiktok/manual', [App\Http\Controllers\MarketplaceWarehouseSyncController::class, 'storeManualTikTok'])->name('marketplace.warehouse-sync.tiktok.manual');
     Route::post('marketplace-warehouse-sync/tiktok/{shopRef}/manual-row', [App\Http\Controllers\MarketplaceWarehouseSyncController::class, 'storeManualTikTokMatrixRow'])->name('marketplace.warehouse-sync.tiktok.matrix.manual-row');
 

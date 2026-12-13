@@ -10,10 +10,12 @@ use App\Models\ShopeeStock;
 use App\Models\TikTokShop;
 use App\Models\TiktokShopSync;
 use App\Services\Marketplace\MarketplaceWarehouseSyncService;
+use App\Services\Shopee\ShopeeMatrixPickupAssistService;
 use App\Services\Shopee\ShopeeStockApiService;
 use App\Services\TikTokShop\TikTokShopOAuthService;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -188,10 +190,18 @@ class MarketplaceWarehouseSyncController extends Controller
             ? Addrbook::query()->whereKey($shopCustomerId)->first(['id', 'name'])
             : null;
 
+        $shopeePickupUrls = $channel === MarketplaceWarehouseSync::CHANNEL_SHOPEE
+            ? [
+                'suggestions' => route('marketplace.warehouse-sync.shopee.pickup-suggestions', ['shopRef' => $shopRef]),
+                'sampleOrder' => route('marketplace.warehouse-sync.shopee.sample-order-pickup', ['shopRef' => $shopRef]),
+            ]
+            : null;
+
         return view('marketplace.warehouse-sync.matrix', [
             'channel' => $channel,
             'shopRef' => $shopRef,
             'rows' => $rows,
+            'shopeePickupUrls' => $shopeePickupUrls,
             'shopName' => (string) ($rows->first()->shop_name ?? ''),
             'shopCipher' => (string) ($rows->first()->shop_cipher ?? ''),
             'warehouses' => $warehouses,
@@ -341,6 +351,48 @@ class MarketplaceWarehouseSyncController extends Controller
             ->with('success', 'Baris gudang manual ditambahkan.');
     }
 
+    public function shopeePickupSuggestions(
+        Request $request,
+        string $shopRef,
+        ShopeeMatrixPickupAssistService $pickupAssist,
+    ): JsonResponse {
+        $this->authorizeChannel(MarketplaceWarehouseSync::CHANNEL_SHOPEE);
+
+        $shopRef = trim($shopRef);
+        $rows = $this->matrixRowsForShop(MarketplaceWarehouseSync::CHANNEL_SHOPEE, $shopRef);
+        if ($rows->isEmpty()) {
+            return response()->json([
+                'ok' => false,
+                'error' => 'Matrix kosong — sinkron gudang Shopee dulu.',
+            ], 404);
+        }
+
+        $payload = $pickupAssist->shopPickupSuggestions($shopRef, $rows);
+        $status = ($payload['ok'] ?? false) ? 200 : 422;
+
+        return response()->json($payload, $status);
+    }
+
+    public function shopeeSampleOrderPickup(
+        Request $request,
+        string $shopRef,
+        ShopeeMatrixPickupAssistService $pickupAssist,
+    ): JsonResponse {
+        $this->authorizeChannel(MarketplaceWarehouseSync::CHANNEL_SHOPEE);
+
+        $validated = $request->validate([
+            'order_sn' => ['required', 'string', 'max:64'],
+        ]);
+
+        $shopId = $pickupAssist->resolveShopIdForMatrix(trim($shopRef));
+        $result = $pickupAssist->sampleOrderPickupAddressList(
+            trim($validated['order_sn']),
+            $shopId > 0 ? $shopId : null,
+        );
+
+        return response()->json($result, ($result['ok'] ?? false) ? 200 : 422);
+    }
+
     public function refreshMatrix(string $channel, string $shopRef): RedirectResponse
     {
         $channel = $this->normalizeChannel($channel);
@@ -407,6 +459,25 @@ class MarketplaceWarehouseSyncController extends Controller
         }
 
         Gate::authorize(ShopeeStock::getPermissions()['sync']);
+    }
+
+    /**
+     * @return \Illuminate\Support\Collection<int, MarketplaceWarehouseSync>
+     */
+    private function matrixRowsForShop(string $channel, string $shopRef)
+    {
+        $rowsQuery = MarketplaceWarehouseSync::query()
+            ->where('channel', $channel)
+            ->orderBy('platform_warehouse_name')
+            ->orderBy('platform_warehouse_id');
+
+        if ($shopRef !== '_oauth') {
+            $rowsQuery->where('shop_ref', $shopRef);
+        } else {
+            $rowsQuery->where('shop_ref', '');
+        }
+
+        return $rowsQuery->get();
     }
 
     private function normalizeChannel(string $channel): string
