@@ -276,6 +276,8 @@ it('renders migrated GET pages with a 200', function (string $route) {
     'omnichannel settings listing sync tab' => 'omnichannel/settings?tab=listing-sync',
     'marketplace warehouse sync index' => 'marketplace-warehouse-sync?channel=tiktok',
     'marketplace warehouse sync tiktok create' => 'marketplace-warehouse-sync/tiktok/create',
+    'shopee pickup address mappings' => 'marketplace-warehouse-sync/shopee/pickup-addresses',
+    'shopee pickup address mapping create' => 'marketplace-warehouse-sync/shopee/pickup-addresses/create',
     'tiktok shop bulk link' => 'tiktok-shop/bulk-link',
     'jubelio index' => 'jubelio',
     'jubelio get orders' => 'jubelio-get-orders',

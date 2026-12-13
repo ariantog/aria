@@ -3,6 +3,7 @@
 namespace App\Services\Shopee;
 
 use App\Models\MarketplaceWarehouseSync;
+use App\Models\ShopeePickupAddressMapping;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
@@ -29,6 +30,26 @@ class ShopeeShipOrderPickupAddressResolver
     ): array {
         if ($addressList === []) {
             throw new \InvalidArgumentException('Shopee pickup address_list kosong.');
+        }
+
+        $explicitAddressId = $this->explicitMaintainerPickupAddressId($shopId, $hints);
+        if ($explicitAddressId !== null) {
+            $explicitMatch = $this->findAddressById($addressList, $explicitAddressId);
+            if ($explicitMatch !== null) {
+                Log::info('Shopee ship_order pickup: explicit maintainer mapping', [
+                    'shop_id' => $shopId,
+                    'shop_ref' => $hints?->shopRef,
+                    'aria_warehouse_id' => $hints?->ariaWarehouseId,
+                    'address_id' => $explicitAddressId,
+                ]);
+
+                return $explicitMatch;
+            }
+
+            throw new \RuntimeException(
+                "Shopee get_shipping_parameter tidak menyertakan address_id {$explicitAddressId} "
+                .'yang dikonfigurasi di mapping pickup — cek Seller Center atau ubah mapping.'
+            );
         }
 
         if ($hints === null || ! $hints->hasFulfilmentHint()) {
@@ -107,6 +128,30 @@ class ShopeeShipOrderPickupAddressResolver
             "Tidak bisa memilih pickup address_id untuk fulfilment {$targetLocationId} "
             .'(beberapa alamat pickup, tanpa mapping get_warehouse_filter_config).'
         );
+    }
+
+    private function explicitMaintainerPickupAddressId(int $shopId, ?ShopeeShipOrderPickupHints $hints): ?int
+    {
+        if ($hints === null || $hints->ariaWarehouseId <= 0 || ! Schema::hasTable('shopee_pickup_address_mappings')) {
+            return null;
+        }
+
+        $shopRef = trim($hints->shopRef);
+        if ($shopRef === '' && $shopId > 0) {
+            $shopRef = (string) $shopId;
+        }
+        if ($shopRef === '') {
+            return null;
+        }
+
+        $addressId = ShopeePickupAddressMapping::query()
+            ->where('shop_ref', $shopRef)
+            ->where('warehouse_id', $hints->ariaWarehouseId)
+            ->value('pickup_address_id');
+
+        $addressId = (int) $addressId;
+
+        return $addressId > 0 ? $addressId : null;
     }
 
     public function addressIdForProductLocation(int $shopId, string $productLocationId): ?int
