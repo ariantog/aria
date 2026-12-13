@@ -29,6 +29,8 @@ class OmnichannelSiapProsesOrdersExport
     {
         $query = $this->inboxQuery->ordersQuery($filters, $viewer);
         $this->stripPaginationFromQuery($query);
+        // lazyById chunks on id; list sort (ops priority, last_event_at) would skip lower-id rows.
+        $query->reorder('id');
 
         /** @var MarketplaceChannelOrder $order */
         foreach ($query->lazyById(100, 'id') as $order) {
