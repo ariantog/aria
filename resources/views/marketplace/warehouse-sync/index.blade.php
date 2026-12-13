@@ -41,6 +41,12 @@ $channel = $channel ?? 'tiktok';
            class="px-4 py-2 text-sm font-medium {{ $channel === 'tiktok' ? 'border-b-2 border-gray-900 text-gray-900 dark:border-gray-100 dark:text-gray-100' : 'text-gray-600 dark:text-gray-400' }}">TikTok / Tokopedia</a>
     </div>
 
+    @if($channel === 'shopee')
+    <p class="text-sm text-gray-600 dark:text-gray-400">
+        AWB pickup <code class="text-xs">address_id</code> diisi per baris di halaman <strong>Matrix</strong> shop (kolom opsional di samping gudang Aria).
+    </p>
+    @endif
+
     <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800/50">
         <div class="overflow-x-auto">
         <table class="w-full text-left text-sm">

@@ -31,6 +31,26 @@ class ShopeeShipOrderPickupAddressResolver
             throw new \InvalidArgumentException('Shopee pickup address_list kosong.');
         }
 
+        $explicitAddressId = $this->explicitMaintainerPickupAddressId($shopId, $hints);
+        if ($explicitAddressId !== null) {
+            $explicitMatch = $this->findAddressById($addressList, $explicitAddressId);
+            if ($explicitMatch !== null) {
+                Log::info('Shopee ship_order pickup: explicit maintainer mapping', [
+                    'shop_id' => $shopId,
+                    'shop_ref' => $hints?->shopRef,
+                    'aria_warehouse_id' => $hints?->ariaWarehouseId,
+                    'address_id' => $explicitAddressId,
+                ]);
+
+                return $explicitMatch;
+            }
+
+            throw new \RuntimeException(
+                "Shopee get_shipping_parameter tidak menyertakan address_id {$explicitAddressId} "
+                .'yang dikonfigurasi di matrix gudang marketplace — cek Seller Center atau ubah pickup address ID.'
+            );
+        }
+
         if ($hints === null || ! $hints->hasFulfilmentHint()) {
             $current = $this->findAddressWithFlag($addressList, 'current_address');
             if ($current !== null) {
@@ -107,6 +127,50 @@ class ShopeeShipOrderPickupAddressResolver
             "Tidak bisa memilih pickup address_id untuk fulfilment {$targetLocationId} "
             .'(beberapa alamat pickup, tanpa mapping get_warehouse_filter_config).'
         );
+    }
+
+    private function explicitMaintainerPickupAddressId(int $shopId, ?ShopeeShipOrderPickupHints $hints): ?int
+    {
+        if ($hints === null || ! Schema::hasTable('marketplace_warehouse_syncs')
+            || ! Schema::hasColumn('marketplace_warehouse_syncs', 'pickup_address_id')) {
+            return null;
+        }
+
+        $shopRef = trim($hints->shopRef);
+        if ($shopRef === '' && $shopId > 0) {
+            $shopRef = (string) $shopId;
+        }
+        if ($shopRef === '') {
+            return null;
+        }
+
+        $baseQuery = MarketplaceWarehouseSync::query()
+            ->where('channel', MarketplaceWarehouseSync::CHANNEL_SHOPEE)
+            ->where('shop_ref', $shopRef)
+            ->whereNotNull('pickup_address_id')
+            ->where('pickup_address_id', '>', 0);
+
+        if ($hints->platformLocationId !== null && $hints->platformLocationId !== '') {
+            $locationId = strtoupper(trim($hints->platformLocationId));
+            $byLocation = (clone $baseQuery)
+                ->where('platform_location_id', $locationId)
+                ->value('pickup_address_id');
+            $byLocation = (int) $byLocation;
+            if ($byLocation > 0) {
+                return $byLocation;
+            }
+        }
+
+        if ($hints->ariaWarehouseId <= 0) {
+            return null;
+        }
+
+        $byWarehouse = (clone $baseQuery)
+            ->where('warehouse_id', $hints->ariaWarehouseId)
+            ->value('pickup_address_id');
+        $byWarehouse = (int) $byWarehouse;
+
+        return $byWarehouse > 0 ? $byWarehouse : null;
     }
 
     public function addressIdForProductLocation(int $shopId, string $productLocationId): ?int

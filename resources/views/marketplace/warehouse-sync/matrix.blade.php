@@ -57,6 +57,14 @@
             @endif
             @error('customer_id')<p class="mt-1 text-[10px] text-red-600">{{ $message }}</p>@enderror
         </div>
+        @if($channel === 'shopee')
+        <div class="border-b border-gray-100 px-4 py-3 text-[11px] text-gray-600 dark:border-gray-700 dark:text-gray-400">
+            Kolom <strong>Pickup address ID</strong> (opsional): nilai <code class="font-mono text-[10px]">address_id</code> dari Shopee
+            <code class="font-mono text-[10px]">get_shipping_parameter</code> → <code class="font-mono text-[10px]">pickup.address_list[]</code>.
+            Dipakai saat Minta AWB jika diisi; kosong = resolusi otomatis (filter config / current_address).
+            <a href="{{ route('omnichannel.tools.shopee-logistics-api.index') }}" class="font-medium text-blue-700 hover:underline dark:text-blue-400">Logistics API tools</a>
+        </div>
+        @endif
         <div class="overflow-x-auto">
             <table class="w-full min-w-[48rem] text-left text-sm">
                 <thead class="border-b border-gray-100 bg-gray-50 text-xs uppercase text-gray-500 dark:border-gray-700 dark:bg-gray-900/40">
@@ -68,6 +76,9 @@
                         <th class="px-3 py-3 w-36">Commerce</th>
                         @endif
                         <th class="px-3 py-3">Gudang Aria</th>
+                        @if($channel === 'shopee')
+                        <th class="px-3 py-3">Pickup address ID</th>
+                        @endif
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
@@ -94,6 +105,15 @@
                                 @endforeach
                             </select>
                         </td>
+                        @if($channel === 'shopee')
+                        <td class="px-3 py-2">
+                            <input type="number" name="mappings[{{ $index }}][pickup_address_id]" min="0" step="1"
+                                   value="{{ old('mappings.'.$index.'.pickup_address_id', $row->pickup_address_id ?? '') }}"
+                                   placeholder="Opsional"
+                                   class="{{ $formControlClassLg }} min-w-[8rem] font-mono text-sm"
+                                   data-testid="matrix-shopee-pickup-address-id">
+                        </td>
+                        @endif
                     </tr>
                     @endforeach
                 </tbody>
