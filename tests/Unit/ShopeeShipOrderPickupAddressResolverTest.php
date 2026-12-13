@@ -4,6 +4,7 @@ uses(Tests\TestCase::class);
 
 use App\Models\MarketplaceWarehouseSync;
 use App\Services\Shopee\ShopeeShipOrderPickupAddressResolver;
+use App\Services\Shopee\ShopeeWarehouseFilterConfigService;
 use App\Services\Shopee\ShopeeShipOrderPickupHints;
 use App\Services\Shopee\ShopeeShipOrderPayloadBuilder;
 
@@ -27,7 +28,7 @@ it('prefers explicit pickup_address_id on marketplace warehouse sync row over fi
     $api->shouldReceive('shopApiGet')->never();
     $api->shouldReceive('decodeShopResponse')->never();
 
-    $resolver = new ShopeeShipOrderPickupAddressResolver($api);
+    $resolver = new ShopeeShipOrderPickupAddressResolver(new ShopeeWarehouseFilterConfigService($api));
     $builder = new ShopeeShipOrderPayloadBuilder($resolver);
 
     $parameters = [
@@ -67,6 +68,7 @@ it('falls back to filter config when marketplace sync pickup_address_id is unset
     ]);
 
     $api = Mockery::mock(\App\Services\Shopee\ShopeeAdminOpenApiService::class);
+    $api->shouldReceive('hasShopAuthorizationFor')->with(100)->andReturn(true);
     $api->shouldReceive('shopApiGet')
         ->once()
         ->with('/api/v2/order/get_warehouse_filter_config', [], 100)
@@ -84,7 +86,7 @@ it('falls back to filter config when marketplace sync pickup_address_id is unset
         ->once()
         ->andReturnUsing(fn ($response) => $response->json());
 
-    $resolver = new ShopeeShipOrderPickupAddressResolver($api);
+    $resolver = new ShopeeShipOrderPickupAddressResolver(new ShopeeWarehouseFilterConfigService($api));
     $builder = new ShopeeShipOrderPayloadBuilder($resolver);
 
     $parameters = [
@@ -114,6 +116,7 @@ it('falls back to filter config when marketplace sync pickup_address_id is unset
 
 it('selects pickup address_id mapped to fulfilment product_location_id', function () {
     $api = Mockery::mock(\App\Services\Shopee\ShopeeAdminOpenApiService::class);
+    $api->shouldReceive('hasShopAuthorizationFor')->with(100)->andReturn(true);
     $api->shouldReceive('shopApiGet')
         ->once()
         ->with('/api/v2/order/get_warehouse_filter_config', [], 100)
@@ -132,7 +135,7 @@ it('selects pickup address_id mapped to fulfilment product_location_id', functio
         ->once()
         ->andReturnUsing(fn ($response) => $response->json());
 
-    $resolver = new ShopeeShipOrderPickupAddressResolver($api);
+    $resolver = new ShopeeShipOrderPickupAddressResolver(new ShopeeWarehouseFilterConfigService($api));
     $builder = new ShopeeShipOrderPayloadBuilder($resolver);
 
     $parameters = [
@@ -163,12 +166,13 @@ it('selects pickup address_id mapped to fulfilment product_location_id', functio
 
 it('prefers current_address flag when warehouse filter config has no match', function () {
     $api = Mockery::mock(\App\Services\Shopee\ShopeeAdminOpenApiService::class);
+    $api->shouldReceive('hasShopAuthorizationFor')->with(100)->andReturn(true);
     $api->shouldReceive('shopApiGet')->once()->andReturn(new \Illuminate\Http\Client\Response(
         new \GuzzleHttp\Psr7\Response(200, [], '{"error":"","response":{"warehouse_filters":[]}}')
     ));
     $api->shouldReceive('decodeShopResponse')->once()->andReturnUsing(fn ($response) => $response->json());
 
-    $resolver = new ShopeeShipOrderPickupAddressResolver($api);
+    $resolver = new ShopeeShipOrderPickupAddressResolver(new ShopeeWarehouseFilterConfigService($api));
     $addressList = [
         [
             'address_id' => 10,
@@ -189,12 +193,13 @@ it('prefers current_address flag when warehouse filter config has no match', fun
 
 it('fails when fulfilment maps to address_id absent from get_shipping_parameter list', function () {
     $api = Mockery::mock(\App\Services\Shopee\ShopeeAdminOpenApiService::class);
+    $api->shouldReceive('hasShopAuthorizationFor')->with(100)->andReturn(true);
     $api->shouldReceive('shopApiGet')->once()->andReturn(new \Illuminate\Http\Client\Response(
         new \GuzzleHttp\Psr7\Response(200, [], '{"error":"","response":{"warehouse_filters":[{"product_location_id":"IDW","address_id":999}]}}')
     ));
     $api->shouldReceive('decodeShopResponse')->once()->andReturnUsing(fn ($response) => $response->json());
 
-    $resolver = new ShopeeShipOrderPickupAddressResolver($api);
+    $resolver = new ShopeeShipOrderPickupAddressResolver(new ShopeeWarehouseFilterConfigService($api));
     $builder = new ShopeeShipOrderPayloadBuilder($resolver);
 
     $parameters = [
