@@ -1,10 +1,13 @@
 <?php
 
+use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
+use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use App\Services\PermissionGenerator;
+use Illuminate\Http\Request;
 
 beforeEach(function () {
     app(PermissionGenerator::class)->generateForModule('Omnichannel');
@@ -220,6 +223,74 @@ it('exports ready_to_ship bucket when that ops tab filter is active', function (
 
     expect($body)->toContain('SP-SKIP-READY')
         ->and($body)->not->toContain('SP-ONLY-UNPROC');
+});
+
+it('chunks siap proses export by id so list sort does not drop older orders', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
+
+    Item::factory()->create(['code' => 'CHUNK-SKU', 'shopee_item_id' => 11, 'shopee_model_id' => 22]);
+
+    $ordered = [
+        ['ref' => 'SP-CHUNK-01', 'at' => '2026-11-20 10:00:00'],
+        ['ref' => 'SP-CHUNK-02', 'at' => '2026-11-22 10:00:00'],
+        ['ref' => 'SP-CHUNK-03', 'at' => '2026-11-24 10:00:00'],
+    ];
+    foreach ($ordered as $row) {
+        createMarketplaceChannelOrder([
+            'channel' => 'shopee',
+            'order_ref' => $row['ref'],
+            'shop_ref' => '9010',
+            'order_status' => 'PROCESSED',
+            'shipping_agent' => 'SPX',
+            'aria_warehouse_id' => $warehouse->id,
+            'last_event_at' => $row['at'],
+            'first_received_at' => $row['at'],
+            'marketplace_ordered_at' => $row['at'],
+        ]);
+
+        MarketplaceOrderShadow::query()->create([
+            'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+            'external_order_sn' => $row['ref'],
+            'channel_status' => 'PROCESSED',
+            'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+            'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+            'line_summary' => [
+                'lines' => [
+                    [
+                        'sku' => 'CHUNK-SKU',
+                        'qty' => 1,
+                        'shopee_item_id' => 11,
+                        'shopee_model_id' => 22,
+                    ],
+                ],
+            ],
+            'last_event_at' => $row['at'],
+        ]);
+    }
+
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+    $filters = $inbox->parseFilters(Request::create('/', 'GET', [
+        'view' => 'orders',
+        'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+        'date_from' => '2026-11-20',
+        'date_to' => '2026-11-24',
+        'channel' => 'shopee',
+    ]));
+
+    $body = $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.export-siap-proses', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+            'date_from' => '2026-11-20',
+            'date_to' => '2026-11-24',
+            'channel' => 'shopee',
+        ]))
+        ->assertOk()
+        ->streamedContent();
+
+    foreach (['SP-CHUNK-01', 'SP-CHUNK-02', 'SP-CHUNK-03'] as $ref) {
+        expect($body)->toContain($ref);
+    }
 });
 
 it('exports unprocessed bucket when ops_bucket unprocessed is in the query', function () {
