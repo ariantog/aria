@@ -168,7 +168,8 @@ class OmnichannelPostReturnEligibility
         if (! $this->passesRollingWindow($order)) {
             return 'Order di luar rolling window.';
         }
-        if (! $this->passesReturnGate($order)) {
+        if (! $this->passesReturnGate($order)
+            && ! OmnichannelMarketplaceReturnWorkflow::orderHasCompletedTikTokOpsVerifyOverride($order)) {
             return 'Order belum memenuhi gate return/cancelled.';
         }
         if (! $this->passesPhysicalVerify($order)) {

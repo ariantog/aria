@@ -91,7 +91,8 @@ class OmnichannelReturnVerifySellBackfill
      */
     private function returnSellBackfillAllowed(MarketplaceChannelOrder $order): bool
     {
-        if (! $this->returnEligibility->passesReturnGate($order)) {
+        if (! $this->returnEligibility->passesReturnGate($order)
+            && ! OmnichannelMarketplaceReturnWorkflow::orderHasCompletedTikTokOpsVerifyOverride($order)) {
             return false;
         }
 
