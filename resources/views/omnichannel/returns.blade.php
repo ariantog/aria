@@ -229,6 +229,7 @@ $cards = [
                     $sellTxnId = (int) ($sellTxnIdByOrderId[$row->id] ?? 0);
                     $sellTxnUrl = $sellTxnId > 0 ? route('transactions.show', $sellTxnId) : null;
                     $showVerifyAction = $verifyReady && in_array($workflowStatus, ['pending_verification', 'verified'], true);
+                    $needsCompletedReturnConfirm = (bool) ($requiresCompletedReturnConfirmByOrderId[$row->id] ?? false);
                 @endphp
                 <tr class="hover:bg-gray-50/80" data-testid="omnichannel-returns-row-{{ $row->id }}">
                     <td class="{{ $td }}">
@@ -305,9 +306,24 @@ $cards = [
                     <td class="{{ $td }} text-right">
                         <div class="flex flex-wrap justify-end gap-1">
                             @if($showVerifyAction)
-                            <form method="POST" action="{{ route('omnichannel.returns.verify', $row) }}" class="inline"
+                            <form method="POST" action="{{ route('omnichannel.returns.verify', $row) }}"
+                                  @class(['inline' => ! $needsCompletedReturnConfirm, 'w-full max-w-xs text-left' => $needsCompletedReturnConfirm])
                                   title="Konfirmasi fisik dan post RETURN (stok bertambah)">
                                 @csrf
+                                @if($needsCompletedReturnConfirm)
+                                <p class="mb-1 text-[10px] text-amber-900/90"
+                                   data-testid="omnichannel-returns-completed-hint-{{ $row->id }}">
+                                    Status platform <strong>COMPLETED</strong> — detektor webhook/API belum menemukan jejak retur otomatis.
+                                </p>
+                                <label class="mb-1 flex items-start gap-1.5 text-[10px] text-amber-950">
+                                    <input type="checkbox"
+                                           name="confirm_completed_return"
+                                           value="1"
+                                           class="mt-0.5 rounded border-amber-400 text-amber-700 focus:ring-amber-500"
+                                           data-testid="omnichannel-returns-confirm-completed-{{ $row->id }}">
+                                    <span>Saya konfirmasi barang retur fisik diterima (COMPLETED TikTok).</span>
+                                </label>
+                                @endif
                                 <button type="submit"
                                         class="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100"
                                         data-testid="omnichannel-returns-verify-{{ $row->id }}">

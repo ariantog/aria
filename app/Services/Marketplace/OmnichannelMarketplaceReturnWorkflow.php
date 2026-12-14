@@ -36,6 +36,7 @@ class OmnichannelMarketplaceReturnWorkflow
     public function __construct(
         private OmnichannelPostReturnEligibility $eligibility,
         private MarketplaceChannelOrderOpsBucket $opsBucket,
+        private TikTokPostShipReturnDetector $tikTokPostShipReturnDetector,
     ) {}
 
     public function requirePhysicalVerify(): bool
@@ -108,16 +109,67 @@ class OmnichannelMarketplaceReturnWorkflow
         return $this->eligibility->passesReturnGate($order);
     }
 
+    public function tikTokPostShipReturnDetectorSignal(MarketplaceChannelOrder $order): bool
+    {
+        return $this->tikTokPostShipReturnDetector->orderHasPostShipReturnSignal($order);
+    }
+
+    /**
+     * COMPLETED TikTok/Tokopedia (tiktok channel) without webhook/API return hints — verify-only ops attestation.
+     */
+    public function requiresCompletedReturnVerifyConfirm(MarketplaceChannelOrder $order): bool
+    {
+        return $this->allowCompletedTikTokVerifyOverride($order);
+    }
+
+    public function passesReturnGateForVerify(MarketplaceChannelOrder $order, bool $confirmCompletedReturn = false): bool
+    {
+        if ($this->hasReturnSignal($order)) {
+            return true;
+        }
+
+        return $confirmCompletedReturn && $this->allowCompletedTikTokVerifyOverride($order);
+    }
+
+    private function allowCompletedTikTokVerifyOverride(MarketplaceChannelOrder $order): bool
+    {
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            return false;
+        }
+
+        if (strtoupper(trim((string) $order->order_status)) !== 'COMPLETED') {
+            return false;
+        }
+
+        if (! $this->eligibility->passesChannelAllowlist($order)) {
+            return false;
+        }
+
+        if (! $this->eligibility->passesRollingWindow($order)) {
+            return false;
+        }
+
+        if ($this->eligibility->passesReturnGate($order)) {
+            return false;
+        }
+
+        return true;
+    }
+
     /**
      * @return bool True when this call newly stamped physical verify; false when already verified (no re-stamp).
      */
-    public function verify(MarketplaceChannelOrder $order, User $user, ?string $note = null): bool
-    {
+    public function verify(
+        MarketplaceChannelOrder $order,
+        User $user,
+        ?string $note = null,
+        bool $confirmCompletedReturn = false,
+    ): bool {
         if (! $this->verifyColumnsReady()) {
             throw new \RuntimeException('Kolom verifikasi retur belum dimigrasi.');
         }
 
-        if (! $this->hasReturnSignal($order)) {
+        if (! $this->passesReturnGateForVerify($order, $confirmCompletedReturn)) {
             throw new \RuntimeException('Order belum memenuhi sinyal return marketplace.');
         }
 
