@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\Schema;
  * TikTok / Tokopedia (tiktok channel) COMPLETED orders can reflect a finished post-ship
  * refund/return while header status stays COMPLETED (not CANCELLED). Signals live on stored
  * webhook order_detail (cancel_reason, line display_status) or prior cancel webhooks.
+ * Scans the latest 30 webhook payloads for any order_detail that carries return signals — a newer
+ * clean COMPLETED snapshot must not mask older cancel fields on the same order ref.
  */
 class TikTokPostShipReturnDetector
 {
@@ -36,7 +38,7 @@ class TikTokPostShipReturnDetector
             return true;
         }
 
-        return $this->detailRowIndicatesPostShipReturn($this->resolveOrderDetailRow($order));
+        return $this->storedDetailHistoryIndicatesPostShipReturn($order);
     }
 
     /**
@@ -94,25 +96,79 @@ class TikTokPostShipReturnDetector
             return null;
         }
 
-        if (Schema::hasTable('marketplace_webhook_events')) {
-            $events = MarketplaceWebhookEvent::query()
-                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
-                ->where('order_ref', $orderRef)
-                ->orderByDesc('received_at')
-                ->orderByDesc('id')
-                ->limit(30)
-                ->get();
+        $newestWithDetail = null;
+        foreach ($this->recentWebhookEvents($orderRef, 30) as $event) {
+            $payload = is_array($event->payload) ? $event->payload : [];
+            $row = $this->extractOrderDetailFromPayload($payload);
+            if ($row === null) {
+                continue;
+            }
 
-            foreach ($events as $event) {
-                $payload = is_array($event->payload) ? $event->payload : [];
-                $row = $this->extractOrderDetailFromPayload($payload);
-                if ($row !== null) {
-                    return $row;
-                }
+            if ($this->detailRowIndicatesPostShipReturn($row)) {
+                return $row;
+            }
+
+            if ($newestWithDetail === null) {
+                $newestWithDetail = $row;
             }
         }
 
+        if ($newestWithDetail !== null) {
+            return $newestWithDetail;
+        }
+
+        return $this->resolveShadowOrderDetailRow($order);
+    }
+
+    private function storedDetailHistoryIndicatesPostShipReturn(MarketplaceChannelOrder $order): bool
+    {
+        $orderRef = trim((string) $order->order_ref);
+        if ($orderRef === '') {
+            return false;
+        }
+
+        foreach ($this->recentWebhookEvents($orderRef, 30) as $event) {
+            $payload = is_array($event->payload) ? $event->payload : [];
+            $row = $this->extractOrderDetailFromPayload($payload);
+            if ($row !== null && $this->detailRowIndicatesPostShipReturn($row)) {
+                return true;
+            }
+        }
+
+        $shadowRow = $this->resolveShadowOrderDetailRow($order);
+
+        return $this->detailRowIndicatesPostShipReturn($shadowRow);
+    }
+
+    /**
+     * @return \Illuminate\Support\Collection<int, MarketplaceWebhookEvent>
+     */
+    private function recentWebhookEvents(string $orderRef, int $limit): \Illuminate\Support\Collection
+    {
+        if (! Schema::hasTable('marketplace_webhook_events')) {
+            return collect();
+        }
+
+        return MarketplaceWebhookEvent::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('order_ref', $orderRef)
+            ->orderByDesc('received_at')
+            ->orderByDesc('id')
+            ->limit($limit)
+            ->get();
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function resolveShadowOrderDetailRow(MarketplaceChannelOrder $order): ?array
+    {
         if (! Schema::hasTable('marketplace_order_shadows')) {
+            return null;
+        }
+
+        $orderRef = trim((string) $order->order_ref);
+        if ($orderRef === '') {
             return null;
         }
 
