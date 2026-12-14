@@ -1,0 +1,211 @@
+<?php
+
+namespace App\Services\Marketplace;
+
+use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOrderShadow;
+use App\Models\MarketplaceWebhookEvent;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * TikTok / Tokopedia (tiktok channel) COMPLETED orders can reflect a finished post-ship
+ * refund/return while header status stays COMPLETED (not CANCELLED). Signals live on stored
+ * webhook order_detail (cancel_reason, line display_status) or prior cancel webhooks.
+ */
+class TikTokPostShipReturnDetector
+{
+    /** @var list<string> */
+    private const CANCEL_STATUSES = ['CANCEL', 'CANCELLED', 'CANCELED'];
+
+    public function __construct(
+        private TikTokOrderLineSummary $lineSummary,
+    ) {}
+
+    public function orderHasPostShipReturnSignal(MarketplaceChannelOrder $order): bool
+    {
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            return false;
+        }
+
+        $status = strtoupper(trim((string) $order->order_status));
+        if ($status !== 'COMPLETED') {
+            return false;
+        }
+
+        if ($this->webhookHistoryHasCancelSignal($order)) {
+            return true;
+        }
+
+        return $this->detailRowIndicatesPostShipReturn($this->resolveOrderDetailRow($order));
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $orderRow  get_order_detail orders[0] or webhook order_detail
+     */
+    public function detailRowIndicatesPostShipReturn(?array $orderRow): bool
+    {
+        if (! is_array($orderRow)) {
+            return false;
+        }
+
+        foreach (['cancel_reason', 'cancellation_initiator', 'cancel_user'] as $key) {
+            if (filled($orderRow[$key] ?? null)) {
+                return true;
+            }
+        }
+
+        if ((int) ($orderRow['cancel_time'] ?? 0) > 0) {
+            return true;
+        }
+
+        if ($this->isTruthyFlag($orderRow['is_buyer_request_cancel'] ?? null)) {
+            return true;
+        }
+
+        foreach ($this->lineSummary->collectRawLineRowsFromOrder($orderRow) as $line) {
+            if (! is_array($line)) {
+                continue;
+            }
+
+            $display = strtoupper(trim((string) ($line['display_status'] ?? '')));
+            if ($display === 'CANCELLED') {
+                return true;
+            }
+
+            if (filled($line['cancel_reason'] ?? null)) {
+                return true;
+            }
+
+            if ((int) ($line['cancel_time'] ?? 0) > 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function resolveOrderDetailRow(MarketplaceChannelOrder $order): ?array
+    {
+        $orderRef = trim((string) $order->order_ref);
+        if ($orderRef === '') {
+            return null;
+        }
+
+        if (Schema::hasTable('marketplace_webhook_events')) {
+            $events = MarketplaceWebhookEvent::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+                ->where('order_ref', $orderRef)
+                ->orderByDesc('received_at')
+                ->orderByDesc('id')
+                ->limit(30)
+                ->get();
+
+            foreach ($events as $event) {
+                $payload = is_array($event->payload) ? $event->payload : [];
+                $row = $this->extractOrderDetailFromPayload($payload);
+                if ($row !== null) {
+                    return $row;
+                }
+            }
+        }
+
+        if (! Schema::hasTable('marketplace_order_shadows')) {
+            return null;
+        }
+
+        $shadow = MarketplaceOrderShadow::query()
+            ->where('channel', 'tiktok')
+            ->where('external_order_sn', $orderRef)
+            ->first();
+
+        if ($shadow === null || ! is_array($shadow->channel_payload)) {
+            return null;
+        }
+
+        $payload = $shadow->channel_payload;
+        if (isset($payload['data']['orders'][0]) && is_array($payload['data']['orders'][0])) {
+            return $payload['data']['orders'][0];
+        }
+
+        if (isset($payload['data']['order_detail']) && is_array($payload['data']['order_detail'])) {
+            return $payload['data']['order_detail'];
+        }
+
+        return null;
+    }
+
+    private function webhookHistoryHasCancelSignal(MarketplaceChannelOrder $order): bool
+    {
+        if (! Schema::hasTable('marketplace_webhook_events')) {
+            return false;
+        }
+
+        $orderRef = trim((string) $order->order_ref);
+        if ($orderRef === '') {
+            return false;
+        }
+
+        $events = MarketplaceWebhookEvent::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('order_ref', $orderRef)
+            ->orderByDesc('received_at')
+            ->orderByDesc('id')
+            ->limit(40)
+            ->get(['order_status', 'payload']);
+
+        foreach ($events as $event) {
+            $stored = strtoupper(trim((string) ($event->order_status ?? '')));
+            if ($stored !== '' && in_array($stored, self::CANCEL_STATUSES, true)) {
+                return true;
+            }
+
+            $payload = is_array($event->payload) ? $event->payload : [];
+            $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
+            $fromPayload = strtoupper(trim((string) ($data['order_status'] ?? '')));
+            if ($fromPayload !== '' && in_array($fromPayload, self::CANCEL_STATUSES, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>|null
+     */
+    private function extractOrderDetailFromPayload(array $payload): ?array
+    {
+        $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
+
+        $detail = $data['order_detail'] ?? null;
+        if (is_array($detail)) {
+            return $detail;
+        }
+
+        $orders = $data['orders'] ?? null;
+        if (is_array($orders) && isset($orders[0]) && is_array($orders[0])) {
+            return $orders[0];
+        }
+
+        return null;
+    }
+
+    private function isTruthyFlag(mixed $value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        if (is_numeric($value)) {
+            return (int) $value === 1;
+        }
+
+        $normalized = strtolower(trim((string) $value));
+
+        return in_array($normalized, ['1', 'true', 'yes'], true);
+    }
+}

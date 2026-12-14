@@ -16,6 +16,7 @@ class OmnichannelPostReturnEligibility
         private OmnichannelPostSellEligibility $sellEligibility,
         private MarketplaceReturnPostGuard $returnPostGuard,
         private ShopeePostShipReturnDetector $shopeePostShipReturnDetector,
+        private TikTokPostShipReturnDetector $tikTokPostShipReturnDetector,
     ) {}
 
     public function masterEnabled(): bool
@@ -131,6 +132,10 @@ class OmnichannelPostReturnEligibility
         }
 
         if ($this->shopeePostShipReturnDetector->orderHasPostShipReturnSignal($order)) {
+            return true;
+        }
+
+        if ($this->tikTokPostShipReturnDetector->orderHasPostShipReturnSignal($order)) {
             return true;
         }
 
