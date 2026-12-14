@@ -728,6 +728,63 @@ it('returns stats json returns null placeholders when invoice filter is set', fu
         ]);
 });
 
+it('allows verify for COMPLETED tiktok without webhook signal only when ops confirms', function () {
+    $user = User::factory()->create(['id' => 1]);
+    $orderRef = '587599000000001';
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'commerce_platform' => 'TIKTOK_SHOP',
+        'order_ref' => $orderRef,
+        'shop_ref' => '7495540735365777507',
+        'order_status' => 'COMPLETED',
+        'expected_sell_invoice' => 'TT-'.$orderRef.'-1',
+        'posted_transaction_id' => 1,
+        'return_verified_at' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(2),
+        'marketplace_ordered_at' => now()->subDays(3),
+    ]);
+
+    $workflow = app(OmnichannelMarketplaceReturnWorkflow::class);
+    $eligibility = app(OmnichannelPostReturnEligibility::class);
+
+    expect($workflow->hasReturnSignal($order))->toBeFalse()
+        ->and($eligibility->passesReturnGate($order))->toBeFalse()
+        ->and($workflow->requiresCompletedReturnVerifyConfirm($order))->toBeTrue()
+        ->and($workflow->passesReturnGateForVerify($order, false))->toBeFalse()
+        ->and($workflow->passesReturnGateForVerify($order, true))->toBeTrue();
+
+    expect($workflow->listQuery(['status' => 'pending_verification', 'channel' => 'tiktok'])
+        ->whereKey($order->id)->exists())->toBeFalse();
+
+    $rowTestId = 'data-testid="omnichannel-returns-row-'.$order->id.'"';
+
+    actingAs($user)
+        ->post(route('omnichannel.returns.verify', $order))
+        ->assertRedirect()
+        ->assertSessionHas('error', 'Order belum memenuhi sinyal return marketplace.');
+
+    expect($order->fresh()->return_verified_at)->toBeNull();
+
+    actingAs($user)
+        ->post(route('omnichannel.returns.verify', $order), ['confirm_completed_return' => '1'])
+        ->assertRedirect()
+        ->assertSessionMissing('error');
+
+    expect($order->fresh()->return_verified_at)->not->toBeNull();
+
+    actingAs($user)
+        ->get(route('omnichannel.returns.index', [
+            'status' => 'pending_verification',
+            'channel' => 'all',
+            'invoice' => $orderRef,
+        ]))
+        ->assertOk()
+        ->assertSee($rowTestId, false)
+        ->assertSee('data-testid="omnichannel-returns-confirm-completed-'.$order->id.'"', false);
+});
+
 it('lists tiktok cancel after in-transit sell on pending verification tab', function () {
     $user = User::factory()->create(['id' => 1]);
     $orderRef = '587512117488747520';

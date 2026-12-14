@@ -62,6 +62,7 @@ class OmnichannelReturnsController extends Controller
         $canPartialReturnByOrderId = [];
         $showPartialReturnByOrderId = [];
         $partialRejectReasonByOrderId = [];
+        $requiresCompletedReturnConfirmByOrderId = [];
         $lineExclusionsReady = false;
         $partialPrefill = app(OmnichannelReturnPartialPrefillService::class);
         $canReturnTransaction = Transaction::userCanAccessType($request->user(), 'return');
@@ -137,6 +138,10 @@ class OmnichannelReturnsController extends Controller
                     $returnLinesByOrderId[$row->id] = $lineExclusions->previewLines($row, $lineResolver, $itemMatcher);
                 }
 
+                if ($workflow->requiresCompletedReturnVerifyConfirm($row)) {
+                    $requiresCompletedReturnConfirmByOrderId[$row->id] = true;
+                }
+
                 $showPartial = $partialPrefill->shouldShowPartialAction($row, $verifyColumnsReady, $canReturnTransaction);
                 $showPartialReturnByOrderId[$row->id] = $showPartial;
                 $canPartialReturnByOrderId[$row->id] = $showPartial && $partialPrefill->canOffer($row);
@@ -197,6 +202,7 @@ class OmnichannelReturnsController extends Controller
             'showPartialReturnByOrderId' => $showPartialReturnByOrderId,
             'partialRejectReasonByOrderId' => $partialRejectReasonByOrderId,
             'canReturnTransaction' => $canReturnTransaction,
+            'requiresCompletedReturnConfirmByOrderId' => $requiresCompletedReturnConfirmByOrderId,
         ]);
     }
 
@@ -419,6 +425,7 @@ class OmnichannelReturnsController extends Controller
 
         $validated = $request->validate([
             'note' => ['nullable', 'string', 'max:255'],
+            'confirm_completed_return' => ['nullable', 'boolean'],
         ]);
 
         $newlyVerified = false;
@@ -428,6 +435,7 @@ class OmnichannelReturnsController extends Controller
                 $marketplaceChannelOrder,
                 $request->user(),
                 $validated['note'] ?? null,
+                $request->boolean('confirm_completed_return'),
             );
         } catch (\Throwable $e) {
             return back()->with('error', $e->getMessage());

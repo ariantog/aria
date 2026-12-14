@@ -59,5 +59,5 @@ Sellable formula, audit, read-back: `doc/omnichannel-return-listing-readback.md`
 - `OmnichannelReturnVerifyBundleSettings` — auto listing gates always off (manual Returns actions only)
 - `OmnichannelReturnOrderPoster::postOrder` — single-order post; `runBatch` for dry-run harness
 - `ShopeePostShipReturnDetector` — COMPLETED + detail return qty / due date → return gate without overwriting `order_status`
-- `TikTokPostShipReturnDetector` — COMPLETED + stored webhook/API `order_detail` cancel fields (`cancel_reason`, `cancel_user`, line `display_status=CANCELLED`) or prior CANCEL webhooks → return gate (TikTok often ends full post-ship refunds on **COMPLETED**, not `CANCEL`)
+- `TikTokPostShipReturnDetector` — COMPLETED + stored webhook/API `order_detail` cancel fields (`cancel_reason`, `cancel_user`, line `display_status=CANCELLED`) or prior CANCEL webhooks → return gate (TikTok often ends full post-ship refunds on **COMPLETED**, not `CANCEL`). When detector + status gate fail but ops still has physical return on **COMPLETED**, **Verify** alone (checkbox `confirm_completed_return`) may stamp verify — list/cron SQL gates unchanged.
 - `doc/omnichannel-native-sell-post.md` — SELL posting + RETURN env legacy notes
