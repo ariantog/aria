@@ -354,6 +354,37 @@ it('verify with completed ops confirm posts RETURN when return gate absent', fun
     expect((float) $stock)->toBe(5.0);
 });
 
+it('stamps completed ops marker and posts RETURN when already verified without marker', function () {
+    $user = User::factory()->create(['id' => 1]);
+    ['order' => $order, 'orderRef' => $orderRef, 'warehouse' => $warehouse, 'item' => $item] = seedTikTokCompletedOpsConfirmReturnFixture();
+
+    $order->forceFill([
+        'return_verified_at' => now()->subDay(),
+        'return_verified_by' => $user->id,
+        'return_verify_note' => 'Verified sebelum prefix ops confirm',
+    ])->save();
+
+    $eligibility = app(OmnichannelPostReturnEligibility::class);
+    expect($eligibility->rejectReason($order->fresh()))->toBe('Order belum memenuhi gate return/cancelled.');
+
+    actingAs($user)
+        ->post(route('omnichannel.returns.verify', $order), ['confirm_completed_return' => '1'])
+        ->assertRedirect()
+        ->assertSessionHas('success')
+        ->assertSessionHasNoErrors();
+
+    $order->refresh();
+    expect($order->return_verify_note)->toBe(OmnichannelMarketplaceReturnWorkflow::COMPLETED_TIKTOK_OPS_VERIFY_NOTE_PREFIX)
+        ->and((int) $order->posted_return_transaction_id)->toBeGreaterThan(0)
+        ->and(Transaction::query()->where('invoice', 'RT-TT-'.$orderRef.'-32327')->exists())->toBeTrue();
+
+    $stock = WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->value('quantity');
+    expect((float) $stock)->toBe(5.0);
+});
+
 it('verified completed ops override can re-post RETURN from verified tab', function () {
     $user = User::factory()->create(['id' => 1]);
     ['order' => $order, 'orderRef' => $orderRef, 'warehouse' => $warehouse, 'item' => $item] = seedTikTokCompletedOpsConfirmReturnFixture();
