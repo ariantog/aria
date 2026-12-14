@@ -24,6 +24,9 @@ class OmnichannelMarketplaceReturnWorkflow
 
     public const STATUS_ALL = 'all';
 
+    /** Stamped in return_verify_note when ops confirms COMPLETED TikTok physical return without webhook gate. */
+    public const COMPLETED_TIKTOK_OPS_VERIFY_NOTE_PREFIX = '[completed_tiktok_ops_confirm]';
+
     /** @var list<string> */
     public const WORKFLOW_STATUSES = [
         self::STATUS_ALL,
@@ -131,6 +134,14 @@ class OmnichannelMarketplaceReturnWorkflow
         return $confirmCompletedReturn && $this->allowCompletedTikTokVerifyOverride($order);
     }
 
+    public static function orderHasCompletedTikTokOpsVerifyOverride(MarketplaceChannelOrder $order): bool
+    {
+        $note = trim((string) ($order->return_verify_note ?? ''));
+
+        return $note !== ''
+            && str_starts_with($note, self::COMPLETED_TIKTOK_OPS_VERIFY_NOTE_PREFIX);
+    }
+
     private function allowCompletedTikTokVerifyOverride(MarketplaceChannelOrder $order): bool
     {
         if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
@@ -185,13 +196,36 @@ class OmnichannelMarketplaceReturnWorkflow
             return false;
         }
 
+        $verifyNote = $this->buildReturnVerifyNote($order, $note, $confirmCompletedReturn);
+
         $order->forceFill([
             'return_verified_at' => Carbon::now(),
             'return_verified_by' => (int) $user->id,
-            'return_verify_note' => filled($note) ? mb_substr(trim($note), 0, 255) : null,
+            'return_verify_note' => $verifyNote,
         ])->save();
 
         return true;
+    }
+
+    private function buildReturnVerifyNote(
+        MarketplaceChannelOrder $order,
+        ?string $note,
+        bool $confirmCompletedReturn,
+    ): ?string {
+        $userNote = filled($note) ? mb_substr(trim($note), 0, 255) : '';
+
+        if ($confirmCompletedReturn && $this->allowCompletedTikTokVerifyOverride($order)) {
+            $prefix = self::COMPLETED_TIKTOK_OPS_VERIFY_NOTE_PREFIX;
+            if ($userNote === '') {
+                return $prefix;
+            }
+
+            $maxUser = max(0, 255 - strlen($prefix) - 1);
+
+            return $prefix.' '.mb_substr($userNote, 0, $maxUser);
+        }
+
+        return $userNote !== '' ? $userNote : null;
     }
 
     /**
