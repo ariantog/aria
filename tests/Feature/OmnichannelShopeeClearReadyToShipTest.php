@@ -486,11 +486,26 @@ it('rejects legacy handoff when order has awb printed', function () {
     expect(app(OmnichannelReadyToShipClearService::class)->qualifiesForLegacyCourierHandoff($order))->toBeFalse();
 });
 
-it('rejects legacy handoff when tracking number exists', function () {
+it('allows legacy handoff on TO_RETURN with awb when native sell never posted', function () {
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'TO-RETURN-AWB-HANDOFF',
+        'order_status' => 'TO_RETURN',
+        'posted_transaction_id' => 0,
+        'marketplace_ordered_at' => now()->subDays(3),
+        'awb_printed_at' => now()->subDays(2),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(3),
+    ]);
+
+    expect(app(OmnichannelReadyToShipClearService::class)->qualifiesForLegacyCourierHandoff($order))->toBeTrue();
+});
+
+it('rejects legacy handoff when tracking number exists on non-return status', function () {
     $order = createMarketplaceChannelOrder([
         'channel' => 'shopee',
         'order_ref' => 'LEGACY-WITH-RESI',
-        'order_status' => 'TO_RETURN',
+        'order_status' => 'PROCESSED',
         'marketplace_ordered_at' => now()->subDays(30),
         'last_event_at' => now(),
         'first_received_at' => now()->subDays(30),
@@ -498,6 +513,21 @@ it('rejects legacy handoff when tracking number exists', function () {
     ]);
 
     expect(app(OmnichannelReadyToShipClearService::class)->qualifiesForLegacyCourierHandoff($order))->toBeFalse();
+});
+
+it('allows legacy handoff on TO_RETURN even when tracking number exists without native sell', function () {
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'TO-RETURN-WITH-RESI',
+        'order_status' => 'TO_RETURN',
+        'posted_transaction_id' => 0,
+        'marketplace_ordered_at' => now()->subDays(5),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(5),
+        'tracking_number' => 'SPX123456789',
+    ]);
+
+    expect(app(OmnichannelReadyToShipClearService::class)->qualifiesForLegacyCourierHandoff($order))->toBeTrue();
 });
 
 it('rejects clear when order not in siap kirim bucket', function () {

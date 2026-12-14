@@ -89,11 +89,15 @@ class OmnichannelLegacyCourierHandoffPolicy
             return false;
         }
 
+        if ($this->orderSkipsLegacyHandoffAgeGate($order)) {
+            return true;
+        }
+
         if ($this->orderHasMaterialAwbTrail($order)) {
             return false;
         }
 
-        return $this->orderSkipsLegacyHandoffAgeGate($order) || $this->orderIsOldEnough($order);
+        return $this->orderIsOldEnough($order);
     }
 
     /**

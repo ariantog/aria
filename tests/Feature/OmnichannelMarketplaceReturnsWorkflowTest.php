@@ -235,6 +235,80 @@ it('verify posts return after backfilling sell for TO_RETURN without native sell
         ->and((int) $order->posted_return_transaction_id)->toBeGreaterThan(0);
 });
 
+it('verify backfills sell and posts return for TO_RETURN after stock gate when AWB was already printed', function () {
+    $user = User::factory()->create(['id' => 1]);
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'STOCK-AWB-RET',
+        'price' => 99000,
+        'shopee_item_id' => 880991,
+        'shopee_model_id' => 990991,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 8,
+        'on_order' => 0,
+    ]);
+
+    seedNativeShopCustomerMapping(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        '88099',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => '261214STOCKAWB',
+        'shop_ref' => '88099',
+        'order_status' => 'TO_RETURN',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'awb_printed_at' => now()->subDays(3),
+        'post_sell_block_reason' => 'Stok tidak cukup: STOCK-AWB-RET',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(4),
+        'marketplace_ordered_at' => now()->subDays(4),
+    ]);
+
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 88099,
+        'external_order_sn' => '261214STOCKAWB',
+        'channel_status' => 'TO_RETURN',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [[
+                'sku' => 'STOCK-AWB-RET',
+                'qty' => 1,
+                'amount' => 99000,
+                'shopee_item_id' => 880991,
+                'shopee_model_id' => 990991,
+            ]],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $sellInvoice = app(\App\Services\Marketplace\OmnichannelPostSellEligibility::class)->resolveInvoice($order);
+    expect(app(\App\Services\Marketplace\OmnichannelPostSellEligibility::class)->rejectReason($order->fresh()))
+        ->toBe(\App\Services\Marketplace\OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE);
+
+    actingAs($user)
+        ->post(route('omnichannel.returns.verify', $order))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    $order->refresh();
+    $returnInvoice = 'RT-'.$sellInvoice;
+
+    expect($order->return_verified_at)->not->toBeNull()
+        ->and(Transaction::query()->where('invoice', $sellInvoice)->where('type', Transaction::TYPE_SELL)->exists())->toBeTrue()
+        ->and(Transaction::query()->where('invoice', $returnInvoice)->exists())->toBeTrue();
+});
+
 it('verify posts return with linked sell payable not marketplace line list amounts', function () {
     $user = User::factory()->create(['id' => 1]);
     $warehouse = Addrbook::factory()->warehouse()->create();
