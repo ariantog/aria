@@ -270,6 +270,7 @@ $config = [
 @push('scripts')
 <script>
 const _CashMinDate = '{{ $min_date ?? '' }}';
+const _CashToday = @js(now()->toDateString());
 const _CashEndpoint = @js($config['endpoint']);
 const _CashCsrf = '{{ csrf_token() }}';
 const _TxIndex = '{{ route('transactions.index') }}';
@@ -280,7 +281,7 @@ const _PpnRate = {{ (float) ($ppn_rate ?? 11) }};
 const _PphRate = {{ (float) ($pph_rate ?? 10) }};
 
 function cashForm() {
-    const today = new Date().toISOString().split('T')[0];
+    const today = _CashToday;
     const startDate = (_CashMinDate && today < _CashMinDate) ? _CashMinDate : today;
     return {
         ...submitGuardFields(),

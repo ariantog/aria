@@ -23,6 +23,9 @@ it('renders cash in and cash out with Enter navigation hooks', function (string 
         ->getContent();
 
     expect($html)
+        ->toContain('const _CashToday = ')
+        ->toContain(now()->toDateString())
+        ->not->toContain('toISOString().split')
         ->toContain('_queueFieldFocus')
         ->toContain('Do not reset _fieldKeyHandled on every keydown')
         ->toContain('item ? (item.ledger_hint || item.description) : \'\'')
