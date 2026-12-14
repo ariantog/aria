@@ -97,6 +97,69 @@ it('passes return gate for COMPLETED tiktok when webhook history recorded CANCEL
         ->and(app(OmnichannelPostReturnEligibility::class)->passesReturnGate($order))->toBeTrue();
 });
 
+it('passes return gate when newest webhook detail is clean but older webhook has cancel_reason', function () {
+    $orderRef = '587576896772736803';
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'order_status' => 'COMPLETED',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(2),
+        'marketplace_ordered_at' => now()->subDays(3),
+    ]);
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'idempotency_key' => 'tt-older-cancel-detail',
+        'order_status' => 'COMPLETED',
+        'received_at' => now()->subDay(),
+        'payload' => [
+            'data' => [
+                'order_id' => $orderRef,
+                'order_status' => 'COMPLETED',
+                'order_detail' => [
+                    'id' => $orderRef,
+                    'order_status' => 'COMPLETED',
+                    'cancel_reason' => 'Fully refunded post delivery',
+                    'line_items' => [[
+                        'seller_sku' => 'SKU-OLD',
+                        'display_status' => 'CANCELLED',
+                        'quantity' => 1,
+                    ]],
+                ],
+            ],
+        ],
+    ]);
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'idempotency_key' => 'tt-newer-clean-detail',
+        'order_status' => 'COMPLETED',
+        'received_at' => now(),
+        'payload' => [
+            'data' => [
+                'order_id' => $orderRef,
+                'order_status' => 'COMPLETED',
+                'order_detail' => [
+                    'id' => $orderRef,
+                    'order_status' => 'COMPLETED',
+                    'line_items' => [[
+                        'seller_sku' => 'SKU-OLD',
+                        'display_status' => 'COMPLETED',
+                        'quantity' => 1,
+                    ]],
+                ],
+            ],
+        ],
+    ]);
+
+    expect(app(TikTokPostShipReturnDetector::class)->orderHasPostShipReturnSignal($order))->toBeTrue()
+        ->and(app(OmnichannelPostReturnEligibility::class)->passesReturnGate($order))->toBeTrue();
+});
+
 it('does not pass return gate for COMPLETED tiktok without cancel or refund detail', function () {
     $orderRef = '587576896772736802';
 
