@@ -13,7 +13,6 @@ class OmnichannelReturnVerifySellBackfill
     public function __construct(
         private OmnichannelPostReturnEligibility $returnEligibility,
         private OmnichannelPostSellEligibility $sellEligibility,
-        private OmnichannelLegacyCourierHandoffPolicy $legacyHandoff,
         private MarketplaceReturnPostGuard $returnPostGuard,
         private OmnichannelShippedOrderPoster $sellPoster,
     ) {}
@@ -60,11 +59,7 @@ class OmnichannelReturnVerifySellBackfill
 
     private function mayBackfillSell(MarketplaceChannelOrder $order): bool
     {
-        if (! $this->returnEligibility->passesReturnGate($order)) {
-            return false;
-        }
-
-        if (! $this->legacyHandoff->legacyHandoffAgeEligible($order)) {
+        if (! $this->returnSellBackfillAllowed($order)) {
             return false;
         }
 
@@ -88,5 +83,29 @@ class OmnichannelReturnVerifySellBackfill
 
         return $reject === null
             || $reject === OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE;
+    }
+
+    /**
+     * Physical verify (or legacy handoff follow-up) may backfill SELL when return gate passes —
+     * independent of legacy courier handoff AWB/min-age rules.
+     */
+    private function returnSellBackfillAllowed(MarketplaceChannelOrder $order): bool
+    {
+        if (! $this->returnEligibility->passesReturnGate($order)) {
+            return false;
+        }
+
+        if (! $this->sellEligibility->passesChannelAllowlist($order)) {
+            return false;
+        }
+
+        if ($this->sellEligibility->alreadyPosted($order)) {
+            return false;
+        }
+
+        return ! $this->returnPostGuard->linkedSellExistsForOrder(
+            $order,
+            $this->returnEligibility->resolveLinkedSellInvoice($order),
+        );
     }
 }
