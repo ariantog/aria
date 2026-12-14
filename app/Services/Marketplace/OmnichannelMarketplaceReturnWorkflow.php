@@ -193,6 +193,14 @@ class OmnichannelMarketplaceReturnWorkflow
         }
 
         if ($order->return_verified_at !== null) {
+            if ($confirmCompletedReturn
+                && $this->allowCompletedTikTokVerifyOverride($order)
+                && ! self::orderHasCompletedTikTokOpsVerifyOverride($order)) {
+                $order->forceFill([
+                    'return_verify_note' => $this->buildReturnVerifyNote($order, $note, true),
+                ])->save();
+            }
+
             return false;
         }
 
