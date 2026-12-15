@@ -124,7 +124,9 @@ it('rejects a sell that would take a physical warehouse negative', function () {
     ]);
 
     stockGatePostItemTransaction('sell', $warehouse, $customer, $item, 5)
-        ->assertSessionHasErrors('items');
+        ->assertSessionHasErrors([
+            'items' => 'Insufficient stock for: SELL-NEG (avail: 2)',
+        ]);
 
     expect(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(0)
         ->and((float) WarehouseItem::where('warehouse_id', $warehouse->id)->where('item_id', $item->id)->value('quantity'))

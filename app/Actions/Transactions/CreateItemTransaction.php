@@ -77,7 +77,7 @@ class CreateItemTransaction
             $wi = WarehouseItem::where('warehouse_id', $sender->id)->where('item_id', $item['item_id'])->first();
             $available = $wi ? (float) $wi->quantity : 0;
             if ((float) $item['quantity'] > $available) {
-                $insufficient[] = ($itemModel ? $itemModel->name : 'ID: '.$item['item_id'])." (avail: {$available})";
+                $insufficient[] = ($itemModel ? $itemModel->code : 'ID: '.$item['item_id'])." (avail: {$available})";
             }
         }
         if (! empty($insufficient)) {
