@@ -207,6 +207,9 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/orders/{channel}/{orderRef}/reconcile-on-order-line', [App\Http\Controllers\OmnichannelOrdersController::class, 'reconcileOnOrderLine'])
         ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
         ->name('omnichannel.orders.reconcile-on-order-line');
+    Route::post('omnichannel/orders/{channel}/{orderRef}/realign-pickup-on-order', [App\Http\Controllers\OmnichannelOrdersController::class, 'realignPickupOnOrder'])
+        ->where(['channel' => 'shopee', 'orderRef' => '.+'])
+        ->name('omnichannel.orders.realign-pickup-on-order');
     Route::post('omnichannel/orders/{channel}/{orderRef}/release-stale-on-order-reservations', [App\Http\Controllers\OmnichannelOrdersController::class, 'releaseStaleOnOrderReservations'])
         ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
         ->name('omnichannel.orders.release-stale-on-order-reservations');

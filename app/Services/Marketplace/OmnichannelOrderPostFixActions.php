@@ -31,7 +31,10 @@ class OmnichannelOrderPostFixActions
         }
 
         if ($blockReason === null || trim($blockReason) === '') {
-            return $this->dedupe($this->actionsForJubelioGhostQueue($order, $channel, $invoice, $viewer));
+            return $this->dedupe(array_merge(
+                $this->actionsForWrongWarehouseReservations($order, $channel, $viewer),
+                $this->actionsForJubelioGhostQueue($order, $channel, $invoice, $viewer),
+            ));
         }
 
         $reason = trim($blockReason);
@@ -127,9 +130,60 @@ class OmnichannelOrderPostFixActions
             );
         }
 
-        $actions = array_merge($actions, $this->actionsForJubelioGhostQueue($order, $channel, $invoice, $viewer));
+        $actions = array_merge(
+            $actions,
+            $this->actionsForWrongWarehouseReservations($order, $channel, $viewer),
+            $this->actionsForJubelioGhostQueue($order, $channel, $invoice, $viewer),
+        );
 
         return $this->dedupe($actions);
+    }
+
+    /**
+     * @return list<FixAction>
+     */
+    private function actionsForWrongWarehouseReservations(
+        MarketplaceChannelOrder $order,
+        string $urlChannel,
+        ?User $viewer,
+    ): array {
+        if ($viewer === null) {
+            return [];
+        }
+
+        if (! Omnichannel::userCanOrders($viewer) && ! Omnichannel::userCanTools($viewer)) {
+            return [];
+        }
+
+        $realign = app(MarketplaceShopeePickupOnOrderRealign::class);
+        if (! $realign->enabledForOrder($order)) {
+            return [];
+        }
+
+        $toWarehouseId = (int) ($order->aria_warehouse_id ?? 0);
+        if ($toWarehouseId <= 0) {
+            return [];
+        }
+
+        if ($realign->distinctReservationWarehouseIdsOtherThan($order, $toWarehouseId) === []) {
+            return [];
+        }
+
+        $urlChannel = strtolower(trim($urlChannel));
+
+        return [
+            $this->action(
+                'realign-pickup-on-order',
+                'Pindahkan reservasi ke gudang order',
+                route('omnichannel.orders.realign-pickup-on-order', [
+                    'channel' => $urlChannel,
+                    'orderRef' => (string) $order->order_ref,
+                ]),
+                'primary',
+                'Pindahkan reservasi on_order dari gudang pickup lama ke gudang yang dipetakan pada order ini.',
+                'post',
+            ),
+        ];
     }
 
     /**
