@@ -32,13 +32,11 @@ $canMarkFinished = $canMarkFinished ?? false;
         <p>
             <span class="font-medium">Native post diblokir:</span> {{ $stockPost['post_sell_block_reason'] }}
         </p>
-        @if(!empty($stockPost['order_fix_actions']))
-        <div class="mt-2 flex flex-wrap gap-2" data-testid="omnichannel-order-post-fix-actions">
-            @foreach($stockPost['order_fix_actions'] as $action)
-            @include('omnichannel.partials.order-post-fix-action', ['action' => $action, 'size' => 'md'])
-            @endforeach
-        </div>
-        @endif
+        @include('omnichannel.partials.order-post-fix-actions-buttons', [
+            'actions' => $stockPost['order_fix_actions'] ?? [],
+            'size' => 'md',
+            'wrapperTestId' => 'omnichannel-order-post-fix-actions',
+        ])
     </div>
     @elseif(!empty($stockPost['can_repair_post_sell_status']) && !empty($stockPost['repair_post_sell_status_url']))
     <div class="mt-2 rounded border border-amber-100 bg-amber-50/50 px-2 py-1.5 text-[11px] text-amber-900"
@@ -68,15 +66,15 @@ $canMarkFinished = $canMarkFinished ?? false;
     </p>
     @endif
 
+    @if(!empty($stockPost['order_fix_actions']) && empty($stockPost['post_sell_block_reason']))
+    @include('omnichannel.partials.order-post-fix-actions-strip', [
+        'actions' => $stockPost['order_fix_actions'],
+        'stripTestId' => 'omnichannel-order-post-fix-actions-strip',
+    ])
+    @endif
+
     @if(empty($stockPost['lines']))
     <p class="mt-2 text-[11px] text-gray-500">Tidak ada baris reservasi/shadow untuk order ini — perkaya line sebelum post.</p>
-    @if(!empty($stockPost['order_fix_actions']) && empty($stockPost['post_sell_block_reason']))
-    <div class="mt-2 flex flex-wrap gap-2" data-testid="omnichannel-order-post-fix-actions-empty-lines">
-        @foreach($stockPost['order_fix_actions'] as $action)
-        @include('omnichannel.partials.order-post-fix-action', ['action' => $action, 'size' => 'md'])
-        @endforeach
-    </div>
-    @endif
     @else
     <div class="mt-3 overflow-x-auto">
         <table class="w-full min-w-[36rem] text-left text-[11px]" data-testid="omnichannel-order-stock-post-table">
@@ -314,6 +312,12 @@ $canMarkFinished = $canMarkFinished ?? false;
         </button>
         @if(!empty($manualPost['block_reason']))
         <p class="mt-1 text-[10px] text-amber-800">{{ $manualPost['block_reason'] }}</p>
+        @endif
+        @if(!empty($stockPost['order_fix_actions']))
+        @include('omnichannel.partials.order-post-fix-actions-strip', [
+            'actions' => $stockPost['order_fix_actions'],
+            'stripTestId' => 'omnichannel-manual-post-order-fix-actions-strip',
+        ])
         @endif
         @if(!empty($manualPost['can_repair_post_sell_status']) && !empty($manualPost['repair_post_sell_status_url']))
         <form method="POST"

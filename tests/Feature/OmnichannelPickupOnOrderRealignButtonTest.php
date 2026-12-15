@@ -180,3 +180,103 @@ it('realigns shopee on_order reservations to mapped gudang via maintainer POST',
     $afterFix = collect($presented['order_fix_actions'] ?? [])->firstWhere('id', 'realign-pickup-on-order');
     expect($afterFix)->toBeNull();
 });
+
+it('shows realign fix action on stock panel when shadow lines exist and post_sell_block_reason is empty', function () {
+    $oldWarehouse = Addrbook::factory()->warehouse()->create(['name' => 'Online - WTC']);
+    $newWarehouse = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS']);
+    $customer = Addrbook::factory()->customer()->create();
+
+    Jubeliosync::create([
+        'warehouse_id' => $newWarehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Shopee',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'CITOS',
+        'bin_id' => 0,
+    ]);
+
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        '76610114',
+        (int) $newWarehouse->id,
+        (int) $customer->id,
+    );
+
+    $item = Item::factory()->create([
+        'code' => 'PICKUP-REALIGN-SKU-2',
+        'shopee_item_id' => 88002,
+        'shopee_model_id' => 44002,
+    ]);
+    WarehouseItem::create([
+        'warehouse_id' => $oldWarehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 1,
+    ]);
+    WarehouseItem::create([
+        'warehouse_id' => $newWarehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 0,
+    ]);
+
+    $orderRef = 'SHOPEE-PICKUP-REALIGN-2';
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $oldWarehouse->id,
+        'item_id' => $item->id,
+        'qty' => 1,
+    ]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '76610114',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $newWarehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+        'post_sell_block_reason' => null,
+    ]);
+
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 76610114,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'SHIPPED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'PICKUP-REALIGN-SKU-2',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 88002,
+                    'shopee_model_id' => 44002,
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $user = pickupRealignOrdersUser();
+
+    $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'shopee', $user);
+
+    expect($presented['post_sell_block_reason'] ?? '')->toBe('')
+        ->and($presented['lines'] ?? [])->not->toBeEmpty()
+        ->and(collect($presented['order_fix_actions'] ?? [])->firstWhere('id', 'realign-pickup-on-order'))
+        ->not->toBeNull();
+
+    $this->actingAs($user)
+        ->get(route('omnichannel.orders.show', ['channel' => 'shopee', 'orderRef' => $orderRef]))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-order-stock-post-table"', false)
+        ->assertSee('data-testid="omnichannel-order-post-fix-actions-strip"', false)
+        ->assertSee('data-testid="omnichannel-post-fix-realign-pickup-on-order"', false)
+        ->assertSee('Pindahkan reservasi ke gudang order', false);
+});
