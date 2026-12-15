@@ -41,6 +41,19 @@ class OmnichannelOrderPostFixActions
         $actions = [];
 
         if (str_contains($reason, 'Transaction sudah ada')) {
+            if (app(OmnichannelOnOrderStaleReservationRelease::class)->orderHasStaleReservations($order)) {
+                $actions[] = $this->action(
+                    'release-stale-on-order-reservations',
+                    'Hapus reservasi usang (order ini)',
+                    route('omnichannel.orders.release-stale-on-order-reservations', [
+                        'channel' => $channel,
+                        'orderRef' => $orderRef,
+                    ]),
+                    'primary',
+                    'SELL sudah terpost — hapus baris reservasi untuk order ini, lalu reconcile SKU bila on_order masih salah.',
+                    'post',
+                );
+            }
             if ($invoice !== '') {
                 $actions[] = $this->action(
                     'transactions-invoice',
@@ -152,6 +165,10 @@ class OmnichannelOrderPostFixActions
         }
 
         if (! Omnichannel::userCanOrders($viewer) && ! Omnichannel::userCanTools($viewer)) {
+            return [];
+        }
+
+        if (app(MarketplaceSellPostGuard::class)->nativeAlreadyPosted($order)) {
             return [];
         }
 
