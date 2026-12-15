@@ -1348,6 +1348,14 @@ class OmnichannelOrdersController extends Controller
                 ->with('error', 'Order tidak ditemukan.');
         }
 
+        if (app(MarketplaceSellPostGuard::class)->nativeAlreadyPosted($order)) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with(
+                    'warning',
+                    'Transaksi SELL untuk order ini sudah ada — jangan pindahkan reservasi. Gunakan Hapus reservasi usang lalu Reconcile SKU bila kolom on_order masih salah.',
+                );
+        }
+
         if (! $pickupRealign->enabledForOrder($order)) {
             return $this->redirectToOrderShow($urlChannel, $orderRef)
                 ->with('error', 'Realign reservasi pickup hanya untuk order Shopee non-FLEXI dengan on_order aktif.');
