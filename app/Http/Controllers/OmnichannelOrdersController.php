@@ -19,6 +19,7 @@ use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceMissedPushGapQuery;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
+use App\Services\Marketplace\MarketplaceShopeePickupOnOrderRealign;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
@@ -1313,6 +1314,85 @@ class OmnichannelOrdersController extends Controller
         }
 
         return $this->redirectToOrderShow($urlChannel, $orderRef)->with('success', $message);
+    }
+
+    /**
+     * Move Shopee marketplace_on_order_reservations from pickup-stale gudang to order aria_warehouse_id.
+     */
+    public function realignPickupOnOrder(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        MarketplaceShopeePickupOnOrderRealign $pickupRealign,
+        OmnichannelPostSellOrderFlagsRefresher $refresher,
+    ): RedirectResponse {
+        abort_unless(
+            Omnichannel::userCanOrders($request->user()) || Omnichannel::userCanTools($request->user()),
+            403,
+        );
+
+        $urlChannel = strtolower($channel);
+        if ($urlChannel !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            abort(404);
+        }
+
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order tidak ditemukan.');
+        }
+
+        if (! $pickupRealign->enabledForOrder($order)) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Realign reservasi pickup hanya untuk order Shopee non-FLEXI dengan on_order aktif.');
+        }
+
+        $toWarehouseId = (int) ($order->aria_warehouse_id ?? 0);
+        if ($toWarehouseId <= 0) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Gudang order belum dipetakan (aria_warehouse_id).');
+        }
+
+        $fromWarehouseIds = $pickupRealign->distinctReservationWarehouseIdsOtherThan($order, $toWarehouseId);
+        if ($fromWarehouseIds === []) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('success', 'Tidak ada reservasi on_order di gudang lain — sudah selaras dengan gudang order.');
+        }
+
+        $movedFrom = [];
+        foreach ($fromWarehouseIds as $fromWarehouseId) {
+            $error = $pickupRealign->realignOrReportError($order, $fromWarehouseId, $toWarehouseId);
+            if ($error !== null) {
+                return $this->redirectToOrderShow($urlChannel, $orderRef)
+                    ->with('error', 'Realign dari gudang #'.$fromWarehouseId.' gagal: '.$error);
+            }
+            $movedFrom[] = $fromWarehouseId;
+        }
+
+        $remaining = $pickupRealign->distinctReservationWarehouseIdsOtherThan($order, $toWarehouseId);
+        if ($remaining !== []) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with(
+                    'error',
+                    'Masih ada reservasi on_order di gudang lain (#'.implode(', #', $remaining).') setelah realign.',
+                );
+        }
+
+        $refresher->refreshOrder($order->fresh());
+
+        $fromList = implode(', #', $movedFrom);
+
+        return $this->redirectToOrderShow($urlChannel, $orderRef)
+            ->with(
+                'success',
+                'Reservasi on_order dipindahkan ke gudang #'.$toWarehouseId.' (dari #'.$fromList.'). Status native post diperbarui.',
+            );
     }
 
     public function releaseStaleOnOrderReservations(

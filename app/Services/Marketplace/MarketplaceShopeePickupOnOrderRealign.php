@@ -37,6 +37,39 @@ class MarketplaceShopeePickupOnOrderRealign
     }
 
     /**
+     * @return list<int> Distinct warehouse_id values with reservations for this order, excluding $expectedWarehouseId
+     */
+    public function distinctReservationWarehouseIdsOtherThan(
+        MarketplaceChannelOrder $order,
+        int $expectedWarehouseId,
+    ): array {
+        if ($expectedWarehouseId <= 0 || ! $this->enabledForOrder($order)) {
+            return [];
+        }
+
+        if (! Schema::hasTable('marketplace_on_order_reservations')) {
+            return [];
+        }
+
+        $orderRef = trim((string) $order->order_ref);
+        if ($orderRef === '') {
+            return [];
+        }
+
+        return MarketplaceOnOrderReservation::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('order_ref', $orderRef)
+            ->where('warehouse_id', '!=', $expectedWarehouseId)
+            ->distinct()
+            ->orderBy('warehouse_id')
+            ->pluck('warehouse_id')
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn (int $id) => $id > 0)
+            ->values()
+            ->all();
+    }
+
+    /**
      * Fail safe for warehouse persist: logs and returns without throwing.
      */
     public function realignAfterPickupMove(
