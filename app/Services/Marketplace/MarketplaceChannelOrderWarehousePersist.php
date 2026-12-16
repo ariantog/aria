@@ -8,6 +8,7 @@ use App\Models\MarketplaceWarehouseSync;
 use App\Models\MarketplaceWebhookEvent;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -230,6 +231,10 @@ class MarketplaceChannelOrderWarehousePersist
             return false;
         }
 
+        if ($this->shopeeFulfilmentWarehouseFrozenForIngest($order)) {
+            return false;
+        }
+
         if (! $this->orderHasPersistedShopeePickupKey($order)) {
             return false;
         }
@@ -373,6 +378,10 @@ class MarketplaceChannelOrderWarehousePersist
             return false;
         }
 
+        if ($this->shopeeFulfilmentWarehouseFrozenForIngest($order)) {
+            return true;
+        }
+
         foreach (['awb_document_requested_at', 'awb_document_ready_at', 'awb_printed_at'] as $column) {
             if (Schema::hasColumn('marketplace_channel_orders', $column)
                 && filled($order->{$column} ?? null)) {
@@ -381,6 +390,26 @@ class MarketplaceChannelOrderWarehousePersist
         }
 
         return false;
+    }
+
+    /**
+     * Shopee fulfilment gudang locked after first authoritative pickup map ({@see fulfilment_warehouse_frozen_at}).
+     */
+    public function shopeeFulfilmentWarehouseFrozenForIngest(MarketplaceChannelOrder $order): bool
+    {
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return false;
+        }
+
+        if (! $this->shopeeFreezeFulfilmentWarehouseEnabled()) {
+            return false;
+        }
+
+        if (! $this->hasFulfilmentWarehouseFrozenColumn()) {
+            return false;
+        }
+
+        return filled($order->fulfilment_warehouse_frozen_at ?? null);
     }
 
     /**
@@ -513,6 +542,8 @@ class MarketplaceChannelOrderWarehousePersist
         $platformWarehouseId = null;
         $warehouseId = 0;
         $shopeePickupAuthoritative = false;
+        $shopeeWarehouseIngestFrozen = $channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
+            && $this->shopeeFulfilmentWarehouseFrozenForIngest($order);
 
         if ($includeWarehouseFields) {
             if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
@@ -533,6 +564,21 @@ class MarketplaceChannelOrderWarehousePersist
                         $shopeePushData,
                         $shopeeOrderRow,
                     );
+
+                    if ($shopeeWarehouseIngestFrozen && $warehouseId > 0) {
+                        $currentAria = (int) ($order->aria_warehouse_id ?? 0);
+                        $currentLoc = strtoupper(trim((string) ($order->platform_location_id ?? '')));
+                        if ($currentAria !== $warehouseId
+                            || ($platformLocationId !== null && $currentLoc !== '' && $currentLoc !== $platformLocationId)) {
+                            Log::debug('Shopee fulfilment gudang frozen — ignored marketplace pickup relocation', [
+                                'order_ref' => $order->order_ref,
+                                'aria_warehouse_id' => $currentAria,
+                                'pickup_aria_warehouse_id' => $warehouseId,
+                                'platform_location_id' => $currentLoc !== '' ? $currentLoc : null,
+                                'pickup_platform_location_id' => $platformLocationId,
+                            ]);
+                        }
+                    }
                 }
             } else {
                 $warehouseId = $this->shopWarehouseResolver->resolveAriaWarehouseId(
@@ -551,7 +597,10 @@ class MarketplaceChannelOrderWarehousePersist
         $relocationPrevLoc = null;
         $relocationPrevPlatformWh = null;
 
-        if ($includeWarehouseFields && $warehouseId > 0 && $this->hasAriaWarehouseColumn()) {
+        $applyShopeeWarehouseFields = $includeWarehouseFields
+            && ! ($shopeeWarehouseIngestFrozen && $shopeePickupAuthoritative);
+
+        if ($applyShopeeWarehouseFields && $warehouseId > 0 && $this->hasAriaWarehouseColumn()) {
             $currentAria = (int) ($order->aria_warehouse_id ?? 0);
             if ($shopeePickupAuthoritative || $currentAria <= 0) {
                 if ($currentAria !== $warehouseId) {
@@ -567,7 +616,7 @@ class MarketplaceChannelOrderWarehousePersist
             }
         }
 
-        if ($includeWarehouseFields && filled($platformLocationId) && $this->hasPlatformLocationColumn()) {
+        if ($applyShopeeWarehouseFields && filled($platformLocationId) && $this->hasPlatformLocationColumn()) {
             $currentLoc = strtoupper(trim((string) ($order->platform_location_id ?? '')));
             if ($shopeePickupAuthoritative || $currentLoc === '') {
                 if ($currentLoc !== $platformLocationId) {
@@ -583,7 +632,7 @@ class MarketplaceChannelOrderWarehousePersist
             }
         }
 
-        if ($includeWarehouseFields && $shopeePickupAuthoritative && $relocationPreviousCaptured) {
+        if ($applyShopeeWarehouseFields && $shopeePickupAuthoritative && $relocationPreviousCaptured) {
             $this->warehouseRelocation->recordPickupRelocation(
                 $order,
                 $relocationPrevAria,
@@ -598,7 +647,7 @@ class MarketplaceChannelOrderWarehousePersist
             );
         }
 
-        if ($includeWarehouseFields && filled($platformWarehouseId) && $this->hasPlatformWarehouseColumn()) {
+        if ($applyShopeeWarehouseFields && filled($platformWarehouseId) && $this->hasPlatformWarehouseColumn()) {
             $currentWh = trim((string) ($order->platform_warehouse_id ?? ''));
             if ($shopeePickupAuthoritative || $currentWh === '') {
                 if ($currentWh !== $platformWarehouseId) {
@@ -624,7 +673,14 @@ class MarketplaceChannelOrderWarehousePersist
             }
         }
 
-        if ($includeWarehouseFields && $this->reconcileAriaWarehouseFromPlatformKeys($order, save: false)) {
+        if ($applyShopeeWarehouseFields && $this->reconcileAriaWarehouseFromPlatformKeys($order, save: false)) {
+            $dirty = true;
+        }
+
+        if ($applyShopeeWarehouseFields
+            && $shopeePickupAuthoritative
+            && $warehouseId > 0
+            && $this->markShopeeFulfilmentWarehouseFrozenIfNeeded($order)) {
             $dirty = true;
         }
 
@@ -633,6 +689,34 @@ class MarketplaceChannelOrderWarehousePersist
         }
 
         return $dirty;
+    }
+
+    private function shopeeFreezeFulfilmentWarehouseEnabled(): bool
+    {
+        return (bool) config('marketplace.shopee.freeze_fulfilment_warehouse_after_first_map', true);
+    }
+
+    private function hasFulfilmentWarehouseFrozenColumn(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'fulfilment_warehouse_frozen_at');
+    }
+
+    private function markShopeeFulfilmentWarehouseFrozenIfNeeded(MarketplaceChannelOrder $order): bool
+    {
+        if (! $this->shopeeFreezeFulfilmentWarehouseEnabled()
+            || ! $this->hasFulfilmentWarehouseFrozenColumn()
+            || filled($order->fulfilment_warehouse_frozen_at ?? null)) {
+            return false;
+        }
+
+        if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
+            return false;
+        }
+
+        $order->fulfilment_warehouse_frozen_at = now();
+
+        return true;
     }
 
     private function realignOnOrderIfPickupWarehouseMoved(
