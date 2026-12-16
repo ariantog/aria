@@ -39,6 +39,11 @@ class OmnichannelPostSellShopeeWarehouseRefresher
             return ['order' => $order, 'error' => null];
         }
 
+        if ($this->warehousePersist->shopeeFulfilmentWarehouseFrozenForIngest($order)
+            && (int) ($order->aria_warehouse_id ?? 0) > 0) {
+            return ['order' => $order, 'error' => null];
+        }
+
         $previousWarehouseId = (int) ($order->aria_warehouse_id ?? 0);
 
         $this->hydrateFromStoredDetail($order);

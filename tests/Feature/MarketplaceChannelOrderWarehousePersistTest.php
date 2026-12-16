@@ -14,6 +14,7 @@ use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
+use App\Services\Marketplace\OmnichannelPostSellShopeeWarehouseRefresher;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
@@ -1033,4 +1034,165 @@ it('does not relocate shopee fulfilment gudang on enrich during awb flow', funct
         ->and($order->platform_location_id)->toBe('IDW')
         ->and($order->shipping_agent)->toBe('SPX Express')
         ->and($order->warehouse_relocation_log)->toBeNull();
+});
+
+it('sets fulfilment warehouse frozen at after first authoritative shopee pickup map', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'fulfilment_warehouse_frozen_at')) {
+        $this->markTestSkipped('fulfilment_warehouse_frozen_at column required');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Online - WTC']);
+    $shopRef = '76610113';
+    $orderRef = 'FREEZE-FIRST-MAP-1';
+
+    MarketplaceWarehouseSync::query()->create([
+        'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+        'shop_ref' => $shopRef,
+        'platform_warehouse_id' => '0',
+        'platform_location_id' => 'ID00UUL4Z',
+        'platform_warehouse_name' => 'Online - WTC',
+        'warehouse_id' => $warehouse->id,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'aria_warehouse_id' => 0,
+    ]);
+
+    app(MarketplaceChannelOrderWarehousePersist::class)->applyResolvedFields($order, [
+        'item_list' => [
+            ['product_location_id' => ['ID00UUL4Z']],
+        ],
+    ], save: true);
+
+    $order->refresh();
+    expect((int) $order->aria_warehouse_id)->toBe($warehouse->id)
+        ->and($order->platform_location_id)->toBe('ID00UUL4Z')
+        ->and($order->fulfilment_warehouse_frozen_at)->not->toBeNull();
+});
+
+it('does not relocate shopee fulfilment gudang after freeze on later pickup ingest', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'fulfilment_warehouse_frozen_at')) {
+        $this->markTestSkipped('fulfilment_warehouse_frozen_at column required');
+    }
+
+    $wtc = Addrbook::factory()->warehouse()->create(['name' => 'Online - WTC']);
+    $citos = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS']);
+    $shopRef = '76610113';
+    $orderRef = 'FREEZE-BLOCK-MOVE-1';
+
+    foreach ([[$wtc, 'ID00UUL4Z'], [$citos, 'ID00XPBYZ']] as [$wh, $loc]) {
+        MarketplaceWarehouseSync::query()->create([
+            'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+            'shop_ref' => $shopRef,
+            'platform_warehouse_id' => '0',
+            'platform_location_id' => $loc,
+            'platform_warehouse_name' => $wh->name,
+            'warehouse_id' => $wh->id,
+        ]);
+    }
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'aria_warehouse_id' => 0,
+    ]);
+
+    $persist = app(MarketplaceChannelOrderWarehousePersist::class);
+
+    $persist->applyResolvedFields($order, [
+        'item_list' => [
+            ['product_location_id' => ['ID00UUL4Z']],
+        ],
+    ], save: true);
+
+    $order->refresh();
+    expect((int) $order->aria_warehouse_id)->toBe($wtc->id)
+        ->and($order->fulfilment_warehouse_frozen_at)->not->toBeNull();
+
+    $persist->applyResolvedFields($order, [
+        'item_list' => [
+            ['product_location_id' => ['ID00XPBYZ']],
+        ],
+    ], save: true);
+
+    $order->refresh();
+    expect((int) $order->aria_warehouse_id)->toBe($wtc->id)
+        ->and($order->platform_location_id)->toBe('ID00UUL4Z')
+        ->and($order->warehouse_relocation_log)->toBeNull();
+});
+
+it('post sell shopee warehouse refresher skips pickup when fulfilment warehouse frozen', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'fulfilment_warehouse_frozen_at')) {
+        $this->markTestSkipped('fulfilment_warehouse_frozen_at column required');
+    }
+
+    $wtc = Addrbook::factory()->warehouse()->create(['name' => 'Online - WTC']);
+    $citos = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS']);
+    $shopRef = '76610113';
+    $orderRef = 'FREEZE-REFRESH-1';
+
+    foreach ([[$wtc, 'ID00UUL4Z'], [$citos, 'ID00XPBYZ']] as [$wh, $loc]) {
+        MarketplaceWarehouseSync::query()->create([
+            'channel' => MarketplaceWarehouseSync::CHANNEL_SHOPEE,
+            'shop_ref' => $shopRef,
+            'platform_warehouse_id' => '0',
+            'platform_location_id' => $loc,
+            'platform_warehouse_name' => $wh->name,
+            'warehouse_id' => $wh->id,
+        ]);
+    }
+
+    $order = MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => $shopRef,
+        'order_status' => 'SHIPPED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'aria_warehouse_id' => $wtc->id,
+        'platform_location_id' => 'ID00UUL4Z',
+        'fulfilment_warehouse_frozen_at' => now()->subHour(),
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => (int) $shopRef,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'SHIPPED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_MATCHED,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'item_list' => [
+                            ['product_location_id' => ['ID00XPBYZ']],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    $this->mock(\App\Services\Marketplace\ShopeeOrderShadowRecorder::class, function ($mock): void {
+        $mock->shouldNotReceive('recordFromPush');
+    });
+
+    $result = app(OmnichannelPostSellShopeeWarehouseRefresher::class)->refreshForPost($order);
+
+    $order->refresh();
+    expect($result['error'])->toBeNull()
+        ->and((int) $order->aria_warehouse_id)->toBe($wtc->id)
+        ->and($order->platform_location_id)->toBe('ID00UUL4Z');
 });
