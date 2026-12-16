@@ -1041,8 +1041,6 @@ it('sets fulfilment warehouse frozen at after first authoritative shopee pickup 
         $this->markTestSkipped('fulfilment_warehouse_frozen_at column required');
     }
 
-    config(['marketplace.shopee.freeze_fulfilment_warehouse_after_first_map' => true]);
-
     $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Online - WTC']);
     $shopRef = '76610113';
     $orderRef = 'FREEZE-FIRST-MAP-1';
@@ -1082,8 +1080,6 @@ it('does not relocate shopee fulfilment gudang after freeze on later pickup inge
     if (! Schema::hasColumn('marketplace_channel_orders', 'fulfilment_warehouse_frozen_at')) {
         $this->markTestSkipped('fulfilment_warehouse_frozen_at column required');
     }
-
-    config(['marketplace.shopee.freeze_fulfilment_warehouse_after_first_map' => true]);
 
     $wtc = Addrbook::factory()->warehouse()->create(['name' => 'Online - WTC']);
     $citos = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS']);
@@ -1139,8 +1135,6 @@ it('post sell shopee warehouse refresher skips pickup when fulfilment warehouse 
     if (! Schema::hasColumn('marketplace_channel_orders', 'fulfilment_warehouse_frozen_at')) {
         $this->markTestSkipped('fulfilment_warehouse_frozen_at column required');
     }
-
-    config(['marketplace.shopee.freeze_fulfilment_warehouse_after_first_map' => true]);
 
     $wtc = Addrbook::factory()->warehouse()->create(['name' => 'Online - WTC']);
     $citos = Addrbook::factory()->warehouse()->create(['name' => 'Store - CITOS']);

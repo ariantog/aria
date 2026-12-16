@@ -401,10 +401,6 @@ class MarketplaceChannelOrderWarehousePersist
             return false;
         }
 
-        if (! $this->shopeeFreezeFulfilmentWarehouseEnabled()) {
-            return false;
-        }
-
         if (! $this->hasFulfilmentWarehouseFrozenColumn()) {
             return false;
         }
@@ -691,11 +687,6 @@ class MarketplaceChannelOrderWarehousePersist
         return $dirty;
     }
 
-    private function shopeeFreezeFulfilmentWarehouseEnabled(): bool
-    {
-        return (bool) config('marketplace.shopee.freeze_fulfilment_warehouse_after_first_map', true);
-    }
-
     private function hasFulfilmentWarehouseFrozenColumn(): bool
     {
         return Schema::hasTable('marketplace_channel_orders')
@@ -704,8 +695,7 @@ class MarketplaceChannelOrderWarehousePersist
 
     private function markShopeeFulfilmentWarehouseFrozenIfNeeded(MarketplaceChannelOrder $order): bool
     {
-        if (! $this->shopeeFreezeFulfilmentWarehouseEnabled()
-            || ! $this->hasFulfilmentWarehouseFrozenColumn()
+        if (! $this->hasFulfilmentWarehouseFrozenColumn()
             || filled($order->fulfilment_warehouse_frozen_at ?? null)) {
             return false;
         }

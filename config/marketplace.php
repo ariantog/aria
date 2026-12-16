@@ -21,17 +21,6 @@ return [
         ),
     ],
 
-    /**
-     * Shopee fulfilment gudang: after first authoritative pickup maps aria_warehouse_id, ignore later
-     * marketplace product_location_id changes (Jubelio-style hub stickiness). AWB pickup address is separate.
-     */
-    'shopee' => [
-        'freeze_fulfilment_warehouse_after_first_map' => filter_var(
-            env('OMNICHANNEL_SHOPEE_FREEZE_FULFILMENT_WAREHOUSE', true),
-            FILTER_VALIDATE_BOOLEAN
-        ),
-    ],
-
     'on_order' => [
         'enabled' => filter_var(
             env('MARKETPLACE_ON_ORDER_ENABLED', true),
