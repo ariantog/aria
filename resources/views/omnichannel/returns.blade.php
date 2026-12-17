@@ -228,7 +228,11 @@ $cards = [
                         : null;
                     $sellTxnId = (int) ($sellTxnIdByOrderId[$row->id] ?? 0);
                     $sellTxnUrl = $sellTxnId > 0 ? route('transactions.show', $sellTxnId) : null;
-                    $showVerifyAction = $verifyReady && in_array($workflowStatus, ['pending_verification', 'verified'], true);
+                    $canVerifyReturn = (bool) (($passesReturnGateForVerifyByOrderId[$row->id] ?? false)
+                        || ($requiresCompletedReturnConfirmByOrderId[$row->id] ?? false));
+                    $showVerifyAction = $verifyReady
+                        && in_array($workflowStatus, ['pending_verification', 'verified'], true)
+                        && $canVerifyReturn;
                     $needsCompletedReturnConfirm = (bool) ($requiresCompletedReturnConfirmByOrderId[$row->id] ?? false);
                 @endphp
                 <tr class="hover:bg-gray-50/80" data-testid="omnichannel-returns-row-{{ $row->id }}">

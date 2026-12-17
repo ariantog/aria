@@ -8,16 +8,29 @@ use App\Models\MarketplaceWebhookEvent;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * TikTok / Tokopedia (tiktok channel) COMPLETED orders can reflect a finished post-ship
- * refund/return while header status stays COMPLETED (not CANCELLED). Signals live on stored
- * webhook order_detail (cancel_reason, line display_status) or prior cancel webhooks.
+ * TikTok / Tokopedia (tiktok channel) post-ship refund/return signals often appear on stored
+ * webhook order_detail (cancel_reason, line display_status) or prior cancel webhooks while
+ * marketplace_channel_orders.order_status is still IN_TRANSIT/DELIVERED/COMPLETED (not yet CANCEL).
  * Scans the latest 30 webhook payloads for any order_detail that carries return signals — a newer
- * clean COMPLETED snapshot must not mask older cancel fields on the same order ref.
+ * clean snapshot must not mask older cancel fields on the same order ref.
  */
 class TikTokPostShipReturnDetector
 {
     /** @var list<string> */
     private const CANCEL_STATUSES = ['CANCEL', 'CANCELLED', 'CANCELED'];
+
+    /**
+     * Header statuses where stored webhook/shadow history may indicate post-ship return
+     * without waiting for channel order row to flip to CANCEL/COMPLETED.
+     *
+     * @var list<string>
+     */
+    private const HEADER_ALLOWS_STORED_RETURN_SIGNAL = [
+        'COMPLETED',
+        'PARTIALLY_SHIPPING',
+        'IN_TRANSIT',
+        'DELIVERED',
+    ];
 
     public function __construct(
         private TikTokOrderLineSummary $lineSummary,
@@ -30,7 +43,7 @@ class TikTokPostShipReturnDetector
         }
 
         $status = strtoupper(trim((string) $order->order_status));
-        if ($status !== 'COMPLETED') {
+        if (! in_array($status, self::HEADER_ALLOWS_STORED_RETURN_SIGNAL, true)) {
             return false;
         }
 
