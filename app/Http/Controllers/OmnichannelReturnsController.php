@@ -63,6 +63,7 @@ class OmnichannelReturnsController extends Controller
         $showPartialReturnByOrderId = [];
         $partialRejectReasonByOrderId = [];
         $requiresCompletedReturnConfirmByOrderId = [];
+        $passesReturnGateForVerifyByOrderId = [];
         $lineExclusionsReady = false;
         $partialPrefill = app(OmnichannelReturnPartialPrefillService::class);
         $canReturnTransaction = Transaction::userCanAccessType($request->user(), 'return');
@@ -138,6 +139,10 @@ class OmnichannelReturnsController extends Controller
                     $returnLinesByOrderId[$row->id] = $lineExclusions->previewLines($row, $lineResolver, $itemMatcher);
                 }
 
+                if ($workflow->passesReturnGateForVerify($row, false)) {
+                    $passesReturnGateForVerifyByOrderId[$row->id] = true;
+                }
+
                 if ($workflow->requiresCompletedReturnVerifyConfirm($row)) {
                     $requiresCompletedReturnConfirmByOrderId[$row->id] = true;
                 }
@@ -203,6 +208,7 @@ class OmnichannelReturnsController extends Controller
             'partialRejectReasonByOrderId' => $partialRejectReasonByOrderId,
             'canReturnTransaction' => $canReturnTransaction,
             'requiresCompletedReturnConfirmByOrderId' => $requiresCompletedReturnConfirmByOrderId,
+            'passesReturnGateForVerifyByOrderId' => $passesReturnGateForVerifyByOrderId,
         ]);
     }
 
