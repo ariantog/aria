@@ -317,7 +317,7 @@ $cards = [
                                 @if($needsCompletedReturnConfirm)
                                 <p class="mb-1 text-[10px] text-amber-900/90"
                                    data-testid="omnichannel-returns-completed-hint-{{ $row->id }}">
-                                    Status platform <strong>COMPLETED</strong> — detektor webhook/API belum menemukan jejak retur otomatis.
+                                    Status platform <strong>{{ $row->order_status }}</strong> (mis. <strong>IN_TRANSIT</strong> / dalam pengiriman atau <strong>COMPLETED</strong>) — detektor webhook/API belum menemukan jejak retur otomatis.
                                 </p>
                                 <label class="mb-1 flex items-start gap-1.5 text-[10px] text-amber-950">
                                     <input type="checkbox"
@@ -325,7 +325,7 @@ $cards = [
                                            value="1"
                                            class="mt-0.5 rounded border-amber-400 text-amber-700 focus:ring-amber-500"
                                            data-testid="omnichannel-returns-confirm-completed-{{ $row->id }}">
-                                    <span>Saya konfirmasi barang retur fisik diterima (COMPLETED TikTok).</span>
+                                    <span>Saya konfirmasi barang retur fisik diterima (override ops TikTok).</span>
                                 </label>
                                 @endif
                                 <button type="submit"

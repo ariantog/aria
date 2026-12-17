@@ -291,7 +291,7 @@ it('does not pass return gate for IN_TRANSIT tiktok without cancel or refund det
         ->and(app(OmnichannelPostReturnEligibility::class)->passesReturnGate($order))->toBeFalse();
 });
 
-it('hides verify on returns index for IN_TRANSIT tiktok without return signal even on invoice search', function () {
+it('shows verify with ops checkbox on returns index for IN_TRANSIT tiktok without return signal on invoice search', function () {
     $user = User::factory()->create(['id' => 1]);
     $orderRef = '587717515020895294';
 
@@ -321,11 +321,33 @@ it('hides verify on returns index for IN_TRANSIT tiktok without return signal ev
         ],
     ]);
 
+    $workflow = app(OmnichannelMarketplaceReturnWorkflow::class);
+
+    expect($workflow->requiresCompletedReturnVerifyConfirm($order))->toBeTrue()
+        ->and($workflow->passesReturnGateForVerify($order, false))->toBeFalse()
+        ->and($workflow->passesReturnGateForVerify($order, true))->toBeTrue();
+
     actingAs($user)
         ->get(route('omnichannel.returns.index', ['invoice' => $orderRef]))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-returns-row-'.$order->id.'"', false)
-        ->assertDontSee('data-testid="omnichannel-returns-verify-'.$order->id.'"', false);
+        ->assertSee('data-testid="omnichannel-returns-verify-'.$order->id.'"', false)
+        ->assertSee('data-testid="omnichannel-returns-confirm-completed-'.$order->id.'"', false)
+        ->assertSee('IN_TRANSIT', false);
+
+    actingAs($user)
+        ->post(route('omnichannel.returns.verify', $order))
+        ->assertRedirect()
+        ->assertSessionHas('error', 'Order belum memenuhi sinyal return marketplace.');
+
+    expect($order->fresh()->return_verified_at)->toBeNull();
+
+    actingAs($user)
+        ->post(route('omnichannel.returns.verify', $order), ['confirm_completed_return' => '1'])
+        ->assertRedirect()
+        ->assertSessionMissing('error');
+
+    expect($order->fresh()->return_verified_at)->not->toBeNull();
 });
 
 it('verify succeeds for IN_TRANSIT tiktok with cancel webhook history and linked sell', function () {
