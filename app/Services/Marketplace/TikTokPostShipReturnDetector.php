@@ -36,14 +36,18 @@ class TikTokPostShipReturnDetector
         private TikTokOrderLineSummary $lineSummary,
     ) {}
 
+    public function headerStatusAllowsStoredReturnSignal(string $status): bool
+    {
+        return in_array(strtoupper(trim($status)), self::HEADER_ALLOWS_STORED_RETURN_SIGNAL, true);
+    }
+
     public function orderHasPostShipReturnSignal(MarketplaceChannelOrder $order): bool
     {
         if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
             return false;
         }
 
-        $status = strtoupper(trim((string) $order->order_status));
-        if (! in_array($status, self::HEADER_ALLOWS_STORED_RETURN_SIGNAL, true)) {
+        if (! $this->headerStatusAllowsStoredReturnSignal((string) $order->order_status)) {
             return false;
         }
 

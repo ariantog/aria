@@ -118,7 +118,7 @@ class OmnichannelMarketplaceReturnWorkflow
     }
 
     /**
-     * COMPLETED TikTok/Tokopedia (tiktok channel) without webhook/API return hints — verify-only ops attestation.
+     * TikTok in-flight/COMPLETED header without webhook/API return hints — verify-only ops attestation.
      */
     public function requiresCompletedReturnVerifyConfirm(MarketplaceChannelOrder $order): bool
     {
@@ -148,7 +148,7 @@ class OmnichannelMarketplaceReturnWorkflow
             return false;
         }
 
-        if (strtoupper(trim((string) $order->order_status)) !== 'COMPLETED') {
+        if (! $this->tikTokPostShipReturnDetector->headerStatusAllowsStoredReturnSignal((string) $order->order_status)) {
             return false;
         }
 
