@@ -105,7 +105,7 @@ class ShopeeShippingDocumentService
                     continue;
                 }
                 $apiChunk = $this->enrichOrderListWithDocumentTypes($shopId, $apiChunk);
-                $this->ensureShippingDocumentsReady($shopId, $apiChunk);
+                $this->ensureShippingDocumentsReadyWithSplit($shopId, $apiChunk);
             }
         }
     }
@@ -200,7 +200,29 @@ class ShopeeShippingDocumentService
             throw new \RuntimeException('Gagal mengunduh dokumen pengiriman — tidak ada PDF.');
         }
 
-        return $pdfs;
+        return $this->mergePdfBatchList($pdfs);
+    }
+
+    /**
+     * @param  list<string>  $pdfs
+     * @return list<string> Single merged PDF when possible; otherwise unchanged list
+     */
+    public function mergePdfBatchList(array $pdfs): array
+    {
+        if (count($pdfs) <= 1) {
+            return $pdfs;
+        }
+
+        try {
+            return [$this->concatenatePdfBinaries($pdfs)];
+        } catch (\RuntimeException $e) {
+            Log::info('Shopee AWB shop download — keeping separate PDFs after merge failure', [
+                'pdf_count' => count($pdfs),
+                'message' => $e->getMessage(),
+            ]);
+
+            return $pdfs;
+        }
     }
 
     /**
@@ -234,6 +256,37 @@ class ShopeeShippingDocumentService
         }
 
         $this->pollUntilReady($shopId, $orderList, assumePreparedDownload: true);
+    }
+
+    /**
+     * @param  list<array{order_sn: string, package_number?: string, tracking_number?: string}>  $orderList
+     */
+    /**
+     * @param  list<array{order_sn: string, package_number?: string, tracking_number?: string}>  $orderList
+     */
+    private function ensureShippingDocumentsReadyWithSplit(int $shopId, array $orderList): void
+    {
+        if ($orderList === []) {
+            return;
+        }
+
+        try {
+            $this->ensureShippingDocumentsReady($shopId, $orderList);
+        } catch (\Throwable $e) {
+            if (count($orderList) <= 1) {
+                throw $e;
+            }
+
+            Log::info('Shopee prepare AWB batch failed — splitting', [
+                'shop_id' => $shopId,
+                'order_count' => count($orderList),
+                'message' => $e->getMessage(),
+            ]);
+
+            $mid = intdiv(count($orderList), 2);
+            $this->ensureShippingDocumentsReadyWithSplit($shopId, array_slice($orderList, 0, $mid));
+            $this->ensureShippingDocumentsReadyWithSplit($shopId, array_slice($orderList, $mid));
+        }
     }
 
     /**

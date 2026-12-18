@@ -2200,14 +2200,21 @@ class OmnichannelOrdersController extends Controller
             if ($batchRefs === []) {
                 continue;
             }
-            try {
-                $awbDocumentState->markDocumentRequested($shopeeChannel, $batchRefs);
-                $shopeeAwb->prepareShippingDocumentsForShop((int) $shopId, $batchRefs);
-                $awbDocumentState->markDocumentReady($shopeeChannel, $batchRefs);
-                array_push($shopeePrepared, ...$batchRefs);
-            } catch (\Throwable $e) {
-                $awbDocumentState->clearDocumentRequested($shopeeChannel, $batchRefs);
-                $lastError = $e;
+            $outcome = $this->prepareAwbBatchWithPerOrderFallback(
+                $shopeeChannel,
+                $batchRefs,
+                function (array $refs) use ($awbDocumentState, $shopeeAwb, $shopId, $shopeeChannel): void {
+                    $awbDocumentState->markDocumentRequested($shopeeChannel, $refs);
+                    $shopeeAwb->prepareShippingDocumentsForShop((int) $shopId, $refs);
+                    $awbDocumentState->markDocumentReady($shopeeChannel, $refs);
+                },
+                function (array $refs) use ($awbDocumentState, $shopeeChannel): void {
+                    $awbDocumentState->clearDocumentRequested($shopeeChannel, $refs);
+                },
+            );
+            array_push($shopeePrepared, ...$outcome['prepared']);
+            if ($outcome['error'] !== null) {
+                $lastError = $outcome['error'];
             }
         }
 
@@ -2216,14 +2223,21 @@ class OmnichannelOrdersController extends Controller
             if ($batchRefs === []) {
                 continue;
             }
-            try {
-                $awbDocumentState->markDocumentRequested($tiktokChannel, $batchRefs);
-                $tiktokAwb->prepareShippingDocumentsForShop((string) $shopCipher, $batchRefs);
-                $awbDocumentState->markDocumentReady($tiktokChannel, $batchRefs);
-                array_push($tiktokPrepared, ...$batchRefs);
-            } catch (\Throwable $e) {
-                $awbDocumentState->clearDocumentRequested($tiktokChannel, $batchRefs);
-                $lastError = $e;
+            $outcome = $this->prepareAwbBatchWithPerOrderFallback(
+                $tiktokChannel,
+                $batchRefs,
+                function (array $refs) use ($awbDocumentState, $tiktokAwb, $shopCipher, $tiktokChannel): void {
+                    $awbDocumentState->markDocumentRequested($tiktokChannel, $refs);
+                    $tiktokAwb->prepareShippingDocumentsForShop((string) $shopCipher, $refs);
+                    $awbDocumentState->markDocumentReady($tiktokChannel, $refs);
+                },
+                function (array $refs) use ($awbDocumentState, $tiktokChannel): void {
+                    $awbDocumentState->clearDocumentRequested($tiktokChannel, $refs);
+                },
+            );
+            array_push($tiktokPrepared, ...$outcome['prepared']);
+            if ($outcome['error'] !== null) {
+                $lastError = $outcome['error'];
             }
         }
 
@@ -2384,7 +2398,53 @@ class OmnichannelOrdersController extends Controller
             session()->flash('warning', "{$skippedUnsupported} baris channel lain dilewati.");
         }
 
-        return $this->streamAwbFiles($files);
+        return $this->streamAwbFiles($files, $shopeeAwb);
+    }
+
+    /**
+     * @param  list<string>  $batchRefs
+     * @param  callable(list<string>): void  $prepare
+     * @param  callable(list<string>): void  $clearRequested
+     * @return array{prepared: list<string>, error: \Throwable|null}
+     */
+    private function prepareAwbBatchWithPerOrderFallback(
+        string $channel,
+        array $batchRefs,
+        callable $prepare,
+        callable $clearRequested,
+    ): array {
+        unset($channel);
+
+        try {
+            $prepare($batchRefs);
+
+            return ['prepared' => $batchRefs, 'error' => null];
+        } catch (\Throwable $e) {
+            $clearRequested($batchRefs);
+            if (count($batchRefs) <= 1) {
+                return ['prepared' => [], 'error' => $e];
+            }
+
+            $prepared = [];
+            $lastError = $e;
+            foreach ($batchRefs as $ref) {
+                try {
+                    $prepare([$ref]);
+                    $prepared[] = $ref;
+                } catch (\Throwable $inner) {
+                    $clearRequested([$ref]);
+                    $lastError = $inner;
+                }
+            }
+
+            if ($prepared === []) {
+                return ['prepared' => [], 'error' => $lastError];
+            }
+
+            $partialFailure = count($prepared) < count($batchRefs);
+
+            return ['prepared' => $prepared, 'error' => $partialFailure ? $lastError : null];
+        }
     }
 
     /**
@@ -2611,8 +2671,19 @@ class OmnichannelOrdersController extends Controller
     /**
      * @param  array<string, string>  $files
      */
-    private function streamAwbFiles(array $files): StreamedResponse
+    private function streamAwbFiles(array $files, ShopeeShippingDocumentService $shopeeAwb): StreamedResponse
     {
+        if (count($files) > 1) {
+            $binaries = array_values($files);
+            $allPdf = $binaries !== [] && array_all($binaries, static fn (string $binary) => str_starts_with($binary, '%PDF'));
+            if ($allPdf) {
+                $merged = $shopeeAwb->mergePdfBatchList($binaries);
+                if (count($merged) === 1) {
+                    $files = ['omnichannel-awb-'.now()->format('Y-m-d-His').'.pdf' => $merged[0]];
+                }
+            }
+        }
+
         if (count($files) === 1) {
             $filename = array_key_first($files);
             $binary = $files[$filename];

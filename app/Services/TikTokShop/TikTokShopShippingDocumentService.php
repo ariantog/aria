@@ -99,6 +99,20 @@ class TikTokShopShippingDocumentService
             throw new \RuntimeException('Gagal mengunduh dokumen pengiriman TikTok — tidak ada PDF.');
         }
 
+        if (count($pdfs) > 1) {
+            try {
+                $merged = $this->concatenatePdfBinaries($pdfs);
+                if (str_starts_with($merged, '%PDF')) {
+                    return [$merged];
+                }
+            } catch (\RuntimeException $e) {
+                Log::info('TikTok bulk AWB merge failed — returning separate PDFs', [
+                    'pdf_count' => count($pdfs),
+                    'message' => $e->getMessage(),
+                ]);
+            }
+        }
+
         return $pdfs;
     }
 
@@ -623,13 +637,20 @@ class TikTokShopShippingDocumentService
                 }
             }
 
-            return $out->Output('S');
-        } catch (\Throwable $e) {
-            Log::warning('TikTok AWB PDF merge failed — returning first batch only', [
-                'message' => $e->getMessage(),
-            ]);
+            $output = $out->Output('S');
+            if (! is_string($output) || ! str_starts_with($output, '%PDF')) {
+                throw new \RuntimeException('Gagal menggabungkan label TikTok — output PDF tidak valid.');
+            }
 
-            return $binaries[0];
+            return $output;
+        } catch (\RuntimeException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            throw new \RuntimeException(
+                'Gagal menggabungkan label TikTok menjadi satu PDF.',
+                0,
+                $e,
+            );
         }
     }
 }

@@ -8,7 +8,9 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Services\PermissionGenerator;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
+use App\Services\Shopee\Support\ShopeeAwbPortraitPdf;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
 
 beforeEach(function () {
@@ -58,6 +60,16 @@ function awbShippingDocumentParameterHttpResponse(string $orderSn = '', string $
             'response' => ['result_list' => $list],
         ]),
     ];
+}
+
+function bulkAwbTestPdf(string $label): string
+{
+    $pdf = new ShopeeAwbPortraitPdf('P', 'mm');
+    $pdf->AddPage('P', [105, 148]);
+    $pdf->SetFont('Helvetica', '', 10);
+    $pdf->Cell(80, 8, $label);
+
+    return $pdf->Output('S');
 }
 
 function awbOrderDetailResponse(string $orderSn, string $orderStatus = 'PROCESSED', string $tracking = 'SPXAWB123'): array
@@ -1117,7 +1129,7 @@ it('downloads awb for two shopee orders selected in one post', function () {
             $sn = trim((string) ($list[0]['order_sn'] ?? 'single'));
 
             return Http::response(
-                '%PDF-1.4 '.$sn,
+                bulkAwbTestPdf('AWB-'.$sn),
                 200,
                 ['Content-Type' => 'application/pdf'],
             );
@@ -1131,8 +1143,7 @@ it('downloads awb for two shopee orders selected in one post', function () {
         ],
     ]);
 
-    $response->assertOk();
-    expect($response->headers->get('content-type'))->toContain('zip');
+    $response->assertOk()->assertHeader('content-type', 'application/pdf');
     expect($response->streamedContent())->toContain('%PDF');
 
     foreach ($orderSns as $orderSn) {
@@ -1145,6 +1156,84 @@ it('downloads awb for two shopee orders selected in one post', function () {
         fn ($pair) => str_contains($pair[0]->url(), '/api/v2/logistics/download_shipping_document'),
     );
     expect($downloadRequests->count())->toBeGreaterThan(1);
+});
+
+it('downloads merged shopee awb pdf for mixed courier bulk selection when documents are ready', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'shipping_agent')) {
+        $this->markTestSkipped('shipping_agent column required');
+    }
+
+    $user = User::factory()->create(['id' => 62]);
+    Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $orders = [
+        ['order_ref' => 'MIX-KURIR-JNE', 'shipping_agent' => 'JNE'],
+        ['order_ref' => 'MIX-KURIR-ANT', 'shipping_agent' => 'Anteraja'],
+    ];
+
+    foreach ($orders as $row) {
+        MarketplaceChannelOrder::query()->create([
+            'channel' => 'shopee',
+            'order_ref' => $row['order_ref'],
+            'shop_ref' => '100',
+            'order_status' => 'READY_TO_SHIP',
+            'shipping_agent' => $row['shipping_agent'],
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+            'awb_document_ready_at' => now(),
+        ]);
+    }
+
+    $orderSns = array_column($orders, 'order_ref');
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
+            'error' => '',
+            'response' => ['result_list' => []],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
+            'error' => '',
+            'response' => [
+                'result_list' => array_map(
+                    fn (string $sn) => ['order_sn' => $sn, 'status' => 'READY'],
+                    $orderSns,
+                ),
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => function ($request) {
+            $list = $request->data()['order_list'] ?? [];
+            if (count($list) > 1) {
+                return Http::response([
+                    'error' => 'logistics.error',
+                    'message' => 'Packages can not download together.',
+                ], 200, ['Content-Type' => 'application/json']);
+            }
+            $sn = trim((string) ($list[0]['order_sn'] ?? 'single'));
+
+            return Http::response(
+                bulkAwbTestPdf('AWB-'.$sn),
+                200,
+                ['Content-Type' => 'application/pdf'],
+            );
+        },
+    ]);
+
+    $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => [
+            ['channel' => 'shopee', 'order_ref' => $orderSns[0], 'shop_ref' => '100'],
+            ['channel' => 'shopee', 'order_ref' => $orderSns[1], 'shop_ref' => '100'],
+        ],
+    ]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/pdf');
+    expect($response->streamedContent())->toStartWith('%PDF');
+
+    foreach ($orderSns as $orderSn) {
+        $channelOrder = MarketplaceChannelOrder::query()->where('order_ref', $orderSn)->first();
+        expect($channelOrder)->not->toBeNull()
+            ->and($channelOrder->awb_printed_at)->not->toBeNull();
+    }
 });
 
 it('skips unmapped shopee shop rows but still downloads valid bulk selection', function () {
