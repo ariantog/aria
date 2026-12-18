@@ -6,6 +6,7 @@ use App\Models\MarketplaceChannelOrderAwbPrint;
 use App\Models\Omnichannel;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\Marketplace\OmnichannelBulkAwbSelectionGuard;
 use App\Services\PermissionGenerator;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use Illuminate\Support\Facades\Http;
@@ -77,6 +78,51 @@ function awbOrderDetailResponse(string $orderSn, string $orderStatus = 'PROCESSE
     ];
 }
 
+it('rejects bulk awb download when consecutive rows have different couriers', function () {
+    $user = User::factory()->create(['id' => 50]);
+    Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => 'BULK-COUR-A',
+        'shop_ref' => '100',
+        'shipping_agent' => 'JNE',
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+    MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => 'BULK-COUR-B',
+        'shop_ref' => '100',
+        'shipping_agent' => 'Anteraja',
+        'order_status' => 'PROCESSED',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    Http::fake();
+
+    $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => [
+            ['channel' => 'shopee', 'order_ref' => 'BULK-COUR-A', 'shop_ref' => '100', 'page_index' => 0],
+            ['channel' => 'shopee', 'order_ref' => 'BULK-COUR-B', 'shop_ref' => '100', 'page_index' => 1],
+        ],
+    ])->assertRedirect()
+        ->assertSessionHas('error', OmnichannelBulkAwbSelectionGuard::BULK_DENIED_MESSAGE);
+
+    Http::assertNothingSent();
+
+    $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents.request'), [
+        'rows' => [
+            ['channel' => 'shopee', 'order_ref' => 'BULK-COUR-A', 'shop_ref' => '100', 'page_index' => 0],
+            ['channel' => 'shopee', 'order_ref' => 'BULK-COUR-B', 'shop_ref' => '100', 'page_index' => 1],
+        ],
+    ])->assertRedirect()
+        ->assertSessionHas('error', OmnichannelBulkAwbSelectionGuard::BULK_DENIED_MESSAGE);
+});
+
 it('skips unsupported marketplace rows when printing awb', function () {
     $user = User::factory()->create(['id' => 48]);
     Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
@@ -86,8 +132,8 @@ it('skips unsupported marketplace rows when printing awb', function () {
 
     $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
         'rows' => [
-            ['channel' => 'lazada', 'order_ref' => 'LZ-001', 'shop_ref' => '1'],
-            ['channel' => 'blibli', 'order_ref' => 'BL-002', 'shop_ref' => '2'],
+            ['channel' => 'lazada', 'order_ref' => 'LZ-001', 'shop_ref' => '1', 'page_index' => 0],
+            ['channel' => 'blibli', 'order_ref' => 'BL-002', 'shop_ref' => '2', 'page_index' => 1],
         ],
     ]);
 
@@ -1085,6 +1131,7 @@ it('downloads awb for two shopee orders selected in one post', function () {
             'channel' => 'shopee',
             'order_ref' => $orderSn,
             'shop_ref' => '100',
+            'shipping_agent' => 'JNE',
             'order_status' => 'READY_TO_SHIP',
             'last_event_at' => now(),
             'first_received_at' => now(),
@@ -1126,8 +1173,8 @@ it('downloads awb for two shopee orders selected in one post', function () {
 
     $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
         'rows' => [
-            ['channel' => 'shopee', 'order_ref' => $orderSns[0], 'shop_ref' => '100'],
-            ['channel' => 'shopee', 'order_ref' => $orderSns[1], 'shop_ref' => '100'],
+            ['channel' => 'shopee', 'order_ref' => $orderSns[0], 'shop_ref' => '100', 'page_index' => 0],
+            ['channel' => 'shopee', 'order_ref' => $orderSns[1], 'shop_ref' => '100', 'page_index' => 1],
         ],
     ]);
 
@@ -1153,22 +1200,25 @@ it('skips unmapped shopee shop rows but still downloads valid bulk selection', f
     $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
 
     $goodOrder = 'BULK-DL-GOOD';
-    MarketplaceChannelOrder::query()->create([
-        'channel' => 'shopee',
-        'order_ref' => $goodOrder,
-        'shop_ref' => '100',
-        'order_status' => 'READY_TO_SHIP',
-        'last_event_at' => now(),
-        'first_received_at' => now(),
-        'awb_document_ready_at' => now(),
-    ]);
+    foreach (['BULK-DL-BAD-SHOP', $goodOrder] as $ref) {
+        MarketplaceChannelOrder::query()->create([
+            'channel' => 'shopee',
+            'order_ref' => $ref,
+            'shop_ref' => $ref === $goodOrder ? '100' : 'not-a-real-shop',
+            'shipping_agent' => 'JNE',
+            'order_status' => 'READY_TO_SHIP',
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+            'awb_document_ready_at' => now(),
+        ]);
+    }
 
     fakeShopeeAwbHttpForOrder($goodOrder);
 
     $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
         'rows' => [
-            ['channel' => 'shopee', 'order_ref' => 'BULK-DL-BAD-SHOP', 'shop_ref' => 'not-a-real-shop'],
-            ['channel' => 'shopee', 'order_ref' => $goodOrder, 'shop_ref' => '100'],
+            ['channel' => 'shopee', 'order_ref' => 'BULK-DL-BAD-SHOP', 'shop_ref' => 'not-a-real-shop', 'page_index' => 0],
+            ['channel' => 'shopee', 'order_ref' => $goodOrder, 'shop_ref' => '100', 'page_index' => 1],
         ],
     ]);
 

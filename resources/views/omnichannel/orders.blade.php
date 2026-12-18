@@ -41,10 +41,15 @@ $resetQuery = ['view' => $filters['view'] ?? 'events'];
 $currentOrdersUrl = route('omnichannel.orders.index', array_merge(request()->query(), ['view' => 'orders']));
 $markFinishedService = app(\App\Services\Marketplace\OmnichannelMarkOrderFinishedService::class);
 $readyToShipClearService = app(\App\Services\Marketplace\OmnichannelReadyToShipClearService::class);
+$showShippingAgentColumn = ! $isEventsView && Schema::hasColumn('marketplace_channel_orders', 'shipping_agent');
 $pageOrderRows = [];
 if (! $isEventsView && isset($rows) && $rows !== null) {
-    foreach ($rows as $orderRow) {
+    foreach ($rows as $pageIndex => $orderRow) {
         $pageOrderRows[] = [
+            'page_index' => (int) $pageIndex,
+            'shipping_agent' => $showShippingAgentColumn
+                ? (string) ($orderRow->shipping_agent ?? '')
+                : '',
             'channel' => (string) $orderRow->channel,
             'order_ref' => (string) $orderRow->order_ref,
             'shop_ref' => (string) ($orderRow->shop_ref ?? ''),
@@ -79,7 +84,6 @@ $opsBucketStats = $opsBucketStats ?? [];
 $opsBucketService = $opsBucketService ?? null;
 $showShopColumn = $showShopColumn ?? ($shopOptions->count() > 1 && blank($filters['shop_ref'] ?? ''));
 $ordersTableColspan = $showShopColumn ? 13 : 12;
-$showShippingAgentColumn = ! $isEventsView && Schema::hasColumn('marketplace_channel_orders', 'shipping_agent');
 $showAwbStateFilter = ! $isEventsView && \App\Services\Marketplace\OmnichannelAwbStateOrderFilter::columnsAvailable();
 $showTrackingNumberColumn = ! $isEventsView && Schema::hasColumn('marketplace_channel_orders', 'tracking_number');
 $showTrackingFilter = $showTrackingNumberColumn;
@@ -170,20 +174,47 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                  selectable.forEach((row) => { this.selected[this.selectionKey(row)] = row; });
              }
          },
+         normalizeShippingAgent(agent) {
+             return (agent ?? '').trim().toLowerCase();
+         },
+         selectedRowsAllowBulkAwb() {
+             const rows = Object.values(this.selected);
+             if (rows.length <= 1) {
+                 return true;
+             }
+             const indices = rows.map((row) => row.page_index).sort((a, b) => a - b);
+             for (let i = 1; i < indices.length; i++) {
+                 if (indices[i] !== indices[i - 1] + 1) {
+                     return false;
+                 }
+             }
+             const agents = rows.map((row) => this.normalizeShippingAgent(row.shipping_agent));
+             const first = agents[0] ?? '';
+
+             return agents.every((agent) => agent === first);
+         },
+         bulkAwbDeniedMessage() {
+             return 'Unduh/minta AWB massal hanya untuk baris berurutan di tabel dengan kurir yang sama. Pilih satu order, atau beberapa baris berurutan dengan kurir yang sama.';
+         },
+         assertBulkAwbSelectionAllowed() {
+             if (this.selectedRowsAllowBulkAwb()) {
+                 return true;
+             }
+             alert(this.bulkAwbDeniedMessage());
+
+             return false;
+         },
          appendAwbRowsToForm(form) {
              form.querySelectorAll('[data-awb-dynamic]').forEach((el) => el.remove());
              const rows = Object.values(this.selected).sort((a, b) => {
-                 const left = (a.channel ?? '') + ':' + (a.order_ref ?? '');
-                 const right = (b.channel ?? '') + ':' + (b.order_ref ?? '');
-
-                 return left.localeCompare(right);
+                 return (a.page_index ?? 0) - (b.page_index ?? 0);
              });
              if (rows.length === 0) {
                  alert('Pilih minimal satu baris order.');
                  return false;
              }
              rows.forEach((row, index) => {
-                 ['channel', 'order_ref', 'shop_ref'].forEach((field) => {
+                 ['channel', 'order_ref', 'shop_ref', 'page_index'].forEach((field) => {
                      const input = document.createElement('input');
                      input.type = 'hidden';
                      input.name = 'rows[' + index + '][' + field + ']';
@@ -196,6 +227,9 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
          },
          submitAwbRequest(e) {
              e.preventDefault();
+             if (!this.assertBulkAwbSelectionAllowed()) {
+                 return;
+             }
              const form = this.$refs.awbRequestForm;
              if (!form || !this.appendAwbRowsToForm(form)) {
                  return;
@@ -205,6 +239,9 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
          },
          submitAwbDownload(e) {
              e.preventDefault();
+             if (!this.assertBulkAwbSelectionAllowed()) {
+                 return;
+             }
              const form = this.$refs.awbDownloadForm;
              if (!form || !this.appendAwbRowsToForm(form)) {
                  return;

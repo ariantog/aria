@@ -12,6 +12,7 @@ use App\Models\Transaction;
 use App\Models\WarehouseItem;
 use App\Services\Jubelio\JubelioSellInvoiceGuard;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbDocumentState;
+use App\Services\Marketplace\OmnichannelBulkAwbSelectionGuard;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPrintGuard;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPromoter;
 use App\Services\Marketplace\MarketplaceChannelOrderDataCompleteness;
@@ -2466,7 +2467,13 @@ class OmnichannelOrdersController extends Controller
             'rows.*.channel' => ['required', 'string', 'max:32'],
             'rows.*.order_ref' => ['required', 'string', 'max:64'],
             'rows.*.shop_ref' => ['nullable', 'string', 'max:64'],
+            'rows.*.page_index' => ['nullable', 'integer', 'min:0'],
         ]);
+
+        $bulkError = OmnichannelBulkAwbSelectionGuard::serverBulkSelectionError($validated['rows']);
+        if ($bulkError !== null) {
+            return redirect()->back()->with('error', $bulkError);
+        }
 
         $skippedUnsupported = 0;
         $skippedUnmappedShop = [];
