@@ -4,6 +4,7 @@ namespace App\Actions\Transactions;
 
 use App\Models\Addrbook;
 use App\Models\Transaction;
+use App\Services\OngkirLedgerResolver;
 use App\Services\SellCashInPresenter;
 use App\Services\SellPaymentVariance;
 use App\Services\StandaloneInvoiceSettlement;
@@ -103,9 +104,18 @@ class CreateCashInFromSell
             }
 
             if ($shippingAmount >= 0.01) {
+                $ongkirLedger = app(OngkirLedgerResolver::class)->resolve();
+                if (! $ongkirLedger) {
+                    throw ValidationException::withMessages([
+                        'shipping_amount' => [
+                            'Ongkir ledger tidak dikonfigurasi. Atur System Settings → Ongkir ledger (cash-in), atau buat akun bernama Ongkos Kirim / Biaya Ongkir.',
+                        ],
+                    ]);
+                }
+
                 $cashIns[] = $this->createCashInRow(
-                    $contactId,
-                    $contactType,
+                    (int) $ongkirLedger->id,
+                    Addrbook::TYPE_ACCOUNT,
                     $account,
                     $date,
                     $shippingAmount,

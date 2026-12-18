@@ -19,6 +19,7 @@ beforeEach(function () {
     $this->customer = Addrbook::factory()->customer()->create(['name' => 'PT Pelanggan']);
     $this->bank = Addrbook::factory()->create(['type' => Addrbook::TYPE_BANK, 'name' => 'BCA Kas']);
     $this->otherBank = Addrbook::factory()->create(['type' => Addrbook::TYPE_BANK, 'name' => 'Mandiri']);
+    $this->ongkirLedger = Addrbook::factory()->account()->create(['name' => 'Ongkos Kirim']);
 
     $this->sell = Transaction::factory()->create([
         'type' => Transaction::TYPE_SELL,
@@ -449,7 +450,10 @@ it('creates shipping and fee adjust cash ins from the sell create form', functio
 
     expect($cashIns)->toHaveCount(2)
         ->and((float) $cashIns[0]->total)->toBe(98_000.0)
+        ->and((int) $cashIns[0]->sender_id)->toBe($this->customer->id)
         ->and((float) $cashIns[1]->total)->toBe(25_000.0)
+        ->and((int) $cashIns[1]->sender_id)->toBe($this->ongkirLedger->id)
+        ->and((int) $cashIns[1]->sender_type)->toBe(Addrbook::TYPE_ACCOUNT)
         ->and($adjust)->not->toBeNull()
         ->and((float) $adjust->total)->toBe(2_000.0);
 });
@@ -758,6 +762,21 @@ it('redirects back to invoice maker after creating cash in from the invoice page
         ->assertSessionHas('success', 'Cash In created.');
 });
 
+it('rejects shipping cash in when ongkir ledger cannot be resolved', function () {
+    $this->ongkirLedger->delete();
+
+    $this->actingAs($this->user)
+        ->from(route('transactions.show', $this->sell))
+        ->post(route('transactions.sell-cash-in.store', $this->sell), [
+            'amount' => 1_450_000,
+            'shipping_amount' => 50_000,
+            'create_shipping_cash_in' => true,
+            'account_id' => $this->bank->id,
+        ])
+        ->assertRedirect(route('transactions.show', $this->sell))
+        ->assertSessionHasErrors('shipping_amount');
+});
+
 it('creates a separate shipping cash in with the same invoice', function () {
     $this->actingAs($this->user)
         ->post(route('transactions.sell-cash-in.store', $this->sell), [
@@ -778,7 +797,10 @@ it('creates a separate shipping cash in with the same invoice', function () {
 
     expect($cashIns)->toHaveCount(2)
         ->and((float) $cashIns[0]->total)->toBe(1_450_000.0)
+        ->and((int) $cashIns[0]->sender_id)->toBe($this->customer->id)
         ->and((float) $cashIns[1]->total)->toBe(50_000.0)
+        ->and((int) $cashIns[1]->sender_id)->toBe($this->ongkirLedger->id)
+        ->and((int) $cashIns[1]->sender_type)->toBe(Addrbook::TYPE_ACCOUNT)
         ->and($cashIns[1]->notes)->toBe('Ongkir / biaya kirim');
 });
 
