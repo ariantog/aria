@@ -152,6 +152,13 @@ class SettingRegistry
                 ],
                 'hint' => 'Unit cost column included in restock Excel exports.',
             ],
+            'transactions.ongkir_ledger_id' => [
+                'group' => 'Accounting',
+                'name' => 'Ongkir ledger (cash-in)',
+                'type' => 'account',
+                'default' => null,
+                'hint' => 'Sender on separate ongkir cash-in when recording sell payment (shipping portion), not the customer.',
+            ],
             'asset_tetap.depreciation_expense_account_id' => [
                 'group' => 'Accounting',
                 'name' => 'Akun Beban Penyusutan',
