@@ -203,8 +203,9 @@
     @include('partials.pagination', ['paginator' => $rows, 'label' => 'transactions'])
 
     @if($canEditNote)
-    <div x-show="noteModalOpen" x-cloak
-         class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+    <div x-show="noteModalOpen" x-cloak style="display: none;"
+         class="fixed inset-0 z-50 items-center justify-center bg-black/40 p-4"
+         :class="noteModalOpen ? 'flex' : 'hidden pointer-events-none'"
          @keydown.window.escape="noteModalOpen = false">
         <div @click.away="noteModalOpen = false" class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
             <h3 class="text-lg font-semibold text-gray-900">Edit Description</h3>
