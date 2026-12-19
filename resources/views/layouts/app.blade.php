@@ -49,6 +49,46 @@
         })();
     </script>
 
+    {{-- Alpine early (defer) so hydration is not blocked by large inline bundles at end of body --}}
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js"></script>
+
+    <script>
+        window.__ariaMobileSidebarOpen = false;
+
+        window.ariaDismissFlash = function (btn) {
+            const el = btn && btn.closest ? btn.closest('[data-app-flash]') : null;
+            if (el) {
+                el.remove();
+            }
+        };
+
+        window.ariaToggleMobileSidebar = function () {
+            if (window.Alpine && document.body && document.body._x_dataStack) {
+                return;
+            }
+            if (!window.matchMedia('(max-width: 1023px)').matches) {
+                return;
+            }
+            const sidebar = document.getElementById('sidebar');
+            if (!sidebar) {
+                return;
+            }
+            window.__ariaMobileSidebarOpen = !sidebar.classList.contains('is-open');
+            sidebar.classList.toggle('is-open', window.__ariaMobileSidebarOpen);
+        };
+
+        document.addEventListener('DOMContentLoaded', function () {
+            document.querySelectorAll('[data-app-flash][data-auto-dismiss-ms]').forEach(function (el) {
+                const ms = parseInt(el.getAttribute('data-auto-dismiss-ms') || '0', 10);
+                if (ms > 0) {
+                    window.setTimeout(function () {
+                        el.remove();
+                    }, ms);
+                }
+            });
+        });
+    </script>
+
     @stack('head-css')
     <style>
         :root {
@@ -138,34 +178,45 @@
       @keydown.window.escape="closeSidebar()">
 
 {{-- Flash messages --}}
+<div class="pointer-events-none fixed inset-x-0 top-0 z-[60] flex justify-end p-4" aria-live="polite">
 @if(isset($flash) && ($flash['success'] ?? null))
-<div x-data="{ show: true }" x-show="show" x-init="setTimeout(() => show = false, 4000)"
-     class="fixed top-4 right-4 z-50 flex items-center gap-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800 shadow-lg">
-    <svg class="h-4 w-4 text-green-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
-    {{ $flash['success'] }}
-    <button @click="show = false" class="ml-2 text-green-600 hover:text-green-800">✕</button>
+<div data-app-flash data-testid="app-flash-success" data-auto-dismiss-ms="4000"
+     x-data="{ show: true }" x-show="show" x-init="setTimeout(() => show = false, 4000)"
+     class="pointer-events-auto flex max-w-[min(100%,20rem)] items-center gap-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800 shadow-lg">
+    <svg class="h-4 w-4 shrink-0 text-green-500" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
+    <span class="min-w-0 flex-1">{{ $flash['success'] }}</span>
+    <button type="button" data-testid="app-flash-dismiss"
+            onclick="window.ariaDismissFlash(this)" @click="show = false"
+            class="ml-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-green-600 hover:bg-green-100 hover:text-green-800"
+            aria-label="Dismiss notification">✕</button>
 </div>
 @endif
 @if(isset($flash) && ($flash['error'] ?? null))
-<div x-data="{ show: true }" x-show="show" x-init="setTimeout(() => show = false, {{ ($flash['hint'] ?? null) ? 12000 : 6000 }})"
-     class="fixed top-4 right-4 z-50 flex max-w-md items-start gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg">
-    <svg class="mt-0.5 h-4 w-4 shrink-0 text-red-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm-1-5a1 1 0 012 0v-4a1 1 0 01-2 0v4zm1-8a1 1 0 100 2 1 1 0 000-2z" clip-rule="evenodd"/></svg>
-    <div class="min-w-0">
+@php $flashErrorDismissMs = ($flash['hint'] ?? null) ? 12000 : 6000; @endphp
+<div data-app-flash data-testid="app-flash-error" data-auto-dismiss-ms="{{ $flashErrorDismissMs }}"
+     x-data="{ show: true }" x-show="show" x-init="setTimeout(() => show = false, {{ $flashErrorDismissMs }})"
+     class="pointer-events-auto flex max-w-[min(100%,24rem)] items-start gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg">
+    <svg class="mt-0.5 h-4 w-4 shrink-0 text-red-500" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm-1-5a1 1 0 012 0v-4a1 1 0 01-2 0v4zm1-8a1 1 0 100 2 1 1 0 000-2z" clip-rule="evenodd"/></svg>
+    <div class="min-w-0 flex-1">
         <p>{{ $flash['error'] }}</p>
         @if($flash['hint'] ?? null)
         <p class="mt-1 text-xs text-red-700" data-testid="jubelio-sync-hint">Saran: {{ $flash['hint'] }}</p>
         @endif
     </div>
-    <button @click="show = false" class="ml-2 shrink-0 text-red-600 hover:text-red-800">✕</button>
+    <button type="button" data-testid="app-flash-dismiss"
+            onclick="window.ariaDismissFlash(this)" @click="show = false"
+            class="ml-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-red-600 hover:bg-red-100 hover:text-red-800"
+            aria-label="Dismiss notification">✕</button>
 </div>
 @endif
 
 @if ($errors->any())
-<div x-data="{ show: true }" x-show="show"
-     class="fixed top-4 right-4 z-50 max-w-sm rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg">
+<div data-app-flash data-testid="app-flash-validation"
+     x-data="{ show: true }" x-show="show"
+     class="pointer-events-auto max-w-sm rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-lg">
     <div class="flex items-start gap-2">
-        <svg class="mt-0.5 h-4 w-4 flex-shrink-0 text-red-500" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm-1-5a1 1 0 012 0v-4a1 1 0 01-2 0v4zm1-8a1 1 0 100 2 1 1 0 000-2z" clip-rule="evenodd"/></svg>
-        <div>
+        <svg class="mt-0.5 h-4 w-4 shrink-0 text-red-500" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm-1-5a1 1 0 012 0v-4a1 1 0 01-2 0v4zm1-8a1 1 0 100 2 1 1 0 000-2z" clip-rule="evenodd"/></svg>
+        <div class="min-w-0 flex-1">
             <p class="font-medium">Please fix these errors:</p>
             <ul class="mt-1 list-disc pl-4 space-y-0.5">
                 @foreach ($errors->all() as $error)
@@ -173,10 +224,14 @@
                 @endforeach
             </ul>
         </div>
-        <button @click="show = false" class="ml-2 text-red-600 hover:text-red-800">✕</button>
+        <button type="button" data-testid="app-flash-dismiss"
+                onclick="window.ariaDismissFlash(this)" @click="show = false"
+                class="ml-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-red-600 hover:bg-red-100 hover:text-red-800"
+                aria-label="Dismiss notification">✕</button>
     </div>
 </div>
 @endif
+</div>
 
 <div class="flex min-h-screen">
     {{-- Sidebar overlay for mobile --}}
@@ -287,8 +342,12 @@
         {{-- Top header --}}
         <header class="sticky top-0 z-10 flex h-14 items-center gap-3 border-b border-gray-200 bg-white px-4">
             {{-- Mobile menu toggle --}}
-            <button @click="sidebarOpen = !sidebarOpen"
-                    class="flex h-8 w-8 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 lg:hidden">
+            <button type="button"
+                    data-testid="mobile-menu-toggle"
+                    onclick="window.ariaToggleMobileSidebar()"
+                    @click="sidebarOpen = !sidebarOpen"
+                    class="flex h-10 w-10 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 lg:hidden"
+                    aria-label="Open menu">
                 <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
             </button>
             {{-- Desktop sidebar expand (when collapsed) --}}
@@ -352,9 +411,6 @@
         </main>
     </div>
 </div>
-
-{{-- Alpine.js CDN --}}
-<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js"></script>
 
 <script>
 function formatAmountId(value) {
@@ -576,7 +632,14 @@ function appShell() {
         init() {
             this.isMobile = isMobileViewport();
             if (this.isMobile) {
-                this.sidebarOpen = false;
+                const sidebar = document.getElementById('sidebar');
+                const preOpened = window.__ariaMobileSidebarOpen
+                    || (sidebar && sidebar.classList.contains('is-open'));
+                this.sidebarOpen = !!preOpened;
+                window.__ariaMobileSidebarOpen = false;
+                if (sidebar) {
+                    sidebar.classList.toggle('is-open', this.sidebarOpen);
+                }
             }
             window.addEventListener('resize', () => {
                 const nowMobile = isMobileViewport();
