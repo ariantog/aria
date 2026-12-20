@@ -20,8 +20,10 @@ $td = 'px-2 py-2 align-top text-sm';
                 (qty &gt; 0 per pesanan × SKU × gudang). Angka di kartu statistik adalah
                 <strong>seluruh baris yang memenuhi filter</strong>, bukan hanya halaman tabel ini.
                 Total ini <strong>belum</strong> sama dengan Σ <code class="text-xs">warehouse_item.on_order</code>
-                pada daftar item: reconcile memakai komitmen <em>aktif</em> (mengurangi reservasi stale untuk pesanan
-                yang sudah diposting/dibatalkan). Baris stale tetap tampil di sini agar bisa dilacak.
+                pada daftar item:                 reconcile memakai komitmen <em>aktif</em> (mengurangi reservasi stale untuk pesanan
+                yang sudah diposting, dibatalkan, atau <strong>COMPLETED</strong> belum diposting).
+                Transisi status ke COMPLETED melepaskan reservasi + menurunkan <code class="text-xs">on_order</code>
+                bila pesanan belum native-post. Baris stale lama tetap bisa tampil sampai order di-update atau reconcile.
                 Gunakan <a href="{{ route('omnichannel.tools.index') }}" class="text-blue-700 hover:underline">Tools → reconcile</a>
                 atau <code class="text-xs">omnichannel:reconcile-on-order</code> untuk menyelaraskan kolom gudang.
             </p>
