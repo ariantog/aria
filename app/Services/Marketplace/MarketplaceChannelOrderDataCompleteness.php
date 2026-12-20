@@ -81,7 +81,7 @@ class MarketplaceChannelOrderDataCompleteness
         }
 
         if (Schema::hasColumn('marketplace_channel_orders', 'shipping_agent')
-            && ! filled($order->shipping_agent)) {
+            && $this->warehousePersist->orderNeedsShippingAgentHydration($order)) {
             return false;
         }
 

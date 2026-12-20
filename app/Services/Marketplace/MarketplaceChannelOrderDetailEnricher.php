@@ -155,8 +155,7 @@ class MarketplaceChannelOrderDetailEnricher
             return false;
         }
 
-        if (Schema::hasColumn('marketplace_channel_orders', 'shipping_agent')
-            && ! filled($order->shipping_agent)) {
+        if ($this->warehousePersist->orderNeedsShippingAgentHydration($order)) {
             return false;
         }
 

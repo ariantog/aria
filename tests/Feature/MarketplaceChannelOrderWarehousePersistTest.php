@@ -859,7 +859,7 @@ it('calls get_order_detail when shadow has warehouse but no shipping carrier', f
     app(\App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher::class)->enrichOrder($order);
 
     $order->refresh();
-    expect($order->shipping_agent)->toBe('JNT');
+    expect($order->shipping_agent)->toBe('J&T Express');
 });
 
 it('keeps ready_to_ship on shopee enrich when api lags processed but still fills kurir', function () {
