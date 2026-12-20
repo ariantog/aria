@@ -3,7 +3,6 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceOnOrderReservation;
-use App\Models\WarehouseItem;
 use App\Services\WarehouseOnOrderService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -17,6 +16,7 @@ class MarketplaceOnOrderCancelRelease
 {
     public function __construct(
         private WarehouseOnOrderService $warehouseOnOrder,
+        private MarketplaceOnOrderLedgerSync $ledgerSync,
     ) {}
 
     public function releaseForOrder(string $channel, string $orderRef): void
@@ -42,17 +42,20 @@ class MarketplaceOnOrderCancelRelease
         }
 
         DB::transaction(function () use ($reservations): void {
-            foreach ($reservations as $reservation) {
-                $qty = (float) $reservation->qty;
-                if ($qty > 0) {
-                    WarehouseItem::applyOnOrderDelta(
-                        (int) $reservation->warehouse_id,
-                        (int) $reservation->item_id,
-                        -$qty,
-                    );
-                }
+            $pairs = [];
 
+            foreach ($reservations as $reservation) {
+                $pairs[] = [
+                    'warehouse_id' => (int) $reservation->warehouse_id,
+                    'item_id' => (int) $reservation->item_id,
+                ];
                 $reservation->delete();
+            }
+
+            if ($this->ledgerSync->ready()) {
+                foreach ($pairs as $pair) {
+                    $this->ledgerSync->syncPair($pair['warehouse_id'], $pair['item_id']);
+                }
             }
         });
     }

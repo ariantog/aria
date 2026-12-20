@@ -10,12 +10,13 @@ use Illuminate\Support\Facades\Schema;
 /**
  * Remove leftover marketplace_on_order_reservations rows after native sell post.
  *
- * Does not change warehouse_item.on_order — run scoped reconcile afterward when the column still drifts.
+ * Deletes stale ledger rows then syncs warehouse_item.on_order from the active ledger.
  */
 class OmnichannelOnOrderStaleReservationRelease
 {
     public function __construct(
         private MarketplaceSellPostGuard $sellPostGuard,
+        private MarketplaceOnOrderLedgerSync $ledgerSync,
     ) {}
 
     /**
@@ -66,10 +67,22 @@ class OmnichannelOnOrderStaleReservationRelease
         $rowsDeleted = 0;
 
         DB::transaction(function () use ($reservations, &$qtyDeleted, &$rowsDeleted): void {
+            $pairs = [];
+
             foreach ($reservations as $reservation) {
                 $qtyDeleted += max(0.0, (float) $reservation->qty);
+                $pairs[] = [
+                    'warehouse_id' => (int) $reservation->warehouse_id,
+                    'item_id' => (int) $reservation->item_id,
+                ];
                 $reservation->delete();
                 $rowsDeleted++;
+            }
+
+            if ($this->ledgerSync->ready()) {
+                foreach ($pairs as $pair) {
+                    $this->ledgerSync->syncPair($pair['warehouse_id'], $pair['item_id']);
+                }
             }
         });
 
@@ -78,7 +91,7 @@ class OmnichannelOnOrderStaleReservationRelease
             'rows_deleted' => $rowsDeleted,
             'qty_deleted' => $qtyDeleted,
             'message' => sprintf(
-                'Menghapus %d baris reservasi usang (Σ qty %s) untuk order ini. Jalankan reconcile SKU bila kolom on_order masih salah.',
+                'Menghapus %d baris reservasi usang (Σ qty %s) dan menyelaraskan on_order gudang.',
                 $rowsDeleted,
                 $this->fmtQty($qtyDeleted),
             ),

@@ -119,7 +119,6 @@ class MarketplaceSellPostGuard
 
         $order->forceFill([
             'posted_transaction_id' => 0,
-            'posted_at' => null,
         ])->save();
 
         return true;

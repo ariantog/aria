@@ -19,6 +19,7 @@ class ShopeeJubelioSellOnOrderRelease
 {
     public function __construct(
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
+        private MarketplaceOnOrderLedgerSync $ledgerSync,
     ) {}
 
     /**
@@ -34,19 +35,40 @@ class ShopeeJubelioSellOnOrderRelease
             return;
         }
 
-        $released = app(WarehouseOnOrderService::class)
-            ->releaseOnPhysicalDeductReturningQty($warehouseId, $itemId, $deductQty);
+        $submitType = (int) $transaction->submit_type;
+        $invoice = (string) $transaction->invoice;
 
-        if ($released <= 0) {
+        if ($submitType === Transaction::SUBMIT_TYPE_MARKETPLACE) {
+            $this->consumeReservationLedgerForSellLineReturningQty(
+                $invoice,
+                $warehouseId,
+                $itemId,
+                $deductQty,
+            );
+            if ($this->ledgerSync->ready()) {
+                $this->ledgerSync->syncPair($warehouseId, $itemId);
+            }
+
             return;
         }
 
-        $this->consumeReservationLedgerForSellLine(
-            (string) $transaction->invoice,
+        $consumed = $this->consumeReservationLedgerForSellLineReturningQty(
+            $invoice,
             $warehouseId,
             $itemId,
-            $released,
+            $deductQty,
         );
+
+        if ($consumed > 0) {
+            if ($this->ledgerSync->ready()) {
+                $this->ledgerSync->syncPair($warehouseId, $itemId);
+            }
+
+            return;
+        }
+
+        app(WarehouseOnOrderService::class)
+            ->releaseOnPhysicalDeduct($warehouseId, $itemId, $deductQty);
     }
 
     public function shouldReleaseForTransaction(Transaction $transaction): bool
@@ -120,19 +142,19 @@ class ShopeeJubelioSellOnOrderRelease
         return false;
     }
 
-    private function consumeReservationLedgerForSellLine(
+    private function consumeReservationLedgerForSellLineReturningQty(
         string $invoice,
         int $warehouseId,
         int $itemId,
         float $consumedQty,
-    ): void {
+    ): float {
         if ($consumedQty <= 0 || ! Schema::hasTable('marketplace_on_order_reservations')) {
-            return;
+            return 0.0;
         }
 
         $parsed = $this->parseMarketplaceSellInvoice(trim($invoice));
         if ($parsed === null) {
-            return;
+            return 0.0;
         }
 
         $reservation = MarketplaceOnOrderReservation::query()
@@ -143,17 +165,21 @@ class ShopeeJubelioSellOnOrderRelease
             ->first();
 
         if ($reservation === null) {
-            return;
+            return 0.0;
         }
 
         $ledgerQty = (float) $reservation->qty;
-        if ($consumedQty >= $ledgerQty - 0.0001) {
+        $apply = min($consumedQty, $ledgerQty);
+
+        if ($apply >= $ledgerQty - 0.0001) {
             $reservation->delete();
 
-            return;
+            return $apply;
         }
 
-        $reservation->update(['qty' => $ledgerQty - $consumedQty]);
+        $reservation->update(['qty' => $ledgerQty - $apply]);
+
+        return $apply;
     }
 
     private function hasOnOrderReservationForInvoice(string $invoice): bool
