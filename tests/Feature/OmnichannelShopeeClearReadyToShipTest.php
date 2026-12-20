@@ -396,7 +396,7 @@ it('qualifies TO_RETURN 261203UPN7XP6R without 14 day wait when no material awb'
     expect($order->fresh()->ready_to_ship_cleared_at)->not->toBeNull();
 });
 
-it('reports distinct error when order already handoff cleared', function () {
+it('succeeds idempotently when order already handoff cleared', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('omnichannel-orders');
 
@@ -418,7 +418,105 @@ it('reports distinct error when order already handoff cleared', function () {
             ],
         ])
         ->assertRedirect()
-        ->assertSessionHas('warning', 'RTS-ALREADY-HANDOFF: Order sudah diserahkan kurir sebelumnya.');
+        ->assertSessionHas('success');
+});
+
+it('clears tiktok order already in transit with awb trail without siap kirim tab membership', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => '587641397936358981',
+        'shop_ref' => 'shop-tt-shipped',
+        'order_status' => 'IN_TRANSIT',
+        'tracking_number' => 'JX123456789ID',
+        'awb_document_ready_at' => now()->subHours(2),
+        'awb_scanned_at' => now()->subHours(3),
+        'awb_scanned_by' => $user->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update([
+        'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
+    ]);
+
+    $clearService = app(OmnichannelReadyToShipClearService::class);
+    expect($clearService->qualifiesForPlatformShippedHandoff($order->fresh()))->toBeTrue()
+        ->and($clearService->qualifiesForLegacyCourierHandoff($order->fresh()))->toBeFalse();
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.clear-ready-to-ship', [
+            'channel' => 'tiktok',
+            'orderRef' => '587641397936358981',
+        ]))
+        ->assertRedirect()
+        ->assertSessionHas('success', 'Order dikeluarkan dari Siap kirim (diserahkan kurir).');
+
+    expect($order->fresh()->ready_to_ship_cleared_at)->not->toBeNull();
+});
+
+it('clears tokopedia row already in transit with awb trail', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'commerce_platform' => 'TOKOPEDIA',
+        'order_ref' => '587641397936358981',
+        'shop_ref' => 'shop-tp-shipped',
+        'order_status' => 'IN_TRANSIT',
+        'tracking_number' => 'JX123456789ID',
+        'awb_document_ready_at' => now()->subHours(2),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update([
+        'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
+    ]);
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.clear-ready-to-ship', [
+            'channel' => 'tokopedia',
+            'orderRef' => '587641397936358981',
+        ]))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    expect($order->fresh()->ready_to_ship_cleared_at)->not->toBeNull();
+});
+
+it('clears shopee order already shipped with awb printed', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => '587641397936358981-SHOPEE',
+        'shop_ref' => '88099',
+        'order_status' => 'SHIPPED',
+        'awb_printed_at' => now()->subDay(),
+        'tracking_number' => 'SPX987654321',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(2),
+    ]);
+
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update([
+        'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
+    ]);
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.bulk-clear-ready-to-ship'), [
+            'rows' => [
+                ['channel' => 'shopee', 'order_ref' => '587641397936358981-SHOPEE'],
+            ],
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    expect($order->fresh()->ready_to_ship_cleared_at)->not->toBeNull();
 });
 
 it('still requires min age for young processed shopee without return status', function () {
