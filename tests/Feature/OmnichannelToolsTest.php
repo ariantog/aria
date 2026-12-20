@@ -48,7 +48,41 @@ it('loads tools page with permission', function () {
         ->get(route('omnichannel.tools.index'))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-tools-page"', false)
-        ->assertSee('On order reconcile');
+        ->assertSee('On order reconcile')
+        ->assertSee('data-testid="omnichannel-tools-drift-deferred"', false)
+        ->assertDontSee('data-testid="omnichannel-tools-drift-table-wrap"', false)
+        ->assertSee('data-testid="omnichannel-tools-diagnostics"', false);
+});
+
+it('bare tools index skips full drift scan and still shows ledger diagnostics', function () {
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-tools');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create(['code' => 'TOOLS-BARE-IDX']);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 5,
+        'on_order' => 0,
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'TOOLS-BARE-ORD',
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 2,
+    ]);
+
+    actingAs($user)
+        ->get(route('omnichannel.tools.index'))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-tools-drift-deferred"', false)
+        ->assertDontSee('data-testid="omnichannel-tools-drift-item-'.$item->id.'"', false)
+        ->assertSee('Baris ledger reservasi:', false);
 });
 
 it('shows clickable item and warehouse links in drift preview table', function () {

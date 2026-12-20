@@ -33,8 +33,18 @@ $fmtQty = static function (float|int|string|null $n): string {
                     · aktif Σ (target reconcile): {{ $fmtQty($diag['reservation_qty_active_sum'] ?? 0) }}</li>
                 <li><code>warehouse_item.on_order</code> Σ: {{ $fmtQty($diag['warehouse_item_on_order_sum'] ?? 0) }}
                     ({{ (int) ($diag['warehouse_item_pairs_on_order_gt_zero'] ?? 0) }} pasangan &gt; 0)</li>
-                <li>Order channel terbuka (eligible AWB, gudang terpetakan): {{ (int) ($diag['open_channel_orders_awb_eligible'] ?? 0) }}
-                    · tanpa baris reservasi: {{ (int) ($diag['open_orders_without_reservation_rows'] ?? 0) }}</li>
+                <li>Order channel terbuka (eligible AWB, gudang terpetakan):
+                    @if(! empty($diag['open_orders_diagnostic_skipped']))
+                    <span class="text-gray-500">—</span>
+                    <span class="text-[10px] text-gray-500">(isi <code>warehouse_id</code> lalu Preview untuk hitung per gudang; diabaikan pada muatan awal agar halaman cepat)</span>
+                    @else
+                    {{ is_numeric($diag['open_channel_orders_awb_eligible'] ?? null) ? (int) $diag['open_channel_orders_awb_eligible'] : '—' }}
+                    · tanpa baris reservasi: {{ is_numeric($diag['open_orders_without_reservation_rows'] ?? null) ? (int) $diag['open_orders_without_reservation_rows'] : '—' }}
+                    @if(! empty($diag['open_orders_scan_cap_reached']))
+                    <span class="text-amber-700 dark:text-amber-300">(≥{{ number_format(10000) }} order dipindai — angka minimum; naikkan filter gudang)</span>
+                    @endif
+                    @endif
+                </li>
             </ul>
             @if(filled($meta['empty_ledger_hint'] ?? null))
             <p class="mt-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">{{ $meta['empty_ledger_hint'] }}</p>
@@ -120,6 +130,10 @@ $fmtQty = static function (float|int|string|null $n): string {
                 </tbody>
             </table>
         </div>
+        @elseif(! empty($meta['drift_preview_deferred']))
+        <p class="text-sm text-gray-600 dark:text-gray-400" data-testid="omnichannel-tools-drift-deferred">
+            Tabel drift tidak dimuat otomatis. Isi <code class="text-xs">warehouse_id</code> / <code class="text-xs">item_id</code> / <code class="text-xs">limit</code> lalu klik <strong>Preview</strong> (default 100 baris).
+        </p>
         @else
         <p class="text-sm text-gray-600 dark:text-gray-400" data-testid="omnichannel-tools-no-drift">Tidak ada drift pada filter ini.</p>
         @endif
