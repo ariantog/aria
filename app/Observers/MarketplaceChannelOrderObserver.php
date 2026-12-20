@@ -4,7 +4,9 @@ namespace App\Observers;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
+use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceOnOrderCancelRelease;
+use App\Services\Marketplace\MarketplaceOnOrderCompletedRelease;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\OmnichannelDashboardCacheBuster;
@@ -20,6 +22,8 @@ class MarketplaceChannelOrderObserver
         private MarketplaceChannelOrderPostSellFlags $postSellFlags,
         private MarketplaceWebhookStatusPresenter $statusPresenter,
         private MarketplaceOnOrderCancelRelease $onOrderCancelRelease,
+        private MarketplaceOnOrderCompletedRelease $onOrderCompletedRelease,
+        private MarketplaceChannelOrderOpsBucket $opsBucket,
     ) {}
 
     public function saving(MarketplaceChannelOrder $order): void
@@ -44,6 +48,7 @@ class MarketplaceChannelOrderObserver
         }
 
         $this->releaseOnOrderWhenTerminalCancelled($order);
+        $this->releaseOnOrderWhenTerminalCompleted($order);
     }
 
     private function releaseOnOrderWhenTerminalCancelled(MarketplaceChannelOrder $order): void
@@ -66,6 +71,48 @@ class MarketplaceChannelOrderObserver
         }
 
         $this->onOrderCancelRelease->releaseForOrder($channel, (string) $order->order_ref);
+    }
+
+    private function releaseOnOrderWhenTerminalCompleted(MarketplaceChannelOrder $order): void
+    {
+        if (! $order->wasChanged('order_status')) {
+            return;
+        }
+
+        $newStatus = (string) ($order->order_status ?? '');
+        if (! $this->orderStatusInCompletedBucket($order, $newStatus)) {
+            return;
+        }
+
+        $previousStatus = (string) ($order->getOriginal('order_status') ?? '');
+        if ($previousStatus !== ''
+            && $this->orderStatusInCompletedBucket($order, $previousStatus)) {
+            return;
+        }
+
+        $this->onOrderCompletedRelease->releaseForOrder($order);
+    }
+
+    private function orderStatusInCompletedBucket(MarketplaceChannelOrder $order, string $status): bool
+    {
+        if (trim($status) === '') {
+            return false;
+        }
+
+        $postedId = (int) ($order->posted_transaction_id ?? 0);
+
+        $bucket = $this->opsBucket->opsBucketForOrderStatus(
+            (string) $order->channel,
+            $order->commerce_platform,
+            $status,
+            $order->awb_printed_at !== null,
+            $postedId > 0 ? $postedId : null,
+            $this->opsBucket->awbScannedFlagForOrder($order),
+            $this->opsBucket->awbMintaDoneForOrder($order),
+            $this->opsBucket->orderReadyToShipCleared($order),
+        );
+
+        return $bucket === MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED;
     }
 
     public function deleted(MarketplaceChannelOrder $order): void

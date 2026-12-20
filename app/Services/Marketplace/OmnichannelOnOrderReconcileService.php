@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Schema;
  *   target = Σ marketplace_on_order_reservations.qty
  *          − Σ rows tied to posted channel orders (stale — sell already posted / on_order released)
  *          − Σ rows tied to cancelled channel orders (terminal cancel — not open commitment)
+ *          − Σ rows tied to unposted COMPLETED channel orders (marketplace finished — not open commitment)
  *
  * Does not rebuild from transaction history, does not read or write warehouse_item.quantity.
  * Default apply (--execute) only INCREASES on_order toward target; use --force for decreases/clears.
@@ -28,6 +29,11 @@ class OmnichannelOnOrderReconcileService
         'CANCELED',
         'CANCELLED',
         'IN_CANCEL',
+    ];
+
+    /** Terminal completed — Shopee, TikTok Shop, and Tokopedia (shared vocabulary). */
+    private const COMPLETED_ORDER_STATUSES = [
+        'COMPLETED',
     ];
 
     public function ready(): bool
@@ -214,7 +220,7 @@ class OmnichannelOnOrderReconcileService
     }
 
     /**
-     * Active = total − stale (posted) − cancelled (terminal cancel on channel order).
+     * Active = total − stale (posted) − cancelled − completed (unposted terminal COMPLETED).
      *
      * @param  list<int>  $physicalWarehouseIds
      * @return array<string, float>
@@ -228,12 +234,14 @@ class OmnichannelOnOrderReconcileService
         $totals = $this->reservationTotalSumByPair($physicalWarehouseIds, $itemId);
         $stale = $this->staleReservationSumByPair($physicalWarehouseIds, $itemId);
         $cancelled = $this->cancelledReservationSumByPair($physicalWarehouseIds, $itemId);
+        $completed = $this->completedReservationSumByPair($physicalWarehouseIds, $itemId);
 
         $out = [];
         foreach (array_keys($totals) as $key) {
             $active = (float) ($totals[$key] ?? 0)
                 - (float) ($stale[$key] ?? 0)
-                - (float) ($cancelled[$key] ?? 0);
+                - (float) ($cancelled[$key] ?? 0)
+                - (float) ($completed[$key] ?? 0);
             $active = $this->normalizeQty($active);
             if ($active > OmnichannelOnOrderJubelioAuditService::QTY_EPSILON) {
                 $out[$key] = $active;
@@ -339,6 +347,46 @@ class OmnichannelOnOrderReconcileService
         }
 
         return $this->sumRowsToPairMap($query->get(), 'cancelled_qty');
+    }
+
+    /**
+     * Unposted marketplace COMPLETED — commitment ended; observer may not have run on historical rows.
+     *
+     * @param  list<int>  $physicalWarehouseIds
+     * @return array<string, float>
+     */
+    private function completedReservationSumByPair(array $physicalWarehouseIds, ?int $itemId): array
+    {
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return [];
+        }
+
+        $query = DB::table('marketplace_on_order_reservations as r')
+            ->join('marketplace_channel_orders as o', function ($join) {
+                $join->on('o.channel', '=', 'r.channel')
+                    ->on('o.order_ref', '=', 'r.order_ref');
+            })
+            ->whereIn('r.warehouse_id', $physicalWarehouseIds)
+            ->where(function ($q) {
+                $q->where('o.posted_transaction_id', '<=', 0)
+                    ->orWhereNull('o.posted_transaction_id');
+                if (Schema::hasColumn('marketplace_channel_orders', 'posted_at')) {
+                    $q->whereNull('o.posted_at');
+                }
+            })
+            ->whereIn(DB::raw('UPPER(o.order_status)'), self::COMPLETED_ORDER_STATUSES)
+            ->select([
+                'r.warehouse_id',
+                'r.item_id',
+                DB::raw('SUM(r.qty) as completed_qty'),
+            ])
+            ->groupBy('r.warehouse_id', 'r.item_id');
+
+        if ($itemId !== null && $itemId > 0) {
+            $query->where('r.item_id', $itemId);
+        }
+
+        return $this->sumRowsToPairMap($query->get(), 'completed_qty');
     }
 
     /**
