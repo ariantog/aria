@@ -259,6 +259,7 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/tools/preview-drift', [App\Http\Controllers\OmnichannelToolsController::class, 'previewDrift'])->name('omnichannel.tools.preview-drift');
     Route::post('omnichannel/tools/backfill-reservations', [App\Http\Controllers\OmnichannelToolsController::class, 'backfillReservations'])->name('omnichannel.tools.backfill-reservations');
     Route::post('omnichannel/tools/apply-reconcile', [App\Http\Controllers\OmnichannelToolsController::class, 'applyReconcile'])->name('omnichannel.tools.apply-reconcile');
+    Route::post('omnichannel/tools/sync-on-order-from-ledger', [App\Http\Controllers\OmnichannelToolsController::class, 'syncFromLedger'])->name('omnichannel.tools.sync-on-order-from-ledger');
     Route::get('omnichannel/tools/shopee-logistics-api', [App\Http\Controllers\OmnichannelShopeeLogisticsApiController::class, 'index'])->name('omnichannel.tools.shopee-logistics-api.index');
     Route::post('omnichannel/tools/shopee-logistics-api', [App\Http\Controllers\OmnichannelShopeeLogisticsApiController::class, 'invoke'])->name('omnichannel.tools.shopee-logistics-api.invoke');
     Route::get('omnichannel/tools/shopee-logistics-api/download/{token}', [App\Http\Controllers\OmnichannelShopeeLogisticsApiController::class, 'download'])

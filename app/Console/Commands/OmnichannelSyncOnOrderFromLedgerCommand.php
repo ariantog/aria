@@ -62,7 +62,8 @@ class OmnichannelSyncOnOrderFromLedgerCommand extends Command
 
         $stats = $ledgerSync->syncScope($warehouseId, $itemId);
         $this->info(sprintf(
-            'Synced pairs: %d (skipped non-physical: %d)',
+            'Drift pairs: %d · synced: %d (skipped non-physical: %d)',
+            $stats['drift_pairs'] ?? 0,
             $stats['synced'],
             $stats['skipped_non_physical'],
         ));

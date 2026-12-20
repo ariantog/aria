@@ -89,72 +89,48 @@ class MarketplaceOnOrderLedgerSync
     }
 
     /**
-     * Maintainer bulk align (dry-run callers compute drift separately).
+     * Maintainer bulk align — only touches pairs with drift vs active ledger (fast for HTTP / WTC cleanup).
      *
-     * @return array{synced: int, skipped_non_physical: int}
+     * @return array{synced: int, skipped_non_physical: int, drift_pairs: int}
      */
     public function syncScope(?int $warehouseId = null, ?int $itemId = null): array
     {
-        $stats = ['synced' => 0, 'skipped_non_physical' => 0];
+        $stats = [
+            'synced' => 0,
+            'skipped_non_physical' => 0,
+            'drift_pairs' => 0,
+        ];
 
         if (! $this->ready()) {
             return $stats;
         }
 
-        $physicalIds = $this->activeSum->physicalWarehouseIds($warehouseId);
-        if ($physicalIds === []) {
+        /** @var OmnichannelOnOrderReconcileService $reconcile */
+        $reconcile = app(OmnichannelOnOrderReconcileService::class);
+        $rows = $reconcile->buildDriftRows($warehouseId, $itemId, null);
+        $stats['drift_pairs'] = $rows->count();
+
+        if ($rows->isEmpty()) {
             return $stats;
         }
 
-        $activeSums = $this->activeSum->activeReservationSumByPair($physicalIds, $itemId);
-        $keys = collect(array_keys($activeSums));
+        $sorted = $rows->sortBy([
+            ['warehouse_id', 'asc'],
+            ['item_id', 'asc'],
+        ])->values();
 
-        if ($itemId !== null && $itemId > 0) {
-            foreach ($physicalIds as $whId) {
-                $keys->push($itemId.':'.$whId);
-            }
-        }
-
-        $currentQuery = WarehouseItem::query()
-            ->forAvailableStock()
-            ->whereIn('warehouse_id', $physicalIds)
-            ->select(['warehouse_id', 'item_id', 'on_order']);
-
-        if ($itemId !== null && $itemId > 0) {
-            $currentQuery->where('item_id', $itemId);
-        }
-
-        foreach ($currentQuery->get() as $row) {
-            $keys->push((int) $row->item_id.':'.(int) $row->warehouse_id);
-        }
-
-        $pairs = $keys->unique()->map(function (string $key): ?array {
-            $parts = explode(':', $key, 2);
-            if (count($parts) !== 2) {
-                return null;
-            }
-
-            return [
-                'warehouse_id' => (int) $parts[1],
-                'item_id' => (int) $parts[0],
-            ];
-        })->filter()->values()->all();
-
-        DB::transaction(function () use ($pairs, &$stats): void {
-            foreach ($pairs as $pair) {
-                $whId = $pair['warehouse_id'];
-                $itemId = $pair['item_id'];
+        DB::transaction(function () use ($sorted, &$stats): void {
+            foreach ($sorted as $row) {
+                $whId = (int) $row->warehouse_id;
+                $itemIdInt = (int) $row->item_id;
                 if (! $this->activeSum->isPhysicalWarehouse($whId)) {
                     $stats['skipped_non_physical']++;
 
                     continue;
                 }
-                $target = $this->activeSum->activeQty($whId, $itemId);
-                $before = $this->lockWarehouseItemOnOrder($whId, $itemId);
-                if ($before === null && $target <= OmnichannelOnOrderJubelioAuditService::QTY_EPSILON) {
-                    continue;
-                }
-                $this->assignOnOrderLocked($whId, $itemId, $target);
+
+                $target = $this->activeSum->normalizeQty((float) $row->target_on_order);
+                $this->assignOnOrderLocked($whId, $itemIdInt, $target);
                 $stats['synced']++;
             }
         });

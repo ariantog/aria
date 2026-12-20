@@ -37,6 +37,10 @@ it('forbids omnichannel tools without permission', function () {
     actingAs($user)
         ->post(route('omnichannel.tools.apply-reconcile'))
         ->assertForbidden();
+
+    actingAs($user)
+        ->post(route('omnichannel.tools.sync-on-order-from-ledger'))
+        ->assertForbidden();
 });
 
 it('loads tools page with permission', function () {
@@ -49,6 +53,7 @@ it('loads tools page with permission', function () {
         ->assertOk()
         ->assertSee('data-testid="omnichannel-tools-page"', false)
         ->assertSee('On order reconcile')
+        ->assertSee('data-testid="omnichannel-tools-ledger-sync-form"', false)
         ->assertSee('data-testid="omnichannel-tools-drift-deferred"', false)
         ->assertDontSee('data-testid="omnichannel-tools-drift-table-wrap"', false)
         ->assertSee('data-testid="omnichannel-tools-diagnostics"', false);
@@ -203,4 +208,127 @@ it('apply reconcile execute via web increases on_order', function () {
 
     expect((float) $row->on_order)->toBe(3.0)
         ->and((float) $row->quantity)->toBe(30.0);
+});
+
+it('ledger sync dry-run via web does not mutate warehouse_item', function () {
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-tools');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create(['code' => 'TOOLS-LEDGER-DRY']);
+
+    $row = WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 40,
+        'on_order' => 144,
+    ]);
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+
+    actingAs($user)
+        ->post(route('omnichannel.tools.sync-on-order-from-ledger'), [
+            'warehouse_id' => $warehouse->id,
+        ])
+        ->assertRedirect(route('omnichannel.tools.index', [
+            'warehouse_id' => $warehouse->id,
+            'limit' => 100,
+        ]));
+
+    $mutating = collect(DB::getQueryLog())->filter(function (array $q) {
+        $sql = strtoupper($q['query']);
+
+        return str_contains($sql, 'UPDATE ')
+            || str_contains($sql, 'INSERT INTO ')
+            || str_contains($sql, 'DELETE FROM ');
+    });
+
+    expect($mutating)->toBeEmpty();
+    $row->refresh();
+    expect((float) $row->on_order)->toBe(144.0)
+        ->and((float) $row->quantity)->toBe(40.0);
+});
+
+it('ledger sync execute clears orphan on_order without touching quantity', function () {
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-tools');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $otherWarehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create(['code' => 'TOOLS-LEDGER-EXEC']);
+    $otherItem = Item::factory()->create(['code' => 'TOOLS-LEDGER-OTHER']);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 22,
+        'on_order' => 99,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $otherWarehouse->id,
+        'item_id' => $otherItem->id,
+        'quantity' => 11,
+        'on_order' => 50,
+    ]);
+
+    actingAs($user)
+        ->post(route('omnichannel.tools.sync-on-order-from-ledger'), [
+            'warehouse_id' => $warehouse->id,
+            'execute' => '1',
+            'execute_confirm' => 'SYNC',
+        ])
+        ->assertRedirect(route('omnichannel.tools.index', [
+            'warehouse_id' => $warehouse->id,
+            'limit' => 100,
+        ]))
+        ->assertSessionHas('success');
+
+    $row = WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->first();
+
+    $otherRow = WarehouseItem::query()
+        ->where('warehouse_id', $otherWarehouse->id)
+        ->where('item_id', $otherItem->id)
+        ->first();
+
+    expect((float) $row->on_order)->toBe(0.0)
+        ->and((float) $row->quantity)->toBe(22.0)
+        ->and((float) $otherRow->on_order)->toBe(50.0);
+});
+
+it('ledger sync execute without warehouse_id syncs drift across physical warehouses', function () {
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-tools');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create();
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 8,
+        'on_order' => 7,
+    ]);
+
+    actingAs($user)
+        ->post(route('omnichannel.tools.sync-on-order-from-ledger'), [
+            'execute' => '1',
+            'execute_confirm' => 'SYNC',
+        ])
+        ->assertRedirect();
+
+    $row = WarehouseItem::query()
+        ->where('warehouse_id', $warehouse->id)
+        ->where('item_id', $item->id)
+        ->first();
+
+    expect((float) $row->on_order)->toBe(0.0)
+        ->and((float) $row->quantity)->toBe(8.0);
 });
