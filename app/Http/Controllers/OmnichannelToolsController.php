@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Omnichannel;
+use App\Services\Marketplace\MarketplaceOnOrderLedgerSync;
 use App\Services\Marketplace\OmnichannelOnOrderJubelioAuditService;
 use App\Services\Marketplace\OmnichannelOnOrderReconcileDiagnostics;
 use App\Services\Marketplace\OmnichannelOnOrderReconcileService;
@@ -253,6 +254,118 @@ class OmnichannelToolsController extends Controller
                 'message' => $message,
             ],
         ]);
+    }
+
+    public function syncFromLedger(
+        Request $request,
+        MarketplaceOnOrderLedgerSync $ledgerSync,
+        OmnichannelOnOrderReconcileService $reconcile,
+        OmnichannelOnOrderReconcileDiagnostics $diagnostics,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanTools($request->user()), 403);
+
+        if (! $ledgerSync->ready()) {
+            return redirect()
+                ->route('omnichannel.tools.index')
+                ->with('error', 'Tabel warehouse_item.on_order atau marketplace_on_order_reservations belum tersedia.');
+        }
+
+        $validated = $request->validate([
+            'warehouse_id' => ['nullable', 'integer', 'min:1'],
+            'item_id' => ['nullable', 'integer', 'min:1'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:500'],
+            'execute' => ['sometimes', 'boolean'],
+            'execute_confirm' => ['nullable', 'string', 'max:32'],
+        ]);
+
+        $execute = (bool) ($validated['execute'] ?? false);
+        $warehouseId = isset($validated['warehouse_id']) ? (int) $validated['warehouse_id'] : null;
+        $itemId = isset($validated['item_id']) ? (int) $validated['item_id'] : null;
+
+        $driftRows = $reconcile->buildDriftRows($warehouseId, $itemId, null);
+        $summary = $diagnostics->summarize($warehouseId, $warehouseId !== null);
+
+        if ($execute && ($validated['execute_confirm'] ?? '') !== 'SYNC') {
+            return $this->redirectWithFiltersForLedgerSync($validated)
+                ->with('error', 'Konfirmasi ledger sync: ketik SYNC pada field konfirmasi.');
+        }
+
+        if ($driftRows->isEmpty()) {
+            $message = 'Tidak ada drift — on_order sudah sama dengan Σ reservasi aktif.';
+
+            return $this->redirectWithFiltersForLedgerSync($validated)->with([
+                'success' => $message,
+                'omnichannel_tools_action_result' => [
+                    'action' => 'ledger_sync',
+                    'execute' => false,
+                    'drift_count' => 0,
+                    'diagnostics' => $summary,
+                    'message' => $message,
+                ],
+            ]);
+        }
+
+        if (! $execute) {
+            $message = sprintf(
+                '%d pasangan drift (preview dry-run — tidak ada tulis DB). Gunakan eksekusi + SYNC untuk menyamakan kolom dari ledger.',
+                $driftRows->count(),
+            );
+
+            return $this->redirectWithFiltersForLedgerSync($validated)->with([
+                'success' => $message,
+                'omnichannel_tools_action_result' => [
+                    'action' => 'ledger_sync',
+                    'execute' => false,
+                    'drift_count' => $driftRows->count(),
+                    'diagnostics' => $summary,
+                    'message' => $message,
+                ],
+            ]);
+        }
+
+        $stats = $ledgerSync->syncScope($warehouseId, $itemId);
+        $driftAfter = $reconcile->buildDriftRows($warehouseId, $itemId, null);
+
+        $message = sprintf(
+            'Ledger sync: %d pasangan diselaraskan (drift sebelum: %d, sesudah: %d). Dilewati gudang non-fisik: %d. Hanya on_order diubah — quantity fisik tidak disentuh.',
+            $stats['synced'],
+            $stats['drift_pairs'],
+            $driftAfter->count(),
+            $stats['skipped_non_physical'],
+        );
+
+        return $this->redirectWithFiltersForLedgerSync($validated)->with([
+            'success' => $message,
+            'omnichannel_tools_action_result' => [
+                'action' => 'ledger_sync',
+                'execute' => true,
+                'applied' => $stats,
+                'drift_count' => $driftAfter->count(),
+                'diagnostics' => $diagnostics->summarize($warehouseId, $warehouseId !== null),
+                'message' => $message,
+            ],
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $validated
+     */
+    private function redirectWithFiltersForLedgerSync(array $validated): RedirectResponse
+    {
+        $warehouseId = $validated['warehouse_id'] ?? null;
+        $limit = $validated['limit'] ?? null;
+        if ($limit === null && $warehouseId !== null && $warehouseId !== '') {
+            $limit = self::PREVIEW_DRIFT_DEFAULT_LIMIT;
+        }
+        if ($limit === null && ($validated['item_id'] ?? null) !== null && ($validated['item_id'] ?? '') !== '') {
+            $limit = self::PREVIEW_DRIFT_DEFAULT_LIMIT;
+        }
+
+        return redirect()->route('omnichannel.tools.index', array_filter([
+            'warehouse_id' => $warehouseId,
+            'item_id' => $validated['item_id'] ?? null,
+            'limit' => $limit,
+        ], static fn ($v) => $v !== null && $v !== ''));
     }
 
     /**

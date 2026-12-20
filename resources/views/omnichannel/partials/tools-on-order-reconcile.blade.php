@@ -171,6 +171,52 @@ $fmtQty = static function (float|int|string|null $n): string {
             </div>
         </form>
 
+        <form method="post" action="{{ route('omnichannel.tools.sync-on-order-from-ledger') }}"
+              class="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 dark:border-indigo-900/50 dark:bg-indigo-950/20"
+              data-testid="omnichannel-tools-ledger-sync-form"
+              x-data="{
+                  execute: false,
+                  canSubmitLedgerSync() {
+                      if (!this.execute) return true;
+                      return (this.$refs.ledgerSyncConfirm?.value ?? '').trim() === 'SYNC';
+                  }
+              }">
+            @csrf
+            <input type="hidden" name="warehouse_id" value="{{ $filters['warehouse_id'] ?? '' }}" />
+            <input type="hidden" name="item_id" value="{{ $filters['item_id'] ?? '' }}" />
+            <input type="hidden" name="limit" value="{{ $filters['limit'] ?? '' }}" />
+            <p class="text-xs font-medium uppercase text-indigo-900 dark:text-indigo-200">Sync on_order dari ledger aktif</p>
+            <p class="mt-1 text-xs text-gray-700 dark:text-gray-300">
+                Menyetel <code>warehouse_item.on_order</code> langsung ke Σ <code>marketplace_on_order_reservations</code> aktif
+                (sama dengan <code>php artisan omnichannel:sync-on-order-from-ledger</code>).
+                Orphan <code>on_order &gt; 0</code> tanpa reservasi aktif diturunkan ke <strong>0</strong>.
+                <strong>Tidak</strong> mengubah <code>warehouse_item.quantity</code> fisik.
+                Hanya memproses pasangan yang drift (cepat untuk WTC / banyak SKU).
+            </p>
+            <p class="mt-1 text-[10px] text-gray-500">Filter gudang / item_id dari form Preview di atas ikut dipakai (kosong = semua gudang fisik).</p>
+            <div class="mt-2 flex flex-wrap items-center gap-4 text-sm">
+                <label class="inline-flex items-center gap-2">
+                    <input type="checkbox" name="execute" value="1" class="rounded border-gray-300" x-model="execute" data-testid="omnichannel-tools-ledger-sync-execute" />
+                    <span>Eksekusi tulis on_order</span>
+                </label>
+            </div>
+            <div class="mt-2 flex flex-wrap items-end gap-2">
+                <label class="flex flex-col gap-1">
+                    <span class="text-xs font-medium uppercase text-gray-500">Konfirmasi SYNC</span>
+                    <input type="text" name="execute_confirm" x-ref="ledgerSyncConfirm" placeholder="SYNC" autocomplete="off"
+                           class="{{ $formControlClassSm }} w-32" data-testid="omnichannel-tools-ledger-sync-confirm" />
+                </label>
+                <button type="submit"
+                        class="h-9 rounded-lg px-4 text-sm font-medium text-white"
+                        :class="execute ? 'bg-indigo-700 hover:bg-indigo-800' : 'bg-blue-700 hover:bg-blue-800'"
+                        :disabled="!canSubmitLedgerSync()"
+                        @click="if (execute && !confirm('Yakin menyetel on_order dari ledger aktif? Quantity fisik tidak berubah.')) { $event.preventDefault(); }"
+                        data-testid="omnichannel-tools-ledger-sync-submit">
+                    <span x-text="execute ? 'Sync dari ledger' : 'Preview ledger sync (dry-run)'"></span>
+                </button>
+            </div>
+        </form>
+
         <form method="post" action="{{ route('omnichannel.tools.apply-reconcile') }}"
               class="rounded-lg border border-red-200 bg-red-50/30 p-3 dark:border-red-900/50 dark:bg-red-950/20"
               data-testid="omnichannel-tools-apply-form"

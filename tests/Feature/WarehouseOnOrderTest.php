@@ -82,7 +82,7 @@ it('increases on_order not physical qty on shopee push when item_list present wi
         ->and((float) $row->on_order)->toBe(3.0);
 });
 
-it('releases on_order when inventory deducts physical stock', function () {
+it('does not release on_order when inventory deducts physical stock', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $item = Item::factory()->create();
 
@@ -101,7 +101,7 @@ it('releases on_order when inventory deducts physical stock', function () {
         ->first();
 
     expect((float) $row->quantity)->toBe(8.0)
-        ->and((float) $row->on_order)->toBe(2.0);
+        ->and((float) $row->on_order)->toBe(4.0);
 });
 
 it('does not double on_order when shopee push on_order is idempotent', function () {

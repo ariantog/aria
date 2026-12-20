@@ -190,7 +190,7 @@ it('completed release service ledger-only path for posted orders', function () {
     app(MarketplaceOnOrderCompletedRelease::class)->releaseForOrder($order);
 
     expect(MarketplaceOnOrderReservation::count())->toBe(0)
-        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(5.0);
+        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(0.0);
 });
 
 it('reconcile active target excludes unposted completed reservations', function () {

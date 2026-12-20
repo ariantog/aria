@@ -4,7 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
-use App\Models\WarehouseItem;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
@@ -17,6 +17,7 @@ class MarketplaceShopeePickupOnOrderRealign
     public function __construct(
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
         private OmnichannelOnOrderCrossChannelListingSync $crossChannelListingSync,
+        private MarketplaceOnOrderLedgerSync $ledgerSync,
     ) {}
 
     public function enabledForOrder(MarketplaceChannelOrder $order): bool
@@ -160,40 +161,46 @@ class MarketplaceShopeePickupOnOrderRealign
 
         $movedItemIds = [];
 
-        foreach ($stale as $reservation) {
-            $qty = (float) $reservation->qty;
-            $itemId = (int) $reservation->item_id;
-            if ($qty <= 0 || $itemId <= 0) {
+        DB::transaction(function () use ($stale, $fromWarehouseId, $toWarehouseId, $orderRef, &$movedItemIds): void {
+            foreach ($stale as $reservation) {
+                $qty = (float) $reservation->qty;
+                $itemId = (int) $reservation->item_id;
+                if ($qty <= 0 || $itemId <= 0) {
+                    $reservation->delete();
+
+                    continue;
+                }
+
+                $existingAtTarget = MarketplaceOnOrderReservation::query()
+                    ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                    ->where('order_ref', $orderRef)
+                    ->where('warehouse_id', $toWarehouseId)
+                    ->where('item_id', $itemId)
+                    ->first();
+
+                if ($existingAtTarget !== null) {
+                    $existingAtTarget->update(['qty' => (float) $existingAtTarget->qty + $qty]);
+                } else {
+                    MarketplaceOnOrderReservation::query()->create([
+                        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                        'order_ref' => $orderRef,
+                        'warehouse_id' => $toWarehouseId,
+                        'item_id' => $itemId,
+                        'qty' => $qty,
+                    ]);
+                }
+
                 $reservation->delete();
-
-                continue;
+                $movedItemIds[] = $itemId;
             }
 
-            WarehouseItem::applyOnOrderDelta($fromWarehouseId, $itemId, -$qty);
-
-            $existingAtTarget = MarketplaceOnOrderReservation::query()
-                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-                ->where('order_ref', $orderRef)
-                ->where('warehouse_id', $toWarehouseId)
-                ->where('item_id', $itemId)
-                ->first();
-
-            if ($existingAtTarget !== null) {
-                $existingAtTarget->update(['qty' => (float) $existingAtTarget->qty + $qty]);
-            } else {
-                MarketplaceOnOrderReservation::query()->create([
-                    'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-                    'order_ref' => $orderRef,
-                    'warehouse_id' => $toWarehouseId,
-                    'item_id' => $itemId,
-                    'qty' => $qty,
-                ]);
+            if ($this->ledgerSync->ready() && $movedItemIds !== []) {
+                foreach (array_unique($movedItemIds) as $itemId) {
+                    $this->ledgerSync->syncPair($fromWarehouseId, (int) $itemId);
+                    $this->ledgerSync->syncPair($toWarehouseId, (int) $itemId);
+                }
             }
-
-            WarehouseItem::applyOnOrderDelta($toWarehouseId, $itemId, $qty);
-            $reservation->delete();
-            $movedItemIds[] = $itemId;
-        }
+        });
 
         return array_values(array_unique(array_map('intval', $movedItemIds)));
     }

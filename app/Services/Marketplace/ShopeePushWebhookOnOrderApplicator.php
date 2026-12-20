@@ -4,8 +4,8 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
-use App\Models\WarehouseItem;
 use App\Services\WarehouseOnOrderService;
+use Illuminate\Support\Facades\DB;
 use App\Support\ShopeeTestPushDetector;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -26,6 +26,7 @@ class ShopeePushWebhookOnOrderApplicator
         private ShopeeFlexiOnOrderFollowUp $flexiOnOrderFollowUp,
         private OmnichannelOnOrderPendingLineService $pendingLines,
         private OmnichannelOnOrderCrossChannelListingSync $crossChannelListingSync,
+        private MarketplaceOnOrderLedgerSync $ledgerSync,
     ) {}
 
     public function enabled(): bool
@@ -192,46 +193,53 @@ class ShopeePushWebhookOnOrderApplicator
             return $newItemIds;
         }
 
-        foreach ($lines as $line) {
-            $qty = (float) ($line['qty'] ?? 0);
-            if ($qty <= 0) {
-                continue;
+        DB::transaction(function () use ($channel, $orderRef, $warehouseId, $lines, &$newItemIds): void {
+            $pairsToSync = [];
+
+            foreach ($lines as $line) {
+                $qty = (float) ($line['qty'] ?? 0);
+                if ($qty <= 0) {
+                    continue;
+                }
+
+                $item = $this->itemMatcher->resolveItemForOnOrderReservation($channel, $line);
+                if ($item === null) {
+                    $this->pendingLines->queueUnlinkedLine($channel, $orderRef, $warehouseId, $line);
+
+                    continue;
+                }
+
+                $itemId = (int) $item->id;
+
+                $existing = MarketplaceOnOrderReservation::query()
+                    ->where('channel', $channel)
+                    ->where('order_ref', $orderRef)
+                    ->where('warehouse_id', $warehouseId)
+                    ->where('item_id', $itemId)
+                    ->first();
+
+                if ($existing !== null) {
+                    continue;
+                }
+
+                MarketplaceOnOrderReservation::query()->create([
+                    'channel' => $channel,
+                    'order_ref' => $orderRef,
+                    'warehouse_id' => $warehouseId,
+                    'item_id' => $itemId,
+                    'qty' => $qty,
+                ]);
+
+                $pairsToSync[] = ['warehouse_id' => $warehouseId, 'item_id' => $itemId];
+                $newItemIds[] = $itemId;
             }
 
-            $item = $this->itemMatcher->resolveItemForOnOrderReservation($channel, $line);
-            if ($item === null) {
-                $this->pendingLines->queueUnlinkedLine($channel, $orderRef, $warehouseId, $line);
-
-                continue;
+            foreach ($pairsToSync as $pair) {
+                if ($this->ledgerSync->ready()) {
+                    $this->ledgerSync->syncPair($pair['warehouse_id'], $pair['item_id']);
+                }
             }
-
-            $itemId = (int) $item->id;
-
-            $existing = MarketplaceOnOrderReservation::query()
-                ->where('channel', $channel)
-                ->where('order_ref', $orderRef)
-                ->where('warehouse_id', $warehouseId)
-                ->where('item_id', $itemId)
-                ->first();
-
-            if ($existing !== null) {
-                continue;
-            }
-
-            MarketplaceOnOrderReservation::query()->create([
-                'channel' => $channel,
-                'order_ref' => $orderRef,
-                'warehouse_id' => $warehouseId,
-                'item_id' => $itemId,
-                'qty' => $qty,
-            ]);
-
-            if ($this->warehouseOnOrder->columnAvailable()) {
-                WarehouseItem::applyOnOrderDelta($warehouseId, $itemId, $qty);
-            }
-
-            $newItemIds[] = $itemId;
-        }
+        });
 
         return $newItemIds;
     }

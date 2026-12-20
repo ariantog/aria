@@ -13,6 +13,7 @@ class MarketplaceOnOrderReserveEligibility
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private MarketplaceWebhookStatusPresenter $statusPresenter,
+        private MarketplaceSellPostGuard $sellPostGuard,
     ) {}
 
     /**
@@ -51,11 +52,12 @@ class MarketplaceOnOrderReserveEligibility
 
     private function orderAlreadyPosted(MarketplaceChannelOrder $order): bool
     {
-        if (! Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
-            return false;
+        if (Schema::hasColumn('marketplace_channel_orders', 'posted_at')
+            && $order->posted_at !== null) {
+            return true;
         }
 
-        return (int) ($order->posted_transaction_id ?? 0) > 0;
+        return $this->sellPostGuard->verifiedPostedSellTransactionId($order) !== null;
     }
 
     /**

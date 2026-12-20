@@ -45,15 +45,17 @@ it('does not treat stale posted_transaction_id as native already posted', functi
         ->and($guard->verifiedPostedSellTransactionId($order))->toBeNull();
 });
 
-it('clears stale posted_transaction_id on flags refresh', function () {
+it('clears stale posted_transaction_id but keeps posted_at on flags refresh', function () {
     ['order' => $order] = stalePostedFixture();
+    $postedAt = now()->subHour();
+    $order->forceFill(['posted_at' => $postedAt])->saveQuietly();
 
     expect(app(MarketplaceSellPostGuard::class)->clearStalePostedTransactionId($order))->toBeTrue();
 
     $order->refresh();
 
     expect((int) $order->posted_transaction_id)->toBe(0)
-        ->and($order->posted_at)->toBeNull();
+        ->and($order->posted_at)->not->toBeNull();
 });
 
 it('refresh post sell endpoint does not persist transaction sudah ada when txn was deleted', function () {
