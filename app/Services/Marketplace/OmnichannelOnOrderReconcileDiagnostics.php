@@ -13,6 +13,9 @@ use Illuminate\Support\Facades\Schema;
  */
 class OmnichannelOnOrderReconcileDiagnostics
 {
+    /** Max unposted orders scanned for open-order diagnostics (warehouse-scoped). */
+    private const OPEN_ORDER_SCAN_CAP = 10_000;
+
     public function __construct(
         private MarketplaceOnOrderReserveEligibility $reserveEligibility,
         private OmnichannelOnOrderReconcileService $reconcile,
@@ -21,7 +24,7 @@ class OmnichannelOnOrderReconcileDiagnostics
     /**
      * @return array<string, int|float|string|null>
      */
-    public function summarize(?int $warehouseId = null): array
+    public function summarize(?int $warehouseId = null, bool $includeOpenOrderCounts = true): array
     {
         $physicalIds = $this->physicalWarehouseIds($warehouseId);
 
@@ -51,10 +54,17 @@ class OmnichannelOnOrderReconcileDiagnostics
             $pairsOnOrder = (int) (clone $onOrderQuery)->where('on_order', '>', 0)->count();
         }
 
-        $openOrders = 0;
-        $openWithoutReservations = 0;
-        if (Schema::hasTable('marketplace_channel_orders')) {
-            [$openOrders, $openWithoutReservations] = $this->countOpenChannelOrders($warehouseId);
+        $openOrders = null;
+        $openWithoutReservations = null;
+        $openOrdersSkipped = false;
+        $openOrdersCapReached = false;
+        if ($includeOpenOrderCounts && Schema::hasTable('marketplace_channel_orders')) {
+            [$openOrders, $openWithoutReservations, $openOrdersCapReached] = $this->countOpenChannelOrders($warehouseId);
+        } elseif (! $includeOpenOrderCounts) {
+            $openOrdersSkipped = true;
+        } else {
+            $openOrders = 0;
+            $openWithoutReservations = 0;
         }
 
         return [
@@ -66,6 +76,8 @@ class OmnichannelOnOrderReconcileDiagnostics
             'warehouse_item_pairs_on_order_gt_zero' => $pairsOnOrder,
             'open_channel_orders_awb_eligible' => $openOrders,
             'open_orders_without_reservation_rows' => $openWithoutReservations,
+            'open_orders_diagnostic_skipped' => $openOrdersSkipped,
+            'open_orders_scan_cap_reached' => $openOrdersCapReached,
             'items_list_sums' => 'SUM(warehouse_item.on_order) forAvailableStock — same physical scope as reconcile',
         ];
     }
@@ -84,7 +96,7 @@ class OmnichannelOnOrderReconcileDiagnostics
     }
 
     /**
-     * @return array{0: int, 1: int}
+     * @return array{0: int, 1: int, 2: bool}
      */
     private function countOpenChannelOrders(?int $warehouseId): array
     {
@@ -108,10 +120,24 @@ class OmnichannelOnOrderReconcileDiagnostics
             $query->whereNull('posted_at');
         }
 
+        $reservationKeys = MarketplaceOnOrderReservation::query()
+            ->select(['channel', 'order_ref'])
+            ->distinct()
+            ->get()
+            ->mapWithKeys(fn ($row) => [$this->reservationLookupKey((string) $row->channel, (string) $row->order_ref) => true])
+            ->all();
+
         $eligible = 0;
         $withoutReservations = 0;
+        $scanned = 0;
+        $capReached = false;
 
-        foreach ($query->cursor() as $order) {
+        foreach ($query->lazy(200) as $order) {
+            if (++$scanned > self::OPEN_ORDER_SCAN_CAP) {
+                $capReached = true;
+                break;
+            }
+
             if (! $order instanceof MarketplaceChannelOrder) {
                 continue;
             }
@@ -121,16 +147,17 @@ class OmnichannelOnOrderReconcileDiagnostics
 
             $eligible++;
 
-            $has = MarketplaceOnOrderReservation::query()
-                ->where('channel', $order->channel)
-                ->where('order_ref', $order->order_ref)
-                ->exists();
-
-            if (! $has) {
+            $key = $this->reservationLookupKey((string) $order->channel, (string) $order->order_ref);
+            if (! isset($reservationKeys[$key])) {
                 $withoutReservations++;
             }
         }
 
-        return [$eligible, $withoutReservations];
+        return [$eligible, $withoutReservations, $capReached];
+    }
+
+    private function reservationLookupKey(string $channel, string $orderRef): string
+    {
+        return $channel."\0".$orderRef;
     }
 }

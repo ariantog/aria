@@ -18,6 +18,8 @@ use Illuminate\View\View;
 
 class OmnichannelToolsController extends Controller
 {
+    private const PREVIEW_DRIFT_DEFAULT_LIMIT = 100;
+
     public function panduanPdf(Request $request, OmnichannelToolsPanduanPdfService $pdf): Response
     {
         abort_unless(Omnichannel::userCanTools($request->user()), 403);
@@ -45,12 +47,22 @@ class OmnichannelToolsController extends Controller
         }
 
         $filters = $this->filtersFromRequest($request);
-        $summary = $diagnostics->summarize($filters['warehouse_id']);
-        $rows = $reconcile->buildDriftRows(
-            $filters['warehouse_id'],
-            $filters['item_id'],
-            $filters['limit'],
-        );
+        $wantsDriftPreview = $this->wantsDriftPreview($filters);
+
+        if ($wantsDriftPreview) {
+            $driftLimit = $filters['limit'] ?? self::PREVIEW_DRIFT_DEFAULT_LIMIT;
+            $includeOpenOrderCounts = $filters['warehouse_id'] !== null;
+            $summary = $diagnostics->summarize($filters['warehouse_id'], $includeOpenOrderCounts);
+            $rows = $reconcile->buildDriftRows(
+                $filters['warehouse_id'],
+                $filters['item_id'],
+                $driftLimit,
+            );
+            $filters['limit'] = $driftLimit;
+        } else {
+            $summary = $diagnostics->summarize($filters['warehouse_id'], includeOpenOrderCounts: false);
+            $rows = collect();
+        }
 
         return view('omnichannel.tools', [
             'ready' => true,
@@ -60,7 +72,8 @@ class OmnichannelToolsController extends Controller
             'driftMeta' => [
                 'count' => $rows->count(),
                 'requires_force_count' => $rows->filter(fn ($row) => $row->requires_force)->count(),
-                'empty_ledger_hint' => $this->emptyLedgerHint($summary),
+                'empty_ledger_hint' => $wantsDriftPreview ? $this->emptyLedgerHint($summary) : null,
+                'drift_preview_deferred' => ! $wantsDriftPreview,
             ],
             'actionResult' => session('omnichannel_tools_action_result'),
             'flash' => $this->flashFromSession(),
@@ -120,7 +133,7 @@ class OmnichannelToolsController extends Controller
 
         $limit = isset($validated['limit']) ? (int) $validated['limit'] : null;
         $stats = $backfill->backfill($warehouseId, $limit, $execute, $fetchLines);
-        $summary = $diagnostics->summarize($warehouseId);
+        $summary = $diagnostics->summarize($warehouseId, $warehouseId !== null);
 
         $message = sprintf(
             'Backfill: scanned %d, eligible %d, with lines %d (%d lines), skipped existing res. %d, no lines %d%s.',
@@ -175,7 +188,7 @@ class OmnichannelToolsController extends Controller
         $limit = isset($validated['limit']) ? (int) $validated['limit'] : null;
 
         $rows = $reconcile->buildDriftRows($warehouseId, $itemId, $limit);
-        $summary = $diagnostics->summarize($warehouseId);
+        $summary = $diagnostics->summarize($warehouseId, $warehouseId !== null);
 
         if ($execute) {
             if (($validated['execute_confirm'] ?? '') !== 'APPLY') {
@@ -240,6 +253,16 @@ class OmnichannelToolsController extends Controller
                 'message' => $message,
             ],
         ]);
+    }
+
+    /**
+     * @param  array{warehouse_id: ?int, item_id: ?int, limit: ?int}  $filters
+     */
+    private function wantsDriftPreview(array $filters): bool
+    {
+        return $filters['warehouse_id'] !== null
+            || $filters['item_id'] !== null
+            || $filters['limit'] !== null;
     }
 
     /**
