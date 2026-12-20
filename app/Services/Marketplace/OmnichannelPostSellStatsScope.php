@@ -41,6 +41,12 @@ class OmnichannelPostSellStatsScope
             $order->commerce_platform ?? null,
             $order->order_status,
             $order->awb_printed_at !== null,
+            (int) ($order->posted_transaction_id ?? 0) > 0
+                ? (int) $order->posted_transaction_id
+                : null,
+            $order->awb_scanned_at !== null,
+            null,
+            $this->opsBucket->orderReadyToShipCleared($order),
         );
 
         return in_array($bucket, [

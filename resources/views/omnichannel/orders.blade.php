@@ -116,10 +116,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
              if (row.ready_to_ship_cleared) {
                  return false;
              }
-             if (row.ops_bucket_code === 'ready_to_ship') {
-                 return true;
-             }
-             return !!row.legacy_courier_handoff_eligible;
+             return row.channel === 'shopee' || row.channel === 'tiktok';
          },
          rowMarkFinishedEligible(row) {
              return this.canMarkFinished && row.mark_finished_eligible && !row.ops_manually_finished;

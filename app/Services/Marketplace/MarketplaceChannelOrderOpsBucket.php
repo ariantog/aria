@@ -246,6 +246,7 @@ class MarketplaceChannelOrderOpsBucket
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && $this->marketplaceAwbGateEnabled()) {
             if ($opsBucket === self::BUCKET_UNPROCESSED) {
                 return '('.$this->shopeePreSiapKirimChannelPredicateSql($channelEsc).')'
+                    .$this->readyToShipClearSqlSuffix()
                     .$this->opsManualFinishExcludeSqlSuffix();
             }
 
@@ -264,6 +265,7 @@ class MarketplaceChannelOrderOpsBucket
             if ($opsBucket === self::BUCKET_UNPROCESSED) {
                 return '(channel = \''.$channelEsc.'\''.$platformSql.' AND '
                     .$this->tiktokPreSiapKirimStatusPredicateSql().')'
+                    .$this->readyToShipClearSqlSuffix()
                     .$this->opsManualFinishExcludeSqlSuffix();
             }
 
@@ -277,6 +279,15 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         $clause = "channel = '{$channelEsc}'{$platformSql} AND {$statusExpr} IN ({$upperList})";
+
+        if ($opsBucket === self::BUCKET_IN_TRANSIT && $this->readyToShipClearColumnAvailable()) {
+            $statusKey = $channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
+                ? 'shopee'
+                : ($platformScope === 'tokopedia' ? 'tokopedia' : 'tiktok');
+            $preShip = $this->manualCourierHandoffPreShipStatusSql($statusKey);
+            $clause = "channel = '{$channelEsc}'{$platformSql} AND (({$statusExpr} IN ({$upperList}))"
+                .' OR (ready_to_ship_cleared_at IS NOT NULL AND '.$preShip.'))';
+        }
 
         if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
             $clause .= $this->activeCancelRequestPredicateSql();
@@ -483,6 +494,13 @@ class MarketplaceChannelOrderOpsBucket
             return null;
         }
 
+        if ($readyToShipCleared === true) {
+            $handoffBucket = $this->resolveOpsBucketAfterManualCourierHandoff($statusKey, $upper);
+            if ($handoffBucket !== null) {
+                return $handoffBucket;
+            }
+        }
+
         foreach (self::ALLOWED as $bucket) {
             if ($bucket === self::BUCKET_ALL) {
                 continue;
@@ -519,6 +537,44 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         return null;
+    }
+
+    /**
+     * Manual Sudah diserahkan kurir: leave pre-ship tabs even when order_status is stale pre-ship.
+     */
+    private function resolveOpsBucketAfterManualCourierHandoff(string $statusKey, string $upperStatus): ?string
+    {
+        foreach ([self::BUCKET_COMPLETED, self::BUCKET_IN_TRANSIT] as $bucket) {
+            $statuses = array_map('strtoupper', $this->statusesForBucket($statusKey, $bucket));
+            if (in_array($upperStatus, $statuses, true)) {
+                return $bucket;
+            }
+        }
+
+        foreach ([self::BUCKET_CANCELLED, self::BUCKET_REQUEST_CANCEL] as $bucket) {
+            $statuses = array_map('strtoupper', $this->statusesForBucket($statusKey, $bucket));
+            if (in_array($upperStatus, $statuses, true)) {
+                return $bucket;
+            }
+        }
+
+        if ($this->orderStatusCountsAsPreShipOps($statusKey, $upperStatus)) {
+            return self::BUCKET_IN_TRANSIT;
+        }
+
+        return null;
+    }
+
+    private function orderStatusCountsAsPreShipOps(string $statusKey, string $upperStatus): bool
+    {
+        foreach ([self::BUCKET_UNPROCESSED, self::BUCKET_READY_TO_SHIP] as $bucket) {
+            $statuses = array_map('strtoupper', $this->statusesForBucket($statusKey, $bucket));
+            if (in_array($upperStatus, $statuses, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -628,6 +684,9 @@ class MarketplaceChannelOrderOpsBucket
 
         if ($opsBucket === self::BUCKET_UNPROCESSED) {
             $inner->whereRaw($this->shopeePreSiapKirimStatusPredicateSql());
+            if ($this->readyToShipClearColumnAvailable()) {
+                $inner->whereNull('ready_to_ship_cleared_at');
+            }
 
             return;
         }
@@ -649,6 +708,19 @@ class MarketplaceChannelOrderOpsBucket
             return;
         }
 
+        if ($opsBucket === self::BUCKET_IN_TRANSIT && $this->readyToShipClearColumnAvailable()) {
+            $preShipSql = $this->manualCourierHandoffPreShipStatusSql('shopee');
+            $inner->where(function (Builder $group) use ($upperStatuses, $preShipSql): void {
+                $group->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses)
+                    ->orWhere(function (Builder $handoff) use ($preShipSql): void {
+                        $handoff->whereNotNull('ready_to_ship_cleared_at')
+                            ->whereRaw($preShipSql);
+                    });
+            });
+
+            return;
+        }
+
         $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);
     }
 
@@ -660,6 +732,9 @@ class MarketplaceChannelOrderOpsBucket
     {
         if ($opsBucket === self::BUCKET_UNPROCESSED) {
             $inner->whereRaw($this->tiktokPreSiapKirimStatusPredicateSql());
+            if ($this->readyToShipClearColumnAvailable()) {
+                $inner->whereNull('ready_to_ship_cleared_at');
+            }
 
             return;
         }
@@ -670,6 +745,19 @@ class MarketplaceChannelOrderOpsBucket
             if ($this->readyToShipClearColumnAvailable()) {
                 $inner->whereNull('ready_to_ship_cleared_at');
             }
+
+            return;
+        }
+
+        if ($opsBucket === self::BUCKET_IN_TRANSIT && $this->readyToShipClearColumnAvailable()) {
+            $preShipSql = $this->manualCourierHandoffPreShipStatusSql('tiktok');
+            $inner->where(function (Builder $group) use ($upperStatuses, $preShipSql): void {
+                $group->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses)
+                    ->orWhere(function (Builder $handoff) use ($preShipSql): void {
+                        $handoff->whereNotNull('ready_to_ship_cleared_at')
+                            ->whereRaw($preShipSql);
+                    });
+            });
 
             return;
         }
@@ -1179,6 +1267,23 @@ class MarketplaceChannelOrderOpsBucket
         return $this->marketplaceAwbScanGateEnabled()
             ? 'awb_scanned_at IS NULL'
             : '1 = 0';
+    }
+
+    private function manualCourierHandoffPreShipStatusSql(string $statusKey): string
+    {
+        $upper = [];
+        foreach ([self::BUCKET_UNPROCESSED, self::BUCKET_READY_TO_SHIP] as $bucket) {
+            foreach ($this->statusesForBucket($statusKey, $bucket) as $status) {
+                $upper[] = "'".addslashes(strtoupper($status))."'";
+            }
+        }
+
+        $upper = array_values(array_unique($upper));
+        if ($upper === []) {
+            return '0 = 1';
+        }
+
+        return 'UPPER(TRIM(order_status)) IN ('.implode(',', $upper).')';
     }
 
     private function tiktokReadyToShipAwbGateSqlSuffix(): string
