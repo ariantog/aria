@@ -31,19 +31,26 @@ class OmnichannelReadyToShipClearService
             return false;
         }
 
-        if (filled($order->ready_to_ship_cleared_at ?? null)) {
+        if (! $this->legacyHandoff->supportsChannel($order)) {
             return false;
         }
 
-        if ($this->qualifiesForReadyToShipTabClear($order)) {
-            return true;
+        return ! $this->manualHandoffBlockedByTerminalStatus($order);
+    }
+
+    public function manualHandoffBlockedByTerminalStatus(MarketplaceChannelOrder $order): bool
+    {
+        $status = strtoupper(trim((string) ($order->order_status ?? '')));
+        if ($status === '') {
+            return false;
         }
 
-        if ($this->qualifiesForPlatformShippedHandoff($order)) {
-            return true;
-        }
-
-        return $this->qualifiesForLegacyCourierHandoff($order);
+        return in_array($status, [
+            'CANCEL',
+            'CANCELLED',
+            'CANCELED',
+            'UNPAID',
+        ], true);
     }
 
     /**
@@ -115,11 +122,15 @@ class OmnichannelReadyToShipClearService
 
     public function clearRejectionMessage(MarketplaceChannelOrder $order): string
     {
-        if ($this->columnsReady() && filled($order->ready_to_ship_cleared_at ?? null)) {
-            return 'Order sudah diserahkan kurir sebelumnya.';
+        if ($this->manualHandoffBlockedByTerminalStatus($order)) {
+            return 'Order dibatalkan atau belum dibayar — tidak dapat ditandai diserahkan kurir.';
         }
 
-        return 'Order tidak ada di tab Siap kirim.';
+        if (! $this->legacyHandoff->supportsChannel($order)) {
+            return 'Channel tidak didukung untuk penyerahan kurir manual.';
+        }
+
+        return 'Order tidak dapat ditandai diserahkan kurir.';
     }
 
     public function clear(User $user, MarketplaceChannelOrder $order): void
