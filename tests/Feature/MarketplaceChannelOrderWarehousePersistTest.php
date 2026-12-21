@@ -687,7 +687,7 @@ it('enriches shopee warehouse from shadow without calling get_order_detail', fun
     $order->refresh();
     expect((int) $order->aria_warehouse_id)->toBe($warehouse->id)
         ->and($order->platform_location_id)->toBe('IDZ')
-        ->and($order->shipping_agent)->toBe('JNE');
+        ->and($order->shipping_agent)->toBe('JNE Express');
 });
 
 it('enriches shopee shipping_agent from shadow without get_order_detail when kurir is in stored detail', function () {
