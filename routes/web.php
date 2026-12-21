@@ -245,6 +245,9 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::get('omnichannel/auto-link-linked-history', [App\Http\Controllers\OmnichannelAutoLinkLinkedHistoryController::class, 'index'])->name('omnichannel.auto-link-linked-history.index');
     Route::get('omnichannel/settings', [App\Http\Controllers\OmnichannelSettingsController::class, 'index'])->name('omnichannel.settings.index');
     Route::get('omnichannel/settings/panduan-cek-cutover.pdf', [App\Http\Controllers\OmnichannelSettingsController::class, 'cutoverChecklistPdf'])->name('omnichannel.settings.cutover-checklist-pdf');
+    Route::post('omnichannel/settings/kurir-mappings', [App\Http\Controllers\OmnichannelCourierMappingSettingsController::class, 'store'])->name('omnichannel.settings.kurir-mappings.store');
+    Route::put('omnichannel/settings/kurir-mappings/{kurir_mapping}', [App\Http\Controllers\OmnichannelCourierMappingSettingsController::class, 'update'])->name('omnichannel.settings.kurir-mappings.update');
+    Route::delete('omnichannel/settings/kurir-mappings/{kurir_mapping}', [App\Http\Controllers\OmnichannelCourierMappingSettingsController::class, 'destroy'])->name('omnichannel.settings.kurir-mappings.destroy');
     Route::post('omnichannel/settings/low-stock', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateLowStock'])->name('omnichannel.settings.low-stock.update');
     Route::post('omnichannel/settings/tokopedia', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateTokopedia'])->name('omnichannel.settings.tokopedia.update');
     Route::post('omnichannel/settings/flexi-staging', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateFlexiStaging'])->name('omnichannel.settings.flexi-staging.update');

@@ -11,6 +11,7 @@ $breadcrumbs = [
 $tabs = [
     'connections' => 'Connections',
     'warehouse' => 'Warehouse mapping',
+    'kurir' => 'Kurir mapping',
     'fulfillment' => 'Fulfillment',
     'low-stock' => 'Low stock (Shopee)',
     'listing-sync' => 'Listing sync audit',
@@ -333,6 +334,10 @@ $tabs = [
 
     @if($tab === 'listing-sync')
         @include('omnichannel.partials.settings-listing-sync')
+    @endif
+
+    @if($tab === 'kurir')
+        @include('omnichannel.partials.settings-kurir-mapping')
     @endif
 </div>
 @endsection

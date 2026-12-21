@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Addrbook;
+use App\Models\OmnichannelCourierMappingEntry;
 use App\Models\MarketplaceListingStockPush;
 use App\Models\Omnichannel;
 use App\Models\ShopeePushInbox;
@@ -40,7 +41,7 @@ class OmnichannelSettingsController extends Controller
         JubelioService $jubelioService,
     ): View {
         $tab = strtolower((string) $request->query('tab', 'connections'));
-        if (! in_array($tab, ['warehouse', 'low-stock', 'connections', 'fulfillment', 'listing-sync'], true)) {
+        if (! in_array($tab, ['warehouse', 'low-stock', 'connections', 'fulfillment', 'listing-sync', 'kurir'], true)) {
             $tab = 'connections';
         }
 
@@ -127,6 +128,20 @@ class OmnichannelSettingsController extends Controller
                 ->get(['id', 'name', 'arrangement_enabled']);
         }
 
+        $courierMappingTableExists = Schema::hasTable('omnichannel_courier_mappings');
+        $courierMappingRows = collect();
+        $editingCourierMapping = null;
+        if ($tab === 'kurir' && $courierMappingTableExists) {
+            $courierMappingRows = OmnichannelCourierMappingEntry::query()
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->get();
+            $editId = (int) $request->query('edit', 0);
+            if ($editId > 0) {
+                $editingCourierMapping = $courierMappingRows->firstWhere('id', $editId);
+            }
+        }
+
         $postSellEligibility = app(OmnichannelPostSellEligibility::class);
         $postSellHarnessLastRun = null;
         $postShippedCronLastRun = null;
@@ -141,6 +156,10 @@ class OmnichannelSettingsController extends Controller
         return view('omnichannel.settings', [
             'tab' => $tab,
             'canEditLowStock' => Omnichannel::userCanSettingsEdit($request->user()),
+            'canEditKurirMapping' => Omnichannel::userCanSettingsEdit($request->user()),
+            'courierMappingTableExists' => $courierMappingTableExists,
+            'courierMappingRows' => $courierMappingRows,
+            'editingCourierMapping' => $editingCourierMapping,
             'canShopeeSync' => Gate::check(ShopeeStock::getPermissions()['sync']),
             'canTiktokSync' => Gate::check(TikTokShop::getPermissions()['sync'])
                 || Omnichannel::userCanSettingsEdit($request->user()),

@@ -138,6 +138,7 @@ return new class extends Migration
         (require __DIR__.'/2026_12_09_120000_install_omnichannel_return_jubelio_stock_pushes_table.php')->up();
         (require __DIR__.'/2026_12_09_150000_install_transaction_jubelio_stock_pushes_table.php')->up();
         (require __DIR__.'/2026_12_13_100000_install_shopee_pickup_address_mappings_table.php')->up();
+        (require __DIR__.'/2026_12_22_100000_install_omnichannel_courier_mappings_table.php')->up();
     }
 
     public function down(): void

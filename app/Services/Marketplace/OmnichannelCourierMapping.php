@@ -2,13 +2,20 @@
 
 namespace App\Services\Marketplace;
 
+use Illuminate\Support\Facades\Cache;
+
 /**
- * Config-driven Kurir keys, display labels, and inbound alias resolution.
+ * DB-backed Kurir keys, display labels, and inbound alias resolution.
  *
- * @see config/omnichannel_courier_mapping.php
+ * Maintainer CRUD: Omnichannel settings → Kurir mapping. Seed from
+ * config/omnichannel_courier_mapping.php on first migration only.
  */
 class OmnichannelCourierMapping
 {
+    private const CACHE_KEY = 'omnichannel.courier_mappings.index.v1';
+
+    private const CACHE_TTL_SECONDS = 300;
+
     /** @var array<string, array{key: string, label: string, aliases: list<string>, in_filter: bool}>|null */
     private static ?array $entriesByKey = null;
 
@@ -17,6 +24,22 @@ class OmnichannelCourierMapping
 
     /** @var array<string, list<string>> slug key => all match strings for SQL */
     private static ?array $matchValuesByKey = null;
+
+    public function __construct(
+        private readonly OmnichannelCourierMappingRepository $repository,
+    ) {}
+
+    public function bustCache(): void
+    {
+        try {
+            Cache::forget(self::CACHE_KEY);
+        } catch (\Throwable) {
+            // migrate/seed may run before the cache table exists (database driver).
+        }
+        self::$entriesByKey = null;
+        self::$lookupKeyToSlug = null;
+        self::$matchValuesByKey = null;
+    }
 
     public function filterCatalogLabels(): array
     {
@@ -132,43 +155,11 @@ class OmnichannelCourierMapping
      */
     private function kurirEntries(): array
     {
-        $rows = config('omnichannel_courier_mapping.kurir', []);
-        if (! is_array($rows)) {
-            return [];
-        }
-
-        $out = [];
-        foreach ($rows as $row) {
-            if (! is_array($row)) {
-                continue;
-            }
-            $key = trim((string) ($row['key'] ?? ''));
-            $label = $this->normalizeWhitespace((string) ($row['label'] ?? ''));
-            if ($key === '' || $label === '') {
-                continue;
-            }
-
-            $aliases = [];
-            foreach ((array) ($row['aliases'] ?? []) as $alias) {
-                $alias = $this->normalizeWhitespace((string) $alias);
-                if ($alias !== '') {
-                    $aliases[] = $alias;
-                }
-            }
-
-            $inFilter = array_key_exists('in_filter', $row)
-                ? (bool) $row['in_filter']
-                : true;
-
-            $out[] = [
-                'key' => $key,
-                'label' => $label,
-                'aliases' => $aliases,
-                'in_filter' => $inFilter,
-            ];
-        }
-
-        return $out;
+        return Cache::remember(
+            self::CACHE_KEY,
+            self::CACHE_TTL_SECONDS,
+            fn (): array => $this->repository->orderedEntries(),
+        );
     }
 
     /**
@@ -186,7 +177,7 @@ class OmnichannelCourierMapping
         ];
     }
 
-  /**
+    /**
      * @return array{
      *   entriesByKey: array<string, array{key: string, label: string, aliases: list<string>, in_filter: bool}>,
      *   lookupKeyToSlug: array<string, string>,

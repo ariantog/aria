@@ -175,7 +175,7 @@ return [
     ],
 
     /**
-     * @deprecated Kurir catalog and aliases live in config/omnichannel_courier_mapping.php
+     * @deprecated Kurir catalog and aliases live in omnichannel_courier_mappings (Settings → Kurir mapping)
      *
      * @var list<string>
      */
