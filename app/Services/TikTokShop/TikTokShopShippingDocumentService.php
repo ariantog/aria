@@ -135,7 +135,21 @@ class TikTokShopShippingDocumentService
             }
 
             if ($doc === null) {
-                $doc = $this->pollShippingDocument($shopCipher, $packageId);
+                try {
+                    $doc = $this->pollShippingDocument($shopCipher, $packageId);
+                } catch (\RuntimeException $pollError) {
+                    if ($this->orderDetailSatisfiesTrackingOnlyAwb($orderDetail)) {
+                        Log::info('TikTok Minta AWB: label unavailable — resi sudah ada, lanjut tanpa doc_url', [
+                            'order_id' => $orderId,
+                            'package_id' => $packageId,
+                            'message' => $pollError->getMessage(),
+                        ]);
+
+                        return;
+                    }
+
+                    throw $pollError;
+                }
             }
 
             $this->persistTrackingFromShippingDocumentJson($orderId, $doc['json'] ?? null);
@@ -193,7 +207,23 @@ class TikTokShopShippingDocumentService
             $doc = $this->fetchShippingDocument($shopCipher, $packageId);
             if ($doc === null) {
                 if ($assumePrepared) {
-                    $doc = $this->pollShippingDocument($shopCipher, $packageId, assumePreparedDownload: true);
+                    try {
+                        $doc = $this->pollShippingDocument($shopCipher, $packageId, assumePreparedDownload: true);
+                    } catch (\RuntimeException $pollError) {
+                        if ($this->orderDetailSatisfiesTrackingOnlyAwb($orderDetail)) {
+                            $binaries[] = $this->finalizeTikTokAwbPdf(
+                                $this->buildIntegratedLabelOnlyPdf($shopCipher, $orderId, $orderDetail),
+                                $shopCipher,
+                                $orderId,
+                                $orderDetail,
+                                null,
+                            );
+
+                            continue;
+                        }
+
+                        throw $pollError;
+                    }
                 } else {
                     $doc = $this->shipThenPollShippingDocument($shopCipher, $packageId, $orderDetail, $orderId);
                 }
@@ -547,6 +577,60 @@ class TikTokShopShippingDocumentService
     /**
      * @param  array<string, mixed>  $order
      */
+    /**
+     * Instant / pickup couriers often ship with resi but never expose a printable doc_url before collection.
+     *
+     * @param  array<string, mixed>  $orderDetail
+     */
+    private function orderDetailSatisfiesTrackingOnlyAwb(array $orderDetail): bool
+    {
+        $order = $this->openApi->extractFirstOrder($orderDetail);
+        if ($order === null || ! $this->orderDetailHasTrackingNumber($order)) {
+            return false;
+        }
+
+        $status = strtoupper(trim((string) ($order['order_status'] ?? $order['status'] ?? '')));
+        $trackingReadyStatuses = [
+            'AWAITING_SHIPMENT',
+            'AWAITING_COLLECTION',
+            'PARTIALLY_SHIPPING',
+            'IN_TRANSIT',
+            'DELIVERED',
+            'SHIPPED',
+        ];
+
+        return $status !== '' && in_array($status, $trackingReadyStatuses, true);
+    }
+
+    /**
+     * @param  array<string, mixed>  $orderDetail
+     */
+    private function buildIntegratedLabelOnlyPdf(string $shopCipher, string $orderId, array $orderDetail): string
+    {
+        $pickLines = $this->pickListLineResolver->pickLinesForTikTokOrder($orderId, $orderDetail);
+        $tableLines = array_map(static fn (array $row) => [
+            'product_name' => (string) ($row['product_name'] ?? $row['name'] ?? ''),
+            'variant_sku' => (string) ($row['variant_sku'] ?? ''),
+            'seller_sku' => (string) ($row['seller_sku'] ?? $row['sku'] ?? ''),
+            'qty' => (float) ($row['qty'] ?? 0),
+        ], $pickLines);
+
+        if ($tableLines === []) {
+            throw new \RuntimeException(
+                "TikTok order {$orderId} punya resi tetapi tidak ada baris untuk label integrasi.",
+            );
+        }
+
+        $context = $this->awbLabelContextResolver->resolve(
+            $shopCipher,
+            $orderId,
+            $orderDetail,
+            null,
+        );
+
+        return $this->integratedAwbPdfBuilder->build($context, $tableLines);
+    }
+
     private function orderDetailHasTrackingNumber(array $order): bool
     {
         foreach (['tracking_number', 'tracking_no', 'tracking_id'] as $key) {

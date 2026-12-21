@@ -40,6 +40,7 @@ use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
+use App\Services\Marketplace\OmnichannelTikTokAwbStaleHeal;
 use App\Services\Marketplace\OmnichannelSiapProsesOrdersExport;
 use App\Services\Marketplace\OmnichannelUserWarehouseScope;
 use App\Services\Marketplace\ShopeeFlexiOrderLookupService;
@@ -2161,6 +2162,7 @@ class OmnichannelOrdersController extends Controller
         TikTokShopShippingDocumentService $tiktokAwb,
         MarketplaceChannelOrderAwbPrintGuard $awbPrintGuard,
         MarketplaceChannelOrderAwbDocumentState $awbDocumentState,
+        OmnichannelTikTokAwbStaleHeal $tikTokAwbStaleHeal,
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -2202,7 +2204,6 @@ class OmnichannelOrdersController extends Controller
                 $shopeeChannel,
                 $batchRefs,
                 function (array $refs) use ($awbDocumentState, $shopeeAwb, $shopId, $shopeeChannel): void {
-                    $awbDocumentState->markDocumentRequested($shopeeChannel, $refs);
                     $shopeeAwb->prepareShippingDocumentsForShop((int) $shopId, $refs);
                     $awbDocumentState->markDocumentReady($shopeeChannel, $refs);
                 },
@@ -2221,11 +2222,23 @@ class OmnichannelOrdersController extends Controller
             if ($batchRefs === []) {
                 continue;
             }
+
+            foreach ($batchRefs as $orderRef) {
+                $tikTokRow = MarketplaceChannelOrder::query()
+                    ->where('channel', $tiktokChannel)
+                    ->where('order_ref', $orderRef)
+                    ->first();
+                if ($tikTokRow !== null
+                    && filled($tikTokRow->awb_document_requested_at ?? null)
+                    && blank($tikTokRow->awb_document_ready_at ?? null)) {
+                    $tikTokAwbStaleHeal->healOrder($tikTokRow);
+                }
+            }
+
             $outcome = $this->prepareAwbBatchWithPerOrderFallback(
                 $tiktokChannel,
                 $batchRefs,
                 function (array $refs) use ($awbDocumentState, $tiktokAwb, $shopCipher, $tiktokChannel): void {
-                    $awbDocumentState->markDocumentRequested($tiktokChannel, $refs);
                     $tiktokAwb->prepareShippingDocumentsForShop((string) $shopCipher, $refs);
                     $awbDocumentState->markDocumentReady($tiktokChannel, $refs);
                 },
