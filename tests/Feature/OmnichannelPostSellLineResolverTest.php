@@ -106,6 +106,57 @@ function seedTikTokPostOrder(array $overrides = []): MarketplaceChannelOrder
     ], $overrides));
 }
 
+it('merges tiktok reservation lines with open pending lines for the same order', function () {
+    if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
+        Artisan::call('migrate', ['--force' => true]);
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create([
+        'code' => 'BELT-24-BLACK-M',
+        'tiktok_shop_product_id' => '1735460790892791303',
+        'tiktok_shop_sku_id' => '1735460790892791303',
+    ]);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'commerce_platform' => 'TOKOPEDIA',
+        'order_ref' => '587924706802042863',
+        'shop_ref' => '7023563899186267906',
+        'order_status' => 'AWAITING_COLLECTION',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => '587924706802042863',
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 1,
+    ]);
+
+    MarketplaceOnOrderPendingLine::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => '587924706802042863',
+        'aria_warehouse_id' => $warehouse->id,
+        'tiktok_shop_product_id' => '1733220422739920391',
+        'tiktok_shop_sku_id' => '1733220422739920391',
+        'seller_sku' => 'CLN-CX90056-04-L',
+        'qty' => 1,
+    ]);
+
+    $lines = app(OmnichannelPostSellLineResolver::class)->persistedLinesForOrder($order);
+
+    expect($lines)->toHaveCount(2)
+        ->and(collect($lines)->pluck('sku')->all())->toEqualCanonicalizing([
+            'BELT-24-BLACK-M',
+            'CLN-CX90056-04-L',
+        ]);
+});
+
 it('resolves tiktok lines from older webhook when newest event is status only', function () {
     if (! Schema::hasTable('marketplace_webhook_events')) {
         Artisan::call('migrate', ['--force' => true]);

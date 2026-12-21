@@ -54,6 +54,8 @@ class OmnichannelPostSellLineResolver
      */
     private function linesForShopee(string $orderRef): array
     {
+        $merged = [];
+
         if (Schema::hasTable('marketplace_order_shadows')) {
             $shadow = MarketplaceOrderShadow::query()
                 ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
@@ -62,27 +64,32 @@ class OmnichannelPostSellLineResolver
 
             if ($shadow !== null) {
                 $fromSummary = $this->linesFromShadowSummary($shadow);
-                if ($fromSummary !== []) {
-                    return $fromSummary;
-                }
+                $this->mergePostSellLines($merged, $fromSummary, MarketplaceWebhookRecorder::CHANNEL_SHOPEE);
 
                 if ($shadow->detailLoaded()) {
                     $orderRow = $shadow->channel_payload['response']['order_list'][0] ?? null;
                     $parsed = $this->shopeeLineSummary->fromOrderRow(is_array($orderRow) ? $orderRow : null);
                     $fromRow = $this->normalizeShopeeLines($parsed['lines'] ?? []);
-                    if ($fromRow !== []) {
-                        return $fromRow;
-                    }
+                    $this->mergePostSellLines($merged, $fromRow, MarketplaceWebhookRecorder::CHANNEL_SHOPEE);
                 }
             }
         }
+        $this->mergePostSellLines(
+            $merged,
+            $this->linesFromReservations(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef),
+            MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        );
+        $this->mergePostSellLines(
+            $merged,
+            $this->linesFromOnOrderPendingLines(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef),
+            MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        );
 
-        $fromReservations = $this->linesFromReservations(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef);
-        if ($fromReservations !== []) {
-            return $fromReservations;
+        if ($merged !== []) {
+            return array_values($merged);
         }
 
-        return $this->linesFromOnOrderPendingLines(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef);
+        return [];
     }
 
     /**
@@ -90,32 +97,27 @@ class OmnichannelPostSellLineResolver
      */
     private function linesForTikTok(MarketplaceChannelOrder $order, bool $allowLiveMarketplaceApi): array
     {
-        $fromWebhooks = $this->linesFromTikTokWebhookHistory((string) $order->order_ref);
-        if ($fromWebhooks !== []) {
-            return $fromWebhooks;
-        }
+        $channel = MarketplaceWebhookRecorder::CHANNEL_TIKTOK;
+        $orderRef = (string) $order->order_ref;
 
-        $fromReservations = $this->linesFromReservations(
-            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
-            (string) $order->order_ref,
+        $merged = [];
+        $this->mergePostSellLines($merged, $this->linesFromTikTokWebhookHistory($orderRef), $channel);
+        $this->mergePostSellLines(
+            $merged,
+            $this->linesFromReservations($channel, $orderRef),
+            $channel,
         );
-        if ($fromReservations !== []) {
-            return $fromReservations;
-        }
-
-        $fromPending = $this->linesFromOnOrderPendingLines(
-            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
-            (string) $order->order_ref,
+        $this->mergePostSellLines(
+            $merged,
+            $this->linesFromOnOrderPendingLines($channel, $orderRef),
+            $channel,
         );
-        if ($fromPending !== []) {
-            return $fromPending;
-        }
 
         if ($allowLiveMarketplaceApi && (bool) config('marketplace.post_sell.fetch_tiktok_lines_on_post', true)) {
-            return $this->linesFromTikTokOrderDetail($order);
+            $this->mergePostSellLines($merged, $this->linesFromTikTokOrderDetail($order), $channel);
         }
 
-        return [];
+        return array_values($merged);
     }
 
     /**
@@ -274,12 +276,29 @@ class OmnichannelPostSellLineResolver
             if ($sku === '' || $qty <= 0) {
                 continue;
             }
-            $out[] = [
+            $line = [
                 'sku' => $sku,
                 'qty' => $qty,
                 'amount' => null,
                 'item_id' => (int) $row->item_id,
             ];
+
+            if ($item !== null) {
+                if ((int) ($item->shopee_item_id ?? 0) > 0) {
+                    $line['shopee_item_id'] = (int) $item->shopee_item_id;
+                }
+                if ((int) ($item->shopee_model_id ?? 0) > 0) {
+                    $line['shopee_model_id'] = (int) $item->shopee_model_id;
+                }
+                if (trim((string) ($item->tiktok_shop_product_id ?? '')) !== '') {
+                    $line['tiktok_shop_product_id'] = (string) $item->tiktok_shop_product_id;
+                }
+                if (trim((string) ($item->tiktok_shop_sku_id ?? '')) !== '') {
+                    $line['tiktok_shop_sku_id'] = (string) $item->tiktok_shop_sku_id;
+                }
+            }
+
+            $out[] = $line;
         }
 
         return $out;
@@ -396,6 +415,80 @@ class OmnichannelPostSellLineResolver
             $skuId = trim((string) $row->tiktok_shop_sku_id);
 
             return $productId !== '' && $skuId !== '';
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array<string, array<string, mixed>>  $merged
+     * @param  list<array<string, mixed>>  $lines
+     */
+    private function mergePostSellLines(array &$merged, array $lines, string $channel): void
+    {
+        foreach ($lines as $line) {
+            if (! is_array($line)) {
+                continue;
+            }
+
+            $key = $this->postSellLineMergeKey($channel, $line);
+            if ($key === '') {
+                continue;
+            }
+
+            if (! isset($merged[$key]) || $this->postSellLineIsRicher($line, $merged[$key])) {
+                $merged[$key] = $line;
+            }
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $line
+     */
+    private function postSellLineMergeKey(string $channel, array $line): string
+    {
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            $productId = trim((string) ($line['tiktok_shop_product_id'] ?? ''));
+            $skuId = trim((string) ($line['tiktok_shop_sku_id'] ?? ''));
+            if ($productId !== '' && $skuId !== '') {
+                return 'tt:'.$productId.':'.$skuId;
+            }
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $itemId = (int) ($line['shopee_item_id'] ?? 0);
+            $modelId = (int) ($line['shopee_model_id'] ?? 0);
+            if ($itemId > 0 && $modelId > 0) {
+                return 'sp:'.$itemId.':'.$modelId;
+            }
+        }
+
+        $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
+        if ($sku === '') {
+            return '';
+        }
+
+        return 'sku:'.$sku;
+    }
+
+    /**
+     * @param  array<string, mixed>  $candidate
+     * @param  array<string, mixed>  $existing
+     */
+    private function postSellLineIsRicher(array $candidate, array $existing): bool
+    {
+        if (isset($candidate['item_id']) && ! isset($existing['item_id'])) {
+            return true;
+        }
+
+        if (isset($candidate['amount']) && ! isset($existing['amount'])) {
+            return true;
+        }
+
+        foreach (['tiktok_shop_product_id', 'tiktok_shop_sku_id', 'shopee_item_id', 'shopee_model_id'] as $field) {
+            if (filled($candidate[$field] ?? null) && ! filled($existing[$field] ?? null)) {
+                return true;
+            }
         }
 
         return false;

@@ -631,6 +631,91 @@ it('shows stock post table row from open on order pending line without reservati
         ->assertSee('Hubungkan di Item links', false);
 });
 
+it('shows linked reservation and pending unlinked line together for tokopedia two sku package', function () {
+    if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
+        $this->markTestSkipped('marketplace_on_order_pending_lines missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $beltItem = Item::factory()->create([
+        'code' => 'BELT-24-BLACK-M',
+        'price' => 558741,
+        'tiktok_shop_product_id' => '1735460790892791303',
+        'tiktok_shop_sku_id' => '1735460790892791303',
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $beltItem->id,
+        'quantity' => 3,
+        'on_order' => 1,
+    ]);
+
+    Jubeliosync::create([
+        'warehouse_id' => $warehouse->id,
+        'customer_id' => $customer->id,
+        'jubelio_store_id' => 1,
+        'jubelio_store_name' => 'Test',
+        'jubelio_location_id' => 8,
+        'jubelio_location_name' => 'Online',
+        'bin_id' => 0,
+    ]);
+
+    seedNativeShopCustomerMapping(
+        \App\Models\MarketplaceWarehouseSync::CHANNEL_TIKTOK,
+        '7023563899186267906',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
+    $orderRef = '587924706802042863';
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'commerce_platform' => 'TOKOPEDIA',
+        'order_ref' => $orderRef,
+        'shop_ref' => '7023563899186267906',
+        'order_status' => 'AWAITING_COLLECTION',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subHour(),
+        'marketplace_ordered_at' => now()->subHour(),
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $beltItem->id,
+        'qty' => 1,
+    ]);
+
+    MarketplaceOnOrderPendingLine::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'aria_warehouse_id' => $warehouse->id,
+        'tiktok_shop_product_id' => '1733220422739920391',
+        'tiktok_shop_sku_id' => '1733220422739920391',
+        'seller_sku' => 'CLN-CX90056-04-L',
+        'qty' => 1,
+    ]);
+
+    config(['marketplace.post_sell.fetch_tiktok_lines_on_post' => false]);
+
+    $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'tiktok');
+
+    $marketplaceSkus = collect($presented['lines'])->pluck('marketplace_sku')->all();
+
+    expect($presented['lines'])->toHaveCount(2)
+        ->and($marketplaceSkus)->toContain('BELT-24-BLACK-M', 'CLN-CX90056-04-L');
+
+    $this->actingAs(stockPanelUser())
+        ->get(route('omnichannel.tokopedia.show', $order->order_ref))
+        ->assertOk()
+        ->assertSee('BELT-24-BLACK-M', false)
+        ->assertSee('CLN-CX90056-04-L', false);
+});
+
 it('maps unlinked TikTok line to primary TikTok item tab when SKU exists in Aria', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $customer = Addrbook::factory()->customer()->create();
