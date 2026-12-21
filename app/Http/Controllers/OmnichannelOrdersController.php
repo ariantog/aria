@@ -2194,6 +2194,8 @@ class OmnichannelOrdersController extends Controller
         $lastError = null;
         $shopeePrepared = [];
         $tiktokPrepared = [];
+        $maxRequestSeconds = max(10, (int) config('marketplace.awb_prepare.max_request_seconds', 28));
+        $prepareWallClockDeadline = microtime(true) + (float) $maxRequestSeconds;
 
         foreach ($shopeeFiltered['by_shop'] as $shopId => $orderSns) {
             $batchRefs = array_values(array_unique($orderSns));
@@ -2203,8 +2205,8 @@ class OmnichannelOrdersController extends Controller
             $outcome = $this->prepareAwbBatchWithPerOrderFallback(
                 $shopeeChannel,
                 $batchRefs,
-                function (array $refs) use ($awbDocumentState, $shopeeAwb, $shopId, $shopeeChannel): void {
-                    $shopeeAwb->prepareShippingDocumentsForShop((int) $shopId, $refs);
+                function (array $refs) use ($awbDocumentState, $shopeeAwb, $shopId, $shopeeChannel, $prepareWallClockDeadline): void {
+                    $shopeeAwb->prepareShippingDocumentsForShop((int) $shopId, $refs, $prepareWallClockDeadline);
                     $awbDocumentState->markDocumentReady($shopeeChannel, $refs);
                 },
                 function (array $refs) use ($awbDocumentState, $shopeeChannel): void {
@@ -2238,8 +2240,8 @@ class OmnichannelOrdersController extends Controller
             $outcome = $this->prepareAwbBatchWithPerOrderFallback(
                 $tiktokChannel,
                 $batchRefs,
-                function (array $refs) use ($awbDocumentState, $tiktokAwb, $shopCipher, $tiktokChannel): void {
-                    $tiktokAwb->prepareShippingDocumentsForShop((string) $shopCipher, $refs);
+                function (array $refs) use ($awbDocumentState, $tiktokAwb, $shopCipher, $tiktokChannel, $prepareWallClockDeadline): void {
+                    $tiktokAwb->prepareShippingDocumentsForShop((string) $shopCipher, $refs, $prepareWallClockDeadline);
                     $awbDocumentState->markDocumentReady($tiktokChannel, $refs);
                 },
                 function (array $refs) use ($awbDocumentState, $tiktokChannel): void {
