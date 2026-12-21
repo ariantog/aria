@@ -812,15 +812,13 @@ class OmnichannelOrdersController extends Controller
                 continue;
             }
 
-            $storageChannel = $this->resolveStorageChannel($channel);
-            if (! in_array($storageChannel, [
-                MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-                MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
-            ], true)) {
+            if (! in_array($channel, $this->readyToShipClearUrlChannels(), true)) {
                 $skippedLines[] = "{$orderRef} (channel tidak didukung)";
 
                 continue;
             }
+
+            $storageChannel = $this->resolveStorageChannel($channel);
 
             $order = MarketplaceChannelOrder::query()
                 ->where('channel', $storageChannel)
@@ -850,7 +848,7 @@ class OmnichannelOrdersController extends Controller
         if ($successRefs !== []) {
             $response->with(
                 'success',
-                count($successRefs).' order dikeluarkan dari Siap kirim: '.implode(', ', $successRefs),
+                count($successRefs).' order ditandai diserahkan kurir: '.implode(', ', $successRefs),
             );
         }
 
