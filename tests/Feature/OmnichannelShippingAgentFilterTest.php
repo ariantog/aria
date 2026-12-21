@@ -59,6 +59,22 @@ it('filters current orders by shipping_agent', function () {
         ->and($refs)->not->toContain('KURIR-JNT-2');
 });
 
+it('shows full kurir catalog even when no orders match the date window', function () {
+    $this->actingAs($this->user)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'date_from' => now()->subDays(7)->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]))
+        ->assertOk()
+        ->assertSee('>JNE Reguler</option>', false)
+        ->assertSee('>SPX Instant / Sameday</option>', false)
+        ->assertSee('>J&amp;T Cargo</option>', false)
+        ->assertDontSee('>Reguler</option>', false)
+        ->assertDontSee('>JNE</option>', false)
+        ->assertDontSee('>Instant</option>', false);
+});
+
 it('shows distinct composite shipping agents in kurir dropdown', function () {
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
