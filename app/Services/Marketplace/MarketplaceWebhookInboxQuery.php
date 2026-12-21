@@ -197,9 +197,7 @@ class MarketplaceWebhookInboxQuery
             $this->listStatusFilter->applyToOrdersQuery($query, $filters, $filters['channel'], false);
         }
 
-        if (filled($filters['shipping_agent'] ?? null)) {
-            $query->where('shipping_agent', $filters['shipping_agent']);
-        }
+        $this->applyShippingAgentFilter($query, $filters['shipping_agent'] ?? null);
 
         if (filled($filters['awb_state'] ?? null)) {
             $this->awbStateOrderFilter->apply($query, $filters['awb_state']);
@@ -239,9 +237,7 @@ class MarketplaceWebhookInboxQuery
         $this->applyOrderRef($query, $filtersWithoutOps);
         $this->applyTracking($query, $filtersWithoutOps);
 
-        if (filled($filtersWithoutOps['shipping_agent'] ?? null)) {
-            $query->where('shipping_agent', $filtersWithoutOps['shipping_agent']);
-        }
+        $this->applyShippingAgentFilter($query, $filtersWithoutOps['shipping_agent'] ?? null);
 
         if (filled($filtersWithoutOps['awb_state'] ?? null)) {
             $this->awbStateOrderFilter->apply($query, $filtersWithoutOps['awb_state']);
@@ -291,6 +287,33 @@ class MarketplaceWebhookInboxQuery
         });
 
         return $this->kurirFilterCatalog->optionsForDropdown($distinctFromDb);
+    }
+
+    /**
+     * Jubelio-style invoice search: order_ref only → skip ops tab. Explicit ops_bucket / status[] → keep ops filter.
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    private function applyShippingAgentFilter(Builder $query, mixed $shippingAgent): void
+    {
+        if (! filled($shippingAgent)) {
+            return;
+        }
+
+        $values = $this->kurirFilterCatalog->sqlMatchValuesForFilter((string) $shippingAgent);
+        if ($values === []) {
+            $query->where('shipping_agent', (string) $shippingAgent);
+
+            return;
+        }
+
+        if (count($values) === 1) {
+            $query->where('shipping_agent', $values[0]);
+
+            return;
+        }
+
+        $query->whereIn('shipping_agent', $values);
     }
 
     /**

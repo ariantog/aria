@@ -17,10 +17,9 @@ class OmnichannelKurirFilterCatalog
         'J&T Express Hemat',
         'JNE Reguler',
         'JNE Express',
-        'JNE Expres',
         'JNE YES',
         'JNE Cargo',
-        'JNT Reguler',
+        'J&T Reguler',
         'JTR',
         'IDX',
         'Paxel',
@@ -39,6 +38,7 @@ class OmnichannelKurirFilterCatalog
 
     public function __construct(
         private MarketplaceShippingAgentResolver $shippingAgentResolver,
+        private OmnichannelKurirShippingAgentCanonical $kurirCanonical,
     ) {}
 
     /**
@@ -50,13 +50,15 @@ class OmnichannelKurirFilterCatalog
     {
         $configured = config('marketplace.kurir_filter_catalog');
         if (is_array($configured) && $configured !== []) {
-            return array_values(array_filter(array_map(
+            $labels = array_values(array_filter(array_map(
                 static fn ($label) => trim((string) $label),
                 $configured,
             ), static fn (string $label) => $label !== ''));
+        } else {
+            $labels = self::DEFAULT_LABELS;
         }
 
-        return self::DEFAULT_LABELS;
+        return $this->kurirCanonical->dedupeLabelsPreservingOrder($labels);
     }
 
     /**
@@ -66,7 +68,10 @@ class OmnichannelKurirFilterCatalog
     public function optionsForDropdown(array $distinctFromDatabase): array
     {
         $canonical = $this->canonicalLabels();
-        $canonicalLookup = array_fill_keys($canonical, true);
+        $canonicalKeys = [];
+        foreach ($canonical as $label) {
+            $canonicalKeys[$this->kurirCanonical->dedupeKey($label)] = true;
+        }
 
         $extras = [];
         foreach ($distinctFromDatabase as $label) {
@@ -77,13 +82,33 @@ class OmnichannelKurirFilterCatalog
             if ($this->shippingAgentResolver->storedLabelLooksIncomplete($label)) {
                 continue;
             }
-            if (! isset($canonicalLookup[$label])) {
-                $extras[] = $label;
+
+            $normalized = $this->kurirCanonical->canonicalLabel($label);
+            $key = $this->kurirCanonical->dedupeKey($normalized);
+            if (isset($canonicalKeys[$key])) {
+                continue;
+            }
+
+            if (! isset($extras[$key])) {
+                $extras[$key] = $normalized;
             }
         }
 
-        sort($extras, SORT_NATURAL | SORT_FLAG_CASE);
+        $extraList = array_values($extras);
+        sort($extraList, SORT_NATURAL | SORT_FLAG_CASE);
 
-        return array_values(array_merge($canonical, $extras));
+        return array_values(array_merge($canonical, $extraList));
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function sqlMatchValuesForFilter(?string $selected): array
+    {
+        if ($selected === null || trim($selected) === '') {
+            return [];
+        }
+
+        return $this->kurirCanonical->filterMatchValues($selected);
     }
 }

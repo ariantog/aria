@@ -10,7 +10,8 @@ it('normalizes carrier plus service for filter labels', function () {
         ->and($resolver->normalizeForFilter('J&T Cargo'))->toBe('J&T Cargo')
         ->and($resolver->normalizeForFilter('SPX Instant'))->toBe('SPX Instant / Sameday')
         ->and($resolver->normalizeForFilter('Anteraja Sameday'))->toBe('Anteraja Sameday')
-        ->and($resolver->normalizeForFilter('JNE Expres'))->toBe('JNE Expres')
+        ->and($resolver->normalizeForFilter('JNE Expres'))->toBe('JNE Express')
+        ->and($resolver->normalizeForFilter('JNT Reguler'))->toBe('J&T Reguler')
         ->and($resolver->normalizeForFilter('IDX'))->toBe('IDX')
         ->and($resolver->normalizeForFilter('Paxel'))->toBe('Paxel');
 });

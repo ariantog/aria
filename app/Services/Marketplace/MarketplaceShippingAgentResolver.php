@@ -7,6 +7,9 @@ namespace App\Services\Marketplace;
  */
 class MarketplaceShippingAgentResolver
 {
+    public function __construct(
+        private OmnichannelKurirShippingAgentCanonical $kurirCanonical,
+    ) {}
     /** @var list<string> */
     private const GENERIC_SERVICE_TOKENS = [
         'reguler', 'regular', 'reg', 'standar', 'standard', 'economy', 'ekonomis', 'eco',
@@ -230,31 +233,33 @@ class MarketplaceShippingAgentResolver
         }
 
         if (str_contains(strtolower($raw), 'belum alokasi')) {
-            return $this->titleCaseCourierLabel($raw);
+            return $this->kurirCanonical->canonicalLabel($this->titleCaseCourierLabel($raw));
         }
 
         $parsed = $this->parseCourierParts($raw);
         if ($parsed['carrier'] === 'SPX Instant / Sameday') {
-            return 'SPX Instant / Sameday';
+            return $this->kurirCanonical->canonicalLabel('SPX Instant / Sameday');
         }
 
         if ($parsed['carrier'] !== null && $parsed['service'] !== null) {
-            return $this->titleCaseCourierLabel($parsed['carrier'].' '.$parsed['service']);
+            return $this->kurirCanonical->canonicalLabel(
+                $this->titleCaseCourierLabel($parsed['carrier'].' '.$parsed['service']),
+            );
         }
 
         if ($parsed['carrier'] !== null) {
-            return $this->titleCaseCourierLabel($parsed['carrier']);
+            return $this->kurirCanonical->canonicalLabel($this->titleCaseCourierLabel($parsed['carrier']));
         }
 
         if ($this->looksLikeCompleteOpsLabel($raw)) {
-            return $this->titleCaseCourierLabel($raw);
+            return $this->kurirCanonical->canonicalLabel($this->titleCaseCourierLabel($raw));
         }
 
         if ($parsed['service'] !== null && $this->isGenericServiceToken($parsed['service'])) {
-            return $this->titleCaseCourierLabel($parsed['service']);
+            return $this->kurirCanonical->canonicalLabel($this->titleCaseCourierLabel($parsed['service']));
         }
 
-        return $this->titleCaseCourierLabel($raw);
+        return $this->kurirCanonical->canonicalLabel($this->titleCaseCourierLabel($raw));
     }
 
     public function normalizeFilterParam(?string $value): ?string
@@ -562,13 +567,15 @@ class MarketplaceShippingAgentResolver
             '/\bsicepat\s+ekonomis\b/i' => ['SiCepat Ekonomis', null],
             '/\bsicepat\s+reg(?:uler)?\b/i' => ['SiCepat Reg', null],
             '/\bsicepat\b/i' => ['SiCepat', null],
-            '/\bjne\s+expres\b/i' => ['JNE Expres', null],
-            '/\bjne\s+express\b/i' => ['JNE Express', null],
+            '/\bjne\s+expres(?:s)?\b/i' => ['JNE Express', null],
             '/\bjne\s+reg(?:ular|uler)?\b/i' => ['JNE Reguler', null],
             '/\bjne\s+yes\b/i' => ['JNE YES', null],
             '/\bjne\s+cargo\b/i' => ['JNE Cargo', null],
             '/\bjne\b/i' => ['JNE', null],
-            '/\bjnt\s+reg(?:ular|uler)?\b/i' => ['JNT Reguler', null],
+            '/\bj\s*&\s*t\s+reg(?:ular|uler)?\b/i' => ['J&T Reguler', null],
+            '/\bjnt\s+reg(?:ular|uler)?\b/i' => ['J&T Reguler', null],
+            '/\bjnt\s+express\b/i' => ['J&T Express', null],
+            '/\bjnt\s+cargo\b/i' => ['J&T Cargo', null],
             '/\bjnt\b/i' => ['JNT', null],
             '/\bgrabexpress\s+instant\b/i' => ['GrabExpress Instant', null],
             '/\bgosend\s+instant\b/i' => ['GoSend Instant', null],
@@ -625,7 +632,7 @@ class MarketplaceShippingAgentResolver
 
         $needles = [
             'j&t cargo', 'j&t express', 'spx instant', 'anteraja sameday', 'anteraja economy',
-            'sicepat ekonomis', 'jne expres', 'jne express', 'jne reguler', 'jnt reguler',
+            'sicepat ekonomis', 'jne express', 'jne reguler', 'j&t reguler',
             'grabexpress', 'gosend', 'ninja van', 'paxel', '/ sameday',
         ];
         foreach ($needles as $needle) {
