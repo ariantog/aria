@@ -9,7 +9,8 @@ it('includes canonical kurir labels in fixed ops order', function () {
     $catalog = app(OmnichannelKurirFilterCatalog::class);
     $labels = $catalog->canonicalLabels();
 
-    expect($labels)->toContain('JNE Reguler', 'JNT Reguler', 'SPX Instant / Sameday', 'J&T Cargo')
+    expect($labels)->toContain('JNE Reguler', 'J&T Reguler', 'SPX Instant / Sameday', 'J&T Cargo')
+        ->and($labels)->not->toContain('JNE Expres', 'JNT Reguler')
         ->and($labels[0])->toBe('SPX')
         ->and(array_search('JNE Reguler', $labels, true))->toBeLessThan(array_search('SiCepat', $labels, true));
 });

@@ -59,6 +59,102 @@ it('filters current orders by shipping_agent', function () {
         ->and($refs)->not->toContain('KURIR-JNT-2');
 });
 
+it('filters by canonical J&T Reguler including legacy JNT Reguler rows', function () {
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => 'KURIR-JNT-Legacy',
+        'order_status' => 'AWAITING_COLLECTION',
+        'shipping_agent' => 'JNT Reguler',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'KURIR-JNT-Other',
+        'order_status' => 'PROCESSED',
+        'shipping_agent' => 'JNE Express',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+    $request = Request::create('/omnichannel/orders', 'GET', [
+        'view' => 'orders',
+        'ops_bucket' => 'all',
+        'shipping_agent' => 'J&T Reguler',
+        'date_from' => now()->subDays(14)->toDateString(),
+        'date_to' => now()->toDateString(),
+    ]);
+    $filters = $inbox->parseFilters($request);
+    $refs = $inbox->ordersQuery($filters, $this->user)->pluck('order_ref')->all();
+
+    expect($refs)->toContain('KURIR-JNT-Legacy')
+        ->and($refs)->not->toContain('KURIR-JNT-Other');
+});
+
+it('filters by canonical JNE Express including typo JNE Expres rows', function () {
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'KURIR-JNE-TYPO',
+        'order_status' => 'PROCESSED',
+        'shipping_agent' => 'JNE Expres',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+    $request = Request::create('/omnichannel/orders', 'GET', [
+        'view' => 'orders',
+        'ops_bucket' => 'all',
+        'shipping_agent' => 'JNE Express',
+        'date_from' => now()->subDays(14)->toDateString(),
+        'date_to' => now()->toDateString(),
+    ]);
+    $filters = $inbox->parseFilters($request);
+    $refs = $inbox->ordersQuery($filters, $this->user)->pluck('order_ref')->all();
+
+    expect($refs)->toContain('KURIR-JNE-TYPO');
+});
+
+it('filters by canonical SiCepat Reg including Sicepat Reg rows', function () {
+    createMarketplaceChannelOrder([
+        'channel' => 'tokopedia',
+        'order_ref' => 'KURIR-SICEPAT-REG-A',
+        'order_status' => 'PROCESSED',
+        'shipping_agent' => 'SiCepat Reg',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tokopedia',
+        'order_ref' => 'KURIR-SICEPAT-REG-B',
+        'order_status' => 'PROCESSED',
+        'shipping_agent' => 'Sicepat Reg',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    $inbox = app(MarketplaceWebhookInboxQuery::class);
+    $request = Request::create('/omnichannel/orders', 'GET', [
+        'view' => 'orders',
+        'ops_bucket' => 'all',
+        'shipping_agent' => 'SiCepat Reg',
+        'date_from' => now()->subDays(14)->toDateString(),
+        'date_to' => now()->toDateString(),
+    ]);
+    $filters = $inbox->parseFilters($request);
+    $refs = $inbox->ordersQuery($filters, $this->user)->pluck('order_ref')->all();
+
+    expect($refs)->toContain('KURIR-SICEPAT-REG-A', 'KURIR-SICEPAT-REG-B');
+});
+
 it('shows full kurir catalog even when no orders match the date window', function () {
     $this->actingAs($this->user)
         ->get(route('omnichannel.orders.index', [
