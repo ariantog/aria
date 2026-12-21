@@ -276,12 +276,29 @@ class OmnichannelPostSellLineResolver
             if ($sku === '' || $qty <= 0) {
                 continue;
             }
-            $out[] = [
+            $line = [
                 'sku' => $sku,
                 'qty' => $qty,
                 'amount' => null,
                 'item_id' => (int) $row->item_id,
             ];
+
+            if ($item !== null) {
+                if ((int) ($item->shopee_item_id ?? 0) > 0) {
+                    $line['shopee_item_id'] = (int) $item->shopee_item_id;
+                }
+                if ((int) ($item->shopee_model_id ?? 0) > 0) {
+                    $line['shopee_model_id'] = (int) $item->shopee_model_id;
+                }
+                if (trim((string) ($item->tiktok_shop_product_id ?? '')) !== '') {
+                    $line['tiktok_shop_product_id'] = (string) $item->tiktok_shop_product_id;
+                }
+                if (trim((string) ($item->tiktok_shop_sku_id ?? '')) !== '') {
+                    $line['tiktok_shop_sku_id'] = (string) $item->tiktok_shop_sku_id;
+                }
+            }
+
+            $out[] = $line;
         }
 
         return $out;
