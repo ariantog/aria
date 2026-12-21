@@ -56,7 +56,9 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
             'awb_requested' => filled($orderRow->awb_document_requested_at ?? null)
                 || filled($orderRow->awb_document_ready_at ?? null),
             'ready_to_ship_cleared' => filled($orderRow->ready_to_ship_cleared_at ?? null),
+            'courier_handoff_eligible' => $readyToShipClearService->qualifiesForClear($orderRow),
             'legacy_courier_handoff_eligible' => $readyToShipClearService->qualifiesForLegacyCourierHandoff($orderRow),
+            'commerce_platform' => strtoupper(trim((string) ($orderRow->commerce_platform ?? ''))),
             'ops_bucket_code' => (string) ($orderRow->ops_bucket_code ?? ''),
             'mark_finished_eligible' => $markFinishedService->canMarkFinished($orderRow),
             'ops_manually_finished' => filled($orderRow->ops_manually_finished_at ?? null),
@@ -109,14 +111,28 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
          rowAwbSelectable(row) {
              return this.canReprintAwb || !row.awb_printed;
          },
+         rowCourierHandoffEligible(row) {
+             return !!row.courier_handoff_eligible;
+         },
+         rowBulkSelectable(row) {
+             return this.rowAwbSelectable(row) || this.rowCourierHandoffEligible(row);
+         },
+         rowCheckboxTitle(channel, orderRef) {
+             const row = this.rowFromPage(channel, orderRef);
+             if (!row || !row.awb_printed || this.canReprintAwb) {
+                 return '';
+             }
+             if (this.rowCourierHandoffEligible(row)) {
+                 return 'AWB sudah dicetak — masih bisa tandai diserahkan kurir';
+             }
+
+             return 'AWB sudah dicetak — hubungi admin untuk cetak ulang';
+         },
          rowMarkReadyEligible(row) {
              return row.channel === 'shopee' && row.awb_requested && !row.awb_scanned;
          },
          rowClearReadyToShipEligible(row) {
-             if (row.ready_to_ship_cleared) {
-                 return false;
-             }
-             return row.channel === 'shopee' || row.channel === 'tiktok';
+             return this.rowCourierHandoffEligible(row);
          },
          rowMarkFinishedEligible(row) {
              return this.canMarkFinished && row.mark_finished_eligible && !row.ops_manually_finished;
@@ -136,7 +152,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
          },
          toggleRowSelection(channel, orderRef) {
              const row = this.rowFromPage(channel, orderRef);
-             if (!row || !this.rowAwbSelectable(row)) {
+             if (!row || !this.rowBulkSelectable(row)) {
                  return;
              }
              const k = this.selectionKey(row);
@@ -150,7 +166,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
              return Object.keys(this.selected).length;
          },
          selectablePageRows() {
-             return this.pageRows.filter((row) => this.rowAwbSelectable(row));
+             return this.pageRows.filter((row) => this.rowBulkSelectable(row));
          },
          allPageSelected() {
              const selectable = this.selectablePageRows();
@@ -252,7 +268,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
              const notEligible = rows.filter((row) => !this.rowClearReadyToShipEligible(row));
              if (notEligible.length > 0) {
                  const ok = confirm(
-                     notEligible.length + ' order tidak di tab Siap kirim Shopee — akan dilewati. Lanjut?',
+                     notEligible.length + ' order tidak didukung untuk penyerahan kurir (batal/belum bayar) — akan dilewati. Lanjut?',
                  );
                  if (!ok) {
                      return;
@@ -637,7 +653,7 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             class="{{ $formControlClassSm }} border-indigo-600 bg-white px-3 font-semibold text-indigo-700 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"
                             data-testid="omnichannel-clear-ready-to-ship-button"
                             :disabled="selectedCount() === 0 || awbClearingReadyToShip"
-                            title="Shopee — tab Siap kirim, sudah discan">
+                            title="Shopee / TikTok / Tokopedia — tandai diserahkan kurir (tanpa syarat AWB)">
                         <span x-show="awbClearingReadyToShip" x-cloak>Memproses…</span>
                         <span x-show="!awbClearingReadyToShip" x-cloak>Sudah diserahkan kurir</span>
                     </button>
@@ -866,10 +882,8 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                    data-testid="omnichannel-awb-row-{{ $row->id }}"
                                    :checked="isRowSelected(@js($row->channel), @js($row->order_ref))"
                                    @change="toggleRowSelection(@js($row->channel), @js($row->order_ref))"
-                                   x-bind:disabled="!canReprintAwb && @js($awbAlreadyPrinted)"
-                                   @if($awbAlreadyPrinted && !($canReprintAwb ?? false))
-                                   title="AWB sudah dicetak — hubungi admin untuk cetak ulang"
-                                   @endif
+                                   x-bind:disabled="!rowBulkSelectable(rowFromPage(@js($row->channel), @js($row->order_ref)))"
+                                   x-bind:title="rowCheckboxTitle(@js($row->channel), @js($row->order_ref))"
                                    aria-label="Pilih order {{ $row->order_ref }}">
                         </td>
                         <td class="{{ $td }}">

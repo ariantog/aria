@@ -732,6 +732,77 @@ it('clears stale tokopedia awaiting collection without scan to in_transit', func
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
 });
 
+it('bulk handoffs tiktok awaiting shipment with awb printed and partial resi like production gojek row', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => '587641397936358981',
+        'shop_ref' => 'shop-tt-citos',
+        'order_status' => 'AWAITING_SHIPMENT',
+        'shipping_agent' => 'GoSend Instant',
+        'tracking_number' => 'GK-1-9019829289',
+        'awb_printed_at' => now()->subHours(4),
+        'awb_document_requested_at' => now()->subHours(5),
+        'awb_document_ready_at' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update([
+        'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+    ]);
+
+    $clearService = app(OmnichannelReadyToShipClearService::class);
+    expect($clearService->qualifiesForClear($order->fresh()))->toBeTrue();
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.bulk-clear-ready-to-ship'), [
+            'rows' => [
+                ['channel' => 'tiktok', 'order_ref' => '587641397936358981', 'shop_ref' => 'shop-tt-citos'],
+            ],
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('success')
+        ->assertSessionMissing('warning');
+
+    $order->refresh();
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    expect($order->ready_to_ship_cleared_at)->not->toBeNull()
+        ->and($ops->resolveOpsBucketCodeForOrder($order))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
+});
+
+it('bulk handoffs tiktok row already marked dalam pengiriman without awb download errors', function () {
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => '587641397936358981',
+        'shop_ref' => 'shop-tt-citos',
+        'order_status' => 'AWAITING_SHIPMENT',
+        'tracking_number' => 'GK-1-9019829289',
+        'ready_to_ship_cleared_at' => now()->subHour(),
+        'ready_to_ship_cleared_by' => $user->id,
+        'awb_printed_at' => now()->subHours(2),
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.bulk-clear-ready-to-ship'), [
+            'rows' => [
+                ['channel' => 'tiktok', 'order_ref' => '587641397936358981'],
+            ],
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    expect($order->fresh()->ready_to_ship_cleared_at)->not->toBeNull();
+});
+
 it('keeps completed bucket when handoff repeated on completed platform status', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('omnichannel-orders');
