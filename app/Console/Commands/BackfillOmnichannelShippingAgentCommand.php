@@ -6,7 +6,7 @@ use App\Models\MarketplaceChannelOrder;
 use App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceShippingAgentResolver;
-use App\Services\Marketplace\OmnichannelKurirShippingAgentCanonical;
+use App\Services\Marketplace\OmnichannelCourierMapping;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Schema;
 
@@ -16,7 +16,7 @@ class BackfillOmnichannelShippingAgentCommand extends Command
                             {--limit=50 : Max rows to enrich}
                             {--order= : Single order_ref}
                             {--incomplete : Re-resolve rows with bare Reguler/JNE/JNT shipping_agent from shadow first}
-                            {--canonicalize-aliases : Rewrite known legacy spellings (JNE Expres, JNT Reguler, Sicepat Reg) to canonical labels}';
+                            {--canonicalize-aliases : Rewrite shipping_agent to display labels from config/omnichannel_courier_mapping.php}';
 
     protected $description = 'Re-run detail enrich for channel orders missing or incomplete shipping_agent (mapped shop_ref required)';
 
@@ -24,7 +24,7 @@ class BackfillOmnichannelShippingAgentCommand extends Command
         MarketplaceChannelOrderDetailEnricher $enricher,
         MarketplaceChannelOrderWarehousePersist $persist,
         MarketplaceShippingAgentResolver $resolver,
-        OmnichannelKurirShippingAgentCanonical $kurirCanonical,
+        OmnichannelCourierMapping $courierMapping,
     ): int {
         if (! Schema::hasTable('marketplace_channel_orders')
             || ! Schema::hasColumn('marketplace_channel_orders', 'shipping_agent')) {
@@ -43,7 +43,7 @@ class BackfillOmnichannelShippingAgentCommand extends Command
 
                 return self::FAILURE;
             }
-            $this->refreshShippingAgentForOrder($order, $enricher, $persist, $resolver, $kurirCanonical);
+            $this->refreshShippingAgentForOrder($order, $enricher, $persist, $resolver, $courierMapping);
 
             return self::SUCCESS;
         }
@@ -75,9 +75,9 @@ class BackfillOmnichannelShippingAgentCommand extends Command
             $improved = 0;
             foreach ($rows as $order) {
                 $before = trim((string) ($order->shipping_agent ?? ''));
-                $canonical = $kurirCanonical->canonicalLabel($before);
-                if ($canonical !== '' && $canonical !== $before) {
-                    $order->shipping_agent = mb_substr($canonical, 0, 64);
+                $display = $courierMapping->displayLabel($before);
+                if ($display !== '' && $display !== $before && $courierMapping->isKnown($before)) {
+                    $order->shipping_agent = mb_substr($display, 0, 64);
                     $order->save();
                     $improved++;
                 }
@@ -96,7 +96,7 @@ class BackfillOmnichannelShippingAgentCommand extends Command
             }
 
             $before = trim((string) ($order->shipping_agent ?? ''));
-            $this->refreshShippingAgentForOrder($order, $enricher, $persist, $resolver, $kurirCanonical);
+            $this->refreshShippingAgentForOrder($order, $enricher, $persist, $resolver, $courierMapping);
             $after = trim((string) ($order->fresh()->shipping_agent ?? ''));
             if ($after !== '' && $after !== $before) {
                 $improved++;
@@ -113,11 +113,11 @@ class BackfillOmnichannelShippingAgentCommand extends Command
         MarketplaceChannelOrderDetailEnricher $enricher,
         MarketplaceChannelOrderWarehousePersist $persist,
         MarketplaceShippingAgentResolver $resolver,
-        OmnichannelKurirShippingAgentCanonical $kurirCanonical,
+        OmnichannelCourierMapping $courierMapping,
     ): void {
         $fromStored = $persist->resolveShippingAgentFromStoredPayload($order);
         if (filled($fromStored) && $resolver->shouldReplaceStoredAgent($order->shipping_agent, $fromStored)) {
-            $order->shipping_agent = mb_substr($kurirCanonical->canonicalLabel($fromStored), 0, 64);
+            $order->shipping_agent = mb_substr($courierMapping->displayLabel($fromStored), 0, 64);
             $order->save();
             $this->line($order->order_ref.' ← shadow '.$order->shipping_agent);
 
@@ -127,9 +127,9 @@ class BackfillOmnichannelShippingAgentCommand extends Command
         $enricher->enrichOrder($order);
         $fresh = $order->fresh();
         if ($fresh !== null && filled($fresh->shipping_agent ?? null)) {
-            $canonical = $kurirCanonical->canonicalLabel((string) $fresh->shipping_agent);
-            if ($canonical !== (string) $fresh->shipping_agent) {
-                $fresh->shipping_agent = mb_substr($canonical, 0, 64);
+            $display = $courierMapping->displayLabel((string) $fresh->shipping_agent);
+            if ($display !== (string) $fresh->shipping_agent) {
+                $fresh->shipping_agent = mb_substr($display, 0, 64);
                 $fresh->save();
             }
         }

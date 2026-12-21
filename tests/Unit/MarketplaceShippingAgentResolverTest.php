@@ -1,6 +1,9 @@
 <?php
 
 use App\Services\Marketplace\MarketplaceShippingAgentResolver;
+use Tests\TestCase;
+
+uses(TestCase::class);
 
 it('normalizes carrier plus service for filter labels', function () {
     $resolver = app(MarketplaceShippingAgentResolver::class);

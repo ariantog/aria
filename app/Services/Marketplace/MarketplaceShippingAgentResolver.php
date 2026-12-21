@@ -8,7 +8,7 @@ namespace App\Services\Marketplace;
 class MarketplaceShippingAgentResolver
 {
     public function __construct(
-        private OmnichannelKurirShippingAgentCanonical $kurirCanonical,
+        private OmnichannelCourierMapping $courierMapping,
     ) {}
     /** @var list<string> */
     private const GENERIC_SERVICE_TOKENS = [
@@ -233,33 +233,33 @@ class MarketplaceShippingAgentResolver
         }
 
         if (str_contains(strtolower($raw), 'belum alokasi')) {
-            return $this->kurirCanonical->canonicalLabel($this->titleCaseCourierLabel($raw));
+            return $this->courierMapping->displayLabel($this->titleCaseCourierLabel($raw));
         }
 
         $parsed = $this->parseCourierParts($raw);
         if ($parsed['carrier'] === 'SPX Instant / Sameday') {
-            return $this->kurirCanonical->canonicalLabel('SPX Instant / Sameday');
+            return $this->courierMapping->displayLabel('SPX Instant / Sameday');
         }
 
         if ($parsed['carrier'] !== null && $parsed['service'] !== null) {
-            return $this->kurirCanonical->canonicalLabel(
+            return $this->courierMapping->displayLabel(
                 $this->titleCaseCourierLabel($parsed['carrier'].' '.$parsed['service']),
             );
         }
 
         if ($parsed['carrier'] !== null) {
-            return $this->kurirCanonical->canonicalLabel($this->titleCaseCourierLabel($parsed['carrier']));
+            return $this->courierMapping->displayLabel($this->titleCaseCourierLabel($parsed['carrier']));
         }
 
         if ($this->looksLikeCompleteOpsLabel($raw)) {
-            return $this->kurirCanonical->canonicalLabel($this->titleCaseCourierLabel($raw));
+            return $this->courierMapping->displayLabel($this->titleCaseCourierLabel($raw));
         }
 
         if ($parsed['service'] !== null && $this->isGenericServiceToken($parsed['service'])) {
-            return $this->kurirCanonical->canonicalLabel($this->titleCaseCourierLabel($parsed['service']));
+            return $this->courierMapping->displayLabel($this->titleCaseCourierLabel($parsed['service']));
         }
 
-        return $this->kurirCanonical->canonicalLabel($this->titleCaseCourierLabel($raw));
+        return $this->courierMapping->displayLabel($this->titleCaseCourierLabel($raw));
     }
 
     public function normalizeFilterParam(?string $value): ?string

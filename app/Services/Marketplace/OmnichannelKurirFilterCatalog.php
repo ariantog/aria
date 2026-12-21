@@ -3,62 +3,23 @@
 namespace App\Services\Marketplace;
 
 /**
- * Complete Kurir filter labels for Current orders (ops shipment buckets + DB extras).
+ * Kurir filter options for Current orders (config map + unknown DB extras).
  */
 class OmnichannelKurirFilterCatalog
 {
-    /** @var list<string> */
-    private const DEFAULT_LABELS = [
-        'SPX',
-        'SPX Express',
-        'SPX Instant / Sameday',
-        'J&T Express',
-        'J&T Cargo',
-        'J&T Express Hemat',
-        'JNE Reguler',
-        'JNE Express',
-        'JNE YES',
-        'JNE Cargo',
-        'J&T Reguler',
-        'JTR',
-        'IDX',
-        'Paxel',
-        'Anteraja',
-        'Anteraja Reguler',
-        'Anteraja Economy',
-        'Anteraja Sameday',
-        'SiCepat',
-        'SiCepat Reg',
-        'SiCepat Ekonomis',
-        'GoSend Instant',
-        'GrabExpress Instant',
-        'Ninja Van',
-        'Reguler (Belum Alokasi)',
-    ];
-
     public function __construct(
         private MarketplaceShippingAgentResolver $shippingAgentResolver,
-        private OmnichannelKurirShippingAgentCanonical $kurirCanonical,
+        private OmnichannelCourierMapping $courierMapping,
     ) {}
 
     /**
-     * Ops-aligned catalog (config override optional).
+     * Ops Kurir entries from config map (`in_filter` order).
      *
      * @return list<string>
      */
     public function canonicalLabels(): array
     {
-        $configured = config('marketplace.kurir_filter_catalog');
-        if (is_array($configured) && $configured !== []) {
-            $labels = array_values(array_filter(array_map(
-                static fn ($label) => trim((string) $label),
-                $configured,
-            ), static fn (string $label) => $label !== ''));
-        } else {
-            $labels = self::DEFAULT_LABELS;
-        }
-
-        return $this->kurirCanonical->dedupeLabelsPreservingOrder($labels);
+        return $this->courierMapping->filterCatalogLabels();
     }
 
     /**
@@ -70,7 +31,7 @@ class OmnichannelKurirFilterCatalog
         $canonical = $this->canonicalLabels();
         $canonicalKeys = [];
         foreach ($canonical as $label) {
-            $canonicalKeys[$this->kurirCanonical->dedupeKey($label)] = true;
+            $canonicalKeys[$this->courierMapping->dedupeKey($label)] = true;
         }
 
         $extras = [];
@@ -83,8 +44,12 @@ class OmnichannelKurirFilterCatalog
                 continue;
             }
 
-            $normalized = $this->kurirCanonical->canonicalLabel($label);
-            $key = $this->kurirCanonical->dedupeKey($normalized);
+            if ($this->courierMapping->isKnown($label)) {
+                continue;
+            }
+
+            $normalized = $this->courierMapping->displayLabel($label);
+            $key = $this->courierMapping->dedupeKey($normalized);
             if (isset($canonicalKeys[$key])) {
                 continue;
             }
@@ -109,6 +74,6 @@ class OmnichannelKurirFilterCatalog
             return [];
         }
 
-        return $this->kurirCanonical->filterMatchValues($selected);
+        return $this->courierMapping->filterMatchValues($selected);
     }
 }

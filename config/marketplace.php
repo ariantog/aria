@@ -175,7 +175,7 @@ return [
     ],
 
     /**
-     * Current orders Kurir filter — built-in ops catalog when empty; set a non-empty list to override labels/order.
+     * @deprecated Kurir catalog and aliases live in config/omnichannel_courier_mapping.php
      *
      * @var list<string>
      */
