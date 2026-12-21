@@ -59,7 +59,7 @@ it('clears awb requested when tiktok minta awb prepare fails', function () {
         'order_ref' => $orderId,
         'shop_ref' => 'test-shop-cipher',
         'order_status' => 'AWAITING_COLLECTION',
-        'tracking_number' => 'JY2442768540',
+        'tracking_number' => null,
         'last_event_at' => now(),
         'first_received_at' => now()->subDay(),
     ]);

@@ -107,7 +107,25 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
          awbMarkingReady: false,
          awbClearingReadyToShip: false,
          markingOrderFinished: false,
+         awbRequestSafetyTimer: null,
          selected: {},
+         init() {
+             this.resetAwbToolbarBusy();
+             window.addEventListener('pageshow', () => {
+                 this.resetAwbToolbarBusy();
+             });
+         },
+         resetAwbToolbarBusy() {
+             if (this.awbRequestSafetyTimer !== null) {
+                 window.clearTimeout(this.awbRequestSafetyTimer);
+                 this.awbRequestSafetyTimer = null;
+             }
+             this.awbRequesting = false;
+             this.awbPrinting = false;
+             this.awbMarkingReady = false;
+             this.awbClearingReadyToShip = false;
+             this.markingOrderFinished = false;
+         },
          rowAwbSelectable(row) {
              return this.canReprintAwb || !row.awb_printed;
          },
@@ -213,7 +231,15 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
              if (!form || !this.appendAwbRowsToForm(form)) {
                  return;
              }
+             this.resetAwbToolbarBusy();
              this.awbRequesting = true;
+             if (this.awbRequestSafetyTimer !== null) {
+                 window.clearTimeout(this.awbRequestSafetyTimer);
+             }
+             this.awbRequestSafetyTimer = window.setTimeout(() => {
+                 this.awbRequesting = false;
+                 this.awbRequestSafetyTimer = null;
+             }, 120000);
              form.submit();
          },
          submitAwbDownload(e) {
@@ -612,9 +638,8 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             @click="submitAwbRequest($event)"
                             class="{{ $formControlClassSm }} border-indigo-600 bg-indigo-600 px-3 font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
                             data-testid="omnichannel-awb-request-button"
-                            :disabled="selectedCount() === 0 || awbRequesting">
-                        <span x-show="awbRequesting" x-cloak>Memproses…</span>
-                        <span x-show="!awbRequesting" x-cloak>Minta AWB</span>
+                            :disabled="selectedCount() === 0 || awbRequesting"
+                            x-text="awbRequesting ? 'Memproses…' : 'Minta AWB'">
                     </button>
                 </form>
                 <form method="post"

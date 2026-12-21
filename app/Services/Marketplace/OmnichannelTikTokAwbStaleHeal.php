@@ -13,6 +13,7 @@ class OmnichannelTikTokAwbStaleHeal
 {
     /** @var list<string> */
     public const HEAL_ORDER_STATUSES = [
+        'AWAITING_SHIPMENT',
         'AWAITING_COLLECTION',
         'PARTIALLY_SHIPPING',
         'IN_TRANSIT',
@@ -141,7 +142,9 @@ class OmnichannelTikTokAwbStaleHeal
             return false;
         }
 
-        return $this->statusEligibleForHeal((string) ($order->order_status ?? ''));
+        $status = strtoupper(trim((string) ($order->order_status ?? '')));
+
+        return $this->statusEligibleForHeal($status);
     }
 
     /**
