@@ -20,6 +20,7 @@ class MarketplaceWebhookInboxQuery
         protected OmnichannelUserWarehouseScope $warehouseScope,
         protected OmnichannelSellPostOrderFilter $sellPostOrderFilter,
         protected MarketplaceShippingAgentResolver $shippingAgentResolver,
+        protected OmnichannelKurirFilterCatalog $kurirFilterCatalog,
         protected OmnichannelAwbStateOrderFilter $awbStateOrderFilter,
         protected OmnichannelOrdersListStatusFilter $listStatusFilter,
     ) {}
@@ -265,7 +266,7 @@ class MarketplaceWebhookInboxQuery
         $ttl = max(30, (int) config('marketplace.dashboard_cache.shop_warehouse_resolver_ttl_seconds', 120));
         $cacheKey = self::SHIPPING_AGENTS_CACHE_PREFIX.$this->shippingAgentsFingerprint($filters);
 
-        return Cache::remember($cacheKey, $ttl, function () use ($filters, $viewer): array {
+        $distinctFromDb = Cache::remember($cacheKey, $ttl, function () use ($filters, $viewer): array {
             $scoped = $filters;
             $scoped['shipping_agent'] = null;
             $scoped['ops_bucket'] = null;
@@ -288,6 +289,8 @@ class MarketplaceWebhookInboxQuery
                 ->values()
                 ->all();
         });
+
+        return $this->kurirFilterCatalog->optionsForDropdown($distinctFromDb);
     }
 
     /**
