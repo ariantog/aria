@@ -27,7 +27,7 @@ it('marks tiktok gojek awaiting shipment ready when platform never returns doc_u
         'tiktok_shop.api_base_url' => 'https://open-api.tiktokglobalshop.com',
         'tiktok_shop.order_api_version' => '202507',
         'tiktok_shop.fulfillment_api_version' => '202309',
-        'tiktok_shop.awb_document_poll_seconds' => 1,
+        'tiktok_shop.awb_prepare_poll_seconds' => 1,
         'tiktok_shop.awb_fallback_integrated_label' => true,
     ]);
 

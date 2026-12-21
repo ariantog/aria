@@ -181,6 +181,11 @@ return [
      */
     'kurir_filter_catalog' => [],
 
+    /** Synchronous Minta AWB POST must finish before Nginx/Cloudflare (~30–60s). */
+    'awb_prepare' => [
+        'max_request_seconds' => max(10, min(55, (int) env('MARKETPLACE_AWB_PREPARE_MAX_REQUEST_SECONDS', 28))),
+    ],
+
     'ready_to_ship_clear' => [
         /** No AWB trail + age ≥ N days → allow Sudah diserahkan kurir outside Siap kirim tab. */
         'legacy_handoff_min_age_days' => (int) env('OMNICHANNEL_LEGACY_COURIER_HANDOFF_MIN_AGE_DAYS', 14),

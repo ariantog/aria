@@ -88,7 +88,7 @@ class ShopeeShippingDocumentService
      *
      * @param  list<string>  $orderSns
      */
-    public function prepareShippingDocumentsForShop(int $shopId, array $orderSns): void
+    public function prepareShippingDocumentsForShop(int $shopId, array $orderSns, ?float $wallClockDeadline = null): void
     {
         $orderSns = $this->normalizeOrderSnList($orderSns);
         if ($orderSns === []) {
@@ -98,6 +98,7 @@ class ShopeeShippingDocumentService
         $this->assertShopAuthorized($shopId);
 
         foreach (array_chunk($orderSns, self::MAX_ORDERS_PER_BATCH) as $chunk) {
+            $this->assertWallClockBudget($wallClockDeadline);
             $orderList = $this->buildOrderListForOrderSns($shopId, $chunk);
             $this->persistResolvedTrackingForOrderList($orderList);
             foreach (array_chunk($orderList, self::MAX_ORDERS_PER_BATCH) as $apiChunk) {
@@ -1163,12 +1164,28 @@ class ShopeeShippingDocumentService
             return max(1, min(60, $configured));
         }
 
-        $configured = (int) config('services.shopee_admin.awb_document_poll_seconds', 0);
-        if ($configured > 0) {
-            return max(1, min(300, $configured));
+        $prepare = (int) config('services.shopee_admin.awb_prepare_poll_seconds', 12);
+        if ($prepare > 0) {
+            return max(1, min(30, $prepare));
         }
 
-        return self::POLL_MAX_SECONDS;
+        $legacy = (int) config('services.shopee_admin.awb_document_poll_seconds', 0);
+        if ($legacy > 0) {
+            return max(1, min(300, $legacy));
+        }
+
+        return min(self::POLL_MAX_SECONDS, 30);
+    }
+
+    private function assertWallClockBudget(?float $wallClockDeadline): void
+    {
+        if ($wallClockDeadline === null || microtime(true) < $wallClockDeadline) {
+            return;
+        }
+
+        throw new \RuntimeException(
+            'Minta AWB dibatalkan — batas waktu permintaan web tercapai. Pilih lebih sedikit order atau ulangi untuk sisa batch.',
+        );
     }
 
     /**

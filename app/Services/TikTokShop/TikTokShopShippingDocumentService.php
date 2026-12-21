@@ -46,7 +46,7 @@ class TikTokShopShippingDocumentService
      *
      * @param  list<string>  $orderIds
      */
-    public function prepareShippingDocumentsForShop(string $shopCipher, array $orderIds): void
+    public function prepareShippingDocumentsForShop(string $shopCipher, array $orderIds, ?float $wallClockDeadline = null): void
     {
         $orderIds = $this->normalizeOrderIdList($orderIds);
         if ($orderIds === []) {
@@ -62,6 +62,7 @@ class TikTokShopShippingDocumentService
 
         foreach (array_chunk($orderIds, self::MAX_ORDERS_PER_BATCH) as $chunk) {
             foreach ($chunk as $orderId) {
+                $this->assertWallClockBudget($wallClockDeadline);
                 $this->ensureShippingDocumentReadyForOrder($shopCipher, $orderId);
             }
         }
@@ -135,21 +136,20 @@ class TikTokShopShippingDocumentService
             }
 
             if ($doc === null) {
-                try {
-                    $doc = $this->pollShippingDocument($shopCipher, $packageId);
-                } catch (\RuntimeException $pollError) {
-                    if ($this->orderDetailSatisfiesTrackingOnlyAwb($orderDetail)) {
-                        Log::info('TikTok Minta AWB: label unavailable — resi sudah ada, lanjut tanpa doc_url', [
-                            'order_id' => $orderId,
-                            'package_id' => $packageId,
-                            'message' => $pollError->getMessage(),
-                        ]);
+                $doc = $this->fetchShippingDocument($shopCipher, $packageId);
+            }
 
-                        return;
-                    }
+            if ($doc === null && $this->orderDetailSatisfiesTrackingOnlyAwb($orderDetail)) {
+                Log::info('TikTok Minta AWB: skip label poll — resi sudah ada (instant / pickup)', [
+                    'order_id' => $orderId,
+                    'package_id' => $packageId,
+                ]);
 
-                    throw $pollError;
-                }
+                return;
+            }
+
+            if ($doc === null) {
+                $doc = $this->pollShippingDocument($shopCipher, $packageId);
             }
 
             $this->persistTrackingFromShippingDocumentJson($orderId, $doc['json'] ?? null);
@@ -664,12 +664,28 @@ class TikTokShopShippingDocumentService
             return max(1, min(60, $configured));
         }
 
-        $configured = (int) config('tiktok_shop.awb_document_poll_seconds', 0);
-        if ($configured > 0) {
-            return max(1, min(300, $configured));
+        $prepare = (int) config('tiktok_shop.awb_prepare_poll_seconds', 12);
+        if ($prepare > 0) {
+            return max(1, min(30, $prepare));
         }
 
-        return self::POLL_MAX_SECONDS;
+        $legacy = (int) config('tiktok_shop.awb_document_poll_seconds', 0);
+        if ($legacy > 0) {
+            return max(1, min(300, $legacy));
+        }
+
+        return min(self::POLL_MAX_SECONDS, 30);
+    }
+
+    private function assertWallClockBudget(?float $wallClockDeadline): void
+    {
+        if ($wallClockDeadline === null || microtime(true) < $wallClockDeadline) {
+            return;
+        }
+
+        throw new \RuntimeException(
+            'Minta AWB dibatalkan — batas waktu permintaan web tercapai. Pilih lebih sedikit order atau ulangi untuk sisa batch.',
+        );
     }
 
     private function assertShopAuthorized(string $shopCipher): void

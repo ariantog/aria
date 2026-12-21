@@ -75,8 +75,14 @@ return [
     /** TikTok Shipping (SEA): handover_method for Ship Package when label not ready (PICKUP or DROP_OFF). */
     'ship_handover_method' => env('TIKTOK_SHOP_SHIP_HANDOVER_METHOD', 'PICKUP'),
 
-    /** Poll Get Package Shipping Document after Ship Package (seconds). */
-    'awb_document_poll_seconds' => (int) env('TIKTOK_SHOP_AWB_DOCUMENT_POLL_SECONDS', 60),
+    /**
+     * Legacy override for Minta AWB poll (seconds). Prefer awb_prepare_poll_seconds.
+     * Set to 0 to use prepare/download defaults below.
+     */
+    'awb_document_poll_seconds' => (int) env('TIKTOK_SHOP_AWB_DOCUMENT_POLL_SECONDS', 0),
+
+    /** Bounded poll during synchronous Minta AWB HTTP request (keep under reverse-proxy timeout). */
+    'awb_prepare_poll_seconds' => max(1, min(30, (int) env('TIKTOK_SHOP_AWB_PREPARE_POLL_SECONDS', 12))),
 
     /** Short poll on Unduh AWB when label was prepared via Minta AWB (no ship retry). */
     'awb_download_poll_seconds' => max(1, min(60, (int) env('TIKTOK_SHOP_AWB_DOWNLOAD_POLL_SECONDS', 20))),

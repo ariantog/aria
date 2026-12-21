@@ -72,8 +72,13 @@ return [
         'shipping_document_type' => env('SHOPEE_SHIPPING_DOCUMENT_TYPE', 'NORMAL_AIR_WAYBILL'),
         /** Bounded poll for get_tracking_number after ship_order (Shopee allows up to ~5 min). */
         'awb_tracking_wait_seconds' => max(1, min(300, (int) env('SHOPEE_AWB_TRACKING_WAIT_SECONDS', 120))),
-        /** Poll get_shipping_document_result until READY before download. */
-        'awb_document_poll_seconds' => max(1, min(300, (int) env('SHOPEE_AWB_DOCUMENT_POLL_SECONDS', 90))),
+        /**
+         * Legacy override for Minta AWB poll (seconds). Prefer awb_prepare_poll_seconds.
+         * Set SHOPEE_AWB_DOCUMENT_POLL_SECONDS=0 to use prepare default.
+         */
+        'awb_document_poll_seconds' => max(0, min(300, (int) env('SHOPEE_AWB_DOCUMENT_POLL_SECONDS', 0))),
+        /** Bounded poll during synchronous Minta AWB HTTP request (batched get_shipping_document_result). */
+        'awb_prepare_poll_seconds' => max(1, min(30, (int) env('SHOPEE_AWB_PREPARE_POLL_SECONDS', 12))),
         /** Short poll on Unduh AWB when Minta already marked ready (no arrange/create retry). */
         'awb_download_poll_seconds' => max(1, min(60, (int) env('SHOPEE_AWB_DOWNLOAD_POLL_SECONDS', 20))),
     ],
