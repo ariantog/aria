@@ -456,7 +456,7 @@ class MarketplaceChannelOrderWarehousePersist
             return false;
         }
 
-        if ($this->hasShippingAgentColumn() && ! filled($order->shipping_agent ?? null)) {
+        if ($this->hasShippingAgentColumn() && $this->orderNeedsShippingAgentHydration($order)) {
             $agent = $this->shippingAgentResolver->extractFromChannelPayload($channel, $payload);
             if (! filled($agent)) {
                 return false;
@@ -661,9 +661,12 @@ class MarketplaceChannelOrderWarehousePersist
             }
         }
 
-        if ($this->hasShippingAgentColumn() && ! filled($order->shipping_agent ?? null)) {
+        if ($this->hasShippingAgentColumn()) {
             $agent = $this->shippingAgentResolver->extractFromChannelPayload($channel, $payload);
-            if (filled($agent)) {
+            if (filled($agent) && $this->shippingAgentResolver->shouldReplaceStoredAgent(
+                filled($order->shipping_agent ?? null) ? (string) $order->shipping_agent : null,
+                $agent,
+            )) {
                 $order->shipping_agent = mb_substr($agent, 0, 64);
                 $dirty = true;
             }
@@ -999,6 +1002,45 @@ class MarketplaceChannelOrderWarehousePersist
     {
         return Schema::hasTable('marketplace_channel_orders')
             && Schema::hasColumn('marketplace_channel_orders', 'platform_warehouse_id');
+    }
+
+    public function orderNeedsShippingAgentHydration(MarketplaceChannelOrder $order): bool
+    {
+        if (! $this->hasShippingAgentColumn()) {
+            return false;
+        }
+
+        if (! filled($order->shipping_agent ?? null)) {
+            return true;
+        }
+
+        return $this->shippingAgentResolver->storedLabelLooksIncomplete((string) $order->shipping_agent);
+    }
+
+    /**
+     * Re-resolve kurir from stored shadow / webhook slice without a live API call.
+     */
+    public function resolveShippingAgentFromStoredPayload(MarketplaceChannelOrder $order): ?string
+    {
+        if (! $this->hasShippingAgentColumn()) {
+            return null;
+        }
+
+        $channel = strtolower((string) $order->channel);
+        $payload = $this->localWarehousePayloadForOrder($order);
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $shadowRow = $this->shopeeOrderRowFromShadow($order);
+            if ($shadowRow !== null) {
+                $slice = $this->shopeePersistPayloadFromOrderRow($shadowRow);
+                $payload = $payload !== null ? array_replace($payload, $slice) : $slice;
+            }
+        }
+
+        if ($payload === null) {
+            return null;
+        }
+
+        return $this->shippingAgentResolver->extractFromChannelPayload($channel, $payload);
     }
 
     private function hasShippingAgentColumn(): bool

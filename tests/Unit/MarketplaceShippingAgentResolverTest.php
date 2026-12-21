@@ -2,55 +2,84 @@
 
 use App\Services\Marketplace\MarketplaceShippingAgentResolver;
 
-it('normalizes common courier names', function () {
+it('normalizes carrier plus service for filter labels', function () {
     $resolver = app(MarketplaceShippingAgentResolver::class);
 
-    expect($resolver->normalizeForFilter('  jne express  '))->toBe('JNE')
-        ->and($resolver->normalizeForFilter('jnt'))->toBe('JNT')
-        ->and($resolver->normalizeForFilter('SPX EXPRESS'))->toBe('SPX Express')
-        ->and($resolver->normalizeForFilter('sameday instant'))->toBe('Instant');
+    expect($resolver->normalizeForFilter('JNE Regular'))->toBe('JNE Reguler')
+        ->and($resolver->normalizeForFilter('J&T Express'))->toBe('J&T Express')
+        ->and($resolver->normalizeForFilter('J&T Cargo'))->toBe('J&T Cargo')
+        ->and($resolver->normalizeForFilter('SPX Instant'))->toBe('SPX Instant / Sameday')
+        ->and($resolver->normalizeForFilter('Anteraja Sameday'))->toBe('Anteraja Sameday')
+        ->and($resolver->normalizeForFilter('JNE Expres'))->toBe('JNE Expres')
+        ->and($resolver->normalizeForFilter('IDX'))->toBe('IDX')
+        ->and($resolver->normalizeForFilter('Paxel'))->toBe('Paxel');
 });
 
-it('extracts shopee shipping_carrier from detail row', function () {
+it('extracts shopee allocated carrier before checkout placeholder', function () {
     $resolver = app(MarketplaceShippingAgentResolver::class);
 
     $agent = $resolver->extractFromShopeeDetail([
-        'shipping_carrier' => 'J&T Express',
+        'checkout_shipping_carrier' => 'Reguler (Cashless)',
+        'shipping_carrier' => 'Reguler (Cashless)',
         'package_list' => [
-            ['shipping_carrier' => 'Ninja Van'],
+            ['shipping_carrier' => 'J&T Express'],
         ],
     ]);
 
-    expect($agent)->toBe('JNT');
+    expect($agent)->toBe('J&T Express');
+});
+
+it('labels shopee checkout placeholder without 3pl allocation', function () {
+    $resolver = app(MarketplaceShippingAgentResolver::class);
+
+    $agent = $resolver->extractFromShopeeDetail([
+        'checkout_shipping_carrier' => 'Reguler (Cashless)',
+        'package_list' => [],
+    ]);
+
+    expect($agent)->toBe('Reguler (Belum Alokasi)');
+});
+
+it('combines tiktok shipping provider and delivery option', function () {
+    $resolver = app(MarketplaceShippingAgentResolver::class);
+
+    expect($resolver->extractFromTikTokDetail([
+        'shipping_provider_name' => 'JNE',
+        'delivery_option_name' => 'Reguler',
+    ]))->toBe('JNE Reguler')
+        ->and($resolver->extractFromTikTokDetail([
+            'delivery_option_name' => 'Reguler',
+            'shipping_provider_name' => 'J&T Express',
+        ]))->toBe('J&T Express')
+        ->and($resolver->extractFromTikTokDetail([
+            'shipping_provider_name' => 'J&T Express Hemat',
+        ]))->toBe('J&T Express Hemat');
 });
 
 it('detects instant or same-day shipping agents', function () {
     $resolver = app(MarketplaceShippingAgentResolver::class);
 
-    expect($resolver->isInstantOrSameDay('Instant'))->toBeTrue()
-        ->and($resolver->isInstantOrSameDay('Shopee Instant Kurir'))->toBeTrue()
-        ->and($resolver->isInstantOrSameDay('JNE'))->toBeFalse()
+    expect($resolver->isInstantOrSameDay('SPX Instant / Sameday'))->toBeTrue()
+        ->and($resolver->isInstantOrSameDay('Anteraja Sameday'))->toBeTrue()
+        ->and($resolver->isInstantOrSameDay('JNE Reguler'))->toBeFalse()
         ->and($resolver->isInstantOrSameDay(null))->toBeFalse();
 });
 
-it('extracts tiktok shipping provider and instant delivery', function () {
-    $resolver = app(MarketplaceShippingAgentResolver::class);
-
-    expect($resolver->extractFromTikTokDetail([
-        'shipping_provider_name' => 'JNE',
-    ]))->toBe('JNE')
-        ->and($resolver->extractFromTikTokDetail([
-            'delivery_option' => 'INSTANT_DELIVERY',
-        ]))->toBe('Instant');
-});
-
-it('keeps full courier wording for export while filters stay normalized', function () {
+it('keeps full courier wording for export while filters stay composite', function () {
     $resolver = app(MarketplaceShippingAgentResolver::class);
 
     $row = ['shipping_carrier' => 'SPX Instant'];
 
     expect($resolver->extractDisplayFromShopeeDetail($row))->toBe('SPX Instant')
-        ->and($resolver->extractFromShopeeDetail($row))->toBe('Instant')
-        ->and($resolver->resolveKurirForExport('shopee', $row, null, 'Instant'))->toBe('SPX Instant')
-        ->and($resolver->resolveKurirForExport('shopee', null, null, 'JNE'))->toBe('JNE');
+        ->and($resolver->extractFromShopeeDetail($row))->toBe('SPX Instant / Sameday')
+        ->and($resolver->resolveKurirForExport('shopee', $row, null, 'Instant'))->toBe('SPX Instant');
+});
+
+it('treats bare stored labels as incomplete and prefers richer replacements', function () {
+    $resolver = app(MarketplaceShippingAgentResolver::class);
+
+    expect($resolver->storedLabelLooksIncomplete('Reguler'))->toBeTrue()
+        ->and($resolver->storedLabelLooksIncomplete('JNE Reguler'))->toBeFalse()
+        ->and($resolver->shouldReplaceStoredAgent('Reguler', 'JNE Reguler'))->toBeTrue()
+        ->and($resolver->shouldReplaceStoredAgent('JNE Reguler', 'JNE'))->toBeFalse();
 });

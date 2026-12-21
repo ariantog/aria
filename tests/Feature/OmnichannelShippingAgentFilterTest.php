@@ -14,21 +14,31 @@ beforeEach(function () {
 });
 
 it('filters current orders by shipping_agent', function () {
-    $jne = createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder([
         'channel' => 'shopee',
         'order_ref' => 'KURIR-JNE-1',
         'order_status' => 'PROCESSED',
-        'shipping_agent' => 'JNE',
+        'shipping_agent' => 'JNE Reguler',
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
     ]);
 
     createMarketplaceChannelOrder([
-        'channel' => 'shopee',
+        'channel' => 'tiktok',
         'order_ref' => 'KURIR-JNT-1',
-        'order_status' => 'PROCESSED',
-        'shipping_agent' => 'JNT',
+        'order_status' => 'AWAITING_COLLECTION',
+        'shipping_agent' => 'JNE Reguler',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => 'KURIR-JNT-2',
+        'order_status' => 'AWAITING_COLLECTION',
+        'shipping_agent' => 'JNT Reguler',
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
@@ -38,15 +48,49 @@ it('filters current orders by shipping_agent', function () {
     $request = Request::create('/omnichannel/orders', 'GET', [
         'view' => 'orders',
         'ops_bucket' => 'all',
-        'shipping_agent' => 'JNE',
+        'shipping_agent' => 'JNE Reguler',
         'date_from' => now()->subDays(14)->toDateString(),
         'date_to' => now()->toDateString(),
     ]);
     $filters = $inbox->parseFilters($request);
     $refs = $inbox->ordersQuery($filters, $this->user)->pluck('order_ref')->all();
 
-    expect($refs)->toContain('KURIR-JNE-1')
-        ->and($refs)->not->toContain('KURIR-JNT-1');
+    expect($refs)->toContain('KURIR-JNE-1', 'KURIR-JNT-1')
+        ->and($refs)->not->toContain('KURIR-JNT-2');
+});
+
+it('shows distinct composite shipping agents in kurir dropdown', function () {
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'KURIR-DD-1',
+        'order_status' => 'PROCESSED',
+        'shipping_agent' => 'J&T Express',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'commerce_platform' => 'TOKOPEDIA',
+        'order_ref' => 'KURIR-DD-2',
+        'order_status' => 'IN_TRANSIT',
+        'shipping_agent' => 'SiCepat Ekonomis',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    $this->actingAs($this->user)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'date_from' => now()->subDays(7)->toDateString(),
+            'date_to' => now()->toDateString(),
+        ]))
+        ->assertOk()
+        ->assertSee('J&amp;T Express', false)
+        ->assertSee('SiCepat Ekonomis', false)
+        ->assertDontSee('>Reguler</option>', false);
 });
 
 it('orders page shows shipping agent filter and row badge', function () {
