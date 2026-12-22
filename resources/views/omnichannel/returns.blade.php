@@ -18,9 +18,13 @@ $buildReturnsQuery = function (?string $tabStatus = null, ?string $channelOverri
   $params = [
       'channel' => $channelOverride ?? (($filters['channel'] ?? 'all') !== 'all' ? $filters['channel'] : null),
       'invoice' => $invoiceOverride ?? ($filters['invoice'] ?? null),
+      'order_ref' => filled($filters['order_ref'] ?? null) ? $filters['order_ref'] : null,
       'order_status' => $filters['order_status'] ?? null,
       'date_from' => $filters['date_from'] ?? null,
       'date_to' => $filters['date_to'] ?? null,
+      'shop_ref' => $filters['shop_ref'] ?? null,
+      'warehouse_id' => (int) ($filters['warehouse_id'] ?? 0) > 0 ? (int) $filters['warehouse_id'] : null,
+      'shipping_agent' => filled($filters['shipping_agent'] ?? null) ? $filters['shipping_agent'] : null,
       'per_page' => $filters['per_page'] ?? null,
   ];
   if ($tabStatus !== null) {
@@ -65,6 +69,11 @@ $cards = [
         'workflowStatusTokens' => $workflowStatusTokens,
         'workflowStatusOptions' => $workflowStatusOptions ?? [],
         'statusOptions' => $statusOptions ?? [],
+        'warehouseOptions' => $warehouseOptions ?? [],
+        'shopOptions' => $shopOptions ?? collect(),
+        'showShopFilter' => $showShopFilter ?? false,
+        'showShippingAgentFilter' => $showShippingAgentFilter ?? false,
+        'shippingAgentOptions' => $shippingAgentOptions ?? [],
         'defaultOpen' => true,
         'resetQuery' => [],
     ])
@@ -89,6 +98,9 @@ $cards = [
             'order_status' => $filters['order_status'] ?? null,
             'date_from' => $filters['date_from'] ?? null,
             'date_to' => $filters['date_to'] ?? null,
+            'shop_ref' => $filters['shop_ref'] ?? null,
+            'warehouse_id' => (int) ($filters['warehouse_id'] ?? 0) > 0 ? (int) $filters['warehouse_id'] : null,
+            'shipping_agent' => filled($filters['shipping_agent'] ?? null) ? $filters['shipping_agent'] : null,
         ], fn ($v) => $v !== null && $v !== '');
     @endphp
     <div class="flex flex-col gap-1"

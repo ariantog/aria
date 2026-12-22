@@ -75,10 +75,16 @@
                        class="{{ $formControlClassSm }}">
             </div>
             <div class="flex flex-col gap-1">
-                <label for="returns_invoice" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Order / invoice</label>
-                <input type="text" name="invoice" id="returns_invoice" value="{{ $filters['invoice'] ?? '' }}" placeholder="Cari order ref…" autocomplete="off"
+                <label for="returns_invoice" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Invoice / return ID</label>
+                <input type="text" name="invoice" id="returns_invoice" value="{{ $filters['invoice'] ?? '' }}" placeholder="RT-… / SP-… / order ref" autocomplete="off"
                        class="min-w-[10rem] {{ $formControlClassSm }} font-mono"
                        data-testid="omnichannel-returns-filter-invoice">
+            </div>
+            <div class="flex flex-col gap-1">
+                <label for="returns_order_ref" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Order ref</label>
+                <input type="text" name="order_ref" id="returns_order_ref" value="{{ $filters['order_ref'] ?? '' }}" placeholder="Partial match…" autocomplete="off"
+                       class="min-w-[10rem] {{ $formControlClassSm }} font-mono"
+                       data-testid="omnichannel-returns-filter-order-ref">
             </div>
             <div class="flex flex-col gap-1">
                 <label for="returns_order_status" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Platform status</label>
@@ -117,6 +123,37 @@
                     @endforeach
                 </div>
             </div>
+            @if($showShopFilter ?? false)
+            <div class="flex flex-col gap-1" data-testid="omnichannel-returns-filter-shop-ref">
+                <label for="returns_shop_ref" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Shop</label>
+                <select name="shop_ref" id="returns_shop_ref" class="max-w-[14rem] {{ $formControlClassSm }}">
+                    <option value="">Semua</option>
+                    @foreach($shopOptions as $shop)
+                    <option value="{{ $shop }}" @selected(($filters['shop_ref'] ?? null) === $shop)>{{ $shop }}</option>
+                    @endforeach
+                </select>
+            </div>
+            @endif
+            @if($showShippingAgentFilter ?? false)
+            <div class="flex flex-col gap-1" data-testid="omnichannel-returns-shipping-agent-filter">
+                <label for="returns_shipping_agent" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Kurir</label>
+                <select name="shipping_agent" id="returns_shipping_agent" class="max-w-[10rem] {{ $formControlClassSm }}" data-testid="omnichannel-returns-shipping-agent-select">
+                    <option value="">Semua</option>
+                    @foreach($shippingAgentOptions ?? [] as $agent)
+                    <option value="{{ $agent }}" @selected(($filters['shipping_agent'] ?? null) === $agent)>{{ $agent }}</option>
+                    @endforeach
+                </select>
+            </div>
+            @endif
+            <div class="flex flex-col gap-1" data-testid="omnichannel-returns-warehouse-filter">
+                <label for="returns_warehouse_id" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Gudang</label>
+                <select name="warehouse_id" id="returns_warehouse_id" class="max-w-[14rem] {{ $formControlClassSm }}" data-testid="omnichannel-returns-warehouse-select">
+                    <option value="">Semua</option>
+                    @foreach($warehouseOptions ?? [] as $wid => $wname)
+                    <option value="{{ $wid }}" @selected((int) ($filters['warehouse_id'] ?? 0) === (int) $wid)>{{ $wname }}</option>
+                    @endforeach
+                </select>
+            </div>
             <div class="flex flex-col gap-1">
                 <label for="returns_per_page" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Rows / page</label>
                 <select name="per_page" id="returns_per_page" class="{{ $formControlClassSm }}">
@@ -131,9 +168,11 @@
             </div>
         </form>
         <p class="mt-2 text-[10px] text-gray-500 dark:text-gray-400">
-            Rentang tanggal memfilter <span class="font-medium">Tgl order</span> marketplace atau <span class="font-medium">last event</span>.
-            Invoice: partial match; mengisi ini mengabaikan filter workflow status pada kartu tab.
+            Rentang tanggal memfilter <span class="font-medium">Tgl order</span> marketplace atau <span class="font-medium">last event</span> (kosongkan = semua tanggal).
+            <span class="font-medium">Invoice / return ID</span> memakai lookup indeks (order ref, sell invoice, transaksi RT/SR) — mengabaikan tab workflow dan rentang tanggal.
+            <span class="font-medium">Order ref</span> partial match pada <code>order_ref</code> — sama seperti pencarian di Current orders.
             <span class="mt-1 block">Platform status (<code>order_status</code>): partial match pada status marketplace (tidak peka huruf besar/kecil).</span>
+            <span class="mt-1 block">Gudang &amp; kurir memakai kolom pada baris return; ACL gudang mengikuti Current orders (unmapped tetap terlihat).</span>
             <span class="mt-1 block">Workflow status: pilih lebih dari satu untuk gabungan baris (OR). Kosongkan semua lalu Filter → <span class="font-medium">Semua</span> workflow (sama seperti tab Semua). Kartu tab memilih satu status (<code>status</code>); gunakan checkbox untuk kombinasi.</span>
         </p>
     </div>
