@@ -40,9 +40,10 @@ use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
-use App\Services\Marketplace\OmnichannelTikTokAwbStaleHeal;
 use App\Services\Marketplace\OmnichannelSiapProsesOrdersExport;
+use App\Services\Marketplace\OmnichannelTikTokAwbStaleHeal;
 use App\Services\Marketplace\OmnichannelUserWarehouseScope;
+use App\Services\Marketplace\ShopeeFlexiAwbStagingMoveCoordinator;
 use App\Services\Marketplace\ShopeeFlexiOrderLookupService;
 use App\Services\Marketplace\ShopeeFlexiSellPrefillService;
 use App\Services\Marketplace\ShopeeMissedPushReconcileService;
@@ -2235,6 +2236,7 @@ class OmnichannelOrdersController extends Controller
         MarketplaceChannelOrderAwbPrintGuard $awbPrintGuard,
         MarketplaceChannelOrderAwbDocumentState $awbDocumentState,
         OmnichannelTikTokAwbStaleHeal $tikTokAwbStaleHeal,
+        ShopeeFlexiAwbStagingMoveCoordinator $flexiAwbStagingMove,
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -2288,6 +2290,13 @@ class OmnichannelOrdersController extends Controller
             array_push($shopeePrepared, ...$outcome['prepared']);
             if ($outcome['error'] !== null) {
                 $lastError = $outcome['error'];
+            }
+
+            foreach ($outcome['prepared'] as $preparedRef) {
+                $flexiMoveError = $flexiAwbStagingMove->afterAwbPrepareSucceeded((int) $shopId, (string) $preparedRef);
+                if ($flexiMoveError !== null) {
+                    session()->flash('warning', 'FLEXI MOVE '.$preparedRef.': '.$flexiMoveError);
+                }
             }
         }
 

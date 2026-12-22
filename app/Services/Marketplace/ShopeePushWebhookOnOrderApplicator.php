@@ -5,8 +5,8 @@ namespace App\Services\Marketplace;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Services\WarehouseOnOrderService;
-use Illuminate\Support\Facades\DB;
 use App\Support\ShopeeTestPushDetector;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
@@ -23,7 +23,6 @@ class ShopeePushWebhookOnOrderApplicator
         private WarehouseOnOrderService $warehouseOnOrder,
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
         private OmnichannelPostSellItemMatcher $itemMatcher,
-        private ShopeeFlexiOnOrderFollowUp $flexiOnOrderFollowUp,
         private OmnichannelOnOrderPendingLineService $pendingLines,
         private OmnichannelOnOrderCrossChannelListingSync $crossChannelListingSync,
         private MarketplaceOnOrderLedgerSync $ledgerSync,
@@ -114,6 +113,10 @@ class ShopeePushWebhookOnOrderApplicator
         $eligibilityPayload = $pushData !== []
             ? ['data' => $pushData]
             : (is_array($orderDetailRow) ? $orderDetailRow : null);
+        if ($shopId !== null && $shopId > 0 && $this->shopeeInvoicePrefix->isFlexiExportShop($shopId)) {
+            return;
+        }
+
         if (! $this->reserveEligibility->shouldReserve($channelOrder, $eligibilityPayload)) {
             return;
         }
@@ -140,9 +143,7 @@ class ShopeePushWebhookOnOrderApplicator
             $lines,
         );
 
-        if ($this->shopeeInvoicePrefix->isFlexiExportShop($shopId)) {
-            $this->flexiOnOrderFollowUp->afterReserve($shopId, $orderRef, $warehouseId, $lines);
-        } elseif ($newReservedItemIds !== []) {
+        if ($newReservedItemIds !== []) {
             $this->runCrossChannelListingSync(
                 MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
                 $shopId !== null && $shopId > 0 ? (string) $shopId : null,
@@ -183,7 +184,7 @@ class ShopeePushWebhookOnOrderApplicator
 
     /**
      * @param  list<array<string, mixed>>  $lines
-     * @return list<int>  Item ids for newly created reservations only
+     * @return list<int> Item ids for newly created reservations only
      */
     public function applyLines(string $channel, string $orderRef, int $warehouseId, array $lines): array
     {
@@ -191,6 +192,17 @@ class ShopeePushWebhookOnOrderApplicator
 
         if ($warehouseId <= 0 || $lines === [] || ! Schema::hasTable('marketplace_on_order_reservations')) {
             return $newItemIds;
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $shopRef = MarketplaceChannelOrder::query()
+                ->where('channel', $channel)
+                ->where('order_ref', $orderRef)
+                ->value('shop_ref');
+            $flexiShopId = (int) ($shopRef ?? 0);
+            if ($flexiShopId > 0 && $this->shopeeInvoicePrefix->isFlexiExportShop($flexiShopId)) {
+                return $newItemIds;
+            }
         }
 
         DB::transaction(function () use ($channel, $orderRef, $warehouseId, $lines, &$newItemIds): void {

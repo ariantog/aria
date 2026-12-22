@@ -1,0 +1,88 @@
+<?php
+
+namespace App\Services\Marketplace;
+
+use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOrderShadow;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+/**
+ * After successful Minta AWB on a FLEXI export shop: idempotent MOVE pickup → staging gudang.
+ */
+class ShopeeFlexiAwbStagingMoveCoordinator
+{
+    public function __construct(
+        private ShopeeSyncInvoicePrefix $invoicePrefix,
+        private ShopeeFlexiStagingMovePoster $stagingMove,
+        private ShopeeFlexiOnOrderFollowUp $flexiFollowUp,
+        private OmnichannelPostSellLineResolver $lineResolver,
+    ) {}
+
+    /**
+     * @return string|null User-visible error when MOVE was attempted but failed; null on success or skip
+     */
+    public function afterAwbPrepareSucceeded(int $shopId, string $orderRef): ?string
+    {
+        if ($shopId <= 0 || trim($orderRef) === '' || ! $this->invoicePrefix->isFlexiExportShop($shopId)) {
+            return null;
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        $warehouseId = (int) ($order?->aria_warehouse_id ?? 0);
+        if ($warehouseId <= 0) {
+            return 'FLEXI MOVE ditahan — gudang pickup belum dipetakan pada order ini.';
+        }
+
+        if ($order === null) {
+            return 'FLEXI MOVE ditahan — order tidak ditemukan di omnichannel.';
+        }
+
+        $lines = $this->lineResolver->persistedLinesForOrder($order);
+        if ($lines === []) {
+            $lines = $this->linesFromShadow($shopId, $orderRef);
+        }
+        if ($lines === []) {
+            return 'FLEXI MOVE ditahan — baris item order tidak ditemukan.';
+        }
+
+        $result = $this->stagingMove->postIfNeeded($shopId, $orderRef, $warehouseId, $lines);
+        if ($result['error'] !== null && ! $result['posted']) {
+            return $result['error'];
+        }
+
+        try {
+            $this->flexiFollowUp->afterStagingMove($shopId, $orderRef, $warehouseId, $lines);
+        } catch (Throwable $e) {
+            Log::warning('FLEXI listing sync after AWB staging move failed', [
+                'order_ref' => $orderRef,
+                'shop_id' => $shopId,
+                'message' => $e->getMessage(),
+            ]);
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function linesFromShadow(int $shopId, string $orderRef): array
+    {
+        $shadow = MarketplaceOrderShadow::query()
+            ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
+            ->where('shop_id', $shopId)
+            ->where('external_order_sn', $orderRef)
+            ->first();
+
+        if ($shadow === null || ! is_array($shadow->line_summary['lines'] ?? null)) {
+            return [];
+        }
+
+        return $shadow->line_summary['lines'];
+    }
+}

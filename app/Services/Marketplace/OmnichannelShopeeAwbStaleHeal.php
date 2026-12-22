@@ -19,6 +19,7 @@ class OmnichannelShopeeAwbStaleHeal
         private ShopeeShippingDocumentService $shopeeAwb,
         private OmnichannelShopeeOrderTrackingPersist $orderTrackingPersist,
         private MarketplaceWebhookStatusPresenter $statusPresenter,
+        private ShopeeFlexiAwbStagingMoveCoordinator $flexiAwbStagingMove,
     ) {}
 
     /**
@@ -101,7 +102,19 @@ class OmnichannelShopeeAwbStaleHeal
             $order->refresh();
         }
 
-        return $this->applyReadyStamp($order->fresh() ?? $order);
+        $healed = $this->applyReadyStamp($order->fresh() ?? $order);
+        if ($healed) {
+            $flexiMoveError = $this->flexiAwbStagingMove->afterAwbPrepareSucceeded($shopId, $orderRef);
+            if ($flexiMoveError !== null) {
+                Log::warning('FLEXI staging MOVE after Shopee AWB stale heal failed', [
+                    'order_ref' => $orderRef,
+                    'shop_id' => $shopId,
+                    'message' => $flexiMoveError,
+                ]);
+            }
+        }
+
+        return $healed;
     }
 
     public function orderPendingWithoutReady(MarketplaceChannelOrder $order): bool

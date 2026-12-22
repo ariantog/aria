@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Auto-post MOVE pickup gudang → FLEXI staging after on_order reserve (webhook/cron).
+ * Auto-post MOVE pickup gudang → FLEXI staging after Minta AWB succeeds (idempotent).
  */
 class ShopeeFlexiStagingMovePoster
 {

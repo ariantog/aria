@@ -23,6 +23,7 @@ class OmnichannelPostSellEligibility
         private MarketplaceSellPostGuard $sellPostGuard,
         private MarketplaceShippingAgentResolver $shippingAgentResolver,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
+        private ShopeeFlexiIndonesiaCompletedGate $flexiIndonesiaCompletedGate,
     ) {}
 
     public function masterEnabled(): bool
@@ -196,6 +197,10 @@ class OmnichannelPostSellEligibility
 
     private function passesShippedGate(MarketplaceChannelOrder $order): bool
     {
+        if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
+            return $this->flexiIndonesiaCompletedGate->allowsFlexiPosting((string) $order->order_ref);
+        }
+
         if ($this->manualCourierHandoffSetsSellPostEligible($order)) {
             return true;
         }
