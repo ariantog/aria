@@ -3,15 +3,16 @@
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOrderShadow;
 use App\Models\ShopeeFlexiShop;
 use App\Models\Shopeesync;
 use App\Models\Transaction;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelSettingStore;
+use App\Services\Marketplace\ShopeeFlexiAwbStagingMoveCoordinator;
 use App\Services\Marketplace\ShopeeFlexiEscrowSellPoster;
 use App\Services\Marketplace\ShopeeFlexiIndonesiaCompletedGate;
-use App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator;
 
 beforeEach(function () {
     config(['marketplace.on_order.enabled' => true]);
@@ -77,27 +78,40 @@ function flexiGateOnOrderSetup(): array
     return compact('pickup', 'staging', 'item');
 }
 
-it('posts flexi staging move on on_order reserve without indonesia domestic completed', function () {
+it('posts flexi staging move on minta awb without indonesia domestic completed', function () {
     $setup = flexiGateOnOrderSetup();
-    flexiGateDomesticOrder('GATE-FLEXI-001', 'PROCESSED');
 
-    app(ShopeePushWebhookOnOrderApplicator::class)->applyFromShopeeContext(
-        9999,
-        'GATE-FLEXI-001',
-        'PROCESSED',
-        [
-            'item_list' => [
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'GATE-FLEXI-001',
+        'shop_ref' => '9999',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $setup['pickup']->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 9999,
+        'external_order_sn' => 'GATE-FLEXI-001',
+        'channel_status' => 'PROCESSED',
+        'compare_status' => 'pending',
+        'line_summary' => [
+            'lines' => [
                 [
-                    'model_sku' => 'SKU-FLEXI-GATE',
-                    'item_id' => 88010001,
-                    'model_id' => 88010002,
-                    'model_quantity_purchased' => 1,
+                    'sku' => 'SKU-FLEXI-GATE',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 88010001,
+                    'shopee_model_id' => 88010002,
                 ],
             ],
         ],
-        null,
-        $setup['pickup']->id,
-    );
+        'last_event_at' => now(),
+    ]);
+
+    app(ShopeeFlexiAwbStagingMoveCoordinator::class)->afterAwbPrepareSucceeded(9999, 'GATE-FLEXI-001');
 
     $move = Transaction::query()
         ->where('type', Transaction::TYPE_MOVE)

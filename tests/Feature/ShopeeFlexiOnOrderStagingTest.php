@@ -2,17 +2,17 @@
 
 use App\Models\Addrbook;
 use App\Models\Item;
-use App\Models\Jubeliosync;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
+use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\ShopeeFlexiShop;
 use App\Models\Shopeesync;
 use App\Models\Transaction;
-use App\Models\TransactionDetail;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelSettingStore;
+use App\Services\Marketplace\ShopeeFlexiAwbStagingMoveCoordinator;
 use App\Services\Marketplace\ShopeeFlexiOnOrderListingSync;
 use App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator;
 
@@ -60,21 +60,42 @@ function flexiOnOrderSetup(): array
         'shopee_warehouse_name' => 'MY',
     ]);
 
-    return compact('pickup', 'staging', 'item');
-}
-
-it('reserves on_order for flexi shop and auto posts move to staging', function () {
-    $setup = flexiOnOrderSetup();
-
     MarketplaceChannelOrder::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'FLEXI-ON-001',
-        'shop_ref' => '100',
+        'shop_ref' => '9999',
         'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $pickup->id,
         'last_event_at' => now(),
         'first_received_at' => now(),
         'updated_at' => now(),
     ]);
+
+    \App\Models\MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 9999,
+        'external_order_sn' => 'FLEXI-ON-001',
+        'channel_status' => 'PROCESSED',
+        'compare_status' => 'pending',
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'SKU-FLEXI-ON-S',
+                    'qty' => 2,
+                    'amount' => 150000,
+                    'shopee_item_id' => 77060001,
+                    'shopee_model_id' => 77060002,
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    return compact('pickup', 'staging', 'item');
+}
+
+it('does not reserve on_order or auto move when flexi webhook context is applied', function () {
+    $setup = flexiOnOrderSetup();
 
     app(ShopeePushWebhookOnOrderApplicator::class)->applyFromShopeeContext(
         9999,
@@ -95,10 +116,13 @@ it('reserves on_order for flexi shop and auto posts move to staging', function (
     );
 
     expect((float) WarehouseItem::query()
-      ->where('warehouse_id', $setup['pickup']->id)
-      ->where('item_id', $setup['item']->id)
-      ->value('on_order'))->toBe(2.0)
-      ->and(MarketplaceOnOrderReservation::count())->toBe(1);
+        ->where('warehouse_id', $setup['pickup']->id)
+        ->where('item_id', $setup['item']->id)
+        ->value('on_order'))->toBe(0.0)
+        ->and(MarketplaceOnOrderReservation::count())->toBe(0)
+        ->and(Transaction::query()->where('type', Transaction::TYPE_MOVE)->count())->toBe(0);
+
+    app(ShopeeFlexiAwbStagingMoveCoordinator::class)->afterAwbPrepareSucceeded(9999, 'FLEXI-ON-001');
 
     $move = Transaction::query()
         ->where('type', Transaction::TYPE_MOVE)
@@ -108,25 +132,6 @@ it('reserves on_order for flexi shop and auto posts move to staging', function (
     expect($move)->not->toBeNull()
         ->and((int) $move->sender_id)->toBe($setup['pickup']->id)
         ->and((int) $move->receiver_id)->toBe($setup['staging']->id);
-
-    $detail = TransactionDetail::query()
-        ->where('transaction_id', $move->id)
-        ->where('item_id', $setup['item']->id)
-        ->first();
-
-    expect($detail)->not->toBeNull()
-        ->and((float) $detail->price)->toBe(75000.0)
-        ->and((float) $detail->total)->toBe(150000.0)
-        ->and((float) $move->total)->toBe(-150000.0);
-
-    expect((float) WarehouseItem::query()
-        ->where('warehouse_id', $setup['staging']->id)
-        ->where('item_id', $setup['item']->id)
-        ->value('quantity'))->toBe(22.0)
-        ->and((float) WarehouseItem::query()
-            ->where('warehouse_id', $setup['pickup']->id)
-            ->where('item_id', $setup['item']->id)
-            ->value('quantity'))->toBe(18.0);
 });
 
 it('excludes domestic shopee indonesia from flexi on order listing targets', function () {
@@ -169,27 +174,11 @@ it('does not auto move when SHOPEE_FLEXI_AUTO_STAGING_MOVE is false', function (
     config(['marketplace.flexi.auto_staging_move' => false]);
     $setup = flexiOnOrderSetup();
 
-    app(ShopeePushWebhookOnOrderApplicator::class)->applyFromShopeeContext(
-        9999,
-        'FLEXI-NO-MOVE',
-        'PROCESSED',
-        [
-            'item_list' => [
-                [
-                    'model_sku' => 'SKU-FLEXI-ON-S',
-                    'item_id' => 77060001,
-                    'model_id' => 77060002,
-                    'model_quantity_purchased' => 1,
-                ],
-            ],
-        ],
-        null,
-        $setup['pickup']->id,
-    );
+    app(ShopeeFlexiAwbStagingMoveCoordinator::class)->afterAwbPrepareSucceeded(9999, 'FLEXI-ON-001');
 
     expect(Transaction::query()->where('type', Transaction::TYPE_MOVE)->count())->toBe(0)
         ->and((float) WarehouseItem::query()
             ->where('warehouse_id', $setup['pickup']->id)
             ->where('item_id', $setup['item']->id)
-            ->value('on_order'))->toBe(1.0);
+            ->value('on_order'))->toBe(0.0);
 });

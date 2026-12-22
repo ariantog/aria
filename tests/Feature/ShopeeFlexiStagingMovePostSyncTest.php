@@ -4,6 +4,7 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubeliosync;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\Omnichannel;
 use App\Models\Setting;
@@ -17,8 +18,8 @@ use App\Services\Marketplace\MarketplaceListingStockPusher;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelFlexiStagingMovePostSyncSettings;
 use App\Services\Marketplace\OmnichannelSettingStore;
+use App\Services\Marketplace\ShopeeFlexiAwbStagingMoveCoordinator;
 use App\Services\Marketplace\ShopeeFlexiOnOrderListingSync;
-use App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator;
 use Illuminate\Support\Facades\Http;
 use Mockery\MockInterface;
 
@@ -77,7 +78,7 @@ function flexiPostSyncSetup(): array
         'shopee_warehouse_name' => 'MY',
     ]);
 
-  return compact('pickup', 'staging', 'item');
+    return compact('pickup', 'staging', 'item');
 }
 
 function fakeJubelioForFlexiPostSync(): void
@@ -106,30 +107,35 @@ function applyFlexiOnOrder(string $orderRef, array $setup): void
     MarketplaceChannelOrder::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
-        'shop_ref' => '100',
+        'shop_ref' => '9999',
         'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $setup['pickup']->id,
         'last_event_at' => now(),
         'first_received_at' => now(),
         'updated_at' => now(),
     ]);
 
-    app(ShopeePushWebhookOnOrderApplicator::class)->applyFromShopeeContext(
-        9999,
-        $orderRef,
-        'PROCESSED',
-        [
-            'item_list' => [
+    MarketplaceOrderShadow::create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 9999,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => 'pending',
+        'line_summary' => [
+            'lines' => [
                 [
-                    'model_sku' => $setup['item']->code,
-                    'item_id' => (int) $setup['item']->shopee_item_id,
-                    'model_id' => (int) $setup['item']->shopee_model_id,
-                    'model_quantity_purchased' => 1,
+                    'sku' => $setup['item']->code,
+                    'qty' => 1,
+                    'amount' => 1000,
+                    'shopee_item_id' => (int) $setup['item']->shopee_item_id,
+                    'shopee_model_id' => (int) $setup['item']->shopee_model_id,
                 ],
             ],
         ],
-        null,
-        $setup['pickup']->id,
-    );
+        'last_event_at' => now(),
+    ]);
+
+    app(ShopeeFlexiAwbStagingMoveCoordinator::class)->afterAwbPrepareSucceeded(9999, $orderRef);
 }
 
 it('persists flexi staging move post-sync settings from fulfillment form', function () {

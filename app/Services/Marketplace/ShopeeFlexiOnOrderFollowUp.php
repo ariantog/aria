@@ -2,18 +2,15 @@
 
 namespace App\Services\Marketplace;
 
-use App\Models\Item;
-use App\Models\MarketplaceOnOrderReservation;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * After FLEXI on_order reserve: optional auto MOVE to staging + cross-channel listing sync.
+ * Cross-channel listing sync after FLEXI staging MOVE (physical qty path — no on_order).
  */
 class ShopeeFlexiOnOrderFollowUp
 {
     public function __construct(
-        private ShopeeFlexiStagingMovePoster $stagingMove,
         private ShopeeFlexiOnOrderListingSync $listingSync,
         private OmnichannelPostSellItemMatcher $itemMatcher,
     ) {}
@@ -21,30 +18,20 @@ class ShopeeFlexiOnOrderFollowUp
     /**
      * @param  list<array<string, mixed>>  $lines  Shopee line summary (sku/qty)
      */
-    public function afterReserve(?int $shopId, string $orderRef, int $warehouseId, array $lines): void
+    public function afterStagingMove(int $shopId, string $orderRef, int $warehouseId, array $lines): void
     {
-        if ($shopId === null || $shopId <= 0 || trim($orderRef) === '' || $warehouseId <= 0) {
+        if ($shopId <= 0 || trim($orderRef) === '' || $warehouseId <= 0 || $lines === []) {
             return;
         }
 
         try {
-            $this->stagingMove->postIfNeeded($shopId, $orderRef, $warehouseId, $lines);
-        } catch (Throwable $e) {
-            Log::warning('FLEXI staging move follow-up failed', [
-                'order_ref' => $orderRef,
-                'shop_id' => $shopId,
-                'message' => $e->getMessage(),
-            ]);
-        }
-
-        try {
-            $itemIds = $this->reservedItemIds($orderRef, $warehouseId);
+            $itemIds = $this->itemIdsFromLines($lines);
             if ($itemIds === []) {
-                $itemIds = $this->itemIdsFromLines($lines);
+                return;
             }
             $this->listingSync->pushForReservedItems($warehouseId, $itemIds, $orderRef);
         } catch (Throwable $e) {
-            Log::warning('FLEXI on_order listing sync failed', [
+            Log::warning('FLEXI listing sync after staging move failed', [
                 'order_ref' => $orderRef,
                 'shop_id' => $shopId,
                 'message' => $e->getMessage(),
@@ -53,17 +40,13 @@ class ShopeeFlexiOnOrderFollowUp
     }
 
     /**
-     * @return list<int>
+     * @deprecated FLEXI no longer reserves on_order on arrival; MOVE runs on Minta AWB.
+     *
+     * @param  list<array<string, mixed>>  $lines
      */
-    private function reservedItemIds(string $orderRef, int $warehouseId): array
+    public function afterReserve(?int $shopId, string $orderRef, int $warehouseId, array $lines): void
     {
-        return MarketplaceOnOrderReservation::query()
-            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
-            ->where('order_ref', $orderRef)
-            ->where('warehouse_id', $warehouseId)
-            ->pluck('item_id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
+        unset($shopId, $orderRef, $warehouseId, $lines);
     }
 
     /**

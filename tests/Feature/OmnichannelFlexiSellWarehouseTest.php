@@ -3,7 +3,6 @@
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubeliosync;
-use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\Setting;
 use App\Models\ShopeeFlexiShop;
@@ -14,8 +13,8 @@ use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelFlexiSellWarehouseResolver;
 use App\Services\Marketplace\OmnichannelOrderStockPostPresenter;
 use App\Services\Marketplace\OmnichannelPostSellBlockEvaluator;
-use App\Services\Marketplace\OmnichannelPostSellLineResolver;
 use App\Services\Marketplace\OmnichannelPostSellItemMatcher;
+use App\Services\Marketplace\OmnichannelPostSellLineResolver;
 use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\PermissionGenerator;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
@@ -267,6 +266,32 @@ it('matches flexi native post by seller sku without shopee catalog link', functi
     expect($panel['show'])->toBeTrue()
         ->and($panel['lines'][0]['match_error'])->toBeNull()
         ->and($panel['lines'][0]['item_code'])->toBe('HOOKSTRAP-01-GREEN');
+
+    Setting::query()->updateOrCreate(
+        ['slug' => ShopeeAdminOpenApiService::OAUTH_SETTING_SLUG],
+        [
+            'group' => 'shopee_admin',
+            'name' => 'Shopee Admin OAuth',
+            'value' => [
+                'shop_id' => 100,
+                'access_token' => 'access-main',
+                'refresh_token' => 'refresh-main',
+                'expires_at' => now()->addHours(2)->toIso8601String(),
+            ],
+        ]
+    );
+
+    Http::fake(function (\Illuminate\Http\Client\Request $request) {
+        $url = $request->url();
+        if (str_contains($url, 'get_order_detail') && str_contains($url, 'shop_id=100')) {
+            return Http::response([
+                'error' => '',
+                'response' => ['order_list' => [['order_sn' => '26120531NKNBKX', 'order_status' => 'COMPLETED']]],
+            ]);
+        }
+
+        return Http::response([], 404);
+    });
 
     expect(app(OmnichannelPostSellBlockEvaluator::class)->primaryBlockReason($fresh))->toBeNull();
 });
