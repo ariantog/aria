@@ -2,13 +2,14 @@
 
 use App\Models\User;
 use App\Services\Marketplace\OmnichannelCourierMapping;
+use App\Services\Marketplace\OmnichannelCourierMappingRepository;
 use App\Services\Marketplace\OmnichannelKurirFilterCatalog;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use Tests\TestCase;
 
 uses(TestCase::class);
 
-it('resolves known inbound aliases to display labels via config map', function () {
+it('resolves known inbound aliases to display labels via db map', function () {
     $map = app(OmnichannelCourierMapping::class);
 
     expect($map->displayLabel('JNE Expres'))->toBe('JNE Express')
@@ -32,14 +33,12 @@ it('expands filter match values from the map', function () {
         ]);
 });
 
-it('maps every configured alias to its entry label', function () {
+it('maps every seeded alias to its entry label', function () {
     $map = app(OmnichannelCourierMapping::class);
-    $rows = config('omnichannel_courier_mapping.kurir', []);
+    $map->bustCache();
+    $rows = app(OmnichannelCourierMappingRepository::class)->orderedEntries();
 
     foreach ($rows as $row) {
-        if (! is_array($row)) {
-            continue;
-        }
         $label = (string) ($row['label'] ?? '');
         foreach ((array) ($row['aliases'] ?? []) as $alias) {
             expect($map->displayLabel((string) $alias))->toBe($label, "alias {$alias} for {$label}");

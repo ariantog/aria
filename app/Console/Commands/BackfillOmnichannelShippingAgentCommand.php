@@ -16,7 +16,7 @@ class BackfillOmnichannelShippingAgentCommand extends Command
                             {--limit=50 : Max rows to enrich}
                             {--order= : Single order_ref}
                             {--incomplete : Re-resolve rows with bare Reguler/JNE/JNT shipping_agent from shadow first}
-                            {--canonicalize-aliases : Rewrite shipping_agent to display labels from config/omnichannel_courier_mapping.php}';
+                            {--canonicalize-aliases : Rewrite shipping_agent to display labels from omnichannel_courier_mappings}';
 
     protected $description = 'Re-run detail enrich for channel orders missing or incomplete shipping_agent (mapped shop_ref required)';
 

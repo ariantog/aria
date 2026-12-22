@@ -1,11 +1,12 @@
 <?php
 
 /**
- * Aria-owned Kurir / shipping_agent mapping for omnichannel Current orders.
+ * Seed source for Kurir / shipping_agent mapping (installed into DB on first migration).
  *
- * Edit this file to add couriers or aliases — do not scatter labels in PHP services.
+ * Runtime reads `omnichannel_courier_mappings` via OmnichannelCourierMapping — maintain
+ * couriers in Omnichannel → Settings → Kurir mapping, not by editing this file on prod.
  *
- * Each `kurir[]` entry:
+ * Each `kurir[]` entry (copied by OmnichannelCourierMappingSeeder when the table is empty):
  * - `key`       Stable slug (ops / code reference), e.g. jne_express
  * - `label`     Display label stored on new writes and shown in the Kurir filter
  * - `aliases`   Raw strings from Shopee/TikTok/Tokopedia payloads or legacy DB rows
