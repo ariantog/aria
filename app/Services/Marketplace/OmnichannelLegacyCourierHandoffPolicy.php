@@ -115,7 +115,7 @@ class OmnichannelLegacyCourierHandoffPolicy
     }
 
     /**
-     * After legacy handoff, native post-sell cron may treat the row as shipped-window eligible.
+     * After Sudah diserahkan kurir, native post-sell cron may treat the row as shipped-window eligible.
      */
     public function bypassesShippedGate(MarketplaceChannelOrder $order): bool
     {
@@ -123,10 +123,6 @@ class OmnichannelLegacyCourierHandoffPolicy
             return false;
         }
 
-        if (blank($order->ready_to_ship_cleared_at ?? null)) {
-            return false;
-        }
-
-        return $this->legacyHandoffAgeEligible($order);
+        return filled($order->ready_to_ship_cleared_at ?? null);
     }
 }

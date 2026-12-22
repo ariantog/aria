@@ -14,8 +14,6 @@ class OmnichannelPostSellStatsScope
 {
     public function __construct(
         private OmnichannelPostSellEligibility $eligibility,
-        private MarketplaceChannelOrderOpsBucket $opsBucket,
-        private OmnichannelLegacyCourierHandoffPolicy $legacyHandoff,
     ) {}
 
     public function orderInScope(MarketplaceChannelOrder $order): bool
@@ -32,27 +30,11 @@ class OmnichannelPostSellStatsScope
             return false;
         }
 
-        if ($this->legacyHandoff->bypassesShippedGate($order)) {
+        if ($this->eligibility->manualCourierHandoffSetsSellPostEligible($order)) {
             return true;
         }
 
-        $bucket = $this->opsBucket->opsBucketForOrderStatus(
-            (string) $order->channel,
-            $order->commerce_platform ?? null,
-            $order->order_status,
-            $order->awb_printed_at !== null,
-            (int) ($order->posted_transaction_id ?? 0) > 0
-                ? (int) $order->posted_transaction_id
-                : null,
-            $order->awb_scanned_at !== null,
-            null,
-            $this->opsBucket->orderReadyToShipCleared($order),
-        );
-
-        return in_array($bucket, [
-            MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
-            MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED,
-        ], true);
+        return $this->eligibility->marketplaceCourierHasPickedUp($order);
     }
 
     public function scopeKey(): string

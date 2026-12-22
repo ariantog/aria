@@ -5,6 +5,7 @@ namespace App\Services\Marketplace;
 use App\Models\MarketplaceChannelOrder;
 use App\Services\Jubelio\JubelioSellInvoiceGuard;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Eligibility for omnichannel native SELL posting from marketplace_channel_orders.
@@ -22,7 +23,6 @@ class OmnichannelPostSellEligibility
         private MarketplaceSellPostGuard $sellPostGuard,
         private MarketplaceShippingAgentResolver $shippingAgentResolver,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
-        private OmnichannelLegacyCourierHandoffPolicy $legacyHandoff,
     ) {}
 
     public function masterEnabled(): bool
@@ -151,7 +151,7 @@ class OmnichannelPostSellEligibility
         }
         if (! $this->passesShippedGate($order)
             && ! $this->passesReadyToShipInstantManualOverride($order)
-            && ! $this->legacyHandoff->bypassesShippedGate($order)) {
+            && ! $this->manualCourierHandoffSetsSellPostEligible($order)) {
             return false;
         }
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
@@ -196,15 +196,39 @@ class OmnichannelPostSellEligibility
 
     private function passesShippedGate(MarketplaceChannelOrder $order): bool
     {
-        if ($this->legacyHandoff->bypassesShippedGate($order)) {
+        if ($this->manualCourierHandoffSetsSellPostEligible($order)) {
             return true;
         }
 
+        return $this->marketplaceCourierHasPickedUp($order);
+    }
+
+    /**
+     * Path 1: Sudah diserahkan kurir — always satisfies native post-sell shipped gate.
+     */
+    public function manualCourierHandoffSetsSellPostEligible(MarketplaceChannelOrder $order): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'ready_to_ship_cleared_at')
+            && filled($order->ready_to_ship_cleared_at ?? null);
+    }
+
+    /**
+     * Path 2: marketplace order_status is post-pickup (in transit / completed). AWB minta/unduh alone must not qualify.
+     */
+    public function marketplaceCourierHasPickedUp(MarketplaceChannelOrder $order): bool
+    {
         $bucket = $this->opsBucket->opsBucketForOrderStatus(
             (string) $order->channel,
             $order->commerce_platform,
             $order->order_status,
-            $order->awb_printed_at !== null,
+            false,
+            (int) ($order->posted_transaction_id ?? 0) > 0
+                ? (int) $order->posted_transaction_id
+                : null,
+            $order->awb_scanned_at !== null,
+            null,
+            false,
         );
 
         return in_array($bucket, [
@@ -219,7 +243,11 @@ class OmnichannelPostSellEligibility
             (string) $order->channel,
             $order->commerce_platform,
             $order->order_status,
-            $order->awb_printed_at !== null,
+            false,
+            null,
+            null,
+            null,
+            $this->manualCourierHandoffSetsSellPostEligible($order),
         );
 
         return $bucket === MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED;

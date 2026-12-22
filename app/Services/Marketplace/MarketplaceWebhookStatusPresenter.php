@@ -268,10 +268,14 @@ class MarketplaceWebhookStatusPresenter
 
     /**
      * Detail enrich / AWB heal status persist — rank rules plus block regression when AWB work already advanced.
+     *
+     * When {@see $explicitRefresh} is true and the user has not started AWB on the order, live marketplace
+     * status from a manual "Ambil data terbaru" refresh may replace a premature pickup push (downgrade allowed).
      */
     public function shouldReplaceChannelOrderStatusFromEnrich(
         MarketplaceChannelOrder $order,
         ?string $incoming,
+        bool $explicitRefresh = false,
     ): bool {
         if ($incoming === null || trim($incoming) === '') {
             return false;
@@ -282,11 +286,54 @@ class MarketplaceWebhookStatusPresenter
             return false;
         }
 
+        if ($explicitRefresh && ! $this->orderHasAwbFulfillmentProgress($order)) {
+            return $this->shouldTrustLiveStatusOnExplicitRefresh($channel, $order->order_status, $incoming);
+        }
+
         if (! $this->shouldReplaceChannelOrderStatus($channel, $order->order_status, $incoming)) {
             return false;
         }
 
         return ! $this->shouldBlockEnrichFulfillmentDowngrade($order, $channel, $incoming);
+    }
+
+    /**
+     * Manual order-detail refresh with no AWB progress — accept live API status even when rank regresses.
+     */
+    private function shouldTrustLiveStatusOnExplicitRefresh(
+        string $channel,
+        ?string $current,
+        ?string $incoming,
+    ): bool {
+        if ($this->skipsChannelOrderStatusUpsert($incoming)) {
+            return false;
+        }
+
+        $channel = strtolower($channel);
+        $incomingKey = strtoupper(trim((string) $incoming));
+
+        if ($this->isTerminalCancelledStatus($channel, $incomingKey)) {
+            return true;
+        }
+
+        if ($current !== null && trim($current) !== ''
+            && $this->isTerminalCancelledStatus($channel, strtoupper(trim($current)))) {
+            return false;
+        }
+
+        if ($channel === self::CHANNEL_SHOPEE && $incomingKey === 'IN_CANCEL') {
+            $shippedRank = $this->summaryStatusRank($channel, 'SHIPPED');
+            $currentRankForGate = $this->summaryStatusRank($channel, $current);
+            if ($shippedRank !== null
+                && $currentRankForGate !== null
+                && $currentRankForGate >= $shippedRank) {
+                return false;
+            }
+        }
+
+        $currentKey = $current !== null ? strtoupper(trim($current)) : '';
+
+        return $currentKey !== $incomingKey;
     }
 
     public function shouldBlockEnrichFulfillmentDowngrade(

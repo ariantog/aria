@@ -22,6 +22,34 @@ $breadcrumbs = [
             @endif
         </div>
         <div class="flex flex-wrap items-center gap-2">
+            @if(!empty($detailAwb['row']))
+            @if(!empty($detailAwb['show_request']) && !empty($detailAwb['request_url']))
+            <form method="POST" action="{{ $detailAwb['request_url'] }}">
+                @csrf
+                <input type="hidden" name="rows[0][channel]" value="{{ $detailAwb['row']['channel'] }}">
+                <input type="hidden" name="rows[0][order_ref]" value="{{ $detailAwb['row']['order_ref'] }}">
+                <input type="hidden" name="rows[0][shop_ref]" value="{{ $detailAwb['row']['shop_ref'] }}">
+                <button type="submit"
+                        class="inline-flex h-9 items-center rounded-lg bg-indigo-600 px-3 text-sm font-medium text-white hover:bg-indigo-700"
+                        data-testid="omnichannel-order-detail-awb-request">
+                    Minta AWB
+                </button>
+            </form>
+            @endif
+            @if(!empty($detailAwb['show_download']) && !empty($detailAwb['download_url']))
+            <form method="POST" action="{{ $detailAwb['download_url'] }}">
+                @csrf
+                <input type="hidden" name="rows[0][channel]" value="{{ $detailAwb['row']['channel'] }}">
+                <input type="hidden" name="rows[0][order_ref]" value="{{ $detailAwb['row']['order_ref'] }}">
+                <input type="hidden" name="rows[0][shop_ref]" value="{{ $detailAwb['row']['shop_ref'] }}">
+                <button type="submit"
+                        class="inline-flex h-9 items-center rounded-lg bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-700"
+                        data-testid="omnichannel-order-detail-awb-download">
+                    Unduh AWB
+                </button>
+            </form>
+            @endif
+            @endif
             @if(!empty($awbScanSkip['show']) && !empty($awbScanSkip['post_url']))
             <form method="POST" action="{{ $awbScanSkip['post_url'] }}"
                   onsubmit="return confirm('Lewati scan barcode dan pindahkan ke Siap kirim?');">

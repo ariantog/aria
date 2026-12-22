@@ -182,6 +182,32 @@ it('does not treat lagging tiktok awaiting_shipment as replacing awaiting_collec
         ->and($presenter->shouldReplaceChannelOrderStatus('tiktok', 'AWAITING_SHIPMENT', 'AWAITING_COLLECTION'))->toBeTrue();
 });
 
+it('allows explicit refresh downgrade when awb work has not started', function () {
+    $presenter = app(MarketplaceWebhookStatusPresenter::class);
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'EXPLICIT-REFRESH-S',
+        'order_status' => 'SHIPPED',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    expect($presenter->shouldReplaceChannelOrderStatusFromEnrich($order, 'READY_TO_SHIP', true))->toBeTrue()
+        ->and($presenter->shouldReplaceChannelOrderStatusFromEnrich($order, 'READY_TO_SHIP', false))->toBeFalse();
+
+    $tiktok = createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => 'EXPLICIT-REFRESH-T',
+        'order_status' => 'IN_TRANSIT',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    expect($presenter->shouldReplaceChannelOrderStatusFromEnrich($tiktok, 'AWAITING_COLLECTION', true))->toBeTrue()
+        ->and($presenter->shouldReplaceChannelOrderStatusFromEnrich($tiktok, 'AWAITING_COLLECTION', false))->toBeFalse();
+});
+
 it('blocks enrich status downgrade when awb already printed', function () {
     $presenter = app(MarketplaceWebhookStatusPresenter::class);
 
