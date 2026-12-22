@@ -3,8 +3,13 @@
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderReservation;
+use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Models\MarketplaceOrderShadow;
+use App\Models\Omnichannel;
 use App\Models\User;
+use App\Services\PermissionGenerator;
+use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbDocumentState;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPrintGuard;
@@ -19,6 +24,8 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
 
 beforeEach(function () {
+    app(PermissionGenerator::class)->generateForModule('Omnichannel');
+
     config([
         'marketplace.post_sell.enabled' => true,
         'marketplace.post_sell.dry_run' => false,
@@ -93,6 +100,16 @@ function sellPostEligibilityFixture(string $orderRef, string $channel, string $s
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
     ], $extra));
+
+    if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+        MarketplaceOnOrderReservation::query()->create([
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            'order_ref' => $orderRef,
+            'warehouse_id' => $warehouse->id,
+            'item_id' => $item->id,
+            'qty' => 1,
+        ]);
+    }
 
     if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
         MarketplaceOrderShadow::query()->updateOrCreate(
@@ -290,3 +307,181 @@ it('still allows manual instant post from detail when awb printed before pickup'
     expect($manual['skipped'])->toBeFalse()
         ->and($manual['error'] ?? null)->not->toBe(OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE);
 });
+
+it('unique case 1a: manual refresh sync downgrades premature shipped shopee when awb untouched', function () {
+    $orderRef = 'UC1A-SHOPEE-DOWN';
+    $order = sellPostEligibilityFixture($orderRef, MarketplaceWebhookRecorder::CHANNEL_SHOPEE, 'SHIPPED');
+
+    MarketplaceOrderShadow::query()
+        ->where('external_order_sn', $orderRef)
+        ->update([
+            'channel_status' => 'READY_TO_SHIP',
+            'channel_payload' => [
+                'response' => [
+                    'order_list' => [
+                        [
+                            'order_sn' => $orderRef,
+                            'order_status' => 'READY_TO_SHIP',
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+    app(OmnichannelOrdersPageRefreshService::class)->syncPlatformOrderStatusFromStoredDetail($order->fresh());
+
+    expect($order->fresh()->order_status)->toBe('READY_TO_SHIP');
+});
+
+it('unique case 1a: manual refresh sync downgrades premature in_transit tiktok when awb untouched', function () {
+    $orderRef = 'UC1A-TT-DOWN';
+    $order = sellPostEligibilityFixture($orderRef, MarketplaceWebhookRecorder::CHANNEL_TIKTOK, 'IN_TRANSIT');
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => 'tiktok',
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'AWAITING_COLLECTION',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_NATIVE_ONLY,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'shop_id' => 9001,
+        'last_push_code' => 1,
+        'last_event_at' => now(),
+    ]);
+
+    app(OmnichannelOrdersPageRefreshService::class)->syncPlatformOrderStatusFromStoredDetail($order->fresh());
+
+    expect($order->fresh()->order_status)->toBe('AWAITING_COLLECTION');
+});
+
+it('unique case 1a: order detail shows minta awb and handoff for premature pickup without awb', function (
+    string $urlChannel,
+    string $storageChannel,
+    string $orderRef,
+    string $status,
+    array $extra,
+) {
+    $user = User::factory()->create();
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    sellPostEligibilityFixture($orderRef, $storageChannel, $status, $extra);
+
+    $showRoute = match ($urlChannel) {
+        'shopee' => route('omnichannel.shopee.show', $orderRef),
+        'tiktok' => route('omnichannel.tiktok.show', $orderRef),
+        'tokopedia' => route('omnichannel.tokopedia.show', $orderRef),
+        default => null,
+    };
+
+    $html = $this->actingAs($user)->get($showRoute)->assertOk()->getContent();
+
+    expect($html)->toContain('data-testid="omnichannel-order-detail-awb-request"')
+        ->and($html)->toContain('data-testid="omnichannel-order-detail-update"')
+        ->and($html)->toContain('data-testid="omnichannel-order-clear-ready-to-ship"')
+        ->and($html)->toContain('Minta AWB');
+})->with([
+    'shopee' => [
+        'shopee',
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'UC1A-SHOPEE-UI',
+        'SHIPPED',
+        [],
+    ],
+    'tiktok' => [
+        'tiktok',
+        MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'UC1A-TT-UI',
+        'IN_TRANSIT',
+        [],
+    ],
+    'tokopedia' => [
+        'tokopedia',
+        MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'UC1A-TP-UI',
+        'IN_TRANSIT',
+        ['commerce_platform' => 'TOKOPEDIA'],
+    ],
+]);
+
+it('unique case 1a: detail unduh awb after live pre-pickup status does not make instant order eligible', function () {
+    $user = User::factory()->create();
+    $orderRef = 'UC1A-UNDUH-NOELIG';
+    $order = sellPostEligibilityFixture($orderRef, MarketplaceWebhookRecorder::CHANNEL_SHOPEE, 'READY_TO_SHIP', [
+        'shipping_agent' => 'Shopee Instant',
+        'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+        'awb_document_requested_at' => now(),
+        'awb_document_ready_at' => now(),
+    ]);
+
+    assertSellPostNotEligible($order);
+
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $html = $this->actingAs($user)
+        ->get(route('omnichannel.shopee.show', $orderRef))
+        ->assertOk()
+        ->getContent();
+
+    expect($html)->toContain('data-testid="omnichannel-order-detail-awb-download"');
+
+    app(MarketplaceChannelOrderAwbPrintGuard::class)->recordSuccessfulPrints(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        [$orderRef],
+        $user,
+    );
+    app(OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($order->fresh());
+
+    assertSellPostNotEligible($order->fresh());
+});
+
+it('unique case 1b: sudah diserahkan kurir on detail makes unprocessed premature pickup eligible', function (
+    string $urlChannel,
+    string $storageChannel,
+    string $orderRef,
+    string $status,
+    array $extra,
+) {
+    $user = User::factory()->create();
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $order = sellPostEligibilityFixture($orderRef, $storageChannel, $status, array_merge([
+        'shipping_agent' => 'GoSend Instant',
+        'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
+    ], $extra));
+
+    expect($order->ready_to_ship_cleared_at)->toBeNull();
+
+    $this->actingAs($user)
+        ->post(route('omnichannel.orders.clear-ready-to-ship', [
+            'channel' => $urlChannel,
+            'orderRef' => $orderRef,
+        ]))
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    $order->refresh();
+    expect($order->ready_to_ship_cleared_at)->not->toBeNull();
+
+    assertSellPostEligible($order);
+})->with([
+    'shopee' => [
+        'shopee',
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'UC1B-SHOPEE',
+        'SHIPPED',
+        [],
+    ],
+    'tiktok' => [
+        'tiktok',
+        MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'UC1B-TT',
+        'IN_TRANSIT',
+        [],
+    ],
+    'tokopedia' => [
+        'tokopedia',
+        MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'UC1B-TP',
+        'IN_TRANSIT',
+        ['commerce_platform' => 'TOKOPEDIA'],
+    ],
+]);

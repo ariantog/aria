@@ -669,6 +669,7 @@ class OmnichannelOrdersController extends Controller
         $stockPost = $this->stockPostPanelForDetail($storageChannel, $orderRef, $channel, $request->user());
 
         $awbScanSkip = $this->awbScanSkipViewState($storageChannel, $orderRef, $channel);
+        $detailAwb = $this->detailAwbViewState($storageChannel, $orderRef, $request->user());
         $readyToShipClear = $this->readyToShipClearViewState($storageChannel, $orderRef, strtolower($channel));
 
         $urlChannel = strtolower($channel);
@@ -693,6 +694,7 @@ class OmnichannelOrdersController extends Controller
             'stockPost' => $stockPost,
             'liveUpdateUrl' => $this->channelOrderLiveUpdateRoute($urlChannel, $orderRef),
             'awbScanSkip' => $awbScanSkip,
+            'detailAwb' => $detailAwb,
             'readyToShipClear' => $readyToShipClear,
             'detailFetchedNow' => (bool) ($detailFetchHints['detailFetchedNow'] ?? false),
             'detailFromCache' => (bool) ($detailFetchHints['detailFromCache'] ?? false),
@@ -1805,6 +1807,76 @@ class OmnichannelOrdersController extends Controller
     private function markFinishedUrlChannels(): array
     {
         return ['shopee', 'tiktok', 'tokopedia'];
+    }
+
+    /**
+     * @return array{
+     *     show_request: bool,
+     *     show_download: bool,
+     *     request_url: string,
+     *     download_url: string,
+     *     row: array{channel: string, order_ref: string, shop_ref: string}|null,
+     * }
+     */
+    private function detailAwbViewState(string $storageChannel, string $orderRef, mixed $user): array
+    {
+        $urls = [
+            'show_request' => false,
+            'show_download' => false,
+            'request_url' => route('omnichannel.orders.shipping-documents.request'),
+            'download_url' => route('omnichannel.orders.shipping-documents'),
+            'row' => null,
+        ];
+
+        if (! $user || ! Omnichannel::userCanOrders($user)) {
+            return $urls;
+        }
+
+        $storageChannel = strtolower($storageChannel);
+        if (! in_array($storageChannel, [
+            MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        ], true)) {
+            return $urls;
+        }
+
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            return $urls;
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $urls;
+        }
+
+        $awbPrintGuard = app(MarketplaceChannelOrderAwbPrintGuard::class);
+        $partition = $awbPrintGuard->partitionOrdersForAwbPrint($storageChannel, [$orderRef], $user);
+        if ($partition['allowed'] === []) {
+            return $urls;
+        }
+
+        $urls['row'] = [
+            'channel' => $storageChannel,
+            'order_ref' => $orderRef,
+            'shop_ref' => (string) ($order->shop_ref ?? ''),
+        ];
+
+        if ($order->awb_printed_at === null) {
+            $urls['show_request'] = true;
+        }
+
+        $downloadPartition = app(MarketplaceChannelOrderAwbDocumentState::class)
+            ->partitionOrdersForAwbDownload($storageChannel, $partition['allowed']);
+
+        if ($downloadPartition['allowed'] !== []) {
+            $urls['show_download'] = true;
+        }
+
+        return $urls;
     }
 
     private function readyToShipClearViewState(string $storageChannel, string $orderRef, string $urlChannel): array

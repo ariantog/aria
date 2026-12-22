@@ -155,7 +155,7 @@ class OmnichannelOrdersPageRefreshService
             return;
         }
 
-        if (! $this->statusPresenter->shouldReplaceChannelOrderStatusFromEnrich($order, $liveStatus)) {
+        if (! $this->statusPresenter->shouldReplaceChannelOrderStatusFromEnrich($order, $liveStatus, explicitRefresh: true)) {
             return;
         }
 

@@ -113,7 +113,7 @@ class MarketplaceChannelOrderDetailEnricher
         $this->warehousePersist->markDetailEnrichAttempt($order, success: true, error: null);
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            $this->tikTokAwbStaleHeal->syncOrderStatusFromApiDetail($order, $payload);
+            $this->tikTokAwbStaleHeal->syncOrderStatusFromApiDetail($order, $payload, $forceRefresh);
             $this->tikTokAwbStaleHeal->healFromApiDetail($order->fresh() ?? $order, $payload);
         }
 
@@ -123,6 +123,7 @@ class MarketplaceChannelOrderDetailEnricher
                 $this->shopeeAwbStaleHeal->syncOrderStatusFromOrderRow(
                     $orderForShopee,
                     $this->lastShopeeOrderDetailRow,
+                    $forceRefresh,
                 );
                 $orderForShopee = $orderForShopee->fresh() ?? $orderForShopee;
             }

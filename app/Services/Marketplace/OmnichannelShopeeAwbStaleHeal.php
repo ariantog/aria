@@ -26,7 +26,7 @@ class OmnichannelShopeeAwbStaleHeal
      *
      * @param  array<string, mixed>|null  $orderRow  get_order_detail order_list[0]
      */
-    public function syncOrderStatusFromOrderRow(MarketplaceChannelOrder $order, ?array $orderRow): bool
+    public function syncOrderStatusFromOrderRow(MarketplaceChannelOrder $order, ?array $orderRow, bool $explicitRefresh = false): bool
     {
         if (! Schema::hasColumn('marketplace_channel_orders', 'order_status')) {
             return false;
@@ -52,7 +52,7 @@ class OmnichannelShopeeAwbStaleHeal
         );
 
         if ($summaryStatus === null
-            || ! $this->statusPresenter->shouldReplaceChannelOrderStatusFromEnrich($order, $summaryStatus)) {
+            || ! $this->statusPresenter->shouldReplaceChannelOrderStatusFromEnrich($order, $summaryStatus, $explicitRefresh)) {
             return false;
         }
 

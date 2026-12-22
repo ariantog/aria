@@ -85,7 +85,7 @@ class OmnichannelTikTokAwbStaleHeal
      *
      * @param  array<string, mixed>|null  $apiResponse
      */
-    public function syncOrderStatusFromApiDetail(MarketplaceChannelOrder $order, ?array $apiResponse): bool
+    public function syncOrderStatusFromApiDetail(MarketplaceChannelOrder $order, ?array $apiResponse, bool $explicitRefresh = false): bool
     {
         if (! Schema::hasColumn('marketplace_channel_orders', 'order_status')) {
             return false;
@@ -113,7 +113,7 @@ class OmnichannelTikTokAwbStaleHeal
         );
 
         if ($summaryStatus === null
-            || ! $this->statusPresenter->shouldReplaceChannelOrderStatusFromEnrich($order, $summaryStatus)) {
+            || ! $this->statusPresenter->shouldReplaceChannelOrderStatusFromEnrich($order, $summaryStatus, $explicitRefresh)) {
             return false;
         }
 
