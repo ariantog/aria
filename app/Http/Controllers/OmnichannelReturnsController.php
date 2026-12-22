@@ -13,7 +13,10 @@ use App\Services\Marketplace\OmnichannelReturnManualJubelioStockPush;
 use App\Services\Marketplace\OmnichannelReturnManualMarketplaceListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualShopeeListingPush;
 use App\Services\Marketplace\OmnichannelReturnPartialPrefillService;
+use App\Services\Marketplace\OmnichannelReturnsListFilters;
 use App\Services\Marketplace\OmnichannelReturnVerifyPostFollowUp;
+use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
+use App\Services\Marketplace\OmnichannelUserWarehouseScope;
 use App\Services\Marketplace\MarketplaceListingPushTargetResolver;
 use App\Services\Marketplace\OmnichannelReturnQueueReconciler;
 use App\Services\Marketplace\OmnichannelReturnLineExclusions;
@@ -35,7 +38,9 @@ class OmnichannelReturnsController extends Controller
     ): View {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
-        $filters = $this->returnIndexFilters($request);
+        $filters = app(OmnichannelReturnsListFilters::class)->parseFilters($request);
+        $viewer = $request->user();
+        $statsFilterPayload = $this->returnsStatsFilterPayload($filters);
 
         $tableReady = Schema::hasTable('marketplace_channel_orders');
         $rows = null;
@@ -69,18 +74,14 @@ class OmnichannelReturnsController extends Controller
         $canReturnTransaction = Transaction::userCanAccessType($request->user(), 'return');
 
         $statsSkipped = $filters['invoice'] !== ''
+            || filled($filters['order_ref'] ?? null)
             || (bool) config('marketplace.post_return.index_skip_tab_stats', true);
 
         if ($tableReady) {
             $stats = $statsSkipped
                 ? $workflow->placeholderStatsCounts()
-                : $workflow->statsCounts([
-                    'channel' => $filters['channel'],
-                    'date_from' => $filters['date_from'],
-                    'date_to' => $filters['date_to'],
-                    'order_status' => $filters['order_status'],
-                ]);
-            $rows = $workflow->listQuery($filters)
+                : $workflow->statsCounts($statsFilterPayload, $viewer);
+            $rows = $workflow->listQuery($filters, $viewer)
                 ->paginate($filters['per_page'])
                 ->withQueryString();
 
@@ -178,14 +179,38 @@ class OmnichannelReturnsController extends Controller
             ? $workflow->distinctPlatformOrderStatuses($filters['channel'])
             : [];
 
+        $shopResolver = app(MarketplaceWebhookShopWarehouseResolver::class);
+        $warehouseScope = app(OmnichannelUserWarehouseScope::class);
+        $returnsListFilters = app(OmnichannelReturnsListFilters::class);
+        $channelForShops = $filters['channel'] === 'all' ? 'all' : $filters['channel'];
+        $warehouseOptions = $warehouseScope->filterWarehouseOptionsForUser(
+            $shopResolver->warehouseOptions(),
+            $viewer,
+        );
+        $shopOptions = $shopResolver->distinctMappedShopRefsForChannel($channelForShops);
+        if ($shopOptions->isEmpty()) {
+            $shopOptions = $shopResolver->distinctShopRefsForChannel($channelForShops);
+        }
+        $showShopFilter = $shopOptions->count() > 1;
+        $showShippingAgentFilter = $tableReady
+            && Schema::hasColumn('marketplace_channel_orders', 'shipping_agent');
+        $shippingAgentOptions = $showShippingAgentFilter
+            ? $returnsListFilters->distinctShippingAgentOptions($statsFilterPayload, $viewer)
+            : [];
+
         return view('omnichannel.returns', [
             'filters' => $filters,
+            'warehouseOptions' => $warehouseOptions,
+            'shopOptions' => $shopOptions,
+            'showShopFilter' => $showShopFilter,
+            'showShippingAgentFilter' => $showShippingAgentFilter,
+            'shippingAgentOptions' => $shippingAgentOptions,
             'workflowStatusOptions' => OmnichannelReturnWorkflowStatusFilter::filterSelectOptions(),
             'statusOptions' => $statusOptions,
             'rows' => $rows,
             'stats' => $stats,
             'statsSkipped' => $statsSkipped ?? false,
-            'deferTabStats' => $statsSkipped && $filters['invoice'] === '',
+            'deferTabStats' => $statsSkipped && $filters['invoice'] === '' && ! filled($filters['order_ref'] ?? null),
             'tableReady' => $tableReady,
             'verifyReady' => $workflow->verifyColumnsReady(),
             'dismissReady' => $workflow->dismissColumnsReady(),
@@ -222,48 +247,35 @@ class OmnichannelReturnsController extends Controller
             return response()->json($workflow->placeholderStatsCounts());
         }
 
-        $filters = $this->returnIndexFilters($request);
+        $filters = app(OmnichannelReturnsListFilters::class)->parseFilters($request);
+        $viewer = $request->user();
 
-        if ($filters['invoice'] !== '') {
+        if ($filters['invoice'] !== '' || filled($filters['order_ref'] ?? null)) {
             return response()->json($workflow->placeholderStatsCounts());
         }
 
-        return response()->json($workflow->statsCounts([
+        return response()->json($workflow->statsCounts(
+            $this->returnsStatsFilterPayload($filters),
+            $request->user(),
+        ));
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    private function returnsStatsFilterPayload(array $filters): array
+    {
+        return [
             'channel' => $filters['channel'],
             'date_from' => $filters['date_from'],
             'date_to' => $filters['date_to'],
             'order_status' => $filters['order_status'],
-        ]));
-    }
-
-    /**
-     * @return array{
-     *     channel: string,
-     *     status: string,
-     *     workflow_status: array{mode: string, status: string, tokens: list<string>},
-     *     workflow_status_tokens: list<string>,
-     *     invoice: string,
-     *     date_from: string,
-     *     date_to: string,
-     *     order_status: string,
-     *     per_page: int,
-     * }
-     */
-    private function returnIndexFilters(Request $request): array
-    {
-        $workflowStatus = app(OmnichannelReturnWorkflowStatusFilter::class)->resolveFromRequest($request);
-        $orderStatus = trim((string) $request->query('order_status', ''));
-
-        return [
-            'channel' => strtolower(trim((string) $request->query('channel', 'all'))),
-            'status' => $workflowStatus['status'],
-            'workflow_status' => $workflowStatus,
-            'workflow_status_tokens' => $workflowStatus['tokens'],
-            'invoice' => trim((string) $request->query('invoice', '')),
-            'date_from' => trim((string) $request->query('date_from', '')),
-            'date_to' => trim((string) $request->query('date_to', '')),
-            'order_status' => $orderStatus,
-            'per_page' => max(5, min(100, (int) $request->query('per_page', 20))),
+            'shop_ref' => $filters['shop_ref'] ?? null,
+            'warehouse_id' => (int) ($filters['warehouse_id'] ?? 0),
+            'shipping_agent' => $filters['shipping_agent'] ?? null,
+            'order_ref' => null,
+            'invoice' => '',
         ];
     }
 

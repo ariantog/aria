@@ -40,6 +40,7 @@ class OmnichannelMarketplaceReturnWorkflow
         private OmnichannelPostReturnEligibility $eligibility,
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private TikTokPostShipReturnDetector $tikTokPostShipReturnDetector,
+        private OmnichannelReturnsListFilters $returnsListFilters,
     ) {}
 
     public function requirePhysicalVerify(): bool
@@ -237,19 +238,43 @@ class OmnichannelMarketplaceReturnWorkflow
     }
 
     /**
-     * @param  array{channel?: string, status?: string, workflow_status?: array<string, mixed>, invoice?: string, order_status?: string, date_from?: string, date_to?: string, per_page?: int}  $filters
+     * Return-eligible rows with list filters except workflow tab / invoice search (stats + kurir catalog).
+     *
+     * @param  array<string, mixed>  $filters
      */
-    public function listQuery(array $filters): Builder
+    public function baseReturnRowsQuery(array $filters, ?User $viewer = null): Builder
     {
         $query = MarketplaceChannelOrder::query()
             ->whereIn('channel', [MarketplaceWebhookRecorder::CHANNEL_SHOPEE, MarketplaceWebhookRecorder::CHANNEL_TIKTOK]);
 
+        $this->returnsListFilters->applyWarehouseShopAndKurir($query, $filters, $viewer);
+        $this->applyNativeChannelScope($query, $filters['channel'] ?? 'all');
+        $this->applyReturnSignalScope($query, includeLinkedReturnTxn: false);
+        $this->applyListDateFilters($query, $filters);
+        $this->applyPlatformOrderStatusFilter($query, $filters);
+
+        return $query;
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     */
+    public function listQuery(array $filters, ?User $viewer = null): Builder
+    {
+        $query = MarketplaceChannelOrder::query()
+            ->whereIn('channel', [MarketplaceWebhookRecorder::CHANNEL_SHOPEE, MarketplaceWebhookRecorder::CHANNEL_TIKTOK]);
+
+        $this->returnsListFilters->applyWarehouseShopAndKurir($query, $filters, $viewer);
+
         $invoice = trim((string) ($filters['invoice'] ?? ''));
+        $orderRef = trim((string) ($filters['order_ref'] ?? ''));
 
         $this->applyNativeChannelScope($query, $filters['channel'] ?? 'all');
 
         if ($invoice !== '') {
             $this->applyInvoiceFilter($query, $invoice);
+        } elseif ($orderRef !== '') {
+            $query->where('order_ref', 'like', '%'.$orderRef.'%');
         } else {
             $this->applyReturnSignalScope($query, includeLinkedReturnTxn: false);
             app(OmnichannelReturnWorkflowStatusFilter::class)->applyToListQuery($query, $filters);
@@ -306,16 +331,12 @@ class OmnichannelMarketplaceReturnWorkflow
      * @param  array{channel?: string, date_from?: string, date_to?: string, order_status?: string}  $filters
      * @return array<string, int>
      */
-    public function statsCounts(array $filters = []): array
+    /**
+     * @param  array<string, mixed>  $filters
+     */
+    public function statsCounts(array $filters = [], ?User $viewer = null): array
     {
-        $channel = strtolower(trim((string) ($filters['channel'] ?? 'all')));
-
-        $base = MarketplaceChannelOrder::query()
-            ->whereIn('channel', [MarketplaceWebhookRecorder::CHANNEL_SHOPEE, MarketplaceWebhookRecorder::CHANNEL_TIKTOK]);
-        $this->applyNativeChannelScope($base, $channel);
-        $this->applyReturnSignalScope($base, includeLinkedReturnTxn: false);
-        $this->applyListDateFilters($base, $filters);
-        $this->applyPlatformOrderStatusFilter($base, $filters);
+        $base = $this->baseReturnRowsQuery($filters, $viewer);
 
         $counts = [];
         foreach ([self::STATUS_PENDING_VERIFICATION, self::STATUS_VERIFIED, self::STATUS_POSTED, self::STATUS_DISMISSED] as $status) {
@@ -347,6 +368,11 @@ class OmnichannelMarketplaceReturnWorkflow
      */
     private function applyListDateFilters(Builder $query, array $filters): void
     {
+        if (trim((string) ($filters['invoice'] ?? '')) !== ''
+            || trim((string) ($filters['order_ref'] ?? '')) !== '') {
+            return;
+        }
+
         $from = trim((string) ($filters['date_from'] ?? ''));
         if ($from !== '') {
             $query->where(function (Builder $inner) use ($from) {
