@@ -1511,7 +1511,7 @@ class OmnichannelOrdersController extends Controller
                 ->with('error', 'Order ini tidak dapat diposting manual.');
         }
 
-        $result = $poster->postOrder($order, false);
+        $result = $poster->postOrder($order, false, returnVerifySellBackfill: false, allowInstantPreShipManualOverride: true);
 
         if ($result['posted']) {
             return $this->redirectToOrderShow($urlChannel, $orderRef)

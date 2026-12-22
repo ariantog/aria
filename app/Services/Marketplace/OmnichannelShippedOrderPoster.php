@@ -176,6 +176,7 @@ class OmnichannelShippedOrderPoster
         MarketplaceChannelOrder $order,
         ?bool $dryRunOverride = null,
         bool $returnVerifySellBackfill = false,
+        bool $allowInstantPreShipManualOverride = false,
     ): array {
         $dryRun = $dryRunOverride ?? $this->eligibility->configDryRun();
 
@@ -184,6 +185,7 @@ class OmnichannelShippedOrderPoster
             $reject = null;
         }
         if ($reject === OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE
+            && $allowInstantPreShipManualOverride
             && $this->eligibility->passesReadyToShipInstantManualOverride($order)) {
             $reject = null;
         }
