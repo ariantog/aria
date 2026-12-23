@@ -138,6 +138,15 @@ class TikTokShopOpenApiService
             $snippet['currency'] = (string) $order['currency'];
         }
 
+        $trackingNumbers = app(\App\Services\Marketplace\OmnichannelMarketplaceTrackingExtractor::class)
+            ->extractAll(\App\Services\Marketplace\MarketplaceWebhookRecorder::CHANNEL_TIKTOK, is_array($response) ? $response : []);
+        if ($trackingNumbers !== []) {
+            $snippet['tracking_number'] = $trackingNumbers[0];
+            if (count($trackingNumbers) > 1) {
+                $snippet['tracking_numbers'] = $trackingNumbers;
+            }
+        }
+
         return $snippet;
     }
 

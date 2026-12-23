@@ -22,6 +22,30 @@ $apiDetail = $detail['api_detail'] ?? null;
     @endif
 
     @php
+        $trackingNumbers = is_array($detail['tracking_numbers'] ?? null) ? $detail['tracking_numbers'] : [];
+        if ($trackingNumbers === [] && filled($detail['tracking_number'] ?? null)) {
+            $trackingNumbers = [(string) $detail['tracking_number']];
+        }
+    @endphp
+    @if(count($trackingNumbers) > 0)
+    <div class="rounded-lg border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-800/50"
+         data-testid="omnichannel-order-tracking-panel">
+        <p class="text-[10px] font-semibold uppercase text-gray-500">No. resi / AWB</p>
+        @if(count($trackingNumbers) === 1)
+        <p class="mt-1 font-mono text-sm font-semibold text-gray-900 dark:text-gray-100"
+           data-testid="omnichannel-order-tracking-number">{{ $trackingNumbers[0] }}</p>
+        @else
+        <ul class="mt-1 list-inside list-disc space-y-0.5 font-mono text-sm font-semibold text-gray-900 dark:text-gray-100"
+            data-testid="omnichannel-order-tracking-number">
+            @foreach($trackingNumbers as $tracking)
+            <li>{{ $tracking }}</li>
+            @endforeach
+        </ul>
+        @endif
+    </div>
+    @endif
+
+    @php
         $awbPrint = $detail['awb_print'] ?? null;
         $awbPrintHistory = $detail['awb_print_history'] ?? [];
     @endphp
