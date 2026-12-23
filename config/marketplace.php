@@ -208,7 +208,6 @@ return [
             env('OMNICHANNEL_POST_RETURN_DRY_RUN', false),
             FILTER_VALIDATE_BOOLEAN
         ),
-        'max_age_days' => 30,
         'batch_size' => 25,
         'channels' => ['shopee', 'tiktok', 'tokopedia'],
         'require_physical_verify' => true,

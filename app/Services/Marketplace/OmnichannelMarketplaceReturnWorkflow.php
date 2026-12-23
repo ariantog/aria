@@ -106,10 +106,6 @@ class OmnichannelMarketplaceReturnWorkflow
             return false;
         }
 
-        if (! $this->eligibility->passesRollingWindow($order)) {
-            return false;
-        }
-
         return $this->eligibility->passesReturnGate($order);
     }
 
@@ -154,10 +150,6 @@ class OmnichannelMarketplaceReturnWorkflow
         }
 
         if (! $this->eligibility->passesChannelAllowlist($order)) {
-            return false;
-        }
-
-        if (! $this->eligibility->passesRollingWindow($order)) {
             return false;
         }
 
@@ -446,11 +438,9 @@ class OmnichannelMarketplaceReturnWorkflow
     private function applyReturnSignalScope(Builder $query, bool $includeLinkedReturnTxn = true): void
     {
         $statuses = $this->eligibility->candidateStatuses();
-        $maxDays = (int) config('marketplace.post_return.max_age_days', 30);
-        $earliest = Carbon::now()->subDays($maxDays)->startOfDay();
 
-        $query->where(function (Builder $outer) use ($statuses, $earliest, $includeLinkedReturnTxn) {
-            $outer->where(function (Builder $signal) use ($statuses, $earliest) {
+        $query->where(function (Builder $outer) use ($statuses, $includeLinkedReturnTxn) {
+            $outer->where(function (Builder $signal) use ($statuses) {
                 $signal->where(function (Builder $inner) use ($statuses) {
                     foreach ($statuses as $status) {
                         $inner->orWhereRaw('UPPER(TRIM(order_status)) = ?', [strtoupper($status)]);
@@ -458,11 +448,6 @@ class OmnichannelMarketplaceReturnWorkflow
                     $inner->orWhere(function (Builder $cancelled) {
                         $this->opsBucket->applyOpsBucketFilter($cancelled, MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED);
                     });
-                });
-
-                $signal->where(function (Builder $inner) use ($earliest) {
-                    $inner->where('marketplace_ordered_at', '>=', $earliest)
-                        ->orWhere('last_event_at', '>=', $earliest);
                 });
             });
 
