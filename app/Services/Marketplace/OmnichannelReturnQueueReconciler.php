@@ -197,7 +197,7 @@ class OmnichannelReturnQueueReconciler
     /**
      * @return array{scanned: int, linked: int, dismissed: int, skipped: int, errors: list<string>}
      */
-    public function reconcileBatch(bool $apply, bool $dismissOldOutsideWindow, ?int $limit = null): array
+    public function reconcileBatch(bool $apply, ?int $limit = null): array
     {
         $stats = [
             'scanned' => 0,
@@ -243,22 +243,6 @@ class OmnichannelReturnQueueReconciler
                     }
                 } else {
                     $stats['linked']++;
-                }
-
-                continue;
-            }
-
-            if ($dismissOldOutsideWindow && ! $this->eligibility->passesRollingWindow($order)) {
-                if ($apply) {
-                    try {
-                        $systemUser = User::query()->find(1) ?? new User(['id' => 1]);
-                        $this->dismiss($order, $systemUser, 'Auto-skip di luar rolling window (reconcile).');
-                        $stats['dismissed']++;
-                    } catch (\Throwable $e) {
-                        $stats['errors'][] = $order->order_ref.': '.$e->getMessage();
-                    }
-                } else {
-                    $stats['dismissed']++;
                 }
 
                 continue;

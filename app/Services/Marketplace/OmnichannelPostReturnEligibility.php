@@ -3,7 +3,6 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
-use Carbon\Carbon;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -85,19 +84,6 @@ class OmnichannelPostReturnEligibility
         return $order->return_verified_at !== null;
     }
 
-    public function passesRollingWindow(MarketplaceChannelOrder $order): bool
-    {
-        $maxDays = (int) config('marketplace.post_return.max_age_days', 30);
-        $anchor = $order->marketplace_ordered_at ?? $order->last_event_at ?? $order->first_received_at;
-        if ($anchor === null) {
-            return false;
-        }
-
-        $earliest = Carbon::now()->subDays($maxDays)->startOfDay();
-
-        return Carbon::parse($anchor)->greaterThanOrEqualTo($earliest);
-    }
-
     public function resolveSellInvoice(MarketplaceChannelOrder $order): string
     {
         return $this->sellEligibility->resolveInvoice($order);
@@ -164,9 +150,6 @@ class OmnichannelPostReturnEligibility
     {
         if (! $this->passesChannelAllowlist($order)) {
             return 'Channel tidak diizinkan untuk native return.';
-        }
-        if (! $this->passesRollingWindow($order)) {
-            return 'Order di luar rolling window.';
         }
         if (! $this->passesReturnGate($order)
             && ! OmnichannelMarketplaceReturnWorkflow::orderHasCompletedTikTokOpsVerifyOverride($order)) {

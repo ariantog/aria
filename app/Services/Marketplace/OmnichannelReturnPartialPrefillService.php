@@ -41,9 +41,6 @@ class OmnichannelReturnPartialPrefillService
         if (! $this->eligibility->passesChannelAllowlist($order)) {
             return 'Channel tidak diizinkan untuk native return.';
         }
-        if (! $this->eligibility->passesRollingWindow($order)) {
-            return 'Order di luar rolling window.';
-        }
         if (! $this->eligibility->passesReturnGate($order)) {
             return 'Order belum memenuhi gate return/cancelled.';
         }

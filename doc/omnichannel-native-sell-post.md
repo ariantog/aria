@@ -151,7 +151,7 @@ At the start of each `jubelio:order-jubelio-to-aria` run, a bounded reconcile pa
 
 Shadow: `php artisan omnichannel:post-shipped-orders --returns --dry-run`. **No batch live posting.**
 
-Return window/channels and `require_physical_verify` (default `true`) are in `config/marketplace.php` → `post_return`. Full ops flow: `doc/omnichannel-marketplace-returns.md`.
+Return channels and `require_physical_verify` (default `true`) are in `config/marketplace.php` → `post_return`. Marketplace returns have **no rolling age window** (unlike native SELL `post_sell.max_age_days`). Full ops flow: `doc/omnichannel-marketplace-returns.md`.
 
 ### Physical verify (Shopee / TikTok / Tokopedia)
 

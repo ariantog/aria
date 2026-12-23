@@ -2,6 +2,8 @@
 
 Native returns: **`marketplace_channel_orders`** + **Omnichannel → Returns** (`/omnichannel/returns`).
 
+**Age / rolling window:** Marketplace returns are **not** limited by a 30-day (or any) cutoff on `marketplace_ordered_at` / `last_event_at`. List scope, **Partial**, **Verify**, and native RETURN posting use return/cancel signals, warehouse mapping, and linked SELL only. Optional **date_from** / **date_to** on the returns list filter rows by those columns when ops set them. Native **SELL** posting still uses `marketplace.post_sell.max_age_days` separately.
+
 ## Product flow (ops)
 
 | # | Step | Toggle? | Effect |

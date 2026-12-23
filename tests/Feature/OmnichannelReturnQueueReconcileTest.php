@@ -9,20 +9,21 @@ use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelReturnOrderPoster;
 use App\Services\Marketplace\OmnichannelReturnQueueReconciler;
 use Illuminate\Support\Facades\Artisan;
+
 use function Pest\Laravel\actingAs;
+
 beforeEach(function () {
     config([
         'marketplace.post_return.enabled' => true,
         'marketplace.post_return.dry_run' => false,
         'marketplace.post_return.require_physical_verify' => true,
-        'marketplace.post_return.max_age_days' => 30,
         'marketplace.post_return.channels' => ['shopee', 'tiktok', 'tokopedia'],
     ]);
 });
 
 function seedReturnReconcileFixture(array $orderOverrides = []): array
 {
-  $warehouse = Addrbook::factory()->warehouse()->create();
+    $warehouse = Addrbook::factory()->warehouse()->create();
     $customer = Addrbook::factory()->customer()->create();
 
     $sell = Transaction::factory()->create([
@@ -157,7 +158,7 @@ it('reconcile artisan dry-run reports linkable rows without writing', function (
         'total' => Transaction::signedAmount(Transaction::TYPE_RETURN, 1),
     ]);
 
-    $stats = app(OmnichannelReturnQueueReconciler::class)->reconcileBatch(false, false, null);
+    $stats = app(OmnichannelReturnQueueReconciler::class)->reconcileBatch(false, null);
     expect($stats['linked'])->toBeGreaterThanOrEqual(1)
         ->and($stats['scanned'])->toBeGreaterThanOrEqual(1);
 
