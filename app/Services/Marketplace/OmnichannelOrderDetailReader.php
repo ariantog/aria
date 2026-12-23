@@ -4,12 +4,12 @@ namespace App\Services\Marketplace;
 
 use App\Models\Jubelioorder;
 use App\Models\MarketplaceChannelOrder;
-use App\Models\Transaction;
 use App\Models\MarketplaceChannelOrderAwbPrint;
-use App\Models\User;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\TiktokShopSync;
+use App\Models\Transaction;
+use App\Models\User;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
@@ -32,6 +32,7 @@ class OmnichannelOrderDetailReader
         protected OmnichannelMarketplaceOrderTrackingPersist $orderTrackingPersist,
         protected OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
         protected MarketplaceChannelOrderWarehouseRelocation $warehouseRelocation,
+        protected OmnichannelMarketplaceTrackingExtractor $trackingExtractor,
     ) {}
 
     /**
@@ -60,15 +61,24 @@ class OmnichannelOrderDetailReader
                 : null;
         }
 
+        $webhookPayloads = [];
         $webhookEvents = [];
         if (Schema::hasTable('marketplace_webhook_events')) {
-            $webhookEvents = MarketplaceWebhookEvent::query()
+            $webhookRows = MarketplaceWebhookEvent::query()
                 ->where('channel', $channel)
                 ->where('order_ref', $orderRef)
                 ->orderByDesc('received_at')
                 ->orderByDesc('id')
                 ->limit(20)
-                ->get(['id', 'event_type', 'order_status', 'shop_ref', 'signature_ok', 'received_at', 'commerce_platform'])
+                ->get(['id', 'event_type', 'order_status', 'shop_ref', 'signature_ok', 'received_at', 'commerce_platform', 'payload']);
+
+            foreach ($webhookRows as $row) {
+                if (is_array($row->payload) && $row->payload !== []) {
+                    $webhookPayloads[] = $row->payload;
+                }
+            }
+
+            $webhookEvents = $webhookRows
                 ->map(fn (MarketplaceWebhookEvent $row) => [
                     'id' => $row->id,
                     'event_type' => $row->event_type,
@@ -144,6 +154,13 @@ class OmnichannelOrderDetailReader
 
         $warehouse = $this->resolveWarehouseForDetail($channel, $channelOrder, $webhookEvents, $shadowModel);
         $warehouseRelocation = $this->warehouseRelocation->displayForOrder($channelOrder);
+        $trackingDisplay = $this->resolveTrackingForDetail(
+            $channel,
+            $channelOrder,
+            $webhookPayloads,
+            $channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK ? $apiDetail : null,
+            $shadowModel,
+        );
 
         $payload = [
             'channel' => $channel,
@@ -168,6 +185,8 @@ class OmnichannelOrderDetailReader
             'awb_print_history' => $this->resolveAwbPrintHistoryForDetail($channel, $orderRef),
             'sell_post' => $this->resolveSellPostForDetail($channelOrder),
             'on_order_pending_open_count' => $this->onOrderPendingLines->countOpenForOrder($channel, $orderRef),
+            'tracking_numbers' => $trackingDisplay['tracking_numbers'],
+            'tracking_number' => $trackingDisplay['tracking_number'],
         ];
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
@@ -533,5 +552,53 @@ class OmnichannelOrderDetailReader
         }
 
         return $history;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $webhookPayloads
+     * @return array{tracking_numbers: list<string>, tracking_number: ?string}
+     */
+    protected function resolveTrackingForDetail(
+        string $channel,
+        ?MarketplaceChannelOrder $channelOrder,
+        array $webhookPayloads,
+        ?array $apiDetail,
+        ?MarketplaceOrderShadow $shadowModel,
+    ): array {
+        $payloads = $webhookPayloads;
+
+        if ($shadowModel !== null && is_array($shadowModel->channel_payload) && $shadowModel->channel_payload !== []) {
+            $payloads[] = $shadowModel->channel_payload;
+        }
+
+        if ($apiDetail !== null && $apiDetail !== []) {
+            $payloads[] = $apiDetail;
+        }
+
+        $numbers = $this->trackingExtractor->collect(
+            $channel,
+            filled($channelOrder?->tracking_number ?? null) ? (string) $channelOrder->tracking_number : null,
+            $payloads,
+        );
+
+        if ($channelOrder !== null
+            && Schema::hasColumn('marketplace_channel_orders', 'tracking_number')
+            && ! filled($channelOrder->tracking_number ?? null)
+            && $numbers !== []) {
+            $this->orderTrackingPersist->applyTrackingIfAllowed($channelOrder, $numbers[0]);
+            $channelOrder->refresh();
+            if (filled($channelOrder->tracking_number)) {
+                $numbers = $this->trackingExtractor->collect(
+                    $channel,
+                    (string) $channelOrder->tracking_number,
+                    $payloads,
+                );
+            }
+        }
+
+        return [
+            'tracking_numbers' => $numbers,
+            'tracking_number' => $numbers[0] ?? null,
+        ];
     }
 }
