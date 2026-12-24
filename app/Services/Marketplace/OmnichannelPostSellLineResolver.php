@@ -20,6 +20,7 @@ class OmnichannelPostSellLineResolver
         private ShopeeOrderLineSummary $shopeeLineSummary,
         private TikTokOrderLineSummary $tikTokLineSummary,
         private TikTokShopOpenApiService $tikTokOpenApi,
+        private ItemMarketplaceLinkResolver $marketplaceLinkResolver,
     ) {}
 
     /**
@@ -85,11 +86,13 @@ class OmnichannelPostSellLineResolver
             MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         );
 
-        if ($merged !== []) {
-            return array_values($merged);
+        if ($merged === []) {
+            return [];
         }
 
-        return [];
+        $shopRef = $this->shopRefFromShopeeShadow($orderRef);
+
+        return $this->finalizeCrossSourceMergedLines($merged, MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $shopRef);
     }
 
     /**
@@ -133,7 +136,13 @@ class OmnichannelPostSellLineResolver
             $this->mergePostSellLines($merged, $this->linesFromTikTokOrderDetail($order), $channel);
         }
 
-        return array_values($merged);
+        if ($merged === []) {
+            return [];
+        }
+
+        $shopRef = filled($order->shop_ref) ? (string) $order->shop_ref : null;
+
+        return $this->finalizeCrossSourceMergedLines($merged, $channel, $shopRef);
     }
 
     /**
@@ -493,10 +502,223 @@ class OmnichannelPostSellLineResolver
                 continue;
             }
 
-            if (! isset($merged[$key]) || $this->postSellLineIsRicher($line, $merged[$key])) {
+            if (! isset($merged[$key])) {
                 $merged[$key] = $line;
+
+                continue;
+            }
+
+            if ($this->postSellLineIsRicher($line, $merged[$key])) {
+                $merged[$key] = $this->combinePostSellLineRows($line, $merged[$key]);
+            } else {
+                $merged[$key] = $this->combinePostSellLineRows($merged[$key], $line);
             }
         }
+    }
+
+    /**
+     * Collapse sku:-only (or aria item_id) aliases into catalog-id rows without summing duplicate-source qty.
+     *
+     * @param  array<string, array<string, mixed>>  $merged
+     * @return list<array<string, mixed>>
+     */
+    private function finalizeCrossSourceMergedLines(array $merged, string $channel, ?string $shopRef): array
+    {
+        if ($merged === []) {
+            return [];
+        }
+
+        $catalogKeys = [];
+        $weakKeys = [];
+        foreach (array_keys($merged) as $key) {
+            if (str_starts_with($key, 'tt:') || str_starts_with($key, 'sp:')) {
+                $catalogKeys[] = $key;
+            } elseif (str_starts_with($key, 'sku:')) {
+                $weakKeys[] = $key;
+            }
+        }
+
+        $ariaIdByKey = [];
+        foreach ($merged as $key => $line) {
+            $ariaIdByKey[$key] = $this->resolveAriaItemIdForPostSellLine($channel, $line, $shopRef);
+        }
+
+        /** @var array<int, list<string>> $catalogKeysByAriaId */
+        $catalogKeysByAriaId = [];
+        foreach ($catalogKeys as $key) {
+            $ariaId = $ariaIdByKey[$key] ?? 0;
+            if ($ariaId > 0) {
+                $catalogKeysByAriaId[$ariaId][] = $key;
+            }
+        }
+
+        $keysToRemove = [];
+
+        foreach ($weakKeys as $weakKey) {
+            if (in_array($weakKey, $keysToRemove, true)) {
+                continue;
+            }
+
+            $weakLine = $merged[$weakKey];
+            $weakQty = (float) ($weakLine['qty'] ?? 0);
+            $weakAriaId = $ariaIdByKey[$weakKey] ?? 0;
+            $weakSku = strtoupper(trim((string) ($weakLine['sku'] ?? '')));
+
+            $matchedCatalogKeys = [];
+            foreach ($catalogKeys as $catalogKey) {
+                if (in_array($catalogKey, $keysToRemove, true)) {
+                    continue;
+                }
+                $catalogSku = strtoupper(trim((string) ($merged[$catalogKey]['sku'] ?? '')));
+                if ($weakSku !== '' && $weakSku === $catalogSku) {
+                    $matchedCatalogKeys[] = $catalogKey;
+                }
+            }
+
+            if ($weakAriaId > 0 && isset($catalogKeysByAriaId[$weakAriaId])) {
+                foreach ($catalogKeysByAriaId[$weakAriaId] as $catalogKey) {
+                    if (! in_array($catalogKey, $matchedCatalogKeys, true)) {
+                        $matchedCatalogKeys[] = $catalogKey;
+                    }
+                }
+            }
+
+            $matchedCatalogKeys = array_values(array_unique($matchedCatalogKeys));
+
+            if ($matchedCatalogKeys === []) {
+                continue;
+            }
+
+            $catalogQtySum = 0.0;
+            foreach ($matchedCatalogKeys as $catalogKey) {
+                $catalogQtySum += (float) ($merged[$catalogKey]['qty'] ?? 0);
+            }
+
+            if (count($matchedCatalogKeys) === 1) {
+                $catalogKey = $matchedCatalogKeys[0];
+                $merged[$catalogKey] = $this->combinePostSellLineRows($merged[$catalogKey], $weakLine);
+                $keysToRemove[] = $weakKey;
+
+                continue;
+            }
+
+            if ($catalogQtySum >= $weakQty && $weakQty > 0) {
+                $keysToRemove[] = $weakKey;
+            }
+        }
+
+        /** @var array<int, string> $keptWeakByAriaId */
+        $keptWeakByAriaId = [];
+        foreach ($weakKeys as $weakKey) {
+            if (in_array($weakKey, $keysToRemove, true)) {
+                continue;
+            }
+
+            $ariaId = $ariaIdByKey[$weakKey] ?? 0;
+            if ($ariaId <= 0) {
+                continue;
+            }
+
+            if (! isset($keptWeakByAriaId[$ariaId])) {
+                $keptWeakByAriaId[$ariaId] = $weakKey;
+
+                continue;
+            }
+
+            $keepKey = $keptWeakByAriaId[$ariaId];
+            $merged[$keepKey] = $this->combinePostSellLineRows($merged[$keepKey], $merged[$weakKey]);
+            $keysToRemove[] = $weakKey;
+        }
+
+        foreach (array_unique($keysToRemove) as $removeKey) {
+            unset($merged[$removeKey]);
+        }
+
+        return array_values($merged);
+    }
+
+    /**
+     * @param  array<string, mixed>  $primary  Preferred row (catalog / amount-bearing)
+     * @param  array<string, mixed>  $secondary
+     * @return array<string, mixed>
+     */
+    private function combinePostSellLineRows(array $primary, array $secondary): array
+    {
+        $out = $primary;
+        $out['qty'] = max((float) ($primary['qty'] ?? 0), (float) ($secondary['qty'] ?? 0));
+
+        if (! array_key_exists('amount', $out) || $out['amount'] === null) {
+            if (array_key_exists('amount', $secondary) && $secondary['amount'] !== null) {
+                $out['amount'] = $secondary['amount'];
+            }
+        }
+
+        if (isset($secondary['item_id']) && ! isset($out['item_id'])) {
+            $out['item_id'] = $secondary['item_id'];
+        }
+
+        foreach (['tiktok_shop_product_id', 'tiktok_shop_sku_id', 'shopee_item_id', 'shopee_model_id', 'sku'] as $field) {
+            if (filled($secondary[$field] ?? null) && ! filled($out[$field] ?? null)) {
+                $out[$field] = $secondary[$field];
+            }
+        }
+
+        $primarySku = strtoupper(trim((string) ($primary['sku'] ?? '')));
+        $secondarySku = strtoupper(trim((string) ($secondary['sku'] ?? '')));
+        if ($primarySku === '' && $secondarySku !== '') {
+            $out['sku'] = $secondarySku;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Resolve Aria items.id for cross-source dedupe only (SKU lookup allowed here; native post matcher stays strict).
+     *
+     * @param  array<string, mixed>  $line
+     */
+    private function resolveAriaItemIdForPostSellLine(string $channel, array $line, ?string $shopRef): int
+    {
+        if (isset($line['item_id'])) {
+            $candidate = (int) $line['item_id'];
+            if ($candidate > 0 && $candidate < 100_000_000) {
+                return $candidate;
+            }
+        }
+
+        $item = $this->marketplaceLinkResolver->resolveItemForLine($channel, $line, $shopRef);
+        if ($item !== null) {
+            return (int) $item->id;
+        }
+
+        $sku = trim((string) ($line['sku'] ?? ''));
+        if ($sku !== '') {
+            $bySku = Item::findBySku($sku);
+
+            return $bySku !== null ? (int) $bySku->id : 0;
+        }
+
+        return 0;
+    }
+
+    private function shopRefFromShopeeShadow(string $orderRef): ?string
+    {
+        if ($orderRef === '' || ! Schema::hasTable('marketplace_order_shadows')) {
+            return null;
+        }
+
+        $shadow = MarketplaceOrderShadow::query()
+            ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
+            ->where('external_order_sn', $orderRef)
+            ->first();
+
+        if ($shadow === null) {
+            return null;
+        }
+
+        $shopId = (int) ($shadow->shop_id ?? 0);
+
+        return $shopId > 0 ? (string) $shopId : null;
     }
 
     /**
