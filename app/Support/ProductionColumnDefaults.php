@@ -81,6 +81,7 @@ class ProductionColumnDefaults
             'url' => '',
             'brand' => 0,
             'genre' => 0,
+            'ongkir' => 0,
         ],
         'transactions' => [
             'description' => '',

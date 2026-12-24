@@ -27,6 +27,7 @@ final class ItemPricing
         'reseller_price',
         'cost',
         'cost_cnh',
+        'ongkir',
     ];
 
     /** @var array<string, bool> */

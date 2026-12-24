@@ -190,8 +190,8 @@
             'pricingIdPrefix' => 'item-form-pricing',
             'showEffective' => false,
             'pricingFixedScope' => \App\Support\ItemPricing::SCOPE_SIZE,
-            'pricingFieldKeys' => null,
-            'pricingIntro' => 'Amounts are stored on this SKU only. Fields show the effective value (parent default when this SKU has no override).',
+            'pricingFieldKeys' => ['price', 'reseller_price', 'cost', 'cost_cnh'],
+            'pricingIntro' => 'Amounts are stored on this SKU only. Fields show the effective value (parent default when this SKU has no override). Ongkir uses the field above.',
             'embeddedInCatalog' => true,
         ])
         @elseif($skuOnlyCatalog && ! ($isAsset ?? false) && ($colorwayEditUrl ?? null))
