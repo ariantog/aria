@@ -135,6 +135,19 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
          rowBulkSelectable(row) {
              return this.rowAwbSelectable(row) || this.rowCourierHandoffEligible(row);
          },
+         rowAwbDownloadable(row) {
+             if (!row || !row.awb_ready) {
+                 return false;
+             }
+
+             return this.canReprintAwb || !row.awb_printed;
+         },
+         awbDownloadableSelectedCount() {
+             return Object.values(this.selected).filter((row) => this.rowAwbDownloadable(row)).length;
+         },
+         canSubmitAwbDownload() {
+             return this.awbDownloadableSelectedCount() > 0;
+         },
          rowCheckboxTitle(channel, orderRef) {
              const row = this.rowFromPage(channel, orderRef);
              if (!row || !row.awb_printed || this.canReprintAwb) {
@@ -201,9 +214,13 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                  selectable.forEach((row) => { this.selected[this.selectionKey(row)] = row; });
              }
          },
-         appendAwbRowsToForm(form) {
+         appendAwbRowsToForm(form, rowFilter) {
              form.querySelectorAll('[data-awb-dynamic]').forEach((el) => el.remove());
-             const rows = Object.values(this.selected).sort((a, b) => {
+             let rows = Object.values(this.selected);
+             if (typeof rowFilter === 'function') {
+                 rows = rows.filter((row) => rowFilter(row));
+             }
+             rows = rows.sort((a, b) => {
                  const left = (a.channel ?? '') + ':' + (a.order_ref ?? '');
                  const right = (b.channel ?? '') + ':' + (b.order_ref ?? '');
 
@@ -245,14 +262,14 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
          submitAwbDownload(e) {
              e.preventDefault();
              const form = this.$refs.awbDownloadForm;
-             if (!form || !this.appendAwbRowsToForm(form)) {
+             const downloadable = (row) => this.rowAwbDownloadable(row);
+             if (!form || !this.appendAwbRowsToForm(form, downloadable)) {
                  return;
              }
-             const rows = Object.values(this.selected);
-             const notReady = rows.filter((row) => ['shopee', 'tiktok'].includes(row.channel) && !row.awb_ready);
-             if (notReady.length > 0) {
+             const skipped = Object.values(this.selected).length - this.awbDownloadableSelectedCount();
+             if (skipped > 0) {
                  const ok = confirm(
-                     notReady.length + ' order belum AWB siap — unduhan akan dilewati untuk yang belum siap. Lanjut?',
+                     skipped + ' baris terpilih bukan unduhan AWB (belum siap / sudah cetak) — hanya yang bisa diunduh yang dikirim. Lanjut?',
                  );
                  if (!ok) {
                      return;
@@ -650,7 +667,7 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             @click="submitAwbDownload($event)"
                             class="{{ $formControlClassSm }} border-blue-600 bg-blue-600 px-3 font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                             data-testid="omnichannel-awb-download-button"
-                            :disabled="selectedCount() === 0 || awbPrinting">
+                            :disabled="!canSubmitAwbDownload() || awbPrinting">
                         <span x-show="awbPrinting" x-cloak>Mengunduh…</span>
                         <span x-show="!awbPrinting" x-cloak>Unduh AWB</span>
                     </button>

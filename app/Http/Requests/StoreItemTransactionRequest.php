@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Models\Addrbook;
 use App\Models\ReportingEntity;
 use App\Models\Transaction;
+use App\Services\Jubelio\JubelioSellInvoiceGuard;
 use App\Services\Jubelio\JubelioUnlinkedSubmitGuard;
 use App\Support\ItemQuantityValidator;
 use App\Support\SellPaymentTotals;
@@ -198,6 +199,32 @@ class StoreItemTransactionRequest extends FormRequest
                 if (! $entity?->is_pkp) {
                     $validator->errors()->add('variance_record_ppn', 'PPN on variance is only for PKP reporting entities.');
                 }
+            }
+        });
+
+        $validator->after(function (Validator $validator) {
+            $type = (string) $this->input('type', '');
+            $invoice = trim((string) $this->input('invoice', ''));
+            if ($invoice === '') {
+                return;
+            }
+
+            $guard = app(JubelioSellInvoiceGuard::class);
+
+            if ($type === 'sell' && $guard->sellInvoiceInTransactions($invoice)) {
+                $validator->errors()->add(
+                    'invoice',
+                    'Invoice jual sudah digunakan pada transaksi SELL lain — tidak boleh duplikat.',
+                );
+
+                return;
+            }
+
+            if ($type === 'return' && $guard->returnInvoiceInTransactions($invoice)) {
+                $validator->errors()->add(
+                    'invoice',
+                    'Invoice retur sudah digunakan pada transaksi RETURN lain — tidak boleh duplikat.',
+                );
             }
         });
     }

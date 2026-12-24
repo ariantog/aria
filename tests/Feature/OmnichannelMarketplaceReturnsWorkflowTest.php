@@ -14,6 +14,7 @@ use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelReturnOrderPoster;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
+
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\post;
 
@@ -219,7 +220,8 @@ it('verify posts return after backfilling sell for TO_RETURN without native sell
             'per_page' => 20,
         ]))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-returns-verify-'.$order->id.'"', false);
+        ->assertDontSee('data-testid="omnichannel-returns-verify-'.$order->id.'"', false)
+        ->assertSee('data-testid="omnichannel-returns-manual-sell-'.$order->id.'"', false);
 
     post(route('omnichannel.returns.verify', $order))
         ->assertRedirect()

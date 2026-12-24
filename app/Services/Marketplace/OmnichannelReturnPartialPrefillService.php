@@ -53,7 +53,7 @@ class OmnichannelReturnPartialPrefillService
             return 'Invoice jual tidak ditemukan.';
         }
 
-        if ($this->partialNativeWorkflowBlocks($order)) {
+        if ((int) ($order->posted_return_transaction_id ?? 0) > 0) {
             return 'Transaksi retur sudah ada.';
         }
 
@@ -83,33 +83,27 @@ class OmnichannelReturnPartialPrefillService
         return $this->workflow->workflowStatus($order) === OmnichannelMarketplaceReturnWorkflow::STATUS_POSTED;
     }
 
-    public function shouldShowPartialAction(MarketplaceChannelOrder $order, bool $verifyColumnsReady, bool $canReturnTransaction): bool
-    {
-        if (! $canReturnTransaction || ! $verifyColumnsReady) {
+    public function shouldShowPartialAction(
+        MarketplaceChannelOrder $order,
+        bool $verifyColumnsReady,
+        bool $canReturnTransaction,
+        bool $sellExists,
+        bool $returnAlreadySubmitted,
+        bool $dismissed,
+    ): bool {
+        if (! $canReturnTransaction || ! $verifyColumnsReady || $dismissed) {
             return false;
         }
 
-        $status = $this->workflow->workflowStatus($order);
-        if (! in_array($status, [
-            OmnichannelMarketplaceReturnWorkflow::STATUS_PENDING_VERIFICATION,
-            OmnichannelMarketplaceReturnWorkflow::STATUS_VERIFIED,
-        ], true)) {
+        if (! $sellExists || $returnAlreadySubmitted) {
             return false;
         }
 
-        return ! $this->partialNativeWorkflowBlocks($order);
+        return true;
     }
 
     public function canOffer(MarketplaceChannelOrder $order): bool
     {
-        $status = $this->workflow->workflowStatus($order);
-        if (! in_array($status, [
-            OmnichannelMarketplaceReturnWorkflow::STATUS_PENDING_VERIFICATION,
-            OmnichannelMarketplaceReturnWorkflow::STATUS_VERIFIED,
-        ], true)) {
-            return false;
-        }
-
         return $this->rejectReason($order) === null;
     }
 
@@ -200,6 +194,7 @@ class OmnichannelReturnPartialPrefillService
 
         $orderRef = trim((string) $order->order_ref);
         $note = 'partial return'."\n".'omnichannel '.$orderRef;
+        $returnInvoice = $this->returnPostGuard->resolveReturnInvoice($sellInvoice);
 
         return [
             'success' => true,
@@ -219,7 +214,7 @@ class OmnichannelReturnPartialPrefillService
                     'ppn' => (bool) $warehouse->ppn,
                     'ppn_included' => $warehouse->resolvedPpnIncluded(),
                 ],
-                'invoice' => $sellInvoice,
+                'invoice' => $returnInvoice,
                 'date' => $date,
                 'note' => $note,
                 'discount_percent' => $discountPercent,

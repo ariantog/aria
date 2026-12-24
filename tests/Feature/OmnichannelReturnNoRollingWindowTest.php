@@ -143,7 +143,7 @@ it('opens partial prefill for orders with both timestamps older than 30 days', f
 
     $built = $partial->build($order);
     expect($built['success'])->toBeTrue()
-        ->and($built['prefill']['invoice'] ?? '')->toBe('SP-261117GVMEV7M0');
+        ->and($built['prefill']['invoice'] ?? '')->toBe('RT-SP-261117GVMEV7M0');
 });
 
 it('verify posts RETURN for orders older than 30 days', function () {

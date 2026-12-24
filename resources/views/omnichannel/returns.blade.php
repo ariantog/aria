@@ -242,10 +242,10 @@ $cards = [
                     $sellTxnUrl = $sellTxnId > 0 ? route('transactions.show', $sellTxnId) : null;
                     $canVerifyReturn = (bool) (($passesReturnGateForVerifyByOrderId[$row->id] ?? false)
                         || ($requiresCompletedReturnConfirmByOrderId[$row->id] ?? false));
-                    $showVerifyAction = $verifyReady
-                        && in_array($workflowStatus, ['pending_verification', 'verified'], true)
-                        && $canVerifyReturn;
+                    $showVerifyAction = (bool) ($showVerifyPartialByOrderId[$row->id] ?? false);
                     $needsCompletedReturnConfirm = (bool) ($requiresCompletedReturnConfirmByOrderId[$row->id] ?? false);
+                    $manualSellOffer = $manualSellOfferByOrderId[$row->id] ?? null;
+                    $sellExistsForRow = (bool) ($sellExistsByOrderId[$row->id] ?? false);
                 @endphp
                 <tr class="hover:bg-gray-50/80" data-testid="omnichannel-returns-row-{{ $row->id }}">
                     <td class="{{ $td }}">
@@ -321,6 +321,20 @@ $cards = [
                     </td>
                     <td class="{{ $td }} text-right">
                         <div class="flex flex-wrap justify-end gap-1">
+                            @if($manualSellOffer !== null && ($manualSellOffer['can_offer'] ?? false) && ! $sellExistsForRow)
+                                @if(filled($manualSellOffer['url'] ?? null))
+                                <form method="POST" action="{{ $manualSellOffer['url'] }}" class="inline">
+                                    @csrf
+                                    <button type="submit"
+                                            class="rounded border border-emerald-600 bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-900 hover:bg-emerald-100"
+                                            data-testid="omnichannel-returns-manual-sell-{{ $row->id }}">
+                                        Buat SELL manual
+                                    </button>
+                                </form>
+                                @elseif(filled($manualSellOffer['block_reason'] ?? null))
+                                <span class="text-[10px] text-gray-600" data-testid="omnichannel-returns-manual-sell-hint-{{ $row->id }}">{{ $manualSellOffer['block_reason'] }}</span>
+                                @endif
+                            @endif
                             @if($showVerifyAction)
                             <form method="POST" action="{{ route('omnichannel.returns.verify', $row) }}"
                                   @class(['inline' => ! $needsCompletedReturnConfirm, 'w-full max-w-xs text-left' => $needsCompletedReturnConfirm])

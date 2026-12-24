@@ -9,12 +9,26 @@ class JubelioSellInvoiceGuard
 {
     public function sellInvoiceInTransactions(string $invoice): bool
     {
+        $invoice = trim($invoice);
         if ($invoice === '') {
             return false;
         }
 
         return Transaction::query()
             ->where('type', Transaction::TYPE_SELL)
+            ->where('invoice', $invoice)
+            ->exists();
+    }
+
+    public function returnInvoiceInTransactions(string $invoice): bool
+    {
+        $invoice = trim($invoice);
+        if ($invoice === '') {
+            return false;
+        }
+
+        return Transaction::query()
+            ->where('type', Transaction::TYPE_RETURN)
             ->where('invoice', $invoice)
             ->exists();
     }
