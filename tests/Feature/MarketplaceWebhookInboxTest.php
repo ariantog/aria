@@ -213,7 +213,7 @@ it('redirects marketplace webhooks route to omnichannel orders', function () {
         ]));
 });
 
-it('shows events without order_ref in default events view', function () {
+it('shows events without order_ref in events view', function () {
     MarketplaceWebhookEvent::query()->create([
         'channel' => 'tiktok',
         'idempotency_key' => 'tiktok:ping-1',
@@ -228,6 +228,7 @@ it('shows events without order_ref in default events view', function () {
 
     $this->actingAs($this->user)
         ->get(route('omnichannel.orders.index', [
+            'view' => 'events',
             'channel' => 'tiktok',
             'date_from' => now()->subDays(7)->format('Y-m-d'),
             'date_to' => now()->format('Y-m-d'),
@@ -266,6 +267,7 @@ it('filters tokopedia channel by commerce_platform', function () {
 
     $this->actingAs($this->user)
         ->get(route('omnichannel.orders.index', [
+            'view' => 'events',
             'channel' => 'tokopedia',
             'date_from' => now()->subDays(7)->format('Y-m-d'),
             'date_to' => now()->format('Y-m-d'),
