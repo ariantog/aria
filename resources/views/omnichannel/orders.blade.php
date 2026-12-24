@@ -1,7 +1,7 @@
 @extends('layouts.app')
 
 @php
-$activeView = $filters['view'] ?? 'events';
+$activeView = $filters['view'] ?? 'orders';
 $isEventsView = $activeView === 'events';
 $pageTitle = match ($activeView) {
     'orders' => 'Omnichannel — Orders',
@@ -17,11 +17,13 @@ $crumbLabel = match ($activeView) {
 
 @section('content')
 @php
+use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
+use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus;
 use App\Support\OmnichannelChannelOrderDetailUrl;
 use Illuminate\Support\Facades\Schema;
 $breadcrumbs = [
-    ['title' => 'Omnichannel', 'href' => route('omnichannel.orders.index', ['view' => $filters['view'] ?? 'events'])],
-    ['title' => $crumbLabel, 'href' => route('omnichannel.orders.index', ['view' => $filters['view'] ?? 'events'])],
+    ['title' => 'Omnichannel', 'href' => route('omnichannel.orders.index', ['view' => $filters['view'] ?? 'orders'])],
+    ['title' => $crumbLabel, 'href' => route('omnichannel.orders.index', ['view' => $filters['view'] ?? 'orders'])],
 ];
 $th = 'px-2 py-2 text-[10px] font-semibold uppercase tracking-wide text-gray-500';
 $td = 'px-2 py-2 align-top text-xs text-gray-800';
@@ -37,7 +39,9 @@ $omnichannelChannelLabel = static function (object $row) use ($channelLabels): s
         default => $channelLabels[$row->channel ?? ''] ?? (string) ($row->channel ?? '—'),
     };
 };
-$resetQuery = ['view' => $filters['view'] ?? 'events'];
+$resetQuery = ['view' => $filters['view'] ?? 'orders'];
+$eventsViewUrl = route('omnichannel.orders.index', array_merge(request()->query(), ['view' => 'events']));
+$workflowBadgeCounts = $workflowBadgeCounts ?? [];
 $currentOrdersUrl = route('omnichannel.orders.index', array_merge(request()->query(), ['view' => 'orders']));
 $markFinishedService = app(\App\Services\Marketplace\OmnichannelMarkOrderFinishedService::class);
 $readyToShipClearService = app(\App\Services\Marketplace\OmnichannelReadyToShipClearService::class);
@@ -77,7 +81,6 @@ $postSellKpiQueryBase = array_filter(
 );
 unset($postSellKpiQueryBase['sell_post'], $postSellKpiQueryBase['ops_bucket'], $postSellKpiQueryBase['status']);
 $activeOpsBucket = $filters['ops_bucket'] ?? null;
-$opsBucketStats = $opsBucketStats ?? [];
 $opsBucketService = $opsBucketService ?? null;
 $showShopColumn = $showShopColumn ?? ($shopOptions->count() > 1 && blank($filters['shop_ref'] ?? ''));
 $ordersTableColspan = $showShopColumn ? 13 : 12;
@@ -475,52 +478,123 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
 
     @if(! $isEventsView && $opsBucketService !== null && ($ordersTableExists ?? true))
     @php
-        $opsCardPresets = [
-            ['bucket' => \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_ALL, 'border' => 'border-gray-400', 'bg' => 'bg-gray-50 text-gray-700', 'ring' => 'ring-2 ring-gray-500'],
-            ['bucket' => \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED, 'border' => 'border-blue-500', 'bg' => 'bg-blue-50 text-blue-700', 'ring' => 'ring-2 ring-blue-500'],
-            ['bucket' => \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP, 'border' => 'border-indigo-500', 'bg' => 'bg-indigo-50 text-indigo-700', 'ring' => 'ring-2 ring-indigo-500'],
-            ['bucket' => \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT, 'border' => 'border-violet-500', 'bg' => 'bg-violet-50 text-violet-800', 'ring' => 'ring-2 ring-violet-500'],
-            ['bucket' => \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED, 'border' => 'border-green-500', 'bg' => 'bg-green-50 text-green-700', 'ring' => 'ring-2 ring-green-500'],
-            ['bucket' => \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL, 'border' => 'border-orange-500', 'bg' => 'bg-orange-50 text-orange-800', 'ring' => 'ring-2 ring-orange-500'],
-            ['bucket' => \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED, 'border' => 'border-red-500', 'bg' => 'bg-red-50 text-red-700', 'ring' => 'ring-2 ring-red-500'],
-        ];
-        $opsCardQueryBase = array_filter(
+        $pillQueryBase = array_filter(
             array_merge(request()->query(), ['view' => 'orders']),
             fn ($v) => $v !== null && $v !== '',
         );
-        unset($opsCardQueryBase['ops_bucket'], $opsCardQueryBase['sell_post'], $opsCardQueryBase['status']);
+        unset($pillQueryBase['ops_bucket'], $pillQueryBase['sell_post'], $pillQueryBase['status']);
+        $pillActiveBucket = $activeOpsBucket;
+        $overflowBuckets = [
+            MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
+            MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED,
+            MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED,
+        ];
+        $overflowActive = in_array($pillActiveBucket, $overflowBuckets, true);
+        $pillIsActive = static function (string $bucket) use ($listStatusTokens, $listStatusMode, $pillActiveBucket, $overflowActive, $overflowBuckets): bool {
+            if (in_array($bucket, $listStatusTokens, true)) {
+                return true;
+            }
+            if ($listStatusMode === 'union') {
+                return false;
+            }
+            if ($bucket === MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED
+                && $listStatusMode === 'default'
+                && ! request()->query->has('ops_bucket')
+                && ! request()->query->has('status')) {
+                return true;
+            }
+            if (in_array($bucket, $overflowBuckets, true)) {
+                return $overflowActive && $pillActiveBucket === $bucket;
+            }
+
+            return $pillActiveBucket === $bucket;
+        };
     @endphp
-    <div class="flex flex-col gap-2">
-    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 md:gap-4" data-testid="omnichannel-ops-bucket-cards">
-        @foreach($opsCardPresets as $card)
-        @php
-            $bucket = $card['bucket'];
-            $isActive = in_array($bucket, $listStatusTokens, true)
-                || ($listStatusMode !== 'union'
-                    && $activeOpsBucket === $bucket)
-                || ($bucket === \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED
-                    && $listStatusMode === 'default'
-                    && ! request()->query->has('ops_bucket')
-                    && ! request()->query->has('status'))
-                || ($bucket === \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_ALL
-                    && $listStatusMode === 'default'
-                    && request()->query('ops_bucket') === \App\Services\Marketplace\MarketplaceChannelOrderOpsBucket::BUCKET_ALL
-                    && ! request()->query->has('status'));
-            $cardHref = route('omnichannel.orders.index', array_merge($opsCardQueryBase, ['ops_bucket' => $bucket]));
-        @endphp
-        <a href="{{ $cardHref }}"
-           data-testid="omnichannel-ops-bucket-{{ $bucket }}"
-           class="flex items-center justify-between rounded-lg border-l-4 {{ $card['border'] }} {{ $card['bg'] }} p-3 shadow-sm transition-all hover:opacity-90 md:p-4 {{ $isActive ? $card['ring'] : '' }}">
-            <div>
-                <p class="text-[10px] font-semibold tracking-wider uppercase opacity-70 md:text-xs">{{ $opsBucketService->cardTitle($bucket) }}</p>
-                <p class="text-xl font-bold md:text-2xl">{{ format_amount($opsBucketStats[$bucket] ?? 0, 0) }}</p>
+    <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+         data-testid="omnichannel-orders-pill-bar"
+         x-data="{
+             overflowOpen: false,
+             toggleOverflow() { this.overflowOpen = ! this.overflowOpen; },
+             closeOverflow() { this.overflowOpen = false; },
+         }">
+        <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+            @foreach([
+                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ALL, 'label' => 'Semua', 'badge' => null],
+                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID, 'label' => 'Belum Dibayar', 'badge' => null],
+                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, 'label' => 'Error', 'badge' => null],
+                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED, 'label' => 'Siap Proses', 'badge' => 'blue'],
+                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL, 'label' => 'Request Batal', 'badge' => 'red'],
+                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP, 'label' => 'Siap Kirim', 'badge' => 'gray'],
+            ] as $pill)
+            @php
+                $pillHref = route('omnichannel.orders.index', array_merge($pillQueryBase, ['ops_bucket' => $pill['bucket']]));
+                $active = $pillIsActive($pill['bucket']);
+                $countKey = match ($pill['bucket']) {
+                    MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED => 'ready_to_process',
+                    MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP => 'ready_to_ship',
+                    MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL => 'request_cancel',
+                    default => null,
+                };
+            @endphp
+            <a href="{{ $pillHref }}"
+               data-testid="omnichannel-pill-{{ $pill['bucket'] }}"
+               @class([
+                   'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
+                   'border-blue-600 bg-blue-50 text-blue-900' => $active && $pill['bucket'] === MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+                   'border-gray-900 bg-gray-900 text-white' => $active && $pill['bucket'] !== MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+                   'border-gray-200 bg-white text-gray-700 hover:bg-gray-50' => ! $active,
+               ])>
+                <span>{{ $pill['label'] }}</span>
+                @if($countKey !== null)
+                <span @class([
+                    'min-w-[1.25rem] rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold leading-none',
+                    'bg-blue-600 text-white' => $pill['badge'] === 'blue',
+                    'bg-red-600 text-white' => $pill['badge'] === 'red',
+                    'bg-gray-200 text-gray-800' => $pill['badge'] === 'gray',
+                ])>{{ number_format($workflowBadgeCounts[$countKey] ?? 0) }}</span>
+                @endif
+            </a>
+            @endforeach
+            <div class="relative">
+                <button type="button"
+                        @click="toggleOverflow()"
+                        data-testid="omnichannel-pill-overflow"
+                        @class([
+                            'inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-medium',
+                            'border-gray-900 bg-gray-900 text-white' => $overflowActive,
+                            'border-gray-200 bg-white text-gray-700 hover:bg-gray-50' => ! $overflowActive,
+                        ])>
+                    @if($overflowActive && $pillActiveBucket)
+                    {{ $opsBucketService->cardTitle($pillActiveBucket) }}
+                    @else
+                    …
+                    @endif
+                </button>
+                <div x-show="overflowOpen"
+                     x-cloak
+                     @click.outside="closeOverflow()"
+                     class="absolute left-0 z-20 mt-1 min-w-[10rem] rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+                    @foreach($overflowBuckets as $ob)
+                    <a href="{{ route('omnichannel.orders.index', array_merge($pillQueryBase, ['ops_bucket' => $ob])) }}"
+                       class="block px-3 py-2 text-xs text-gray-800 hover:bg-gray-50"
+                       data-testid="omnichannel-pill-overflow-{{ $ob }}"
+                       @click="closeOverflow()">{{ $opsBucketService->cardTitle($ob) }}</a>
+                    @endforeach
+                </div>
             </div>
-        </a>
-        @endforeach
-    </div>
-    @if(! empty($opsBucketStatsStale))
-    <p class="text-[11px] text-gray-500" data-testid="omnichannel-ops-bucket-stats-stale">Status counts refreshing…</p>
-    @endif
+        </div>
+        <div class="flex shrink-0 flex-wrap items-center gap-2 text-xs text-gray-600">
+            <a href="{{ $eventsViewUrl }}"
+               class="rounded-lg border border-gray-200 px-2.5 py-1.5 font-medium text-gray-700 hover:bg-gray-50"
+               data-testid="omnichannel-orders-webhook-events-link">Webhook events</a>
+            <a href="{{ request()->fullUrl() }}"
+               class="inline-flex items-center rounded-lg border border-gray-200 px-2.5 py-1.5 font-medium text-gray-700 hover:bg-gray-50"
+               data-testid="omnichannel-orders-refresh-page"
+               title="Muat ulang halaman">Refresh</a>
+            @if(isset($rows) && $rows !== null)
+            <span class="font-semibold text-gray-900" data-testid="omnichannel-orders-paginator-total">Total {{ number_format($rows->total()) }}</span>
+            @endif
+        </div>
     </div>
     @if($ordersTableExists ?? true)
     @php
@@ -952,10 +1026,19 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                 $orderOpsBucketLabel = $opsBucketService?->rowOpsBucketChipLabel($row);
                             @endphp
                             <span class="text-gray-800">{{ $orderDisplayStatus }}</span>
-                            @if($orderOpsBucketLabel)
+                            @if(filled($row->workflow_status ?? null))
+                            <span class="ml-1 inline-flex rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium text-slate-700"
+                                  data-testid="omnichannel-order-workflow-chip-{{ $row->id }}">{{ MarketplaceChannelOrderWorkflowStatus::label((string) $row->workflow_status) }}</span>
+                            @endif
+                            @if($orderOpsBucketLabel && (! filled($row->workflow_status ?? null) || (string) $row->workflow_status === MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS))
                             <span class="ml-1 inline-flex rounded-full bg-gray-100 px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wide text-gray-500"
                                   title="Ops queue bucket"
                                   data-testid="omnichannel-order-ops-chip-{{ $row->id }}">{{ $orderOpsBucketLabel }}</span>
+                            @endif
+                            @if(filled($row->error_status ?? null))
+                            <span class="ml-1 inline-flex rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-semibold text-amber-950"
+                                  title="{{ $row->error_message ?? '' }}"
+                                  data-testid="omnichannel-order-error-chip-{{ $row->id }}">{{ MarketplaceChannelOrderWorkflowStatus::errorLabel((string) $row->error_status) }}</span>
                             @endif
                         </td>
                         <td class="{{ $td }} text-[11px] text-gray-600"

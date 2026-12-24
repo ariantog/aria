@@ -1,0 +1,77 @@
+<?php
+
+namespace App\Services\Marketplace;
+
+/**
+ * Persisted operational workflow stage for marketplace_channel_orders (Jubelio v2 pill bar).
+ */
+final class MarketplaceChannelOrderWorkflowStatus
+{
+    public const UNPAID = 'unpaid';
+
+    public const READY_TO_PROCESS = 'ready_to_process';
+
+    public const REQUEST_CANCEL = 'request_cancel';
+
+    public const READY_TO_SHIP = 'ready_to_ship';
+
+    public const IN_TRANSIT = 'in_transit';
+
+    public const COMPLETED = 'completed';
+
+    public const CANCELLED = 'cancelled';
+
+    /** @var list<string> */
+    public const ALL = [
+        self::UNPAID,
+        self::READY_TO_PROCESS,
+        self::REQUEST_CANCEL,
+        self::READY_TO_SHIP,
+        self::IN_TRANSIT,
+        self::COMPLETED,
+        self::CANCELLED,
+    ];
+
+    /** Badges on /omnichannel/orders (indexed COUNT only for these three). */
+    public const BADGE_COUNT_STATUSES = [
+        self::READY_TO_PROCESS,
+        self::READY_TO_SHIP,
+        self::REQUEST_CANCEL,
+    ];
+
+    public const ERROR_UNLINKED_ITEM = 'unlinked_item';
+
+    public const ERROR_STOCK_SHORTAGE = 'stock_shortage';
+
+    public const ERROR_ENRICH_FAILED = 'enrich_failed';
+
+    public const ERROR_AWB_FAILED = 'awb_failed';
+
+    public const ERROR_POST_FAILED = 'post_failed';
+
+    public static function label(string $workflowStatus): string
+    {
+        return match ($workflowStatus) {
+            self::UNPAID => 'Belum dibayar',
+            self::READY_TO_PROCESS => 'Siap proses',
+            self::REQUEST_CANCEL => 'Request batal',
+            self::READY_TO_SHIP => 'Siap kirim',
+            self::IN_TRANSIT => 'Dalam pengiriman',
+            self::COMPLETED => 'Selesai',
+            self::CANCELLED => 'Dibatalkan',
+            default => $workflowStatus,
+        };
+    }
+
+    public static function errorLabel(?string $errorStatus): ?string
+    {
+        return match ($errorStatus) {
+            self::ERROR_UNLINKED_ITEM => 'SKU belum link',
+            self::ERROR_STOCK_SHORTAGE => 'Stok kurang',
+            self::ERROR_ENRICH_FAILED => 'Enrich gagal',
+            self::ERROR_AWB_FAILED => 'Gagal AWB',
+            self::ERROR_POST_FAILED => 'Gagal post',
+            default => null,
+        };
+    }
+}

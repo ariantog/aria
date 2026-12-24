@@ -1,9 +1,7 @@
 <?php
 
 use App\Models\Addrbook;
-use App\Models\Item;
 use App\Models\Jubelioorder;
-use App\Models\MarketplaceOrderShadow;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Jubelio\JubelioOrderSyncStatus;
@@ -146,7 +144,7 @@ it('orders page renders native post sell stat cards', function () {
     }
 
     $response = $this->actingAs($user)
-        ->get(route('omnichannel.orders.index', ['view' => 'orders']));
+        ->get(route('omnichannel.orders.index', ['view' => 'orders', 'sell_post' => 'eligible']));
 
     $response->assertOk()
         ->assertSee('data-testid="omnichannel-native-post-sell-stats"', false)

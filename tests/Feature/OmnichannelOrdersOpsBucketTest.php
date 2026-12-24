@@ -53,11 +53,14 @@ it('defaults current orders view to siap proses when no query params', function 
     expect($filters['apply_date_window'])->toBeFalse();
     expect($filters['list_status']['ops_buckets'] ?? [])->toBe([]);
 
+    $defaultIndexFilters = $inbox->parseFilters(Request::create('/', 'GET', []));
+    expect($defaultIndexFilters['view'])->toBe('orders');
+
     $this->actingAs($this->admin)
-        ->get(route('omnichannel.orders.index', ['view' => 'orders']))
+        ->get(route('omnichannel.orders.index'))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-ops-bucket-cards"', false)
-        ->assertSee('data-testid="omnichannel-ops-bucket-unprocessed"', false)
+        ->assertSee('data-testid="omnichannel-orders-pill-bar"', false)
+        ->assertSee('data-testid="omnichannel-pill-unprocessed"', false)
         ->assertSee('OPS-UNPROC-S', false)
         ->assertSee('OPS-UNPROC-T', false)
         ->assertDontSee('OPS-SHIP-S', false)
@@ -158,7 +161,7 @@ it('exposes stat card counts per ops bucket', function () {
             'ops_bucket' => 'all',
         ]))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-ops-bucket-unprocessed"', false)
+        ->assertSee('data-testid="omnichannel-pill-unprocessed"', false)
         ->assertSee('>2<', false);
 });
 
@@ -188,7 +191,7 @@ it('filters request cancel bucket to shopee in_cancel only', function () {
         ->assertOk()
         ->assertSee('OPS-REQ-CANCEL', false)
         ->assertDontSee('OPS-TERM-CANCEL', false)
-        ->assertSee('data-testid="omnichannel-ops-bucket-request_cancel"', false);
+        ->assertSee('data-testid="omnichannel-pill-request_cancel"', false);
 });
 
 it('excludes in_cancel with posted sell from request cancel bucket count and list', function () {

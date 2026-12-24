@@ -21,6 +21,10 @@ class MarketplaceChannelOrderOpsBucket
 {
     public const BUCKET_ALL = 'all';
 
+    public const BUCKET_UNPAID = 'unpaid';
+
+    public const BUCKET_ERROR = 'error';
+
     public const BUCKET_UNPROCESSED = 'unprocessed';
 
     public const BUCKET_READY_TO_SHIP = 'ready_to_ship';
@@ -42,6 +46,8 @@ class MarketplaceChannelOrderOpsBucket
     /** @var list<string> */
     public const ALLOWED = [
         self::BUCKET_ALL,
+        self::BUCKET_UNPAID,
+        self::BUCKET_ERROR,
         self::BUCKET_UNPROCESSED,
         self::BUCKET_NEED_AWB_PRINT,
         self::BUCKET_READY_TO_SHIP,
@@ -138,6 +144,10 @@ class MarketplaceChannelOrderOpsBucket
      */
     public function aggregateBucketCounts(Builder $baseQuery, string $channelFilter = 'all'): array
     {
+        if ($this->workflowStatusColumnAvailable()) {
+            return $this->aggregateBucketCountsByWorkflow($baseQuery);
+        }
+
         if ($this->opsBucketCodeColumnAvailable()) {
             $counts = $this->aggregateBucketCountsByColumn($baseQuery);
             $this->reconcileLiveRequestCancelBucketCounts($baseQuery, $counts, $channelFilter);
@@ -332,6 +342,13 @@ class MarketplaceChannelOrderOpsBucket
             return;
         }
 
+        if ($useCachedOpsBucketColumn && $this->workflowStatusColumnAvailable()
+            && $opsBucket !== self::BUCKET_NEED_AWB_PRINT) {
+            $this->applyWorkflowStatusFilter($query, $opsBucket);
+
+            return;
+        }
+
         if ($useCachedOpsBucketColumn && $this->opsBucketCodeColumnAvailable()) {
             $query->where('ops_bucket_code', $opsBucket);
 
@@ -397,6 +414,17 @@ class MarketplaceChannelOrderOpsBucket
     {
         $query->getQuery()->orders = [];
 
+        if ($this->workflowStatusColumnAvailable()) {
+            $ready = addslashes(MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS);
+            $query->orderBy(new Expression(
+                "CASE WHEN workflow_status = '{$ready}' THEN 0 ELSE 1 END"
+            ))
+                ->orderByDesc('last_event_at')
+                ->orderByDesc('id');
+
+            return;
+        }
+
         if ($this->opsBucketCodeColumnAvailable()) {
             $unprocessed = addslashes(self::BUCKET_UNPROCESSED);
             $query->orderBy(new Expression(
@@ -418,6 +446,8 @@ class MarketplaceChannelOrderOpsBucket
     {
         return match ($bucket) {
             self::BUCKET_ALL => 'Semua',
+            self::BUCKET_UNPAID => 'Belum dibayar',
+            self::BUCKET_ERROR => 'Error',
             self::BUCKET_UNPROCESSED => 'Siap proses',
             self::BUCKET_NEED_AWB_PRINT => 'Perlu scan AWB',
             self::BUCKET_READY_TO_SHIP => 'Siap kirim',
@@ -824,6 +854,54 @@ class MarketplaceChannelOrderOpsBucket
         $counts[self::BUCKET_REQUEST_CANCEL] = $liveRequestCancel;
     }
 
+    private function aggregateBucketCountsByWorkflow(Builder $baseQuery): array
+    {
+        $resolver = app(MarketplaceChannelOrderWorkflowResolver::class);
+        $parts = ['COUNT(*) AS `'.self::BUCKET_ALL.'`'];
+
+        foreach (self::ALLOWED as $bucket) {
+            if ($bucket === self::BUCKET_ALL) {
+                continue;
+            }
+
+            if ($bucket === self::BUCKET_ERROR) {
+                $parts[] = 'COUNT(CASE WHEN error_status IS NOT NULL THEN 1 END) AS `'.self::BUCKET_ERROR.'`';
+
+                continue;
+            }
+
+            if ($bucket === self::BUCKET_NEED_AWB_PRINT) {
+                $parts[] = 'COUNT(CASE WHEN ('.$this->needAwbPrintPredicateSql().') THEN 1 END) AS `'.self::BUCKET_NEED_AWB_PRINT.'`';
+
+                continue;
+            }
+
+            $workflow = $resolver->workflowFromOpsBucket($bucket);
+            if ($workflow !== null) {
+                $esc = addslashes($workflow);
+                $parts[] = "COUNT(CASE WHEN workflow_status = '{$esc}' THEN 1 END) AS `{$bucket}`";
+            } else {
+                $parts[] = "0 AS `{$bucket}`";
+            }
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
+            $parts[] = 'COUNT(CASE WHEN posted_transaction_id > 0 THEN 1 END) AS native_posted';
+        }
+
+        $row = (clone $baseQuery)->selectRaw(implode(', ', $parts))->toBase()->first();
+
+        $counts = [];
+        foreach (self::ALLOWED as $bucket) {
+            $counts[$bucket] = (int) ($row?->{$bucket} ?? 0);
+        }
+        if (isset($row?->native_posted)) {
+            $counts['native_posted'] = (int) $row->native_posted;
+        }
+
+        return $counts;
+    }
+
     private function aggregateBucketCountsByColumn(Builder $baseQuery): array
     {
         $parts = ['COUNT(*) AS `'.self::BUCKET_ALL.'`'];
@@ -871,6 +949,37 @@ class MarketplaceChannelOrderOpsBucket
     {
         return Schema::hasTable('marketplace_channel_orders')
             && Schema::hasColumn('marketplace_channel_orders', 'ops_bucket_code');
+    }
+
+    private function workflowStatusColumnAvailable(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'workflow_status');
+    }
+
+    /**
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    private function applyWorkflowStatusFilter(Builder $query, string $opsBucket): void
+    {
+        if ($opsBucket === self::BUCKET_ERROR) {
+            $query->whereNotNull('error_status');
+
+            return;
+        }
+
+        $workflow = app(MarketplaceChannelOrderWorkflowResolver::class)->workflowFromOpsBucket($opsBucket);
+        if ($workflow !== null) {
+            $query->where('workflow_status', $workflow);
+
+            return;
+        }
+
+        if ($opsBucket === self::BUCKET_ALL) {
+            return;
+        }
+
+        $query->whereRaw('1 = 0');
     }
 
     private function marketplaceAwbGateEnabled(): bool

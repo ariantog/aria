@@ -3,8 +3,8 @@
 namespace App\Observers;
 
 use App\Models\MarketplaceChannelOrder;
-use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
+use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
 use App\Services\Marketplace\MarketplaceOnOrderCancelRelease;
 use App\Services\Marketplace\MarketplaceOnOrderCompletedRelease;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
@@ -130,7 +130,18 @@ class MarketplaceChannelOrderObserver
     {
         $keys = ['order_status', 'channel', 'commerce_platform', 'shop_ref', 'aria_warehouse_id'];
 
-        foreach (['awb_printed_at', 'awb_scanned_at', 'awb_document_ready_at', 'posted_transaction_id', 'shipping_agent'] as $column) {
+        foreach ([
+            'awb_printed_at',
+            'awb_scanned_at',
+            'awb_document_ready_at',
+            'posted_transaction_id',
+            'shipping_agent',
+            'workflow_status',
+            'error_status',
+            'post_sell_block_reason',
+            'detail_enriched_at',
+            'detail_enrich_error',
+        ] as $column) {
             if (Schema::hasColumn('marketplace_channel_orders', $column)) {
                 $keys[] = $column;
             }

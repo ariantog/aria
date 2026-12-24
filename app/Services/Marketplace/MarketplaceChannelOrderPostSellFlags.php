@@ -17,6 +17,7 @@ class MarketplaceChannelOrderPostSellFlags
         private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
         private MarketplaceSellPostGuard $sellPostGuard,
         private OmnichannelPostSellBlockEvaluator $blockEvaluator,
+        private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
     ) {}
 
     public function columnsReady(): bool
@@ -318,6 +319,8 @@ class MarketplaceChannelOrderPostSellFlags
         if ($this->blockReasonColumnReady()) {
             $order->post_sell_block_reason = $flags['post_sell_block_reason'] ?? null;
         }
+
+        $this->workflowResolver->applyToModel($order);
     }
 
     /**

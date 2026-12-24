@@ -31,11 +31,11 @@ use App\Services\Marketplace\OmnichannelMarketplaceApiJsonService;
 use App\Services\Marketplace\OmnichannelMarkOrderFinishedService;
 use App\Services\Marketplace\OmnichannelOnOrderReconcileService;
 use App\Services\Marketplace\OmnichannelOnOrderStaleReservationRelease;
-use App\Services\Marketplace\OmnichannelOpsBucketStatsCache;
 use App\Services\Marketplace\OmnichannelOrderDetailReader;
 use App\Services\Marketplace\OmnichannelOrderSellPostListState;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\OmnichannelOrderStockPostPresenter;
+use App\Services\Marketplace\OmnichannelOrdersWorkflowBadgeCounts;
 use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
@@ -90,7 +90,7 @@ class OmnichannelOrdersController extends Controller
         MarketplaceWebhookStatusPresenter $statusPresenter,
         MarketplaceChannelOrderWarehousePersist $warehousePersist,
         MarketplaceChannelOrderOpsBucket $opsBucket,
-        OmnichannelOpsBucketStatsCache $opsBucketStatsCache,
+        OmnichannelOrdersWorkflowBadgeCounts $workflowBadgeCounts,
         OmnichannelPostSellEligibility $postSellEligibility,
         OmnichannelPostSellDashboardStats $postSellDashboardStats,
         OmnichannelUserWarehouseScope $warehouseScope,
@@ -114,15 +114,16 @@ class OmnichannelOrdersController extends Controller
         $ordersTableExists = Schema::hasTable('marketplace_channel_orders');
         $rows = null;
         $statusOptions = $opsBucket->knownOrderStatusHints($filters['channel']);
-        $opsBucketStats = [];
+        $workflowBadgeCountsByKey = [];
         $opsBucketStatsStale = false;
         $postSellDashboardCounts = null;
 
         if ($filters['view'] === 'orders' && $ordersTableExists) {
             $statsBaseQuery = $inboxQuery->ordersQueryForStats($filters, $viewer);
-            $opsBucketStats = $opsBucketStatsCache->countBuckets($statsBaseQuery, $filters, $viewer);
-            $opsBucketStatsStale = $opsBucketStatsCache->lastCountsWereStale();
-            $postSellDashboardCounts = $postSellDashboardStats->counts();
+            $workflowBadgeCountsByKey = $workflowBadgeCounts->countBadges($statsBaseQuery);
+            if (filled($filters['sell_post'] ?? null) || $request->query->has('sell_post')) {
+                $postSellDashboardCounts = $postSellDashboardStats->counts();
+            }
             $rows = $inboxQuery->ordersQuery($filters, $viewer)
                 ->paginate($filters['per_page'])
                 ->withQueryString();
@@ -248,7 +249,7 @@ class OmnichannelOrdersController extends Controller
             'shopResolver' => $shopResolver,
             'detailUrlTemplate' => url('/omnichannel/orders/__CHANNEL__/__ORDER__'),
             'statusPresenter' => $statusPresenter,
-            'opsBucketStats' => $opsBucketStats,
+            'workflowBadgeCounts' => $workflowBadgeCountsByKey,
             'opsBucketStatsStale' => $opsBucketStatsStale,
             'opsBucketService' => $opsBucket,
             'shippingAgentOptions' => $shippingAgentOptions,

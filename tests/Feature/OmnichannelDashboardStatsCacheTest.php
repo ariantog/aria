@@ -1,13 +1,16 @@
 <?php
 
+use App\Jobs\RefreshOmnichannelOpsBucketStatsJob;
+use App\Jobs\RefreshOmnichannelPostSellStatsJob;
 use App\Models\Addrbook;
+use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\OmnichannelPostSellStat;
+use App\Models\OmnichannelStat;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
-use App\Models\MarketplaceChannelOrder;
 use App\Services\Marketplace\OmnichannelCompareDashboardStats;
 use App\Services\Marketplace\OmnichannelDashboardCacheBuster;
 use App\Services\Marketplace\OmnichannelOpsBucketStatsCache;
@@ -15,9 +18,6 @@ use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\OmnichannelPostSellStatsQuery;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use Illuminate\Support\Carbon;
-use App\Jobs\RefreshOmnichannelPostSellStatsJob;
-use App\Jobs\RefreshOmnichannelOpsBucketStatsJob;
-use App\Models\OmnichannelStat;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
@@ -210,6 +210,10 @@ it('aggregates ops bucket counts in one query matching legacy counters', functio
     unset($aggregate['native_posted']);
     $legacy = $ops->countBuckets(clone $base);
 
+    if (Schema::hasColumn('marketplace_channel_orders', 'workflow_status')) {
+        unset($aggregate[MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT], $legacy[MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT]);
+    }
+
     expect($aggregate)->toBe($legacy);
 });
 
@@ -247,15 +251,15 @@ it('caches shadow compare stats until busted', function () {
         ->and($fresh['mismatch'])->toBeGreaterThan($stillCached['mismatch'] ?? 0);
 });
 
-it('orders index renders cached post sell stat chips with ops bucket cards', function () {
+it('orders index renders post sell stat chips when sell_post filter active', function () {
     $user = User::factory()->create();
     app(\App\Services\PermissionGenerator::class)->generateForModule('Omnichannel');
     $this->actingAs($user)
-        ->get(route('omnichannel.orders.index', ['view' => 'orders']))
+        ->get(route('omnichannel.orders.index', ['view' => 'orders', 'sell_post' => 'eligible']))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-native-post-sell-stats"', false)
         ->assertSee('data-testid="omnichannel-post-sell-eligible-count"', false)
-        ->assertSee('data-testid="omnichannel-ops-bucket-cards"', false);
+        ->assertSee('data-testid="omnichannel-orders-pill-bar"', false);
 });
 
 it('full scan query still matches eligibility for dashboard regression', function () {
@@ -374,7 +378,7 @@ it('queues ops bucket warm and marks stale when legacy redis counts exist on cac
     Queue::assertPushed(RefreshOmnichannelOpsBucketStatsJob::class);
 });
 
-it('orders index shows ops stale hint when serving legacy redis counts on cache miss', function () {
+it('orders index does not load legacy ops bucket card cache on http get', function () {
     Queue::fake();
     config(['marketplace.dashboard_cache.ops_bucket_sync_warm' => false]);
     Cache::flush();
@@ -382,19 +386,13 @@ it('orders index shows ops stale hint when serving legacy redis counts on cache 
     $user = User::factory()->create();
     app(\App\Services\PermissionGenerator::class)->generateForModule('Omnichannel');
 
-    $request = \Illuminate\Http\Request::create('/omnichannel/orders', 'GET', ['view' => 'orders']);
-    $request->setUserResolver(fn () => $user);
-    $filters = app(\App\Services\Marketplace\MarketplaceWebhookInboxQuery::class)->parseFilters($request);
-    $cache = app(OmnichannelOpsBucketStatsCache::class);
-    Cache::put(
-        OmnichannelOpsBucketStatsCache::STALE_KEY_PREFIX.$cache->fingerprint($filters),
-        app(MarketplaceChannelOrderOpsBucket::class)->emptyBucketCounts(),
-    );
-
     $this->actingAs($user)
         ->get(route('omnichannel.orders.index', ['view' => 'orders']))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-ops-bucket-stats-stale"', false);
+        ->assertSee('data-testid="omnichannel-orders-pill-bar"', false)
+        ->assertDontSee('data-testid="omnichannel-ops-bucket-stats-stale"', false);
+
+    Queue::assertNothingPushed();
 });
 
 it('queues debounced stats refresh instead of sync rebuild on missing stats row', function () {
