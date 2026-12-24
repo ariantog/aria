@@ -26,6 +26,7 @@ class ItemParent extends Model
         'reseller_price',
         'cost',
         'cost_cnh',
+        'ongkir',
     ];
 
     protected function casts(): array
@@ -36,6 +37,7 @@ class ItemParent extends Model
             'reseller_price' => 'decimal:2',
             'cost' => 'decimal:2',
             'cost_cnh' => 'decimal:2',
+            'ongkir' => 'decimal:2',
         ];
     }
 

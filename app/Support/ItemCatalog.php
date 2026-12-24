@@ -360,7 +360,7 @@ final class ItemCatalog
             $dirty = true;
         }
 
-        foreach (['price', 'reseller_price', 'cost', 'cost_cnh'] as $priceField) {
+        foreach (['price', 'reseller_price', 'cost', 'cost_cnh', 'ongkir'] as $priceField) {
             if (array_key_exists($priceField, $attributes)) {
                 $parent->{$priceField} = max(0, (float) ($attributes[$priceField] ?? 0));
                 $dirty = true;

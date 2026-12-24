@@ -9,6 +9,7 @@
         'reseller_price' => 'Reseller price',
         'cost' => 'Cost price (IDR)',
         'cost_cnh' => 'Cost price (CNY)',
+        'ongkir' => 'Ongkir (shipping)',
     ];
 
     $scopes = [
@@ -48,7 +49,7 @@
             <div class="mb-3 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                 <label class="text-sm font-medium text-gray-800" for="{{ $pricingIdPrefix }}-{{ $fieldKey }}-value">{{ $fieldLabel }}</label>
                 @if($showEffective && $effective > 0)
-                    <p class="text-xs text-gray-500">Effective: <span class="font-mono text-gray-800">{{ format_amount($effective, $fieldKey === 'cost_cnh' ? 2 : 0) }}</span></p>
+                    <p class="text-xs text-gray-500">Effective: <span class="font-mono text-gray-800">{{ format_amount($effective, in_array($fieldKey, ['cost_cnh', 'ongkir'], true) ? 2 : 0) }}</span></p>
                 @endif
             </div>
 

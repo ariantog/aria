@@ -162,7 +162,7 @@ $idr = fn ($v) => format_table_currency($v);
                                     'pricingPrefix' => 'pricing',
                                     'pricingIdPrefix' => 'group-parent-pricing',
                                     'pricingFixedScope' => \App\Support\ItemPricing::SCOPE_GROUP,
-                                    'pricingIntro' => 'Parent defaults for sell, reseller, and cost. Leave 0 to avoid setting a group default for that field.',
+                                    'pricingIntro' => 'Parent defaults for sell, reseller, cost, and ongkir. Leave 0 to avoid setting a group default for that field.',
                                     'showEffective' => false,
                                 ])
                                 <label class="flex cursor-pointer items-start gap-2 text-sm text-gray-700">

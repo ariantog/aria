@@ -392,6 +392,7 @@ it('renders group list and parent detail pages', function () {
     $this->actingAs($this->user)
         ->get(route('items.group-parent-detail', $parentId))
         ->assertOk()
+        ->assertSee('data-testid="group-parent-pricing-ongkir-value"', false)
         ->assertSee('BLACK', false)
         ->assertSee('id="color-black"', false)
         ->assertSee('Warehouse focus', false)

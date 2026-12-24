@@ -37,10 +37,13 @@ test('resolve falls back from sku to parent row', function () {
         'cost_cnh' => 0,
     ]);
 
+    $parent->update(['ongkir' => 15000.50]);
+
     expect(ItemPricing::resolve($item, 'price'))->toBe(90000.0)
         ->and(ItemPricing::resolve($item, 'cost'))->toBe(45000.0)
         ->and(ItemPricing::resolve($item, 'reseller_price'))->toBe(80000.0)
-        ->and(ItemPricing::resolve($item, 'cost_cnh'))->toBe(12.0);
+        ->and(ItemPricing::resolve($item, 'cost_cnh'))->toBe(12.0)
+        ->and(ItemPricing::resolve($item->fresh(['group.parent']), 'ongkir'))->toBe(15000.5);
 
     $item->update(['price' => 95000]);
 
