@@ -7,6 +7,7 @@ use App\Models\Omnichannel;
 use App\Models\Transaction;
 use App\Services\Marketplace\MarketplaceListingPushTargetResolver;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
+use App\Services\Marketplace\OmnichannelChannelOrderManualSellPrefillService;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelPostSellItemMatcher;
@@ -19,6 +20,7 @@ use App\Services\Marketplace\OmnichannelReturnManualShopeeListingPush;
 use App\Services\Marketplace\OmnichannelReturnPartialPrefillService;
 use App\Services\Marketplace\OmnichannelReturnQueueReconciler;
 use App\Services\Marketplace\OmnichannelReturnsListFilters;
+use App\Services\Marketplace\OmnichannelReturnVerifyPartialVisibility;
 use App\Services\Marketplace\OmnichannelReturnVerifyPostFollowUp;
 use App\Services\Marketplace\OmnichannelReturnWorkflowStatusFilter;
 use App\Services\Marketplace\OmnichannelUserWarehouseScope;
@@ -72,7 +74,13 @@ class OmnichannelReturnsController extends Controller
         $canDismissWithoutSellByOrderId = [];
         $lineExclusionsReady = false;
         $partialPrefill = app(OmnichannelReturnPartialPrefillService::class);
+        $returnVisibility = app(OmnichannelReturnVerifyPartialVisibility::class);
+        $manualSellPrefill = app(OmnichannelChannelOrderManualSellPrefillService::class);
         $canReturnTransaction = Transaction::userCanAccessType($request->user(), 'return');
+        $manualSellOfferByOrderId = [];
+        $sellExistsByOrderId = [];
+        $returnSubmittedByOrderId = [];
+        $showVerifyPartialByOrderId = [];
 
         $statsSkipped = $filters['invoice'] !== ''
             || filled($filters['order_ref'] ?? null)
@@ -153,14 +161,6 @@ class OmnichannelReturnsController extends Controller
                     $requiresCompletedReturnConfirmByOrderId[$row->id] = true;
                 }
 
-                $showPartial = $partialPrefill->shouldShowPartialAction($row, $verifyColumnsReady, $canReturnTransaction);
-                $showPartialReturnByOrderId[$row->id] = $showPartial;
-                $canPartialReturnByOrderId[$row->id] = $showPartial && $partialPrefill->canOffer($row);
-                if ($showPartial && ! $canPartialReturnByOrderId[$row->id]) {
-                    $partialRejectReasonByOrderId[$row->id] = $partialPrefill->rejectReason($row)
-                        ?? 'Partial RETURN tidak tersedia untuk baris ini.';
-                }
-
                 $postedSellTxnId = (int) ($row->posted_transaction_id ?? 0);
                 if ($postedSellTxnId > 0) {
                     $sellTxnIdByOrderId[$row->id] = $postedSellTxnId;
@@ -176,6 +176,51 @@ class OmnichannelReturnsController extends Controller
                             $sellTxnIdByOrderId[$row->id] = (int) $resolvedSellId;
                         }
                     }
+                }
+
+                $resolvedSellId = (int) ($sellTxnIdByOrderId[$row->id] ?? 0);
+                $detectedReturnId = $existingReturnByOrderId[$row->id] ?? null;
+                $sellExists = $returnVisibility->sellExists($row, $resolvedSellId);
+                $returnSubmitted = $returnVisibility->returnAlreadySubmitted($row, $detectedReturnId);
+                $dismissed = $reconciler->isDismissed($row);
+
+                $sellExistsByOrderId[$row->id] = $sellExists;
+                $returnSubmittedByOrderId[$row->id] = $returnSubmitted;
+
+                $showVerifyPartial = $returnVisibility->mayShowVerifyOrPartial(
+                    $row,
+                    $resolvedSellId,
+                    $detectedReturnId,
+                    $verifyColumnsReady,
+                );
+                $showVerifyPartialByOrderId[$row->id] = $showVerifyPartial;
+
+                $showPartial = $partialPrefill->shouldShowPartialAction(
+                    $row,
+                    $verifyColumnsReady,
+                    $canReturnTransaction,
+                    $sellExists,
+                    $returnSubmitted,
+                    $dismissed,
+                );
+                $showPartialReturnByOrderId[$row->id] = $showPartial;
+                $canPartialReturnByOrderId[$row->id] = $showPartial && $partialPrefill->canOffer($row);
+                if ($showPartial && ! $canPartialReturnByOrderId[$row->id]) {
+                    $partialRejectReasonByOrderId[$row->id] = $partialPrefill->rejectReason($row)
+                        ?? 'Partial RETURN tidak tersedia untuk baris ini.';
+                }
+
+                if (! $sellExists && ! $dismissed && ! $returnSubmitted) {
+                    $detailChannel = strtolower((string) $row->channel) === 'tiktok'
+                        && strtoupper((string) ($row->commerce_platform ?? '')) === 'TOKOPEDIA'
+                        ? 'tokopedia'
+                        : strtolower((string) $row->channel);
+                    $manualSellOfferByOrderId[$row->id] = $manualSellPrefill->offerState(
+                        $row,
+                        $viewer,
+                        $detailChannel,
+                        (string) $row->order_ref,
+                    );
                 }
             }
         }
@@ -236,6 +281,10 @@ class OmnichannelReturnsController extends Controller
             'canPartialReturnByOrderId' => $canPartialReturnByOrderId,
             'showPartialReturnByOrderId' => $showPartialReturnByOrderId,
             'partialRejectReasonByOrderId' => $partialRejectReasonByOrderId,
+            'manualSellOfferByOrderId' => $manualSellOfferByOrderId,
+            'sellExistsByOrderId' => $sellExistsByOrderId,
+            'returnSubmittedByOrderId' => $returnSubmittedByOrderId,
+            'showVerifyPartialByOrderId' => $showVerifyPartialByOrderId,
             'canReturnTransaction' => $canReturnTransaction,
             'requiresCompletedReturnConfirmByOrderId' => $requiresCompletedReturnConfirmByOrderId,
             'passesReturnGateForVerifyByOrderId' => $passesReturnGateForVerifyByOrderId,
@@ -421,10 +470,23 @@ class OmnichannelReturnsController extends Controller
         }
 
         $verifyColumnsReady = app(OmnichannelMarketplaceReturnWorkflow::class)->verifyColumnsReady();
+        $visibility = app(OmnichannelReturnVerifyPartialVisibility::class);
+        $reconciler = app(OmnichannelReturnQueueReconciler::class);
+        $detectedReturnId = $reconciler->detectExistingReturnTransactionId($marketplaceChannelOrder);
+        $sellTxnId = (int) Transaction::query()
+            ->where('type', Transaction::TYPE_SELL)
+            ->where('invoice', app(OmnichannelPostReturnEligibility::class)->resolveLinkedSellInvoice($marketplaceChannelOrder))
+            ->orderByDesc('id')
+            ->value('id');
+        $sellExists = $visibility->sellExists($marketplaceChannelOrder, $sellTxnId);
+        $returnSubmitted = $visibility->returnAlreadySubmitted($marketplaceChannelOrder, $detectedReturnId);
         if (! $partialPrefill->shouldShowPartialAction(
             $marketplaceChannelOrder,
             $verifyColumnsReady,
             Transaction::userCanAccessType($request->user(), 'return'),
+            $sellExists,
+            $returnSubmitted,
+            $reconciler->isDismissed($marketplaceChannelOrder),
         )) {
             return back()->with('error', 'Partial RETURN tidak tersedia untuk baris ini.');
         }

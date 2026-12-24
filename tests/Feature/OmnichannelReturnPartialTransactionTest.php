@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use Spatie\Permission\Models\Permission;
+
 use function Pest\Laravel\actingAs;
 
 beforeEach(function () {
@@ -213,7 +214,7 @@ it('redirects partial return to transaction create with marketplace lines prefil
         ->assertOk()
         ->assertSee('RET-PARTIAL-A', false)
         ->assertSee('RET-PARTIAL-B', false)
-        ->assertSee('SP-PARTIAL', false)
+        ->assertSee('RT-SP-PARTIAL', false)
         ->assertSee($customer->name, false)
         ->assertSee($warehouse->name, false)
         ->assertSee('partial return', false);
@@ -269,13 +270,13 @@ it('shows verify but not partial when user lacks return transaction permission',
         ->assertDontSee('data-testid="omnichannel-returns-partial-'.$order->id.'"', false);
 });
 
-it('still shows partial when another return transaction exists on the sell invoice', function () {
+it('hides verify and partial when a return transaction already exists on the sell invoice', function () {
     $user = User::factory()->create(['id' => 1]);
     ['warehouse' => $warehouse, 'customer' => $customer, 'order' => $order] = seedPartialReturnFixture();
 
     Transaction::factory()->create([
         'type' => Transaction::TYPE_RETURN,
-        'invoice' => 'SP-PARTIAL',
+        'invoice' => 'RT-SP-PARTIAL',
         'submit_type' => Transaction::SUBMIT_TYPE_MANUAL,
         'sender_id' => $customer->id,
         'receiver_id' => $warehouse->id,
@@ -285,8 +286,8 @@ it('still shows partial when another return transaction exists on the sell invoi
     actingAs($user)
         ->get(route('omnichannel.returns.index'))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-returns-verify-'.$order->id.'"', false)
-        ->assertSee('data-testid="omnichannel-returns-partial-'.$order->id.'"', false);
+        ->assertDontSee('data-testid="omnichannel-returns-verify-'.$order->id.'"', false)
+        ->assertDontSee('data-testid="omnichannel-returns-partial-'.$order->id.'"', false);
 });
 
 it('rejects partial return when linked sell is missing', function () {

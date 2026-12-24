@@ -8,6 +8,7 @@ use App\Http\Requests\StoreItemTransactionRequest;
 use App\Models\Addrbook;
 use App\Models\Transaction;
 use App\Models\WarehouseItem;
+use App\Services\Jubelio\JubelioSellInvoiceGuard;
 use App\Services\TransactionService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +32,7 @@ class CreateItemTransaction
         $cashInPayload = $request->cashInPayload();
 
         return DB::transaction(function () use ($type, $data, $sender, $receiver, $cashInPayload) {
+            $this->assertUniqueInvoiceForCreate($type, $data['invoice'] ?? null);
             $this->validateStock($type, $sender, $data['items']);
             $transaction = $this->createTransaction($type, $data, $sender, $receiver);
             $this->createDetails($transaction, $data);
@@ -52,6 +54,44 @@ class CreateItemTransaction
 
             return $transaction->fresh(['details', 'sender', 'receiver']);
         });
+    }
+
+    private function assertUniqueInvoiceForCreate(int $type, mixed $invoice): void
+    {
+        $invoice = trim((string) ($invoice ?? ''));
+        if ($invoice === '') {
+            return;
+        }
+
+        $guard = app(JubelioSellInvoiceGuard::class);
+
+        if ($type === Transaction::TYPE_SELL) {
+            Transaction::query()
+                ->where('type', Transaction::TYPE_SELL)
+                ->where('invoice', $invoice)
+                ->lockForUpdate()
+                ->first();
+
+            if ($guard->sellInvoiceInTransactions($invoice)) {
+                throw ValidationException::withMessages([
+                    'invoice' => 'Invoice jual sudah digunakan pada transaksi SELL lain — tidak boleh duplikat.',
+                ]);
+            }
+        }
+
+        if ($type === Transaction::TYPE_RETURN) {
+            Transaction::query()
+                ->where('type', Transaction::TYPE_RETURN)
+                ->where('invoice', $invoice)
+                ->lockForUpdate()
+                ->first();
+
+            if ($guard->returnInvoiceInTransactions($invoice)) {
+                throw ValidationException::withMessages([
+                    'invoice' => 'Invoice retur sudah digunakan pada transaksi RETURN lain — tidak boleh duplikat.',
+                ]);
+            }
+        }
     }
 
     private function validateStock(int $type, Addrbook $sender, array $items): void
