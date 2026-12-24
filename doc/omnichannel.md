@@ -345,7 +345,7 @@ The **Current orders** tab groups rows like Jubelio’s pending / ready queue (n
 | Ready to ship | `READY_TO_SHIP` / `RETRY_SHIP` + Minta done + **`awb_scanned_at`** (stale `PROCESSED` + minta + scan included) | `AWAITING_COLLECTION` + **`awb_scanned_at`** |
 | In transit | `SHIPPED`, `TO_CONFIRM_RECEIVE` | `PARTIALLY_SHIPPING`, `IN_TRANSIT`, `DELIVERED` |
 | Completed | `COMPLETED` | `COMPLETED` |
-| Request cancel | `IN_CANCEL` (no native SELL posted; AWB not printed) | — |
+| Request cancel | `IN_CANCEL` / `IN CANCEL` (no native SELL posted; AWB may already be printed) | — (pending cancel not a separate `order_status` in Aria yet) |
 | Cancelled | `CANCELLED`, `CANCELED`, … | `CANCEL`, `CANCELLED`, … |
 
 `ops_bucket=all` sorts **unprocessed first**, then `last_event_at` desc. Stat card counts respect the same date/channel/warehouse filters but not the active bucket. Filling **order ref** alone skips the ops bucket (and date window), same as Jubelio invoice search; an explicit **ops_bucket** tab or **`status[]`** multi-filter keeps ops filtering while searching by ref. Implementation: `MarketplaceChannelOrderOpsBucket`, `MarketplaceWebhookInboxQuery::ordersQuery()`.
