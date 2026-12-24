@@ -5,23 +5,23 @@ namespace App\Http\Controllers;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\Omnichannel;
 use App\Models\Transaction;
+use App\Services\Marketplace\MarketplaceListingPushTargetResolver;
+use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
-use App\Services\Marketplace\OmnichannelReturnWorkflowStatusFilter;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
+use App\Services\Marketplace\OmnichannelPostSellItemMatcher;
+use App\Services\Marketplace\OmnichannelPostSellLineResolver;
+use App\Services\Marketplace\OmnichannelReturnLineExclusions;
 use App\Services\Marketplace\OmnichannelReturnManualAllChannelsListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualJubelioStockPush;
 use App\Services\Marketplace\OmnichannelReturnManualMarketplaceListingPush;
 use App\Services\Marketplace\OmnichannelReturnManualShopeeListingPush;
 use App\Services\Marketplace\OmnichannelReturnPartialPrefillService;
+use App\Services\Marketplace\OmnichannelReturnQueueReconciler;
 use App\Services\Marketplace\OmnichannelReturnsListFilters;
 use App\Services\Marketplace\OmnichannelReturnVerifyPostFollowUp;
-use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
+use App\Services\Marketplace\OmnichannelReturnWorkflowStatusFilter;
 use App\Services\Marketplace\OmnichannelUserWarehouseScope;
-use App\Services\Marketplace\MarketplaceListingPushTargetResolver;
-use App\Services\Marketplace\OmnichannelReturnQueueReconciler;
-use App\Services\Marketplace\OmnichannelReturnLineExclusions;
-use App\Services\Marketplace\OmnichannelPostSellLineResolver;
-use App\Services\Marketplace\OmnichannelPostSellItemMatcher;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -69,6 +69,7 @@ class OmnichannelReturnsController extends Controller
         $partialRejectReasonByOrderId = [];
         $requiresCompletedReturnConfirmByOrderId = [];
         $passesReturnGateForVerifyByOrderId = [];
+        $canDismissWithoutSellByOrderId = [];
         $lineExclusionsReady = false;
         $partialPrefill = app(OmnichannelReturnPartialPrefillService::class);
         $canReturnTransaction = Transaction::userCanAccessType($request->user(), 'return');
@@ -142,6 +143,10 @@ class OmnichannelReturnsController extends Controller
 
                 if ($workflow->passesReturnGateForVerify($row, false)) {
                     $passesReturnGateForVerifyByOrderId[$row->id] = true;
+                }
+
+                if ($reconciler->canDismissWithoutSell($row)) {
+                    $canDismissWithoutSellByOrderId[$row->id] = true;
                 }
 
                 if ($workflow->requiresCompletedReturnVerifyConfirm($row)) {
@@ -234,6 +239,7 @@ class OmnichannelReturnsController extends Controller
             'canReturnTransaction' => $canReturnTransaction,
             'requiresCompletedReturnConfirmByOrderId' => $requiresCompletedReturnConfirmByOrderId,
             'passesReturnGateForVerifyByOrderId' => $passesReturnGateForVerifyByOrderId,
+            'canDismissWithoutSellByOrderId' => $canDismissWithoutSellByOrderId,
         ]);
     }
 

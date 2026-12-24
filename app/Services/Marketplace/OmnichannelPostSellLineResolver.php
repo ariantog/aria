@@ -101,6 +101,22 @@ class OmnichannelPostSellLineResolver
         $orderRef = (string) $order->order_ref;
 
         $merged = [];
+
+        if (Schema::hasTable('marketplace_order_shadows')) {
+            $shadow = MarketplaceOrderShadow::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+                ->where('external_order_sn', $orderRef)
+                ->first();
+
+            if ($shadow !== null) {
+                $this->mergePostSellLines(
+                    $merged,
+                    $this->linesFromTikTokShadowSummary($shadow),
+                    $channel,
+                );
+            }
+        }
+
         $this->mergePostSellLines($merged, $this->linesFromTikTokWebhookHistory($orderRef), $channel);
         $this->mergePostSellLines(
             $merged,
@@ -212,6 +228,47 @@ class OmnichannelPostSellLineResolver
         }
 
         return $this->normalizeShopeeLines($lines);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function linesFromTikTokShadowSummary(MarketplaceOrderShadow $shadow): array
+    {
+        $summary = $shadow->line_summary;
+        if (! is_array($summary)) {
+            return [];
+        }
+
+        $lines = $summary['lines'] ?? $summary;
+        if (! is_array($lines)) {
+            return [];
+        }
+
+        $out = [];
+        foreach ($lines as $line) {
+            if (! is_array($line)) {
+                continue;
+            }
+            $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
+            $qty = (float) ($line['qty'] ?? 0);
+            if ($sku === '' || $qty <= 0) {
+                continue;
+            }
+            $amount = isset($line['amount']) ? (float) $line['amount'] : null;
+            $row = ['sku' => $sku, 'qty' => $qty, 'amount' => $amount];
+            $productId = trim((string) ($line['tiktok_shop_product_id'] ?? ''));
+            $skuId = trim((string) ($line['tiktok_shop_sku_id'] ?? ''));
+            if ($productId !== '') {
+                $row['tiktok_shop_product_id'] = $productId;
+            }
+            if ($skuId !== '') {
+                $row['tiktok_shop_sku_id'] = $skuId;
+            }
+            $out[] = $row;
+        }
+
+        return $out;
     }
 
     /**

@@ -381,7 +381,17 @@ $cards = [
                                 </button>
                             </form>
                             @endif
-                            @if($dismissReady && $workflowStatus === 'pending_verification')
+                            @if(($canDismissWithoutSellByOrderId[$row->id] ?? false))
+                            <form method="POST" action="{{ route('omnichannel.returns.dismiss', $row) }}" class="inline"
+                                  onsubmit="return confirm('Tutup retur tanpa SELL/RETURN di Aria? Stok fisik dan on_order tidak berubah.');">
+                                @csrf
+                                <button type="submit"
+                                        class="rounded border border-gray-400 bg-gray-50 px-2 py-1 text-xs font-medium text-gray-900 hover:bg-gray-100"
+                                        data-testid="omnichannel-returns-dismiss-no-sell-{{ $row->id }}">
+                                    Tutup (tanpa SELL)
+                                </button>
+                            </form>
+                            @elseif($dismissReady && $workflowStatus === 'pending_verification')
                             <form method="POST" action="{{ route('omnichannel.returns.dismiss', $row) }}" class="inline"
                                   onsubmit="return confirm('Skip baris ini dari antrian tanpa posting RETURN?');">
                                 @csrf

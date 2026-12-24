@@ -135,6 +135,31 @@ class OmnichannelReturnQueueReconciler
         return $order->return_dismissed_at !== null;
     }
 
+    public function linkedSellExists(MarketplaceChannelOrder $order): bool
+    {
+        return $this->returnPostGuard->linkedSellExistsForOrder(
+            $order,
+            $this->eligibility->resolveSellInvoice($order),
+        );
+    }
+
+    public function canDismissWithoutSell(MarketplaceChannelOrder $order): bool
+    {
+        if (! $this->dismissColumnsReady()) {
+            return false;
+        }
+
+        if ((int) ($order->posted_return_transaction_id ?? 0) > 0 || $this->isDismissed($order)) {
+            return false;
+        }
+
+        if ($this->linkedSellExists($order)) {
+            return false;
+        }
+
+        return $this->eligibility->passesReturnGate($order);
+    }
+
     /**
      * @throws \RuntimeException
      */
@@ -183,7 +208,9 @@ class OmnichannelReturnQueueReconciler
             return;
         }
 
-        if (! $allowFromVerified && $this->workflow->isPhysicallyVerified($order)) {
+        $noSell = ! $this->linkedSellExists($order);
+
+        if (! $noSell && ! $allowFromVerified && $this->workflow->isPhysicallyVerified($order)) {
             throw new \RuntimeException('Sudah diverifikasi — gunakan Post atau tandai sudah diposting, bukan skip.');
         }
 

@@ -4,9 +4,9 @@ namespace App\Services\Marketplace;
 
 use App\Models\Addrbook;
 use App\Models\Item;
-use App\Models\Omnichannel;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
+use App\Models\Omnichannel;
 use App\Models\User;
 use App\Models\WarehouseItem;
 use Illuminate\Support\Facades\Schema;
@@ -168,8 +168,12 @@ class OmnichannelOrderStockPostPresenter
                 return false;
             }
         }
+
         if ($this->eligibility->orderIsCancelled($order)) {
-            return false;
+            return ! $this->sellPostGuard->nativeAlreadyPosted($order)
+                || $this->hasVisiblePostSellErrorState($order)
+                || $this->staleReservationRelease->orderHasStaleReservations($order)
+                || $this->orderHasOnOrderDriftForAnyLine($order);
         }
 
         return true;

@@ -333,6 +333,42 @@ $canMarkFinished = $canMarkFinished ?? false;
         </form>
         @endif
         @endif
+        @if(!empty($manualPost['can_manual_sell_entry']) && !empty($manualPost['manual_sell_entry_url']))
+        <form method="POST"
+              action="{{ $manualPost['manual_sell_entry_url'] }}"
+              class="mt-2"
+              onsubmit="return confirm('Buka form SELL manual dengan invoice dan baris order ini? (submit_type manual — bukan native post otomatis)')">
+            @csrf
+            <button type="submit"
+                    class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-700 bg-white px-4 text-[11px] font-medium text-blue-800 hover:bg-blue-50"
+                    data-testid="omnichannel-manual-sell-entry">
+                Buat SELL manual
+            </button>
+        </form>
+        <p class="mt-1 text-[10px] text-gray-600">Untuk order dibatalkan / tanpa SELL native — kurangi stok fisik lewat transaksi manual, lalu verifikasi retur di Returns.</p>
+        @elseif(!empty($manualPost['manual_sell_entry_block']))
+        <p class="mt-2 text-[10px] text-amber-800" data-testid="omnichannel-manual-sell-entry-block">{{ $manualPost['manual_sell_entry_block'] }}</p>
+        @endif
+    </div>
+    @elseif(is_array($manualPost) && (!empty($manualPost['can_manual_sell_entry']) || filled($manualPost['manual_sell_entry_block'] ?? null)))
+    <div class="rounded-xl border border-gray-200 bg-white p-3 shadow-sm dark:border-gray-700 dark:bg-gray-800/50"
+         data-testid="omnichannel-order-manual-sell-entry-only">
+        <h3 class="text-xs font-semibold uppercase tracking-wide text-gray-500">Stok &amp; SELL manual</h3>
+        @if(!empty($manualPost['can_manual_sell_entry']) && !empty($manualPost['manual_sell_entry_url']))
+        <form method="POST"
+              action="{{ $manualPost['manual_sell_entry_url'] }}"
+              class="mt-2"
+              onsubmit="return confirm('Buka form SELL manual dengan invoice dan baris order ini?')">
+            @csrf
+            <button type="submit"
+                    class="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-4 text-[11px] font-medium text-white hover:bg-blue-800"
+                    data-testid="omnichannel-manual-sell-entry">
+                Buat SELL manual
+            </button>
+        </form>
+        @elseif(filled($manualPost['manual_sell_entry_block'] ?? null))
+        <p class="mt-2 text-[11px] text-amber-800" data-testid="omnichannel-manual-sell-entry-block">{{ $manualPost['manual_sell_entry_block'] }}</p>
+        @endif
     </div>
     @endif
 </div>
