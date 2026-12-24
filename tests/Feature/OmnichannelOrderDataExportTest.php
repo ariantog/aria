@@ -3,12 +3,15 @@
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceOrderShadow;
+use App\Models\MarketplaceWebhookEvent;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use App\Services\Marketplace\OmnichannelOrderDataExport;
+use App\Services\Marketplace\OmnichannelReceivedTimes;
 use App\Services\PermissionGenerator;
 use Illuminate\Http\Request;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
 beforeEach(function () {
@@ -414,4 +417,164 @@ it('chunks export queries by id so list sort does not drop older orders', functi
     }
 
     expect($buggyChunkIds)->not->toBe($expectedIds);
+});
+
+it('exports tiktok ref column as excel text preserving full 18 digit order id', function () {
+    $orderRef = '587133063629734950';
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Pusat - Online']);
+    $item = Item::factory()->create([
+        'code' => 'BAG-15-RED-M',
+        'tiktok_shop_product_id' => 'prod-exp-tt',
+        'tiktok_shop_sku_id' => 'sku-exp-tt',
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => $orderRef,
+        'shop_ref' => '32327',
+        'order_status' => 'IN_TRANSIT',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => '2026-12-20 17:11:00',
+        'marketplace_ordered_at' => '2026-12-19 08:00:00',
+    ]);
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => 'tiktok',
+        'idempotency_key' => 'tiktok:32327:export:'.$orderRef,
+        'event_type' => '1',
+        'shop_ref' => '32327',
+        'order_ref' => $orderRef,
+        'order_status' => 'IN_TRANSIT',
+        'signature_ok' => true,
+        'payload' => [
+            'data' => [
+                'line_items' => [
+                    [
+                        'seller_sku' => 'BAG-15-RED-M',
+                        'quantity' => 1,
+                        'sale_price' => 125000,
+                        'product_id' => 'prod-exp-tt',
+                        'sku_id' => 'sku-exp-tt',
+                    ],
+                ],
+            ],
+        ],
+        'received_at' => '2026-12-20 17:11:00',
+    ]);
+
+    $response = $this->actingAs($this->admin)
+        ->get(route('omnichannel.export-data.download', [
+            'date_from' => '2026-12-01',
+            'date_to' => '2026-12-31',
+            'channel' => 'tiktok',
+            'ops_bucket' => 'all',
+        ]));
+
+    $response->assertOk();
+
+    $tmp = tempnam(sys_get_temp_dir(), 'cts-export-tt-').'.xlsx';
+    file_put_contents($tmp, $response->streamedContent());
+    $sheet = IOFactory::load($tmp)->getSheetByName('Data1');
+    unlink($tmp);
+
+    $refCell = $sheet->getCell('C2');
+    expect($refCell->getDataType())->toBe(DataType::TYPE_STRING)
+        ->and((string) $refCell->getValue())->toBe($orderRef);
+
+    $invoiceCell = $sheet->getCell('B2');
+    expect($invoiceCell->getDataType())->toBe(DataType::TYPE_STRING)
+        ->and((string) $invoiceCell->getValue())->toBe('TT-'.$orderRef);
+});
+
+it('uses aria first received time in tanggal column not marketplace order date', function () {
+    $orderRef = '261209EXPORT-TGL';
+    $firstReceivedAt = '2026-11-25 02:11:00';
+    $marketplaceOrderedAt = '2026-11-24 20:00:00';
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
+    $item = Item::factory()->create([
+        'code' => 'GLOVE-01-LAVENDER-S',
+        'shopee_item_id' => 7001,
+        'shopee_model_id' => 7002,
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => $firstReceivedAt,
+        'marketplace_ordered_at' => $marketplaceOrderedAt,
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => $orderRef,
+        'shop_id' => 9001,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'GLOVE-01-LAVENDER-S',
+                    'qty' => 1,
+                    'amount' => 109000,
+                    'shopee_item_id' => 7001,
+                    'shopee_model_id' => 7002,
+                ],
+            ],
+            'line_count' => 1,
+            'total_amount' => 109000,
+        ],
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'order_status' => 'PROCESSED',
+                        'total_amount' => 109000,
+                        'item_list' => [
+                            [
+                                'model_sku' => 'GLOVE-01-LAVENDER-S',
+                                'model_quantity_purchased' => 1,
+                                'model_discounted_price' => 109000,
+                                'item_id' => 7001,
+                                'model_id' => 7002,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $response = $this->actingAs($this->admin)
+        ->get(route('omnichannel.export-data.download', [
+            'date_from' => '2026-11-20',
+            'date_to' => '2026-11-25',
+            'channel' => 'shopee',
+            'ops_bucket' => 'all',
+        ]));
+
+    $response->assertOk();
+
+    $tmp = tempnam(sys_get_temp_dir(), 'cts-export-tgl-').'.xlsx';
+    file_put_contents($tmp, $response->streamedContent());
+    $sheet = IOFactory::load($tmp)->getSheetByName('Data1');
+    unlink($tmp);
+
+    $tanggalCell = $sheet->getCell('A2');
+    $tanggal = (string) $tanggalCell->getValue();
+
+    expect($tanggalCell->getDataType())->toBe(DataType::TYPE_STRING)
+        ->and($tanggal)->toBe($firstReceivedAt)
+        ->and($tanggal)->not->toBe($marketplaceOrderedAt);
+
+    expect(app(OmnichannelReceivedTimes::class)->formatWib(\Carbon\Carbon::parse($firstReceivedAt)))
+        ->toContain('02:11');
 });
