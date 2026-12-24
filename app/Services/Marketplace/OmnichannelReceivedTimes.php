@@ -106,6 +106,150 @@ class OmnichannelReceivedTimes
     }
 
     /**
+     * Earliest moment Aria first received a native channel order (inbox, webhook, or channel row).
+     *
+     * @param  list<MarketplaceChannelOrder>  $orders
+     * @return array<string, CarbonInterface> keyed by "{channel}|{order_ref}"
+     */
+    public function earliestAriaReceivedAtForChannelOrders(array $orders): array
+    {
+        if ($orders === []) {
+            return [];
+        }
+
+        $refsByChannel = [];
+        foreach ($orders as $order) {
+            $channel = strtolower(trim((string) $order->channel));
+            $ref = trim((string) $order->order_ref);
+            if ($channel === '' || $ref === '') {
+                continue;
+            }
+            $refsByChannel[$channel][$ref] = true;
+        }
+
+        $webhookEarliestByChannel = [];
+        foreach ($refsByChannel as $channel => $refMap) {
+            $webhookEarliestByChannel[$channel] = $this->batchEarliestWebhookReceived(
+                $channel,
+                array_keys($refMap),
+            );
+        }
+
+        $inboxEarliest = $this->batchEarliestShopeeInbox(
+            array_keys($refsByChannel[MarketplaceWebhookRecorder::CHANNEL_SHOPEE] ?? []),
+        );
+
+        $out = [];
+        foreach ($orders as $order) {
+            $channel = strtolower(trim((string) $order->channel));
+            $ref = trim((string) $order->order_ref);
+            if ($channel === '' || $ref === '') {
+                continue;
+            }
+
+            $key = $channel.'|'.$ref;
+            $candidates = [];
+
+            foreach ([$order->first_received_at, $order->created_at, $order->last_event_at] as $moment) {
+                $parsed = $this->castMoment($moment);
+                if ($parsed !== null) {
+                    $candidates[] = $parsed;
+                }
+            }
+
+            $webhookAt = $webhookEarliestByChannel[$channel][$ref] ?? null;
+            if ($webhookAt !== null) {
+                $candidates[] = $webhookAt;
+            }
+
+            if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+                $inboxAt = $inboxEarliest[$ref] ?? null;
+                if ($inboxAt !== null) {
+                    $candidates[] = $inboxAt;
+                }
+            }
+
+            if ($candidates === []) {
+                continue;
+            }
+
+            $best = $candidates[0];
+            foreach ($candidates as $candidate) {
+                if ($candidate->getTimestamp() < $best->getTimestamp()) {
+                    $best = $candidate;
+                }
+            }
+
+            $out[$key] = $best;
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  list<string>  $orderRefs
+     * @return array<string, CarbonInterface>
+     */
+    private function batchEarliestWebhookReceived(string $channel, array $orderRefs): array
+    {
+        if ($orderRefs === [] || ! Schema::hasTable('marketplace_webhook_events')) {
+            return [];
+        }
+
+        $out = [];
+        MarketplaceWebhookEvent::query()
+            ->selectRaw('order_ref, MIN(received_at) as earliest_received_at')
+            ->where('channel', $channel)
+            ->whereIn('order_ref', $orderRefs)
+            ->where('signature_ok', true)
+            ->groupBy('order_ref')
+            ->orderBy('order_ref')
+            ->each(function ($row) use (&$out): void {
+                $ref = trim((string) $row->order_ref);
+                if ($ref === '') {
+                    return;
+                }
+                $parsed = $this->castMoment($row->earliest_received_at);
+                if ($parsed !== null) {
+                    $out[$ref] = $parsed;
+                }
+            });
+
+        return $out;
+    }
+
+    /**
+     * @param  list<string>  $orderSns
+     * @return array<string, CarbonInterface>
+     */
+    private function batchEarliestShopeeInbox(array $orderSns): array
+    {
+        if ($orderSns === [] || ! Schema::hasTable('shopee_push_inbox')) {
+            return [];
+        }
+
+        $out = [];
+        ShopeePushInbox::query()
+            ->selectRaw('ordersn, MIN(created_at) as earliest_created_at')
+            ->where('push_code', self::PUSH_CODE_ORDER_STATUS)
+            ->whereIn('ordersn', $orderSns)
+            ->groupBy('ordersn')
+            ->orderBy('ordersn')
+            ->each(function ($row) use (&$out): void {
+                $sn = trim((string) $row->ordersn);
+                if ($sn === '') {
+                    return;
+                }
+                $parsed = $this->castMoment($row->earliest_created_at);
+                if ($parsed !== null) {
+                    $out[$sn] = $parsed;
+                }
+            });
+
+        return $out;
+    }
+
+    /**
      * @param  Collection<int, MarketplaceOrderShadow>  $shadows
      * @return array<string, CarbonInterface|string|null>
      */

@@ -8,10 +8,13 @@ use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\User;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
+use App\Support\SpreadsheetIdentifierCells;
 use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Generator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Schema;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -84,6 +87,9 @@ class OmnichannelOrderDataExport
     /** @var array<int, string> */
     private array $warehouseNameById = [];
 
+    /** @var array<string, CarbonInterface> */
+    private array $ariaFirstReceivedCache = [];
+
     public function __construct(
         private MarketplaceWebhookInboxQuery $inboxQuery,
         private OmnichannelPostSellLineResolver $lineResolver,
@@ -96,6 +102,7 @@ class OmnichannelOrderDataExport
         private OmnichannelUserWarehouseScope $warehouseScope,
         private MarketplaceShippingAgentResolver $shippingAgentResolver,
         private MarketplaceChannelOrderWarehouseRelocation $warehouseRelocation,
+        private OmnichannelReceivedTimes $receivedTimes,
     ) {}
 
     /**
@@ -106,8 +113,32 @@ class OmnichannelOrderDataExport
     {
         $query = $this->prepareOrdersExportQuery($filters, $viewer);
 
+        $buffer = [];
         /** @var MarketplaceChannelOrder $order */
         foreach ($query->lazyById(self::ORDER_QUERY_CHUNK, 'id') as $order) {
+            $buffer[] = $order;
+            if (count($buffer) < self::ORDER_QUERY_CHUNK) {
+                continue;
+            }
+
+            yield from $this->yieldRowsForOrderBuffer($buffer, $viewer);
+            $buffer = [];
+        }
+
+        if ($buffer !== []) {
+            yield from $this->yieldRowsForOrderBuffer($buffer, $viewer);
+        }
+    }
+
+    /**
+     * @param  list<MarketplaceChannelOrder>  $orders
+     * @return Generator<int, list<mixed>>
+     */
+    private function yieldRowsForOrderBuffer(array $orders, ?User $viewer): Generator
+    {
+        $this->primeAriaFirstReceivedCache($orders);
+
+        foreach ($orders as $order) {
             $this->primeShadowForOrder($order);
             foreach ($this->rowsForOrder($order, $viewer) as $row) {
                 yield $row;
@@ -149,9 +180,9 @@ class OmnichannelOrderDataExport
 
         return [
             $tanggal,
-            $row[1],
-            $row[2],
-            $row[3],
+            SpreadsheetIdentifierCells::csvExcelSafeIdentifier($row[1]),
+            SpreadsheetIdentifierCells::csvExcelSafeIdentifier($row[2]),
+            SpreadsheetIdentifierCells::csvExcelSafeIdentifier($row[3]),
             $row[4],
             $row[6],
             $row[9],
@@ -228,7 +259,7 @@ class OmnichannelOrderDataExport
     {
         $filename = $this->downloadFilename($filters);
 
-        return new StreamedResponse(function () use ($filters, $viewer, $filename): void {
+        return new StreamedResponse(function () use ($filters, $viewer): void {
             set_time_limit(0);
 
             $spreadsheet = new Spreadsheet;
@@ -241,7 +272,7 @@ class OmnichannelOrderDataExport
             $rowNum = 2;
             $dataRowCount = 0;
             foreach ($this->rows($filters, $viewer) as $row) {
-                $sheet->fromArray($row, null, 'A'.$rowNum);
+                $this->writeSpreadsheetDataRow($sheet, $rowNum, $row);
                 $rowNum++;
                 $dataRowCount++;
             }
@@ -349,10 +380,7 @@ class OmnichannelOrderDataExport
         }
 
         $invoice = $this->sellPostGuard->resolveNativeInvoice($order);
-        $tanggal = $order->marketplace_ordered_at
-            ?? $order->first_received_at
-            ?? $order->last_event_at
-            ?? now();
+        $tanggal = $this->formatExportTanggal($this->ariaFirstReceivedAtForOrder($order));
         $shopName = $this->shopNameForOrder($order);
         $lokasi = $this->warehouseLabelForOrder($order, $viewer);
         $buyer = $this->buyerNameFor($channel, $shopeeRow, $tiktokRow);
@@ -373,7 +401,7 @@ class OmnichannelOrderDataExport
             }
 
             yield [
-                $tanggal instanceof Carbon ? $tanggal : Carbon::parse($tanggal),
+                $tanggal,
                 $invoice,
                 (string) $order->order_ref,
                 $sku,
@@ -399,7 +427,7 @@ class OmnichannelOrderDataExport
         }
     }
 
-  /**
+    /**
      * @param  array{sku: string, qty: float, unit_price: float, line_key: string}  $catalogLine
      * @param  list<array<string, mixed>>  $resolvedLines
      */
@@ -512,7 +540,7 @@ class OmnichannelOrderDataExport
         $this->shopRefToWarehouseMapCached = $this->shopResolver->shopRefToWarehouseMap();
     }
 
-  /**
+    /**
      * @param  array<string, mixed>|null  $shopeeRow
      * @param  array<string, mixed>|null  $tiktokRow
      */
@@ -691,5 +719,84 @@ class OmnichannelOrderDataExport
     {
         $query->getQuery()->limit = null;
         $query->getQuery()->offset = null;
+    }
+
+    private function orderCacheKey(MarketplaceChannelOrder $order): string
+    {
+        return strtolower(trim((string) $order->channel)).'|'.trim((string) $order->order_ref);
+    }
+
+    /**
+     * @param  list<MarketplaceChannelOrder>  $orders
+     */
+    private function primeAriaFirstReceivedCache(array $orders): void
+    {
+        $missing = [];
+        foreach ($orders as $order) {
+            $key = $this->orderCacheKey($order);
+            if (! isset($this->ariaFirstReceivedCache[$key])) {
+                $missing[] = $order;
+            }
+        }
+
+        if ($missing === []) {
+            return;
+        }
+
+        foreach ($this->receivedTimes->earliestAriaReceivedAtForChannelOrders($missing) as $key => $at) {
+            $this->ariaFirstReceivedCache[$key] = $at;
+        }
+    }
+
+    private function ariaFirstReceivedAtForOrder(MarketplaceChannelOrder $order): CarbonInterface
+    {
+        $key = $this->orderCacheKey($order);
+        if (! isset($this->ariaFirstReceivedCache[$key])) {
+            $this->primeAriaFirstReceivedCache([$order]);
+        }
+
+        if (isset($this->ariaFirstReceivedCache[$key])) {
+            return $this->ariaFirstReceivedCache[$key];
+        }
+
+        foreach ([$order->first_received_at, $order->last_event_at] as $moment) {
+            if ($moment !== null) {
+                return Carbon::parse($moment);
+            }
+        }
+
+        return now();
+    }
+
+    private function formatExportTanggal(CarbonInterface $moment): string
+    {
+        return $moment->copy()->timezone(OmnichannelReceivedTimes::TZ)->format('Y-m-d H:i:s');
+    }
+
+    /**
+     * @param  list<mixed>  $row
+     */
+    private function writeSpreadsheetDataRow(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, int $rowNum, array $row): void
+    {
+        $textColumnIndexes = [0, 1, 2, 3, 8];
+
+        foreach ($row as $index => $value) {
+            $column = Coordinate::stringFromColumnIndex($index + 1);
+            $coordinate = $column.$rowNum;
+
+            if (in_array($index, $textColumnIndexes, true)) {
+                SpreadsheetIdentifierCells::setText($sheet, $coordinate, $value);
+
+                continue;
+            }
+
+            if (is_int($value) || is_float($value)) {
+                $sheet->setCellValue($coordinate, $value);
+
+                continue;
+            }
+
+            $sheet->setCellValue($coordinate, $value);
+        }
     }
 }
