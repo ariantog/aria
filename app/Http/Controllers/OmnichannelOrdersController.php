@@ -25,6 +25,7 @@ use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\OmnichannelAwbScanService;
+use App\Services\Marketplace\OmnichannelChannelOrderManualSellPrefillService;
 use App\Services\Marketplace\OmnichannelJubelioCutoverGate;
 use App\Services\Marketplace\OmnichannelMarketplaceApiJsonService;
 use App\Services\Marketplace\OmnichannelMarkOrderFinishedService;
@@ -1586,6 +1587,49 @@ class OmnichannelOrdersController extends Controller
         return redirect()->route('transactions.create', ['type' => 'sell']);
     }
 
+    public function createManualSell(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        OmnichannelChannelOrderManualSellPrefillService $prefillService,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        $urlChannel = strtolower($channel);
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        if (! Transaction::userCanAccessType($request->user(), 'sell')) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Anda tidak punya izin membuat transaksi SELL.');
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order tidak ditemukan.');
+        }
+
+        $offer = $prefillService->offerState($order, $request->user(), $urlChannel, $orderRef);
+        if (empty($offer['url'])) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', $offer['block_reason'] ?? 'Buat SELL manual tidak tersedia untuk order ini.');
+        }
+
+        $result = $prefillService->build($order);
+        if (! ($result['success'] ?? false) || empty($result['prefill'])) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', $result['message'] ?? 'Gagal membangun prefill SELL manual.');
+        }
+
+        $request->session()->put('transaction_sell_prefill', $result['prefill']);
+
+        return redirect()->route('transactions.create', ['type' => 'sell']);
+    }
+
     public function refreshPostSellStatus(
         Request $request,
         string $channel,
@@ -2064,6 +2108,11 @@ class OmnichannelOrdersController extends Controller
         $canRepair = $this->userCanRefreshPostSellStatus($viewer)
             && $this->shouldOfferRepairPostSellStatus($order, $stockPanel);
 
+        $manualEntry = app(OmnichannelChannelOrderManualSellPrefillService::class)
+            ->offerState($order, $viewer, $urlChannel, $orderRef);
+
+        $canOffer = $canOffer || $manualEntry['can_offer'];
+
         return [
             'can_post' => $canPost,
             'can_offer' => $canOffer,
@@ -2079,6 +2128,9 @@ class OmnichannelOrdersController extends Controller
                     'orderRef' => $orderRef,
                 ])
                 : null,
+            'can_manual_sell_entry' => $manualEntry['can_offer'] && filled($manualEntry['url'] ?? null),
+            'manual_sell_entry_url' => $manualEntry['url'],
+            'manual_sell_entry_block' => $manualEntry['block_reason'],
         ];
     }
 
