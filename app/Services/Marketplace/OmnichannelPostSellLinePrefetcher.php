@@ -19,6 +19,7 @@ class OmnichannelPostSellLinePrefetcher
         private ShopeeOrderShadowRecorder $shopeeShadowRecorder,
         private TikTokShopOpenApiService $tikTokOpenApi,
         private TikTokOrderLineSummary $tikTokLineSummary,
+        private TikTokOrderShadowLineSummaryWriter $tikTokShadowLineSummaryWriter,
     ) {}
 
     /**
@@ -186,6 +187,7 @@ class OmnichannelPostSellLinePrefetcher
         }
 
         $this->persistTikTokPrefetchEvent($order, $detail);
+        $this->tikTokShadowLineSummaryWriter->persistFromNormalizedLines($order, $lines);
 
         $warmed = $this->lineResolver->linesForOrder($order->fresh() ?? $order) !== [];
 
