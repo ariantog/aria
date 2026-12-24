@@ -16,7 +16,7 @@ beforeEach(function () {
 
 function seedOpsBucketFixtureOrders(): void
 {
-  $now = now();
+    $now = now();
     $rows = [
         ['channel' => 'shopee', 'order_ref' => 'OPS-UNPROC-S', 'order_status' => 'PROCESSED', 'last' => $now->copy()->subMinutes(1)],
         ['channel' => 'shopee', 'order_ref' => 'OPS-READY-S', 'order_status' => 'READY_TO_SHIP', 'last' => $now, 'awb_document_requested_at' => $now, 'awb_printed_at' => $now, 'awb_scanned_at' => $now],
@@ -192,7 +192,7 @@ it('filters request cancel bucket to shopee in_cancel only', function () {
 });
 
 it('excludes in_cancel with posted sell from request cancel bucket count and list', function () {
-  if (! Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
         $this->markTestSkipped('posted_transaction_id column missing');
     }
 
@@ -605,4 +605,118 @@ it('shows siap proses ops chip when shopee ready to ship without awb printed', f
         ->assertOk()
         ->assertSee('Siap proses', false)
         ->assertDontSee('Perlu cetak AWB', false);
+});
+
+it('classifies shopee in_cancel with printed awb as request batal in stats and filters', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_printed_at')) {
+        $this->markTestSkipped('awb_printed_at column missing');
+    }
+
+    $now = now();
+    $refs = ['261223MG1K42NX', 'OPS-IN-CANCEL-SPACE'];
+    foreach (['IN_CANCEL', 'IN CANCEL'] as $index => $status) {
+        createMarketplaceChannelOrder([
+            'channel' => 'shopee',
+            'order_ref' => $refs[$index],
+            'shop_ref' => 'shop-1',
+            'order_status' => $status,
+            'awb_document_requested_at' => $now,
+            'awb_printed_at' => $now,
+            'ops_bucket_code' => 'unprocessed',
+            'posted_transaction_id' => 0,
+            'last_event_at' => $now,
+            'first_received_at' => $now->subDay(),
+        ]);
+    }
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    $scoped = MarketplaceChannelOrder::query()->whereIn('order_ref', $refs);
+    $counts = $ops->aggregateBucketCounts(clone $scoped);
+    expect($counts['request_cancel'])->toBe(2)
+        ->and($counts['unprocessed'])->toBe(0)
+        ->and($counts['ready_to_ship'])->toBe(0);
+
+    expect($ops->opsBucketForOrderStatus('shopee', null, 'IN_CANCEL', true, 0, true, true))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL);
+    expect(MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey('IN CANCEL'))->toBe('IN_CANCEL');
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => 'request_cancel',
+        ]))
+        ->assertOk()
+        ->assertSee('261223MG1K42NX', false)
+        ->assertSee('OPS-IN-CANCEL-SPACE', false);
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'ops_bucket' => 'unprocessed',
+        ]))
+        ->assertOk()
+        ->assertDontSee('261223MG1K42NX', false)
+        ->assertDontSee('OPS-IN-CANCEL-SPACE', false);
+});
+
+it('classifies shopee in_cancel without awb printed as request batal', function () {
+    $now = now();
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'IN-CANCEL-NO-AWB',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'IN_CANCEL',
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+    ]);
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    $counts = $ops->aggregateBucketCounts(
+        MarketplaceChannelOrder::query()->where('order_ref', 'IN-CANCEL-NO-AWB'),
+    );
+    expect($counts['request_cancel'])->toBe(1)
+        ->and($counts['unprocessed'])->toBe(0);
+});
+
+it('moves shopee in_cancel to cancelled or back to ready_to_ship when status changes', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
+        $this->markTestSkipped('awb_scanned_at column missing');
+    }
+
+    $ops = app(MarketplaceChannelOrderOpsBucket::class);
+    expect($ops->opsBucketForOrderStatus('shopee', null, 'IN_CANCEL', true, 0, true, true))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL);
+    expect($ops->opsBucketForOrderStatus('shopee', null, 'CANCELLED', true, 0, true, true))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED);
+    expect($ops->opsBucketForOrderStatus('shopee', null, 'READY_TO_SHIP', true, 0, true, true))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+});
+
+it('refreshes stored ops_bucket_code to request_cancel when shopee moves to in_cancel', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'ops_bucket_code')) {
+        $this->markTestSkipped('ops_bucket_code column missing');
+    }
+
+    $now = now();
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'OPS-BUCKET-REFRESH',
+        'shop_ref' => 'shop-1',
+        'order_status' => 'READY_TO_SHIP',
+        'awb_document_requested_at' => $now,
+        'awb_printed_at' => $now,
+        'awb_scanned_at' => $now,
+        'ops_bucket_code' => 'ready_to_ship',
+        'last_event_at' => $now,
+        'first_received_at' => $now->subDay(),
+    ]);
+
+    $order->order_status = 'IN_CANCEL';
+    $order->save();
+
+    $fresh = $order->fresh();
+    app(\App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags::class)->applyToModel($fresh);
+
+    expect($fresh->fresh()->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL);
 });

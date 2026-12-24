@@ -81,7 +81,7 @@ class MarketplaceChannelOrderOpsBucket
         self::BUCKET_CANCELLED => ['CANCEL', 'CANCELLED', 'CANCELED'],
     ];
 
-  /** Tokopedia rows share TikTok vocabulary (commerce_platform=TOKOPEDIA). */
+    /** Tokopedia rows share TikTok vocabulary (commerce_platform=TOKOPEDIA). */
     private const TOKOPEDIA_STATUSES = self::TIKTOK_STATUSES;
 
     public static function normalize(?string $value, string $view): ?string
@@ -96,6 +96,17 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         return in_array($bucket, self::ALLOWED, true) ? $bucket : self::DEFAULT_ORDERS_VIEW;
+    }
+
+    /** Shopee may store `IN_CANCEL` or `IN CANCEL`; normalize for bucket matching. */
+    public static function normalizeOrderStatusKey(?string $orderStatus): string
+    {
+        return strtoupper(str_replace(' ', '_', trim((string) $orderStatus)));
+    }
+
+    private function orderStatusKeySql(): string
+    {
+        return "UPPER(REPLACE(TRIM(order_status), ' ', '_'))";
     }
 
     /**
@@ -128,7 +139,10 @@ class MarketplaceChannelOrderOpsBucket
     public function aggregateBucketCounts(Builder $baseQuery, string $channelFilter = 'all'): array
     {
         if ($this->opsBucketCodeColumnAvailable()) {
-            return $this->aggregateBucketCountsByColumn($baseQuery);
+            $counts = $this->aggregateBucketCountsByColumn($baseQuery);
+            $this->reconcileLiveRequestCancelBucketCounts($baseQuery, $counts, $channelFilter);
+
+            return $counts;
         }
 
         $parts = ['COUNT(*) AS `'.self::BUCKET_ALL.'`'];
@@ -241,7 +255,7 @@ class MarketplaceChannelOrderOpsBucket
         };
 
         $channelEsc = addslashes($channel);
-        $statusExpr = 'UPPER(TRIM(order_status))';
+        $statusExpr = $this->orderStatusKeySql();
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && $this->marketplaceAwbGateEnabled()) {
             if ($opsBucket === self::BUCKET_UNPROCESSED) {
@@ -472,7 +486,7 @@ class MarketplaceChannelOrderOpsBucket
             return null;
         }
 
-        $upper = strtoupper(trim($orderStatus));
+        $upper = self::normalizeOrderStatusKey($orderStatus);
         if (str_starts_with($upper, MarketplaceWebhookStatusPresenter::TRACKING_PREFIX)
             || str_starts_with($upper, MarketplaceWebhookStatusPresenter::FULFILLMENT_PREFIX)) {
             return null;
@@ -524,7 +538,7 @@ class MarketplaceChannelOrderOpsBucket
                 }
 
                 if ($bucket === self::BUCKET_REQUEST_CANCEL
-                    && ! $this->qualifiesForActiveCancelRequest($awbPrinted, $postedTransactionId)) {
+                    && ! $this->qualifiesForActiveCancelRequest($postedTransactionId)) {
                     return null;
                 }
 
@@ -598,7 +612,7 @@ class MarketplaceChannelOrderOpsBucket
             $parts[] = '('.$this->shopeePreSiapKirimChannelPredicateSql('shopee').')';
         } else {
             foreach ($this->statusesForBucket('shopee', self::BUCKET_UNPROCESSED) as $status) {
-                $parts[] = "(channel = 'shopee' AND UPPER(TRIM(order_status)) = '".addslashes($status)."')";
+                $parts[] = "(channel = 'shopee' AND ".$this->orderStatusKeySql()." = '".addslashes(strtoupper($status))."')";
             }
         }
         if ($this->marketplaceAwbScanGateEnabled()) {
@@ -607,8 +621,8 @@ class MarketplaceChannelOrderOpsBucket
         } else {
             foreach ($this->statusesForBucket('tiktok', self::BUCKET_UNPROCESSED) as $status) {
                 $esc = addslashes($status);
-                $parts[] = "(channel = 'tiktok' AND UPPER(TRIM(order_status)) = '{$esc}' AND (commerce_platform IS NULL OR commerce_platform = '' OR UPPER(commerce_platform) != 'TOKOPEDIA'))";
-                $parts[] = "(channel = 'tiktok' AND UPPER(TRIM(order_status)) = '{$esc}' AND UPPER(COALESCE(commerce_platform, '')) = 'TOKOPEDIA')";
+                $parts[] = "(channel = 'tiktok' AND ".$this->orderStatusKeySql()." = '{$esc}' AND (commerce_platform IS NULL OR commerce_platform = '' OR UPPER(commerce_platform) != 'TOKOPEDIA'))";
+                $parts[] = "(channel = 'tiktok' AND ".$this->orderStatusKeySql()." = '{$esc}' AND UPPER(COALESCE(commerce_platform, '')) = 'TOKOPEDIA')";
             }
         }
 
@@ -665,7 +679,7 @@ class MarketplaceChannelOrderOpsBucket
                 $inner->whereNull('ready_to_ship_cleared_at');
             }
 
-            $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);
+            $inner->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses);
         });
     }
 
@@ -676,7 +690,7 @@ class MarketplaceChannelOrderOpsBucket
     private function applyShopeeAwbScopedStatuses(Builder $inner, string $opsBucket, array $upperStatuses): void
     {
         if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
-            $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);
+            $inner->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses);
             $this->applyActiveCancelRequestConstraints($inner);
 
             return;
@@ -694,7 +708,7 @@ class MarketplaceChannelOrderOpsBucket
         if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
             $inner->where(function (Builder $group) use ($upperStatuses): void {
                 $group->where(function (Builder $ready) use ($upperStatuses): void {
-                    $ready->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);
+                    $ready->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses);
                     $this->applyShopeeReadyToShipAwbGateConstraints($ready);
                 })->orWhere(function (Builder $stale): void {
                     $stale->whereRaw($this->shopeeStaleProcessedMintaDonePredicateSql());
@@ -711,7 +725,7 @@ class MarketplaceChannelOrderOpsBucket
         if ($opsBucket === self::BUCKET_IN_TRANSIT && $this->readyToShipClearColumnAvailable()) {
             $preShipSql = $this->manualCourierHandoffPreShipStatusSql('shopee');
             $inner->where(function (Builder $group) use ($upperStatuses, $preShipSql): void {
-                $group->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses)
+                $group->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses)
                     ->orWhere(function (Builder $handoff) use ($preShipSql): void {
                         $handoff->whereNotNull('ready_to_ship_cleared_at')
                             ->whereRaw($preShipSql);
@@ -721,7 +735,7 @@ class MarketplaceChannelOrderOpsBucket
             return;
         }
 
-        $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);
+        $inner->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses);
     }
 
     /**
@@ -740,7 +754,7 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
-            $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);
+            $inner->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses);
             $inner->whereRaw('awb_scanned_at IS NOT NULL');
             if ($this->readyToShipClearColumnAvailable()) {
                 $inner->whereNull('ready_to_ship_cleared_at');
@@ -752,7 +766,7 @@ class MarketplaceChannelOrderOpsBucket
         if ($opsBucket === self::BUCKET_IN_TRANSIT && $this->readyToShipClearColumnAvailable()) {
             $preShipSql = $this->manualCourierHandoffPreShipStatusSql('tiktok');
             $inner->where(function (Builder $group) use ($upperStatuses, $preShipSql): void {
-                $group->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses)
+                $group->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses)
                     ->orWhere(function (Builder $handoff) use ($preShipSql): void {
                         $handoff->whereNotNull('ready_to_ship_cleared_at')
                             ->whereRaw($preShipSql);
@@ -762,12 +776,54 @@ class MarketplaceChannelOrderOpsBucket
             return;
         }
 
-        $inner->whereIn(DB::raw('UPPER(TRIM(order_status))'), $upperStatuses);
+        $inner->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses);
     }
 
     /**
      * @return array<string, int>
      */
+    /**
+     * Stored ops_bucket_code can lag when order_status becomes IN_CANCEL after AWB print.
+     *
+     * @param  array<string, int>  $counts
+     */
+    private function reconcileLiveRequestCancelBucketCounts(
+        Builder $baseQuery,
+        array &$counts,
+        string $channelFilter,
+    ): void {
+        $predicate = $this->bucketMembershipPredicateSql(self::BUCKET_REQUEST_CANCEL, $channelFilter);
+        if ($predicate === '0') {
+            return;
+        }
+
+        $liveRequestCancel = (clone $baseQuery)->whereRaw('('.$predicate.')')->count();
+        $cachedRequestCancel = (int) ($counts[self::BUCKET_REQUEST_CANCEL] ?? 0);
+        if ($liveRequestCancel === $cachedRequestCancel) {
+            return;
+        }
+
+        $miscoded = (clone $baseQuery)
+            ->whereRaw('('.$predicate.')')
+            ->where(function (Builder $query): void {
+                $query->whereNull('ops_bucket_code')
+                    ->orWhere('ops_bucket_code', '!=', self::BUCKET_REQUEST_CANCEL);
+            })
+            ->selectRaw('ops_bucket_code, COUNT(*) as miscount')
+            ->groupBy('ops_bucket_code')
+            ->pluck('miscount', 'ops_bucket_code');
+
+        foreach ($miscoded as $bucketCode => $miscount) {
+            $bucket = is_string($bucketCode) ? trim($bucketCode) : '';
+            if ($bucket === '' || ! isset($counts[$bucket])) {
+                continue;
+            }
+            $counts[$bucket] = max(0, (int) $counts[$bucket] - (int) $miscount);
+        }
+
+        $counts[self::BUCKET_REQUEST_CANCEL] = $liveRequestCancel;
+    }
+
     private function aggregateBucketCountsByColumn(Builder $baseQuery): array
     {
         $parts = ['COUNT(*) AS `'.self::BUCKET_ALL.'`'];
@@ -922,10 +978,6 @@ class MarketplaceChannelOrderOpsBucket
         if (Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
             $parts[] = '(posted_transaction_id IS NULL OR posted_transaction_id <= 0)';
         }
-        if ($this->shopeeAwbGateEnabled()) {
-            $parts[] = 'awb_printed_at IS NULL';
-        }
-
         if ($parts === []) {
             return '';
         }
@@ -945,22 +997,11 @@ class MarketplaceChannelOrderOpsBucket
             });
         }
 
-        if ($this->shopeeAwbGateEnabled()) {
-            $query->whereNull('awb_printed_at');
-        }
     }
 
-    private function qualifiesForActiveCancelRequest(?bool $awbPrinted, ?int $postedTransactionId): bool
+    private function qualifiesForActiveCancelRequest(?int $postedTransactionId): bool
     {
-        if ($postedTransactionId !== null && $postedTransactionId > 0) {
-            return false;
-        }
-
-        if ($this->shopeeAwbGateEnabled() && $awbPrinted === true) {
-            return false;
-        }
-
-        return true;
+        return ! ($postedTransactionId !== null && $postedTransactionId > 0);
     }
 
     /**
@@ -1004,7 +1045,7 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         $channelEsc = addslashes(MarketplaceWebhookRecorder::CHANNEL_SHOPEE);
-        $statusExpr = 'UPPER(TRIM(order_status))';
+        $statusExpr = $this->orderStatusKeySql();
         $ready = array_map(
             static fn (string $s) => "'".addslashes(strtoupper($s))."'",
             $this->statusesForBucket('shopee', self::BUCKET_READY_TO_SHIP),
@@ -1065,7 +1106,7 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         $channelEsc = addslashes(MarketplaceWebhookRecorder::CHANNEL_TIKTOK);
-        $statusExpr = 'UPPER(TRIM(order_status))';
+        $statusExpr = $this->orderStatusKeySql();
         $ready = array_map(
             static fn (string $s) => "'".addslashes(strtoupper($s))."'",
             $this->statusesForBucket('tiktok', self::BUCKET_READY_TO_SHIP),
@@ -1100,12 +1141,12 @@ class MarketplaceChannelOrderOpsBucket
             && $awbMintaDone === true;
     }
 
-  /**
+    /**
      * Shopee PROCESSED summary with Minta AWB done — treat like READY_TO_SHIP for ops gates (not Siap proses).
      */
     private function shopeeStaleProcessedMintaDonePredicateSql(): string
     {
-        return '(UPPER(TRIM(order_status)) = \'PROCESSED\' AND ('.$this->awbMintaDonePredicateSql().'))';
+        return '('.$this->orderStatusKeySql().' = \'PROCESSED\' AND ('.$this->awbMintaDonePredicateSql().'))';
     }
 
     private function shopeeReadyToShipAwbGateSqlSuffix(): string
@@ -1215,7 +1256,7 @@ class MarketplaceChannelOrderOpsBucket
 
     private function shopeePreSiapKirimStatusPredicateSql(): string
     {
-        $statusExpr = 'UPPER(TRIM(order_status))';
+        $statusExpr = $this->orderStatusKeySql();
         $ready = array_map(
             static fn (string $s) => "'".addslashes(strtoupper($s))."'",
             $this->statusesForBucket('shopee', self::BUCKET_READY_TO_SHIP),
@@ -1245,7 +1286,7 @@ class MarketplaceChannelOrderOpsBucket
 
     private function tiktokPreSiapKirimStatusPredicateSql(): string
     {
-        $statusExpr = 'UPPER(TRIM(order_status))';
+        $statusExpr = $this->orderStatusKeySql();
         $shipment = array_map(
             static fn (string $s) => "'".addslashes(strtoupper($s))."'",
             $this->statusesForBucket('tiktok', self::BUCKET_UNPROCESSED),
@@ -1258,8 +1299,7 @@ class MarketplaceChannelOrderOpsBucket
 
         return '('
             ."{$statusExpr} IN (".implode(',', $shipment).')'
-            ." OR ({$statusExpr} IN (".implode(',', $collection).") AND {$gateNotMet}))"
-        ;
+            ." OR ({$statusExpr} IN (".implode(',', $collection).") AND {$gateNotMet}))";
     }
 
     private function tiktokReadyToShipGateNotMetPredicateSql(): string
@@ -1283,7 +1323,7 @@ class MarketplaceChannelOrderOpsBucket
             return '0 = 1';
         }
 
-        return 'UPPER(TRIM(order_status)) IN ('.implode(',', $upper).')';
+        return $this->orderStatusKeySql().' IN ('.implode(',', $upper).')';
     }
 
     private function tiktokReadyToShipAwbGateSqlSuffix(): string
