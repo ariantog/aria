@@ -27,7 +27,7 @@ class TikTokOrderLineSummary
         $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
 
         $candidates = [];
-        foreach (['line_items', 'sku_list', 'order_line_list', 'item_list'] as $key) {
+        foreach (['return_line_items', 'line_items', 'sku_list', 'order_line_list', 'item_list'] as $key) {
             if (isset($data[$key]) && is_array($data[$key])) {
                 $candidates = $data[$key];
                 break;
@@ -45,7 +45,9 @@ class TikTokOrderLineSummary
             return [];
         }
 
-        return $this->normalizeRows($candidates, applyUnitLineQtyDefault: false);
+        return $this->aggregateOrderDetailLines(
+            $this->normalizeRows($candidates, applyUnitLineQtyDefault: false),
+        );
     }
 
     /**
@@ -342,7 +344,8 @@ class TikTokOrderLineSummary
 
     private function readQuantityFromLineRow(array $row): float
     {
-        $qty = $row['quantity']
+        $qty = $row['return_quantity']
+            ?? $row['quantity']
             ?? $row['sku_quantity']
             ?? $row['product_quantity']
             ?? $row['qty']

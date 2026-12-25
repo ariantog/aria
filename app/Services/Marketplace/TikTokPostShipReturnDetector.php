@@ -87,7 +87,7 @@ class TikTokPostShipReturnDetector
             }
 
             $display = strtoupper(trim((string) ($line['display_status'] ?? '')));
-            if ($display === 'CANCELLED') {
+            if (in_array($display, ['CANCELLED', 'RETURNED', 'RETURN_OR_REFUND', 'REFUND'], true)) {
                 return true;
             }
 
@@ -146,6 +146,10 @@ class TikTokPostShipReturnDetector
 
         foreach ($this->recentWebhookEvents($orderRef, 30) as $event) {
             $payload = is_array($event->payload) ? $event->payload : [];
+            if ($this->webhookPayloadIndicatesReturn($payload)) {
+                return true;
+            }
+
             $row = $this->extractOrderDetailFromPayload($payload);
             if ($row !== null && $this->detailRowIndicatesPostShipReturn($row)) {
                 return true;
@@ -240,6 +244,41 @@ class TikTokPostShipReturnDetector
             $fromPayload = strtoupper(trim((string) ($data['order_status'] ?? '')));
             if ($fromPayload !== '' && in_array($fromPayload, self::CANCEL_STATUSES, true)) {
                 return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>|null
+     */
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function webhookPayloadIndicatesReturn(array $payload): bool
+    {
+        $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
+
+        $returnLines = $data['return_line_items'] ?? null;
+        if (is_array($returnLines) && $returnLines !== []) {
+            return true;
+        }
+
+        foreach (['line_items', 'sku_list', 'order_line_list'] as $key) {
+            $rows = $data[$key] ?? null;
+            if (! is_array($rows)) {
+                continue;
+            }
+            foreach ($rows as $line) {
+                if (! is_array($line)) {
+                    continue;
+                }
+                $display = strtoupper(trim((string) ($line['display_status'] ?? '')));
+                if (in_array($display, ['CANCELLED', 'RETURNED', 'RETURN_OR_REFUND', 'REFUND'], true)) {
+                    return true;
+                }
             }
         }
 

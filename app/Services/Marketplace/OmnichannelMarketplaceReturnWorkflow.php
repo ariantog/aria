@@ -451,6 +451,8 @@ class OmnichannelMarketplaceReturnWorkflow
                 });
             });
 
+            app(OmnichannelReturnsPostShipListScope::class)->applyOrExists($outer);
+
             $outer->orWhere(function (Builder $workflow) use ($includeLinkedReturnTxn) {
                 $this->applyWorkflowEnteredReturnScope($workflow, $includeLinkedReturnTxn);
             });

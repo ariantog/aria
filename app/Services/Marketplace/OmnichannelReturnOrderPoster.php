@@ -26,6 +26,7 @@ class OmnichannelReturnOrderPoster
         private OmnichannelPostSellItemMatcher $itemMatcher,
         private OmnichannelReturnLineExclusions $lineExclusions,
         private OmnichannelReturnSellPricing $returnSellPricing,
+        private OmnichannelReturnMarketplaceQtyAligner $returnQtyAligner,
     ) {}
 
     /**
@@ -107,6 +108,7 @@ class OmnichannelReturnOrderPoster
             return ['posted' => false, 'skipped' => false, 'dry_run' => false, 'error' => $matched['error']];
         }
 
+        $matched['items'] = $this->returnQtyAligner->alignMatchedItems($order, $matched['items']);
         $sellPriced = $this->returnSellPricing->applyLinkedSell($sellInvoice, $matched['items']);
         $matched['items'] = $sellPriced['items'];
         $matched['adjustment'] = $sellPriced['adjustment'];

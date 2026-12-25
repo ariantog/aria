@@ -1631,6 +1631,50 @@ class OmnichannelOrdersController extends Controller
         return redirect()->route('transactions.create', ['type' => 'sell']);
     }
 
+    public function createPartialReturn(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        \App\Services\Marketplace\OmnichannelChannelOrderPartialReturnEntryService $entryService,
+        \App\Services\Marketplace\OmnichannelReturnPartialPrefillService $partialPrefill,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        $urlChannel = strtolower($channel);
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        if (! Transaction::userCanAccessType($request->user(), 'return')) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Anda tidak punya izin membuat transaksi RETURN.');
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', 'Order tidak ditemukan.');
+        }
+
+        $offer = $entryService->offerState($order, $request->user(), $urlChannel, $orderRef);
+        if (empty($offer['url'])) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', $offer['block_reason'] ?? 'Partial RETURN tidak tersedia untuk order ini.');
+        }
+
+        $result = $partialPrefill->build($order, fromOrderDetail: true);
+        if (! ($result['success'] ?? false) || empty($result['prefill'])) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', $result['message'] ?? 'Gagal membangun prefill RETURN.');
+        }
+
+        $request->session()->put('transaction_omnichannel_return_prefill', $result['prefill']);
+
+        return redirect()->route('transactions.create', ['type' => 'return']);
+    }
+
     public function refreshPostSellStatus(
         Request $request,
         string $channel,
@@ -2112,7 +2156,10 @@ class OmnichannelOrdersController extends Controller
         $manualEntry = app(OmnichannelChannelOrderManualSellPrefillService::class)
             ->offerState($order, $viewer, $urlChannel, $orderRef);
 
-        $canOffer = $canOffer || $manualEntry['can_offer'];
+        $partialReturnEntry = app(\App\Services\Marketplace\OmnichannelChannelOrderPartialReturnEntryService::class)
+            ->offerState($order, $viewer, $urlChannel, $orderRef);
+
+        $canOffer = $canOffer || $manualEntry['can_offer'] || $partialReturnEntry['can_offer'];
 
         return [
             'can_post' => $canPost,
@@ -2132,6 +2179,9 @@ class OmnichannelOrdersController extends Controller
             'can_manual_sell_entry' => $manualEntry['can_offer'] && filled($manualEntry['url'] ?? null),
             'manual_sell_entry_url' => $manualEntry['url'],
             'manual_sell_entry_block' => $manualEntry['block_reason'],
+            'can_partial_return_entry' => $partialReturnEntry['can_offer'] && filled($partialReturnEntry['url'] ?? null),
+            'partial_return_entry_url' => $partialReturnEntry['url'],
+            'partial_return_entry_block' => $partialReturnEntry['block_reason'],
         ];
     }
 

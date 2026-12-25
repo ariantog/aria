@@ -26,6 +26,7 @@ class OmnichannelReturnPartialPrefillService
         private OmnichannelReturnSellPricing $returnSellPricing,
         private MarketplaceReturnPostGuard $returnPostGuard,
         private OmnichannelMarketplaceReturnWorkflow $workflow,
+        private OmnichannelReturnMarketplaceQtyAligner $returnQtyAligner,
     ) {}
 
     public function rejectReason(MarketplaceChannelOrder $order): ?string
@@ -43,6 +44,40 @@ class OmnichannelReturnPartialPrefillService
         }
         if (! $this->eligibility->passesReturnGate($order)) {
             return 'Order belum memenuhi gate return/cancelled.';
+        }
+        if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
+            return 'Gudang Aria belum dipetakan.';
+        }
+
+        $canonicalSellInvoice = $this->eligibility->resolveSellInvoice($order);
+        if (! $this->returnPostGuard->linkedSellExistsForOrder($order, $canonicalSellInvoice)) {
+            return 'Invoice jual tidak ditemukan.';
+        }
+
+        if ((int) ($order->posted_return_transaction_id ?? 0) > 0) {
+            return 'Transaksi retur sudah ada.';
+        }
+
+        $customerId = $this->customerResolver->customerIdForOrder($order);
+        if ($customerId <= 0) {
+            return 'Customer channel tidak ditemukan untuk gudang.';
+        }
+
+        $matched = $this->resolveMatchedItems($order);
+        if ($matched['error'] !== null) {
+            return $matched['error'];
+        }
+
+        return null;
+    }
+
+    /**
+     * Order detail entry: SELL must exist; marketplace return gate is not required.
+     */
+    public function rejectReasonForOrderDetailEntry(MarketplaceChannelOrder $order): ?string
+    {
+        if (! $this->eligibility->passesChannelAllowlist($order)) {
+            return 'Channel tidak diizinkan untuk native return.';
         }
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
             return 'Gudang Aria belum dipetakan.';
@@ -110,9 +145,11 @@ class OmnichannelReturnPartialPrefillService
     /**
      * @return array{success: bool, message: string, prefill?: array<string, mixed>}
      */
-    public function build(MarketplaceChannelOrder $order): array
+    public function build(MarketplaceChannelOrder $order, bool $fromOrderDetail = false): array
     {
-        $reject = $this->rejectReason($order);
+        $reject = $fromOrderDetail
+            ? $this->rejectReasonForOrderDetailEntry($order)
+            : $this->rejectReason($order);
         if ($reject !== null) {
             return ['success' => false, 'message' => $reject];
         }
@@ -236,7 +273,7 @@ class OmnichannelReturnPartialPrefillService
 
             return [
                 'error' => $matched['error'],
-                'items' => $matched['items'],
+                'items' => $this->returnQtyAligner->alignMatchedItems($order, $matched['items']),
             ];
         }
 
@@ -274,7 +311,7 @@ class OmnichannelReturnPartialPrefillService
             return ['error' => 'Baris item tidak ditemukan (shadow/reservasi).', 'items' => []];
         }
 
-        $returnQtyBySku = $this->returnQuantityOverlayBySku($order);
+        $returnQtyBySku = $this->returnQtyAligner->quantityOverlayBySku($order);
 
         $itemIds = $details->pluck('item_id')->map(fn ($id) => (int) $id)->filter(fn (int $id) => $id > 0)->unique()->values()->all();
         /** @var \Illuminate\Support\Collection<int, Item> $itemsById */
@@ -320,26 +357,4 @@ class OmnichannelReturnPartialPrefillService
         return ['error' => null, 'items' => $items];
     }
 
-    /**
-     * @return array<string, float> uppercase SKU => qty
-     */
-    private function returnQuantityOverlayBySku(MarketplaceChannelOrder $order): array
-    {
-        $overlayLines = $this->lineResolver->persistedLinesForOrder($order);
-        if ($overlayLines === []) {
-            $overlayLines = $this->lineResolver->linesForOrder($order, allowLiveMarketplaceApi: true);
-        }
-
-        $bySku = [];
-        foreach ($overlayLines as $line) {
-            $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
-            $qty = (float) ($line['qty'] ?? 0);
-            if ($sku === '' || $qty <= 0) {
-                continue;
-            }
-            $bySku[$sku] = ($bySku[$sku] ?? 0) + $qty;
-        }
-
-        return $bySku;
-    }
 }

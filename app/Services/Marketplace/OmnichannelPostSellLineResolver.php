@@ -76,16 +76,8 @@ class OmnichannelPostSellLineResolver
                 }
             }
         }
-        $this->mergePostSellLines(
-            $merged,
-            $this->linesFromReservations(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef),
-            MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        );
-        $this->mergePostSellLines(
-            $merged,
-            $this->linesFromOnOrderPendingLines(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef),
-            MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        );
+        $channel = MarketplaceWebhookRecorder::CHANNEL_SHOPEE;
+        $this->mergeMarketplaceQtyFallbacksWhenNoMarketplaceLines($merged, $channel, $orderRef);
 
         if ($merged === []) {
             return [];
@@ -122,20 +114,12 @@ class OmnichannelPostSellLineResolver
         }
 
         $this->mergePostSellLines($merged, $this->linesFromTikTokWebhookHistory($orderRef), $channel);
-        $this->mergePostSellLines(
-            $merged,
-            $this->linesFromReservations($channel, $orderRef),
-            $channel,
-        );
-        $this->mergePostSellLines(
-            $merged,
-            $this->linesFromOnOrderPendingLines($channel, $orderRef),
-            $channel,
-        );
 
         if ($allowLiveMarketplaceApi && (bool) config('marketplace.post_sell.fetch_tiktok_lines_on_post', true)) {
             $this->mergePostSellLines($merged, $this->linesFromTikTokOrderDetail($order), $channel);
         }
+
+        $this->mergeMarketplaceQtyFallbacksWhenNoMarketplaceLines($merged, $channel, $orderRef);
 
         if ($merged === []) {
             return [];
@@ -481,6 +465,38 @@ class OmnichannelPostSellLineResolver
      * @param  array<string, array<string, mixed>>  $merged
      * @param  list<array<string, mixed>>  $lines
      */
+    /**
+     * Pending ingest rows and on_order reservations are last-resort when shadow/webhook/detail produced zero lines.
+     * Never union them on top of marketplace JSON (avoids duplicate units when multiple item_marketplace_links exist).
+     *
+     * @param  array<string, array<string, mixed>>  $merged
+     */
+    private function mergeMarketplaceQtyFallbacksWhenNoMarketplaceLines(
+        array &$merged,
+        string $channel,
+        string $orderRef,
+    ): void {
+        if ($merged !== []) {
+            return;
+        }
+
+        $this->mergePostSellLines(
+            $merged,
+            $this->linesFromOnOrderPendingLines($channel, $orderRef),
+            $channel,
+        );
+
+        if ($merged !== []) {
+            return;
+        }
+
+        $this->mergePostSellLines(
+            $merged,
+            $this->linesFromReservations($channel, $orderRef),
+            $channel,
+        );
+    }
+
     private function mergePostSellLines(array &$merged, array $lines, string $channel): void
     {
         foreach ($lines as $line) {
