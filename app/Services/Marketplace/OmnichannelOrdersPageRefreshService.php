@@ -137,7 +137,7 @@ class OmnichannelOrdersPageRefreshService
         try {
             $channel = strtolower((string) $order->channel);
 
-            if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && $order->detail_enriched_at === null) {
                 try {
                     $this->refreshShopeeShadowFromApi($order);
                 } catch (Throwable $e) {
