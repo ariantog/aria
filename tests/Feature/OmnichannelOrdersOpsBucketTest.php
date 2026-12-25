@@ -171,6 +171,7 @@ it('filters request cancel bucket to shopee in_cancel only', function () {
         'order_ref' => 'OPS-REQ-CANCEL',
         'shop_ref' => 'shop-1',
         'order_status' => 'IN_CANCEL',
+        'awb_printed_at' => now(),
         'last_event_at' => now(),
         'first_received_at' => now(),
     ]);
@@ -205,6 +206,7 @@ it('excludes in_cancel with posted sell from request cancel bucket count and lis
         'shop_ref' => 'shop-1',
         'order_status' => 'IN_CANCEL',
         'posted_transaction_id' => 0,
+        'awb_printed_at' => now(),
         'last_event_at' => now(),
         'first_received_at' => now(),
     ]);
@@ -672,7 +674,7 @@ it('classifies shopee in_cancel with printed awb as request batal in stats and f
         ->assertDontSee('OPS-IN-CANCEL-SPACE', false);
 });
 
-it('classifies shopee in_cancel without awb printed as request batal', function () {
+it('keeps shopee in_cancel before awb in siap proses not request batal', function () {
     $now = now();
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
@@ -688,8 +690,13 @@ it('classifies shopee in_cancel without awb printed as request batal', function 
     $counts = $ops->aggregateBucketCounts(
         MarketplaceChannelOrder::query()->where('order_ref', 'IN-CANCEL-NO-AWB'),
     );
-    expect($counts['request_cancel'])->toBe(1)
-        ->and($counts['unprocessed'])->toBe(0);
+    expect($counts['request_cancel'])->toBe(0);
+
+    $workflow = app(\App\Services\Marketplace\MarketplaceChannelOrderWorkflowResolver::class);
+    $order = MarketplaceChannelOrder::query()->where('order_ref', 'IN-CANCEL-NO-AWB')->first();
+    expect($workflow->resolveWorkflowStatus($order))->toBe(
+        \App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS,
+    );
 });
 
 it('moves shopee in_cancel to cancelled or back to ready_to_ship when status changes', function () {

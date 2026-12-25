@@ -20,6 +20,7 @@ class MarketplaceChannelOrderWorkflowResolver
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private MarketplaceSellPostGuard $sellPostGuard,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
+        private MarketplaceChannelOrderBuyerCancelEvaluator $buyerCancelEvaluator,
     ) {}
 
     public function columnsReady(): bool
@@ -113,6 +114,7 @@ class MarketplaceChannelOrderWorkflowResolver
             $this->opsBucket->awbScannedFlagForOrder($order),
             $this->opsBucket->awbMintaDoneForOrder($order),
             $this->opsBucket->orderReadyToShipCleared($order),
+            $this->opsBucket->orderHasPostAwbCancelProgress($order),
         );
 
         if ($cancelBucket === MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED) {
@@ -124,6 +126,10 @@ class MarketplaceChannelOrderWorkflowResolver
         }
 
         if ($cancelBucket === MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL) {
+            return MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL;
+        }
+
+        if ($this->buyerCancelEvaluator->qualifiesForRequestBatal($order, $this->opsBucket)) {
             return MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL;
         }
 
@@ -249,9 +255,53 @@ class MarketplaceChannelOrderWorkflowResolver
         if ($block !== '') {
             return mb_substr($block, 0, 255);
         }
+
+        if ($errorStatus === MarketplaceChannelOrderWorkflowStatus::ERROR_UNLINKED_ITEM) {
+            $pending = $this->openPendingLineSummary($order);
+            if ($pending !== '') {
+                return mb_substr($pending, 0, 255);
+            }
+        }
+
         $enrich = trim((string) ($order->detail_enrich_error ?? ''));
 
         return mb_substr($enrich !== '' ? $enrich : $label, 0, 255);
+    }
+
+    private function openPendingLineSummary(MarketplaceChannelOrder $order): string
+    {
+        if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
+            return '';
+        }
+
+        $rows = MarketplaceOnOrderPendingLine::query()
+            ->where('channel', (string) $order->channel)
+            ->where('order_ref', (string) $order->order_ref)
+            ->whereNull('resolved_at')
+            ->orderBy('id')
+            ->limit(5)
+            ->get();
+
+        if ($rows->isEmpty()) {
+            return '';
+        }
+
+        $labels = [];
+        foreach ($rows as $row) {
+            $sku = trim((string) ($row->seller_sku ?? ''));
+            if ($sku === '') {
+                $sku = trim((string) ($row->tiktok_shop_sku_id ?? $row->shopee_model_id ?? ''));
+            }
+            if ($sku !== '') {
+                $labels[] = $sku;
+            }
+        }
+
+        if ($labels === []) {
+            return 'SKU belum terhubung — tautkan di tab marketplace pada item.';
+        }
+
+        return 'SKU belum terhubung: '.implode(', ', array_unique($labels));
     }
 
     public function opsBucketCodeForWorkflow(string $workflow): ?string

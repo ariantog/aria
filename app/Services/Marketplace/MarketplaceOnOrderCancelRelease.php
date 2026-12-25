@@ -2,6 +2,7 @@
 
 namespace App\Services\Marketplace;
 
+use App\Models\MarketplaceOnOrderPendingLine;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Services\WarehouseOnOrderService;
 use Illuminate\Support\Facades\DB;
@@ -41,7 +42,7 @@ class MarketplaceOnOrderCancelRelease
             return;
         }
 
-        DB::transaction(function () use ($reservations): void {
+        DB::transaction(function () use ($reservations, $channel, $orderRef): void {
             $pairs = [];
 
             foreach ($reservations as $reservation) {
@@ -56,6 +57,14 @@ class MarketplaceOnOrderCancelRelease
                 foreach ($pairs as $pair) {
                     $this->ledgerSync->syncPair($pair['warehouse_id'], $pair['item_id']);
                 }
+            }
+
+            if (Schema::hasTable('marketplace_on_order_pending_lines')) {
+                MarketplaceOnOrderPendingLine::query()
+                    ->where('channel', $channel)
+                    ->where('order_ref', $orderRef)
+                    ->whereNull('resolved_at')
+                    ->update(['resolved_at' => now()]);
             }
         });
     }

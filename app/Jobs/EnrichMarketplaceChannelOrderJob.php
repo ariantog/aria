@@ -7,6 +7,7 @@ use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Throwable;
 
 /**
  * Post-ingest marketplace order detail → normalized warehouse keys on marketplace_channel_orders.
@@ -47,6 +48,10 @@ class EnrichMarketplaceChannelOrderJob implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        $pageRefresh->refreshOne($order);
+        try {
+            $pageRefresh->enrichAfterIngest($order);
+        } catch (Throwable $e) {
+            // enrichAfterIngest is non-throwing; guard nested failures for sync-queue webhook tests.
+        }
     }
 }

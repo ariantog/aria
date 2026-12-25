@@ -19,11 +19,12 @@ class OmnichannelOnOrderReserveAfterItemLinkService
         private TikTokShopWebhookOnOrderApplicator $tiktokOnOrder,
         private OmnichannelPostSellEligibility $postSellEligibility,
         private OmnichannelPostSellStatsScope $statsScope,
+        private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
     ) {}
 
     /**
      * @param  list<string>  $orderRefs
-     * @return int  Number of orders that received at least one new reservation line
+     * @return int Number of orders that received at least one new reservation line
      */
     public function reserveForOrderRefs(array $orderRefs): int
     {
@@ -63,6 +64,10 @@ class OmnichannelOnOrderReserveAfterItemLinkService
             foreach ($orders as $order) {
                 if ($this->reserveForOrderIfEligible($order)) {
                     $reservedOrderCount++;
+                    $this->workflowResolver->refreshByOrderRef(
+                        (string) $order->channel,
+                        (string) $order->order_ref,
+                    );
                 }
             }
         });

@@ -315,6 +315,7 @@ class MarketplaceChannelOrderOpsBucket
 
         if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
             $clause .= $this->activeCancelRequestPredicateSql();
+            $clause .= $this->postAwbCancelProgressPredicateSql();
         }
 
         if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
@@ -505,6 +506,7 @@ class MarketplaceChannelOrderOpsBucket
             $this->awbScannedFlagForOrder($order),
             $this->awbMintaDoneForOrder($order),
             $this->orderReadyToShipCleared($order),
+            $this->orderHasPostAwbCancelProgress($order),
         );
     }
 
@@ -517,6 +519,7 @@ class MarketplaceChannelOrderOpsBucket
         ?bool $awbScanned = null,
         ?bool $awbMintaDone = null,
         ?bool $readyToShipCleared = false,
+        ?bool $postAwbCancelProgress = null,
     ): ?string {
         if ($orderStatus === null || trim($orderStatus) === '') {
             return null;
@@ -576,6 +579,11 @@ class MarketplaceChannelOrderOpsBucket
                 if ($bucket === self::BUCKET_REQUEST_CANCEL
                     && ! $this->qualifiesForActiveCancelRequest($postedTransactionId)) {
                     return null;
+                }
+
+                if ($bucket === self::BUCKET_REQUEST_CANCEL
+                    && ! $this->postAwbCancelProgressSatisfied($postAwbCancelProgress, $awbPrinted, $awbMintaDone)) {
+                    return self::BUCKET_UNPROCESSED;
                 }
 
                 if ($readyToShipCleared === true && $bucket === self::BUCKET_READY_TO_SHIP) {
@@ -709,6 +717,7 @@ class MarketplaceChannelOrderOpsBucket
 
             if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
                 $this->applyActiveCancelRequestConstraints($inner);
+                $this->applyPostAwbCancelProgressConstraints($inner);
             }
 
             if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
@@ -737,6 +746,7 @@ class MarketplaceChannelOrderOpsBucket
         if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
             $inner->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses);
             $this->applyActiveCancelRequestConstraints($inner);
+            $this->applyPostAwbCancelProgressConstraints($inner);
 
             return;
         }
@@ -1125,6 +1135,14 @@ class MarketplaceChannelOrderOpsBucket
 
     }
 
+    /**
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    private function applyPostAwbCancelProgressConstraints(Builder $query): void
+    {
+        $query->whereRaw($this->postAwbCancelProgressCoreSql());
+    }
+
     private function qualifiesForActiveCancelRequest(?int $postedTransactionId): bool
     {
         return ! ($postedTransactionId !== null && $postedTransactionId > 0);
@@ -1249,6 +1267,68 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         return $order->awb_printed_at !== null;
+    }
+
+    /**
+     * Post-AWB Request Batal gate (Minta AWB done, label printed/ready, scan, or tracking present).
+     */
+    public function orderHasPostAwbCancelProgress(MarketplaceChannelOrder $order): bool
+    {
+        if ($this->awbMintaDoneForOrder($order)) {
+            return true;
+        }
+
+        if ($order->awb_printed_at !== null) {
+            return true;
+        }
+
+        if ($this->marketplaceAwbScanGateEnabled() && $order->awb_scanned_at !== null) {
+            return true;
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'tracking_number')
+            && filled($order->tracking_number ?? null)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    private function postAwbCancelProgressSatisfied(
+        ?bool $postAwbCancelProgress,
+        ?bool $awbPrinted,
+        ?bool $awbMintaDone,
+    ): bool {
+        if ($postAwbCancelProgress === true) {
+            return true;
+        }
+        if ($postAwbCancelProgress === false) {
+            return false;
+        }
+
+        return $awbMintaDone === true || $awbPrinted === true;
+    }
+
+    private function postAwbCancelProgressCoreSql(): string
+    {
+        $parts = [];
+        if ($this->awbDocumentColumnsAvailable()) {
+            $parts[] = '('.$this->awbMintaDonePredicateSql().')';
+        }
+        $parts[] = 'awb_printed_at IS NOT NULL';
+        if ($this->marketplaceAwbScanGateEnabled()) {
+            $parts[] = 'awb_scanned_at IS NOT NULL';
+        }
+        if (Schema::hasColumn('marketplace_channel_orders', 'tracking_number')) {
+            $parts[] = "(tracking_number IS NOT NULL AND TRIM(tracking_number) != '')";
+        }
+
+        return '('.implode(' OR ', $parts).')';
+    }
+
+    private function postAwbCancelProgressPredicateSql(): string
+    {
+        return ' AND '.$this->postAwbCancelProgressCoreSql();
     }
 
     private function awbMintaDonePredicateSql(): string

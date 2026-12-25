@@ -2,12 +2,10 @@
 
 namespace App\Services\Marketplace;
 
-use App\Jobs\EnrichMarketplaceChannelOrderJob;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
@@ -127,20 +125,42 @@ class OmnichannelOrdersPageRefreshService
 
     public function enqueueEnrichIfIncomplete(MarketplaceChannelOrder $order): void
     {
-        $order->refresh();
-        if ($this->dataCompleteness->isDataComplete($order)) {
-            return;
-        }
+        app(OmnichannelChannelOrderEnrichDispatch::class)->dispatchIfIncomplete($order);
+    }
 
-        $connection = (string) config('queue.default', 'sync');
-        if ($connection === 'sync') {
-            return;
-        }
+    /**
+     * Post-ingest enrich path: safe under QUEUE_CONNECTION=sync without OAuth/HTTP mocks (logs, no throw).
+     */
+    public function enrichAfterIngest(MarketplaceChannelOrder $order): void
+    {
+        try {
+            $channel = strtolower((string) $order->channel);
 
-        Bus::dispatch(new EnrichMarketplaceChannelOrderJob(
-            (string) $order->channel,
-            (string) $order->order_ref,
-        ));
+            if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+                try {
+                    $this->refreshShopeeShadowFromApi($order);
+                } catch (Throwable $e) {
+                    Log::warning('Omnichannel enrich-after-ingest Shopee shadow skipped', [
+                        'order_ref' => $order->order_ref,
+                        'message' => $e->getMessage(),
+                    ]);
+                }
+            }
+
+            $this->warehousePersist->hydrateListPage(collect([$order]));
+            $order->refresh();
+
+            $this->detailEnricher->enrichOrder($order, forceRefresh: false);
+            $order->refresh();
+
+            $this->finishRefreshPipeline($order);
+        } catch (Throwable $e) {
+            Log::warning('Omnichannel enrich-after-ingest failed (non-fatal)', [
+                'channel' => $order->channel,
+                'order_ref' => $order->order_ref,
+                'message' => $e->getMessage(),
+            ]);
+        }
     }
 
     public function syncPlatformOrderStatusFromStoredDetail(MarketplaceChannelOrder $order): void
