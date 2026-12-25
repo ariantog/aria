@@ -429,6 +429,25 @@ class ShopeeAdminOpenApiService
         return $this->decodeShopResponse($response, 'get_escrow_detail');
     }
 
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function handleBuyerCancellation(string $orderSn, string $operation, ?int $shopId = null): ?array
+    {
+        $orderSn = trim($orderSn);
+        $operation = strtoupper(trim($operation));
+        if ($orderSn === '' || ! in_array($operation, ['ACCEPT', 'REJECT'], true)) {
+            return null;
+        }
+
+        $response = $this->shopApiPost('/api/v2/order/handle_buyer_cancellation', [
+            'order_sn' => $orderSn,
+            'operation' => $operation,
+        ], $shopId);
+
+        return $this->decodeShopResponse($response, 'handle_buyer_cancellation');
+    }
+
     public function getOrderDetail(
         string $orderSn,
         ?int $shopId = null,

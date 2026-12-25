@@ -674,7 +674,7 @@ it('classifies shopee in_cancel with printed awb as request batal in stats and f
         ->assertDontSee('OPS-IN-CANCEL-SPACE', false);
 });
 
-it('keeps shopee in_cancel before awb in siap proses not request batal', function () {
+it('routes shopee in_cancel before awb to request batal not siap proses', function () {
     $now = now();
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
@@ -687,16 +687,30 @@ it('keeps shopee in_cancel before awb in siap proses not request batal', functio
     ]);
 
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
-    $counts = $ops->aggregateBucketCounts(
-        MarketplaceChannelOrder::query()->where('order_ref', 'IN-CANCEL-NO-AWB'),
-    );
-    expect($counts['request_cancel'])->toBe(0);
+    $scoped = MarketplaceChannelOrder::query()->where('order_ref', 'IN-CANCEL-NO-AWB');
+    $scopedUnproc = clone $scoped;
+    $ops->applyOpsBucketFilter($scopedUnproc, MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED, 'all', false);
+    expect($scopedUnproc->count())->toBe(0);
+
+    $scopedReq = clone $scoped;
+    $ops->applyOpsBucketFilter($scopedReq, MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL, 'all', false);
+    expect($scopedReq->count())->toBe(1);
 
     $workflow = app(\App\Services\Marketplace\MarketplaceChannelOrderWorkflowResolver::class);
     $order = MarketplaceChannelOrder::query()->where('order_ref', 'IN-CANCEL-NO-AWB')->first();
     expect($workflow->resolveWorkflowStatus($order))->toBe(
-        \App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS,
+        \App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL,
     );
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', [
+            'view' => 'orders',
+            'order_ref' => 'IN-CANCEL-NO-AWB',
+            'ops_bucket' => 'unprocessed',
+        ]))
+        ->assertOk()
+        ->assertSee('IN-CANCEL-NO-AWB', false)
+        ->assertSee('data-testid="omnichannel-accept-buyer-cancel-', false);
 });
 
 it('moves shopee in_cancel to cancelled or back to ready_to_ship when status changes', function () {

@@ -315,7 +315,6 @@ class MarketplaceChannelOrderOpsBucket
 
         if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
             $clause .= $this->activeCancelRequestPredicateSql();
-            $clause .= $this->postAwbCancelProgressPredicateSql();
         }
 
         if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
@@ -581,11 +580,6 @@ class MarketplaceChannelOrderOpsBucket
                     return null;
                 }
 
-                if ($bucket === self::BUCKET_REQUEST_CANCEL
-                    && ! $this->postAwbCancelProgressSatisfied($postAwbCancelProgress, $awbPrinted, $awbMintaDone)) {
-                    return self::BUCKET_UNPROCESSED;
-                }
-
                 if ($readyToShipCleared === true && $bucket === self::BUCKET_READY_TO_SHIP) {
                     continue;
                 }
@@ -717,7 +711,6 @@ class MarketplaceChannelOrderOpsBucket
 
             if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
                 $this->applyActiveCancelRequestConstraints($inner);
-                $this->applyPostAwbCancelProgressConstraints($inner);
             }
 
             if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
@@ -746,7 +739,6 @@ class MarketplaceChannelOrderOpsBucket
         if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
             $inner->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses);
             $this->applyActiveCancelRequestConstraints($inner);
-            $this->applyPostAwbCancelProgressConstraints($inner);
 
             return;
         }

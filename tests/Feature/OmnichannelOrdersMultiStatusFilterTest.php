@@ -332,7 +332,7 @@ it('keeps hidden ops_bucket when a single tab bucket is active', function () {
         ->assertSee('name="ops_bucket" value="ready_to_ship"', false);
 });
 
-it('applies ops bucket tab when filtering by order ref', function () {
+it('searches all ops buckets when filtering by order ref unless status checkboxes narrow', function () {
     $now = now();
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
@@ -365,5 +365,5 @@ it('applies ops bucket tab when filtering by order ref', function () {
 
     $refs = $inbox->ordersQuery($filters)->pluck('order_ref')->all();
 
-    expect($refs)->toBe(['OPSREF-READY-1']);
+    expect($refs)->toContain('OPSREF-READY-1', 'OPSREF-SHIPPED-1');
 });

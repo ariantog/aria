@@ -39,6 +39,7 @@ use App\Services\Marketplace\OmnichannelOrdersWorkflowBadgeCounts;
 use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
+use App\Services\Marketplace\OmnichannelBuyerCancellationResponseService;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use App\Services\Marketplace\OmnichannelSiapProsesOrdersExport;
@@ -120,7 +121,10 @@ class OmnichannelOrdersController extends Controller
 
         if ($filters['view'] === 'orders' && $ordersTableExists) {
             $statsBaseQuery = $inboxQuery->ordersQueryForStats($filters, $viewer);
-            $workflowBadgeCountsByKey = $workflowBadgeCounts->countBadges($statsBaseQuery);
+            $workflowBadgeCountsByKey = $workflowBadgeCounts->countBadges(
+                $statsBaseQuery,
+                (string) ($filters['channel'] ?? 'all'),
+            );
             if (filled($filters['sell_post'] ?? null) || $request->query->has('sell_post')) {
                 $postSellDashboardCounts = $postSellDashboardStats->counts();
             }
@@ -788,6 +792,76 @@ class OmnichannelOrdersController extends Controller
 
         return $this->redirectToOrderShow($urlChannel, $orderRef)
             ->with('success', 'Order dikeluarkan dari Siap kirim (diserahkan kurir).');
+    }
+
+    public function acceptBuyerCancellation(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        OmnichannelBuyerCancellationResponseService $cancellationResponse,
+    ): RedirectResponse {
+        return $this->handleBuyerCancellationResponse(
+            $request,
+            $channel,
+            $orderRef,
+            $cancellationResponse,
+            accept: true,
+        );
+    }
+
+    public function rejectBuyerCancellation(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        OmnichannelBuyerCancellationResponseService $cancellationResponse,
+    ): RedirectResponse {
+        return $this->handleBuyerCancellationResponse(
+            $request,
+            $channel,
+            $orderRef,
+            $cancellationResponse,
+            accept: false,
+        );
+    }
+
+    private function handleBuyerCancellationResponse(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        OmnichannelBuyerCancellationResponseService $cancellationResponse,
+        bool $accept,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        $urlChannel = strtolower($channel);
+        if (! in_array($urlChannel, ['shopee', 'tiktok', 'tokopedia'], true)) {
+            abort(404);
+        }
+
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $storageChannel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order === null) {
+            return redirect()->back()->with('error', 'Order tidak ditemukan.');
+        }
+
+        try {
+            if ($accept) {
+                $cancellationResponse->accept($request->user(), $order);
+                $message = 'Pembatalan pembeli diterima. Order diperbarui dari marketplace.';
+            } else {
+                $cancellationResponse->reject($request->user(), $order);
+                $message = 'Pembatalan pembeli ditolak. Lanjutkan proses kirim di marketplace jika perlu.';
+            }
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
+
+        return redirect()->back()->with('success', $message);
     }
 
     public function bulkClearShopeeReadyToShip(
