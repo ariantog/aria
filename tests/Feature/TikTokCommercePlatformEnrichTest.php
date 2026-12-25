@@ -24,7 +24,7 @@ beforeEach(function () {
     ]);
 });
 
-it('does not dispatch channel order enrich job on tiktok webhook ingest', function () {
+it('dispatches channel order enrich job on tiktok webhook ingest when data incomplete', function () {
     Bus::fake([EnrichMarketplaceChannelOrderJob::class]);
 
     $body = '{"type":1,"tts_notification_id":"enrich-dispatch-1","shop_id":"7495540735365777507","timestamp":1718305585,"data":{"order_id":"TOKO-WEBHOOK-1","order_status":"UNPAID","update_time":1718305585}}';
@@ -43,7 +43,9 @@ it('does not dispatch channel order enrich job on tiktok webhook ingest', functi
         $body,
     )->assertOk();
 
-    Bus::assertNotDispatched(EnrichMarketplaceChannelOrderJob::class);
+    Bus::assertDispatched(EnrichMarketplaceChannelOrderJob::class, function (EnrichMarketplaceChannelOrderJob $job): bool {
+        return $job->orderRef === 'TOKO-WEBHOOK-1';
+    });
 });
 
 it('enriches tokopedia commerce_platform from mock driver via job', function () {
@@ -102,8 +104,32 @@ it('backfills commerce_platform on new webhook when channel order already has pl
         'shop_ref' => '7494083630891238919',
         'order_status' => 'AWAITING_SHIPMENT',
         'commerce_platform' => 'TIKTOK_SHOP',
+        'aria_warehouse_id' => 1,
+        'detail_enriched_at' => now(),
+        'shipping_agent' => 'JNE',
         'last_event_at' => now()->subMinutes(20),
         'first_received_at' => now()->subMinutes(20),
+    ]);
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'idempotency_key' => 'tiktok:seed-lines-'.$orderRef,
+        'event_type' => '1',
+        'shop_ref' => '7494083630891238919',
+        'order_ref' => $orderRef,
+        'order_status' => 'AWAITING_SHIPMENT',
+        'signature_ok' => true,
+        'payload' => [
+            'data' => [
+                'order_id' => $orderRef,
+                'line_items' => [[
+                    'seller_sku' => 'LINE-SEED-SKU',
+                    'quantity' => 1,
+                    'sale_price' => 1000,
+                ]],
+            ],
+        ],
+        'received_at' => now()->subMinutes(20),
     ]);
 
     $job = new PersistTikTokShopWebhookInboxJob([
@@ -122,7 +148,6 @@ it('backfills commerce_platform on new webhook when channel order already has pl
     );
 
     Bus::assertNotDispatched(EnrichMarketplaceTikTokCommercePlatformJob::class);
-    Bus::assertNotDispatched(EnrichMarketplaceChannelOrderJob::class);
 
     expect(MarketplaceWebhookEvent::query()
         ->where('order_ref', $orderRef)

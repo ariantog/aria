@@ -82,10 +82,11 @@ class OmnichannelOrdersPageRefreshService
         $order->refresh();
 
         $this->finishRefreshPipeline($order);
+        $this->enqueueEnrichIfIncomplete($order);
     }
 
     /**
-     * After shadow/API writes: sync live status, recompute ops flags, queue cron enrich when gaps remain.
+     * After shadow/API writes: sync live status, recompute ops flags (no enrich queue — avoids sync-queue recursion).
      */
     public function finishRefreshPipeline(MarketplaceChannelOrder $order): void
     {
@@ -120,6 +121,7 @@ class OmnichannelOrdersPageRefreshService
         $this->detailEnricher->enrichOrder($order, forceRefresh: true);
         $order->refresh();
         $this->finishRefreshPipeline($order);
+        $this->enqueueEnrichIfIncomplete($order);
     }
 
     public function enqueueEnrichIfIncomplete(MarketplaceChannelOrder $order): void
