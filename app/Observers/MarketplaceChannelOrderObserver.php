@@ -110,6 +110,7 @@ class MarketplaceChannelOrderObserver
             $this->opsBucket->awbScannedFlagForOrder($order),
             $this->opsBucket->awbMintaDoneForOrder($order),
             $this->opsBucket->orderReadyToShipCleared($order),
+            $this->opsBucket->orderHasPostAwbCancelProgress($order),
         );
 
         return $bucket === MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED;

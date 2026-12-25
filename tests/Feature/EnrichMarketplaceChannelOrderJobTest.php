@@ -8,8 +8,8 @@ use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\Setting;
 use App\Models\WarehouseItem;
-use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Bus;
@@ -49,7 +49,7 @@ beforeEach(function () {
     }
 });
 
-it('does not dispatch enrich job on marketplace channel order upsert (cron or manual refresh)', function () {
+it('dispatches enrich job on marketplace channel order upsert when row is incomplete', function () {
     Bus::fake([EnrichMarketplaceChannelOrderJob::class]);
 
     $recorder = app(MarketplaceWebhookRecorder::class);
@@ -63,7 +63,10 @@ it('does not dispatch enrich job on marketplace channel order upsert (cron or ma
         ],
     ], true);
 
-    Bus::assertNotDispatched(EnrichMarketplaceChannelOrderJob::class);
+    Bus::assertDispatched(EnrichMarketplaceChannelOrderJob::class, function (EnrichMarketplaceChannelOrderJob $job): bool {
+        return $job->channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK
+            && $job->orderRef === 'ORD-ENRICH-DISPATCH';
+    });
 
     expect(MarketplaceChannelOrder::query()->where('order_ref', 'ORD-ENRICH-DISPATCH')->exists())->toBeTrue();
 });
@@ -259,5 +262,5 @@ it('does not dispatch enrich on duplicate webhook idempotency', function () {
     $recorder->recordTikTok($payload, true);
     $recorder->recordTikTok($payload, true);
 
-    Bus::assertNotDispatched(EnrichMarketplaceChannelOrderJob::class);
+    Bus::assertDispatched(EnrichMarketplaceChannelOrderJob::class, 1);
 });

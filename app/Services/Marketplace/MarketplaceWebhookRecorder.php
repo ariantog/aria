@@ -13,6 +13,7 @@ class MarketplaceWebhookRecorder
         protected MarketplaceWebhookStatusPresenter $statusPresenter,
         protected MarketplaceChannelOrderWarehousePersist $warehousePersist,
         protected MarketplaceChannelOrderOrderedAtResolver $orderedAtResolver,
+        protected OmnichannelChannelOrderEnrichDispatch $enrichDispatch,
     ) {}
 
     public const CHANNEL_SHOPEE = 'shopee';
@@ -89,12 +90,12 @@ class MarketplaceWebhookRecorder
 
     public static function tikTokIdempotencyKey(string $notificationId): string
     {
-        return 'tiktok:'. $notificationId;
+        return 'tiktok:'.$notificationId;
     }
 
     public static function tikTokBodyIdempotencyKey(string $rawPayload): string
     {
-        return 'tiktok:body:'. substr(hash('sha256', $rawPayload), 0, 32);
+        return 'tiktok:body:'.substr(hash('sha256', $rawPayload), 0, 32);
     }
 
     /**
@@ -359,6 +360,8 @@ class MarketplaceWebhookRecorder
         $order->save();
 
         $this->warehousePersist->persistFromWebhookEvent($order, $event);
+
+        $this->enrichDispatch->dispatchIfIncomplete($order->fresh() ?? $order);
     }
 
     protected function unifiedStorageEnabled(): bool

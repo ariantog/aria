@@ -1,6 +1,8 @@
 <?php
 
+use App\Jobs\EnrichMarketplaceChannelOrderJob;
 use App\Jobs\PersistShopeePushInboxJob;
+use Illuminate\Support\Facades\Bus;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\ShopeePushInbox;
@@ -10,6 +12,8 @@ use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Shopee\ShopeePushSignatureVerifier;
 
 beforeEach(function () {
+    Bus::fake([EnrichMarketplaceChannelOrderJob::class]);
+
     config([
         'marketplace.webhook.unified_storage' => true,
         'services.shopee_push.partner_key' => 'test-partner-key',

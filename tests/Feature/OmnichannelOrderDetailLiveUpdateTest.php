@@ -143,7 +143,9 @@ it('shopee detail Update refreshes channel order and enqueues enrich when still 
     expect($order->order_status)->toBe('READY_TO_SHIP')
         ->and($order->detail_enriched_at)->toBeNull();
 
-    Bus::assertNothingDispatched();
+    Bus::assertDispatched(EnrichMarketplaceChannelOrderJob::class, function (EnrichMarketplaceChannelOrderJob $job) use ($orderRef): bool {
+        return $job->channel === 'shopee' && $job->orderRef === $orderRef;
+    });
 });
 
 it('shopee refresh succeeds when channel order exists without shadow row', function () {
@@ -231,7 +233,10 @@ it('tiktok detail page exposes Update and refreshes via live API path', function
 
     $order->refresh();
     expect($order->detail_enriched_at)->toBeNull();
-    Bus::assertNothingDispatched();
+
+    Bus::assertDispatched(EnrichMarketplaceChannelOrderJob::class, function (EnrichMarketplaceChannelOrderJob $job) use ($orderRef): bool {
+        return $job->channel === 'tiktok' && $job->orderRef === $orderRef;
+    });
 });
 
 it('dispatches enrich job on async queue when order stays incomplete after update', function () {
