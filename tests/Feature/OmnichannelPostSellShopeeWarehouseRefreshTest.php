@@ -80,7 +80,7 @@ it('posts shopee native sell from citos pickup when channel order still mapped t
         'qty' => 1,
     ]);
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => $shopRef,
@@ -90,7 +90,8 @@ it('posts shopee native sell from citos pickup when channel order still mapped t
         'last_event_at' => now(),
         'first_received_at' => now()->subHour(),
         'marketplace_ordered_at' => now()->subHour(),
-    ]);
+
+    ]));
 
     MarketplaceOrderShadow::query()->create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
@@ -193,7 +194,7 @@ it('does not post from stale wtc when citos shadow stock is missing before refre
         'on_order' => 0,
     ]);
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => $shopRef,
@@ -203,7 +204,8 @@ it('does not post from stale wtc when citos shadow stock is missing before refre
         'last_event_at' => now(),
         'first_received_at' => now()->subHour(),
         'marketplace_ordered_at' => now()->subHour(),
-    ]);
+
+    ]));
 
     MarketplaceOrderShadow::query()->create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,

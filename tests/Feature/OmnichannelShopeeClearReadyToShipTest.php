@@ -8,7 +8,6 @@ use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\PermissionGenerator;
-use Illuminate\Support\Facades\Schema;
 
 beforeEach(function () {
     app(PermissionGenerator::class)->generateForModule('Omnichannel');
@@ -18,6 +17,7 @@ beforeEach(function () {
         'database/migrations/2026_12_05_180000_add_awb_scan_columns_to_marketplace_channel_orders.php',
         'database/migrations/2026_12_05_200000_add_ready_to_ship_cleared_columns_to_marketplace_channel_orders.php',
         'database/migrations/2026_12_03_140000_add_ops_bucket_and_kpi_flags_to_marketplace_channel_orders.php',
+        'database/migrations/2026_12_24_160000_add_workflow_status_columns_to_marketplace_channel_orders.php',
     ];
     foreach ($paths as $path) {
         $this->artisan('migrate', ['--path' => $path]);
@@ -45,6 +45,7 @@ it('removes shopee order from ready_to_ship ops bucket after clear', function ()
         'aria_warehouse_id' => $warehouse->id,
         'awb_document_requested_at' => now()->subHour(),
         'awb_document_ready_at' => now(),
+        'awb_printed_at' => now(),
         'awb_scanned_at' => now(),
         'awb_scanned_by' => $user->id,
         'last_event_at' => now(),
@@ -52,7 +53,8 @@ it('removes shopee order from ready_to_ship ops bucket after clear', function ()
     ]);
 
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
-    expect($ops->resolveOpsBucketCodeForOrder($order->fresh()))
+    expect($order->workflow_status)->toBe('ready_to_ship')
+        ->and($ops->resolveOpsBucketCodeForOrder($order->fresh()))
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 
     $this->actingAs($user)
@@ -63,9 +65,9 @@ it('removes shopee order from ready_to_ship ops bucket after clear', function ()
     $order->refresh();
     expect($order->ready_to_ship_cleared_at)->not->toBeNull()
         ->and($order->ready_to_ship_cleared_by)->toBe($user->id)
-        ->and($ops->resolveOpsBucketCodeForOrder($order))->not->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+        ->and($ops->resolveOpsBucketCodeForOrder($order))->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 
-    expect($order->ops_bucket_code)->not->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+    expect($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 
     $this->actingAs($user)
         ->get(route('omnichannel.orders.index', [
@@ -73,10 +75,10 @@ it('removes shopee order from ready_to_ship ops bucket after clear', function ()
             'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
         ]))
         ->assertSuccessful()
-        ->assertDontSee('RTS-CLEAR-1', false);
+        ->assertSee('RTS-CLEAR-1', false);
 });
 
-it('removes tiktok order from ready_to_ship ops bucket after clear', function () {
+it('keeps tiktok order in ready_to_ship after sudah diserahkan kurir', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('omnichannel-orders');
 
@@ -103,7 +105,7 @@ it('removes tiktok order from ready_to_ship ops bucket after clear', function ()
     $order->refresh();
     expect($order->ready_to_ship_cleared_at)->not->toBeNull()
         ->and($order->ready_to_ship_cleared_by)->toBe($user->id)
-        ->and($ops->resolveOpsBucketCodeForOrder($order))->not->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
+        ->and($ops->resolveOpsBucketCodeForOrder($order))->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 
     $this->actingAs($user)
         ->get(route('omnichannel.orders.index', [
@@ -111,7 +113,7 @@ it('removes tiktok order from ready_to_ship ops bucket after clear', function ()
             'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
         ]))
         ->assertSuccessful()
-        ->assertDontSee('TT-RTS-CLEAR-1', false);
+        ->assertSee('TT-RTS-CLEAR-1', false);
 });
 
 it('clears tokopedia URL channel for tiktok storage row', function () {
@@ -136,7 +138,7 @@ it('clears tokopedia URL channel for tiktok storage row', function () {
         ->assertSessionHas('success');
 });
 
-it('resolves in_transit tokopedia with awb minta done to in_transit not need_awb_print', function () {
+it('resolves tokopedia in_transit with handoff to siap kirim not need_awb_print', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('omnichannel-orders');
 
@@ -161,17 +163,17 @@ it('resolves in_transit tokopedia with awb minta done to in_transit not need_awb
 
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
     expect($ops->resolveOpsBucketCodeForOrder($order))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 
     app(OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($order->fresh());
     $order->refresh();
 
-    expect($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
+    expect($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 
     $this->actingAs($user)
         ->get(route('omnichannel.orders.index', [
             'view' => 'orders',
-            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
         ]))
         ->assertSuccessful()
         ->assertSee('587580447102895996', false);
@@ -194,8 +196,9 @@ it('qualifies for clear when stored ops bucket is ready_to_ship but live status 
     $order->refresh();
 
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
-    expect($ops->resolveOpsBucketCodeForOrder($order))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
+    expect($order->workflow_status)->toBe('ready_to_process')
+        ->and($ops->resolveOpsBucketCodeForOrder($order))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
 
     expect(app(OmnichannelReadyToShipClearService::class)->qualifiesForClear($order))->toBeTrue();
 });
@@ -235,9 +238,9 @@ it('clears tokopedia row stuck on ready_to_ship tab with in_transit status', fun
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
 
     expect($order->ready_to_ship_cleared_at)->not->toBeNull()
-        ->and($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT)
+        ->and($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP)
         ->and($ops->resolveOpsBucketCodeForOrder($order))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 
     $this->actingAs($user)
         ->get(route('omnichannel.orders.index', [
@@ -245,7 +248,7 @@ it('clears tokopedia row stuck on ready_to_ship tab with in_transit status', fun
             'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
         ]))
         ->assertSuccessful()
-        ->assertDontSee('TP-STALE-RTS-1', false);
+        ->assertSee('TP-STALE-RTS-1', false);
 });
 
 it('clears tiktok row with stale ready_to_ship ops bucket and in_transit status', function () {
@@ -443,7 +446,9 @@ it('clears tiktok order already in transit with awb trail without siap kirim tab
     ]);
 
     $clearService = app(OmnichannelReadyToShipClearService::class);
-    expect($clearService->qualifiesForPlatformShippedHandoff($order->fresh()))->toBeTrue()
+    expect($order->fresh()->workflow_status)->toBe('ready_to_ship')
+        ->and($clearService->qualifiesForPlatformShippedHandoff($order->fresh()))->toBeFalse()
+        ->and($clearService->qualifiesForClear($order->fresh()))->toBeTrue()
         ->and($clearService->qualifiesForLegacyCourierHandoff($order->fresh()))->toBeFalse();
 
     $this->actingAs($user)
@@ -452,7 +457,7 @@ it('clears tiktok order already in transit with awb trail without siap kirim tab
             'orderRef' => '587641397936358981',
         ]))
         ->assertRedirect()
-        ->assertSessionHas('success', 'Order dikeluarkan dari Siap kirim (diserahkan kurir).');
+        ->assertSessionHas('success');
 
     expect($order->fresh()->ready_to_ship_cleared_at)->not->toBeNull();
 });
@@ -628,7 +633,7 @@ it('allows legacy handoff on TO_RETURN even when tracking number exists without 
     expect(app(OmnichannelReadyToShipClearService::class)->qualifiesForLegacyCourierHandoff($order))->toBeTrue();
 });
 
-it('clears stale shopee siap proses without scan and moves to in_transit', function () {
+it('clears stale shopee siap proses without scan and moves to siap kirim', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('omnichannel-orders');
 
@@ -654,20 +659,20 @@ it('clears stale shopee siap proses without scan and moves to in_transit', funct
     $order->refresh();
     expect($order->ready_to_ship_cleared_at)->not->toBeNull()
         ->and($ops->resolveOpsBucketCodeForOrder($order))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT)
-        ->and($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP)
+        ->and($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 
-    $inTransitQuery = MarketplaceChannelOrder::query();
+    $readyQuery = MarketplaceChannelOrder::query();
     $ops->applyOpsBucketFilter(
-        $inTransitQuery,
-        MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
+        $readyQuery,
+        MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
         'shopee',
         false,
     );
-    expect($inTransitQuery->where('order_ref', 'RTS-NO-SCAN')->exists())->toBeTrue();
+    expect($readyQuery->where('order_ref', 'RTS-NO-SCAN')->exists())->toBeTrue();
 });
 
-it('clears stale tiktok awaiting shipment without scan via bulk and lists in in_transit', function () {
+it('clears stale tiktok awaiting shipment without scan via bulk into siap kirim', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('omnichannel-orders');
 
@@ -692,19 +697,19 @@ it('clears stale tiktok awaiting shipment without scan via bulk and lists in in_
     $order->refresh();
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
     expect($ops->resolveOpsBucketCodeForOrder($order))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 
-    $inTransitQuery = MarketplaceChannelOrder::query();
+    $readyQuery = MarketplaceChannelOrder::query();
     $ops->applyOpsBucketFilter(
-        $inTransitQuery,
-        MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
+        $readyQuery,
+        MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
         'tiktok',
         false,
     );
-    expect($inTransitQuery->where('order_ref', 'TT-STALE-UNPROC-1')->exists())->toBeTrue();
+    expect($readyQuery->where('order_ref', 'TT-STALE-UNPROC-1')->exists())->toBeTrue();
 });
 
-it('clears stale tokopedia awaiting collection without scan to in_transit', function () {
+it('clears stale tokopedia awaiting collection without scan to siap kirim', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('omnichannel-orders');
 
@@ -729,7 +734,7 @@ it('clears stale tokopedia awaiting collection without scan to in_transit', func
     $order->refresh();
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
     expect($ops->resolveOpsBucketCodeForOrder($order))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 });
 
 it('bulk handoffs tiktok awaiting shipment with awb printed and partial resi like production gojek row', function () {
@@ -771,7 +776,7 @@ it('bulk handoffs tiktok awaiting shipment with awb printed and partial resi lik
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
     expect($order->ready_to_ship_cleared_at)->not->toBeNull()
         ->and($ops->resolveOpsBucketCodeForOrder($order))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 });
 
 it('bulk handoffs tiktok row already marked dalam pengiriman without awb download errors', function () {
@@ -803,7 +808,7 @@ it('bulk handoffs tiktok row already marked dalam pengiriman without awb downloa
     expect($order->fresh()->ready_to_ship_cleared_at)->not->toBeNull();
 });
 
-it('keeps completed bucket when handoff repeated on completed platform status', function () {
+it('puts completed platform status into siap kirim when handoff before sell post', function () {
     $user = User::factory()->create();
     $user->givePermissionTo('omnichannel-orders');
 
@@ -827,5 +832,5 @@ it('keeps completed bucket when handoff repeated on completed platform status', 
     $order->refresh();
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
     expect($ops->resolveOpsBucketCodeForOrder($order))
-        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED);
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
 });

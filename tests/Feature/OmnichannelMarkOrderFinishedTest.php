@@ -7,7 +7,6 @@ use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\OmnichannelMarkOrderFinishedService;
 use App\Services\Marketplace\OmnichannelSellPostOrderFilter;
 use App\Services\PermissionGenerator;
-use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
 
 beforeEach(function () {
@@ -90,7 +89,8 @@ it('marks order finished and moves ops bucket to completed', function () {
     ]);
 
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
-    expect($ops->resolveOpsBucketCodeForOrder($order->fresh()))->toBeNull();
+    expect($ops->resolveOpsBucketCodeForOrder($order->fresh()))
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
 
     $this->actingAs($user)
         ->post(route('omnichannel.orders.bulk-mark-finished'), [
@@ -103,9 +103,11 @@ it('marks order finished and moves ops bucket to completed', function () {
 
     $order->refresh();
     expect($order->ops_manually_finished_at)->not->toBeNull()
-        ->and($order->ops_manually_finished_by)->toBe($user->id)
-        ->and($ops->resolveOpsBucketCodeForOrder($order))->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED)
-        ->and($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED);
+        ->and($order->ops_manually_finished_by)->toBe($user->id);
+
+    $completedQuery = \App\Models\MarketplaceChannelOrder::query()->where('order_ref', '261203UPN7XP6R');
+    $ops->applyOpsBucketFilter($completedQuery, MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED, 'all', false);
+    expect($completedQuery->exists())->toBeTrue();
 });
 
 it('denies mark finished without permission', function () {
@@ -159,17 +161,13 @@ it('excludes manually finished order from unprocessed and need_awb list filters'
     $order->refresh();
 
     expect($order->ops_manually_finished_at)->not->toBeNull()
-        ->and($ops->resolveOpsBucketCodeForOrder($order))->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED)
+        ->and($inBucket(MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED))->toBeTrue()
         ->and($inBucket(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED))->toBeFalse()
         ->and($inBucket(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT))->toBeFalse();
 
-    $completedCached = \App\Models\MarketplaceChannelOrder::query()->where('order_ref', $orderRef);
-    $ops->applyOpsBucketFilter($completedCached, MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED, 'all', true);
-    expect($completedCached->exists())->toBeTrue();
-
-    $completedLive = \App\Models\MarketplaceChannelOrder::query()->where('order_ref', $orderRef);
-    $ops->applyOpsBucketFilter($completedLive, MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED, 'all', false);
-    expect($completedLive->exists())->toBeTrue();
+    $inCompleted = \App\Models\MarketplaceChannelOrder::query()->where('order_ref', $orderRef);
+    $ops->applyOpsBucketFilter($inCompleted, MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED, 'all', false);
+    expect($inCompleted->exists())->toBeTrue();
 });
 
 it('registers omnichannel-orders-mark-finished via permission generator', function () {
@@ -197,7 +195,7 @@ it('qualifies post-sell error finish when native sell exists and kpi error is se
     $invoice = 'SP-'.$orderRef;
     $now = now();
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => 'shopee',
         'order_ref' => $orderRef,
         'order_status' => 'SHIPPED',
@@ -207,8 +205,7 @@ it('qualifies post-sell error finish when native sell exists and kpi error is se
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-        'post_sell_shipped' => true,
-    ]);
+    ]));
 
     Transaction::factory()->create([
         'type' => Transaction::TYPE_SELL,
@@ -218,7 +215,7 @@ it('qualifies post-sell error finish when native sell exists and kpi error is se
         'receiver_id' => $customer->id,
     ]);
 
-  // Stale denormalized error row (observer would clear on save).
+    // Stale denormalized error row (observer would clear on save).
     \App\Models\MarketplaceChannelOrder::query()->whereKey($order->id)->update([
         'post_sell_kpi_error' => true,
         'post_sell_block_reason' => 'Transaction sudah ada.',
@@ -261,7 +258,7 @@ it('marks post-sell error order finished via single-order route and drops from b
     $invoice = 'SP-'.$orderRef;
     $now = now();
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => 'shopee',
         'order_ref' => $orderRef,
         'order_status' => 'SHIPPED',
@@ -271,8 +268,7 @@ it('marks post-sell error order finished via single-order route and drops from b
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-        'post_sell_shipped' => true,
-    ]);
+    ]));
 
     Transaction::factory()->create([
         'type' => Transaction::TYPE_SELL,
@@ -285,6 +281,7 @@ it('marks post-sell error order finished via single-order route and drops from b
     \App\Models\MarketplaceChannelOrder::query()->whereKey($order->id)->update([
         'post_sell_kpi_error' => true,
         'post_sell_block_reason' => 'Transaction sudah ada.',
+        'post_sell_shipped' => true,
     ]);
 
     $blockedBefore = \App\Models\MarketplaceChannelOrder::query()->where('order_ref', $orderRef);

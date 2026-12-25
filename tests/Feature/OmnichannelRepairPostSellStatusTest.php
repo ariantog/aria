@@ -4,7 +4,6 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubelioorder;
 use App\Models\Jubeliosync;
-use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\User;
@@ -71,7 +70,7 @@ function seedRepairPostSellFixture(string $orderRef = 'REPAIR-POST-1'): array
         'bin_id' => 0,
     ]);
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -81,7 +80,8 @@ function seedRepairPostSellFixture(string $orderRef = 'REPAIR-POST-1'): array
         'last_event_at' => now(),
         'first_received_at' => now()->subHour(),
         'marketplace_ordered_at' => now()->subHour(),
-    ]);
+
+    ]));
 
     MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,

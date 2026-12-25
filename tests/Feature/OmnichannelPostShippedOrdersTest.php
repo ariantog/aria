@@ -5,9 +5,9 @@ use App\Models\Item;
 use App\Models\Jubelioorder;
 use App\Models\Jubeliosync;
 use App\Models\MarketplaceChannelOrder;
-use App\Models\MarketplaceWarehouseSync;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
+use App\Models\MarketplaceWarehouseSync;
 use App\Models\Transaction;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
@@ -92,7 +92,7 @@ function seedNativePostFixture(array $orderOverrides = []): array
         ],
     );
 
-    $order = createMarketplaceChannelOrder(array_merge([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras(array_merge([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $defaultRef,
         'shop_ref' => '9001',
@@ -101,7 +101,10 @@ function seedNativePostFixture(array $orderOverrides = []): array
         'last_event_at' => now(),
         'first_received_at' => now()->subHour(),
         'marketplace_ordered_at' => now()->subHour(),
-    ], $orderOverrides));
+    ], $orderOverrides)));
+
+    app(\App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($order->fresh());
+    $order = $order->fresh();
 
     return compact('warehouse', 'customer', 'item', 'order');
 }
@@ -174,8 +177,8 @@ it('native tiktok matcher uses marketplace line amount not catalog price', funct
         ->and($result['items'][0]['subtotal'])->toBe(98843.0);
 });
 
-it('eligibility accepts shipped gate without awb_printed_at', function () {
-    $order = createMarketplaceChannelOrder([
+it('eligibility accepts siap kirim gate via handoff without awb_printed_at', function () {
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => 'shopee',
         'order_ref' => 'SHIP-NO-AWB',
         'order_status' => 'SHIPPED',
@@ -183,7 +186,7 @@ it('eligibility accepts shipped gate without awb_printed_at', function () {
         'awb_printed_at' => null,
         'last_event_at' => now(),
         'first_received_at' => now(),
-    ]);
+    ]));
 
     config(['marketplace.post_sell.gate' => 'shipped']);
     $eligibility = app(OmnichannelPostSellEligibility::class);
@@ -471,7 +474,7 @@ it('cron default posts up to two sells per artisan run without drain flag', func
             'last_event_at' => now(),
         ]);
 
-        createMarketplaceChannelOrder([
+        $row = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
             'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
             'order_ref' => $ref,
             'shop_ref' => '9001',
@@ -480,7 +483,8 @@ it('cron default posts up to two sells per artisan run without drain flag', func
             'last_event_at' => now()->subMinutes(5),
             'first_received_at' => now()->subHour(),
             'marketplace_ordered_at' => now()->subHour(),
-        ]);
+        ]));
+        app(\App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($row->fresh());
     }
 
     Artisan::call('omnichannel:post-shipped-orders');
@@ -536,7 +540,7 @@ it('drain loop posts all eligible rows in one artisan run despite blocked backlo
             'last_event_at' => now(),
         ]);
 
-        createMarketplaceChannelOrder([
+        $row = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
             'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
             'order_ref' => $ref,
             'shop_ref' => '9001',
@@ -545,7 +549,8 @@ it('drain loop posts all eligible rows in one artisan run despite blocked backlo
             'last_event_at' => now()->subMinutes(5),
             'first_received_at' => now()->subHour(),
             'marketplace_ordered_at' => now()->subHour(),
-        ]);
+        ]));
+        app(\App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($row->fresh());
     }
 
     $stats = app(OmnichannelShippedOrderPoster::class)->runUntilDrained(null, 2, 50, false);

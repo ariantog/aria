@@ -35,7 +35,31 @@ class OmnichannelReadyToShipClearService
             return false;
         }
 
-        return ! $this->manualHandoffBlockedByTerminalStatus($order);
+        if ($this->manualHandoffBlockedByTerminalStatus($order)) {
+            return false;
+        }
+
+        if ((int) ($order->posted_transaction_id ?? 0) > 0) {
+            return false;
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')
+            && (bool) ($order->native_marketplace_posted ?? false)) {
+            return false;
+        }
+
+        $workflowResolver = app(MarketplaceChannelOrderWorkflowResolver::class);
+        if ($workflowResolver->columnsReady()) {
+            $workflow = $workflowResolver->resolveWorkflowStatus($order);
+
+            return ! in_array($workflow, [
+                MarketplaceChannelOrderWorkflowStatus::CANCELLED,
+                MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL,
+                MarketplaceChannelOrderWorkflowStatus::UNPAID,
+            ], true);
+        }
+
+        return true;
     }
 
     public function manualHandoffBlockedByTerminalStatus(MarketplaceChannelOrder $order): bool

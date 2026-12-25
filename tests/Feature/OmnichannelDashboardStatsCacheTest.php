@@ -109,7 +109,7 @@ it('does not full scan post sell stats on stale snapshot read', function () {
 });
 
 it('refreshes post sell stats via artisan reconcile command', function () {
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => 'shopee',
         'order_ref' => 'CMD-ERR',
         'order_status' => 'SHIPPED',
@@ -117,7 +117,7 @@ it('refreshes post sell stats via artisan reconcile command', function () {
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+    ]));
 
     Artisan::call('omnichannel:refresh-post-sell-stats');
 
@@ -400,7 +400,7 @@ it('queues debounced stats refresh instead of sync rebuild on missing stats row'
 
     OmnichannelPostSellStat::query()->where('id', OmnichannelPostSellStat::ROW_ID)->delete();
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => 'shopee',
         'order_ref' => 'STATS-Q-JOB',
         'order_status' => 'SHIPPED',
@@ -408,7 +408,7 @@ it('queues debounced stats refresh instead of sync rebuild on missing stats row'
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+    ]));
 
     Queue::assertPushed(RefreshOmnichannelPostSellStatsJob::class);
 

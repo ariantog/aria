@@ -84,19 +84,7 @@ class OmnichannelPostSellStatsQuery
 
         $this->scope->constrainRollingWindow($query);
 
-        $query->where(function (Builder $outer): void {
-            $first = true;
-            foreach ([
-                MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
-                MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED,
-            ] as $bucket) {
-                $boolean = $first ? 'where' : 'orWhere';
-                $first = false;
-                $outer->{$boolean}(function (Builder $scoped) use ($bucket): void {
-                    $this->opsBucket->applyOpsBucketFilter($scoped, $bucket, 'all');
-                });
-            }
-        });
+        $this->scope->constrainMonitoringWorkflow($query);
 
         return $query;
     }

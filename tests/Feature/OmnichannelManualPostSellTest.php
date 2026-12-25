@@ -61,7 +61,7 @@ function seedManualPostFixture(array $orderOverrides = []): array
     );
 
     $defaultRef = $orderOverrides['order_ref'] ?? 'MANUAL-POST-1';
-    $order = createMarketplaceChannelOrder(array_merge([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras(array_merge([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => $defaultRef,
         'shop_ref' => '9001',
@@ -70,7 +70,7 @@ function seedManualPostFixture(array $orderOverrides = []): array
         'last_event_at' => now(),
         'first_received_at' => now()->subHour(),
         'marketplace_ordered_at' => now()->subHour(),
-    ], $orderOverrides));
+    ], $orderOverrides)));
 
     MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,

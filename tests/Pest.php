@@ -126,6 +126,25 @@ function enrichJubelioPayloadItems(array $payload): array
  *
  * @param  array<string, mixed>  $attributes
  */
+/**
+ * Dec 25 native post-sell gate: cron posts only from Siap Kirim (scan+print or Sudah diserahkan kurir).
+ *
+ * @param  array<string, mixed>  $overrides
+ * @return array<string, mixed>
+ */
+function omnichannelSiapKirimSellPostExtras(array $overrides = []): array
+{
+    $extras = [];
+    if (\Illuminate\Support\Facades\Schema::hasTable('marketplace_channel_orders')) {
+        if (\Illuminate\Support\Facades\Schema::hasColumn('marketplace_channel_orders', 'ready_to_ship_cleared_at')
+            && ! array_key_exists('ready_to_ship_cleared_at', $overrides)) {
+            $extras['ready_to_ship_cleared_at'] = now();
+        }
+    }
+
+    return array_merge($extras, $overrides);
+}
+
 function createMarketplaceChannelOrder(array $attributes = []): \App\Models\MarketplaceChannelOrder
 {
     $last = $attributes['last_event_at'] ?? now();
@@ -133,7 +152,22 @@ function createMarketplaceChannelOrder(array $attributes = []): \App\Models\Mark
         $attributes['marketplace_ordered_at'] = $last;
     }
 
-    return \App\Models\MarketplaceChannelOrder::query()->create($attributes);
+    $order = \App\Models\MarketplaceChannelOrder::query()->create($attributes);
+
+    if (\Illuminate\Support\Facades\Schema::hasTable('marketplace_channel_orders')
+        && \Illuminate\Support\Facades\Schema::hasColumn('marketplace_channel_orders', 'post_sell_shipped')) {
+        app(\App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($order->fresh());
+
+        return $order->fresh();
+    }
+
+    if (\Illuminate\Support\Facades\Schema::hasColumn('marketplace_channel_orders', 'workflow_status')) {
+        app(\App\Services\Marketplace\MarketplaceChannelOrderWorkflowResolver::class)->refreshOrder($order->fresh());
+
+        return $order->fresh();
+    }
+
+    return $order;
 }
 
 /**
@@ -344,7 +378,7 @@ function createPostSellKpiEligibleOrder(array $orderAttributes = []): \App\Model
         'last_event_at' => $now,
     ]);
 
-    return createMarketplaceChannelOrder(array_merge([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras(array_merge([
         'channel' => \App\Services\Marketplace\MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -354,5 +388,9 @@ function createPostSellKpiEligibleOrder(array $orderAttributes = []): \App\Model
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ], $orderAttributes))->fresh();
+    ], $orderAttributes)));
+
+    app(\App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($order->fresh());
+
+    return $order->fresh();
 }

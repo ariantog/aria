@@ -208,12 +208,22 @@ it('excludes in_cancel with posted sell from request cancel bucket count and lis
         'last_event_at' => now(),
         'first_received_at' => now(),
     ]);
+    $warehouse = \App\Models\Addrbook::factory()->warehouse()->create();
+    $customer = \App\Models\Addrbook::factory()->customer()->create();
+    $postedTxn = \App\Models\Transaction::factory()->create([
+        'type' => \App\Models\Transaction::TYPE_SELL,
+        'invoice' => 'SP-REQ-CANCEL-POSTED',
+        'submit_type' => \App\Models\Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
         'order_ref' => 'REQ-CANCEL-POSTED',
         'shop_ref' => 'shop-1',
         'order_status' => 'IN_CANCEL',
-        'posted_transaction_id' => 9001,
+        'expected_sell_invoice' => 'SP-REQ-CANCEL-POSTED',
+        'posted_transaction_id' => $postedTxn->id,
         'last_event_at' => now(),
         'first_received_at' => now(),
     ]);

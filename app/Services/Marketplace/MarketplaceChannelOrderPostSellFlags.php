@@ -80,7 +80,15 @@ class MarketplaceChannelOrderPostSellFlags
             'has_sell_invoice' => $this->orderHasSellInvoice($order),
         ];
 
-        if ($this->opsBucketColumnReady()) {
+        if ($this->workflowResolver->columnsReady()) {
+            $workflowPatch = $this->workflowResolver->computePatch($order);
+            $flags['workflow_status'] = $workflowPatch['workflow_status'];
+            $flags['error_status'] = $workflowPatch['error_status'];
+            $flags['error_message'] = $workflowPatch['error_message'];
+            if ($this->opsBucketColumnReady()) {
+                $flags['ops_bucket_code'] = $workflowPatch['ops_bucket_code'] ?? null;
+            }
+        } elseif ($this->opsBucketColumnReady()) {
             $flags['ops_bucket_code'] = $this->opsBucket->resolveOpsBucketCodeForOrder($order);
         }
 
@@ -123,7 +131,15 @@ class MarketplaceChannelOrderPostSellFlags
             'has_sell_invoice' => $hasSellInvoice,
         ];
 
-        if ($this->opsBucketColumnReady()) {
+        if ($this->workflowResolver->columnsReady()) {
+            $workflowPatch = $this->workflowResolver->computePatch($order);
+            $flags['workflow_status'] = $workflowPatch['workflow_status'];
+            $flags['error_status'] = $workflowPatch['error_status'];
+            $flags['error_message'] = $workflowPatch['error_message'];
+            if ($this->opsBucketColumnReady()) {
+                $flags['ops_bucket_code'] = $workflowPatch['ops_bucket_code'] ?? null;
+            }
+        } elseif ($this->opsBucketColumnReady()) {
             $flags['ops_bucket_code'] = $this->opsBucket->resolveOpsBucketCodeForOrder($order);
         }
 

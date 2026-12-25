@@ -31,7 +31,7 @@ it('dashboard stats count posted eligible and errors', function () {
         'receiver_id' => $customer->id,
     ]);
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => 'shopee',
         'order_ref' => 'STAT-POSTED',
         'order_status' => 'SHIPPED',
@@ -41,11 +41,12 @@ it('dashboard stats count posted eligible and errors', function () {
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+
+    ]));
 
     createPostSellKpiEligibleOrder(['order_ref' => 'STAT-ELIGIBLE']);
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => 'shopee',
         'order_ref' => 'STAT-ERR',
         'order_status' => 'SHIPPED',
@@ -53,7 +54,8 @@ it('dashboard stats count posted eligible and errors', function () {
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+
+    ]));
 
     $stats = app(OmnichannelPostSellDashboardStats::class)->counts();
 
@@ -74,7 +76,7 @@ it('native skip backfills posted_transaction_id and finishes jubelio sell queue'
         'receiver_id' => $customer->id,
     ]);
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'BACKFILL-1',
         'shop_ref' => '9001',
@@ -83,7 +85,8 @@ it('native skip backfills posted_transaction_id and finishes jubelio sell queue'
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+
+    ]));
 
     Jubelioorder::create([
         'jubelio_order_id' => 'bf-jub',
@@ -117,7 +120,7 @@ it('order detail shows sell submit source label', function () {
         'receiver_id' => $customer->id,
     ]);
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => 'shopee',
         'order_ref' => 'LABEL-1',
         'shop_ref' => '1',
@@ -126,7 +129,8 @@ it('order detail shows sell submit source label', function () {
         'posted_at' => now(),
         'last_event_at' => now(),
         'first_received_at' => now(),
-    ]);
+
+    ]));
 
     $response = $this->actingAs($user)
         ->get(route('omnichannel.orders.show', ['channel' => 'shopee', 'orderRef' => 'LABEL-1']));

@@ -14,7 +14,7 @@ beforeEach(function () {
 
 it('backfill dry run prints chunk progress without writing', function () {
     $now = now();
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'BF-DRY-1',
         'shop_ref' => '9001',
@@ -25,7 +25,8 @@ it('backfill dry run prints chunk progress without writing', function () {
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
         'post_sell_shipped' => false,
-    ]);
+
+    ]));
 
     $order = MarketplaceChannelOrder::query()->where('order_ref', 'BF-DRY-1')->firstOrFail();
     $order->forceFill([
@@ -63,7 +64,7 @@ it('backfill window limits to post sell rolling window', function () {
     $recent = now();
     $stale = now()->subDays(45);
 
-    $inWindow = createMarketplaceChannelOrder([
+    $inWindow = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'BF-WIN',
         'shop_ref' => '9001',
@@ -75,9 +76,10 @@ it('backfill window limits to post sell rolling window', function () {
         'marketplace_ordered_at' => $recent,
         'post_sell_shipped' => false,
         'post_sell_kpi_error' => false,
-    ]);
 
-    $outOfWindow = createMarketplaceChannelOrder([
+    ]));
+
+    $outOfWindow = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'BF-OLD',
         'shop_ref' => '9001',
@@ -89,7 +91,8 @@ it('backfill window limits to post sell rolling window', function () {
         'marketplace_ordered_at' => $stale,
         'post_sell_shipped' => false,
         'post_sell_kpi_error' => false,
-    ]);
+
+    ]));
 
     Artisan::call('omnichannel:backfill-post-sell-flags', ['--window' => true]);
 
@@ -105,7 +108,7 @@ it('backfill window limits to post sell rolling window', function () {
 it('backfill default only scans post_sell_kpi_eligible rows', function () {
     $recent = now();
 
-    $eligibleStale = createMarketplaceChannelOrder([
+    $eligibleStale = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'BF-ELIG',
         'shop_ref' => '9001',
@@ -115,7 +118,8 @@ it('backfill default only scans post_sell_kpi_eligible rows', function () {
         'last_event_at' => $recent,
         'first_received_at' => $recent,
         'marketplace_ordered_at' => $recent,
-    ]);
+
+    ]));
     $eligibleStale->forceFill([
         'post_sell_kpi_eligible' => true,
         'post_sell_kpi_error' => false,
@@ -123,7 +127,7 @@ it('backfill default only scans post_sell_kpi_eligible rows', function () {
         'has_sell_invoice' => false,
     ])->saveQuietly();
 
-    $notEligible = createMarketplaceChannelOrder([
+    $notEligible = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'BF-NOT-ELIG',
         'shop_ref' => '9001',
@@ -133,7 +137,8 @@ it('backfill default only scans post_sell_kpi_eligible rows', function () {
         'last_event_at' => $recent,
         'first_received_at' => $recent,
         'marketplace_ordered_at' => $recent,
-    ]);
+
+    ]));
     $notEligible->forceFill([
         'post_sell_kpi_eligible' => false,
         'post_sell_kpi_error' => false,
@@ -154,7 +159,7 @@ it('backfill default only scans post_sell_kpi_eligible rows', function () {
 it('backfill all scans historical rows outside rolling window', function () {
     $stale = now()->subDays(45);
 
-    $outOfWindow = createMarketplaceChannelOrder([
+    $outOfWindow = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'BF-ALL',
         'shop_ref' => '9001',
@@ -164,7 +169,8 @@ it('backfill all scans historical rows outside rolling window', function () {
         'last_event_at' => $stale,
         'first_received_at' => $stale,
         'marketplace_ordered_at' => $stale,
-    ]);
+
+    ]));
 
     $outOfWindow->forceFill([
         'post_sell_shipped' => true,
@@ -177,5 +183,5 @@ it('backfill all scans historical rows outside rolling window', function () {
     $outOfWindow->refresh();
     expect((bool) $outOfWindow->post_sell_shipped)->toBeFalse()
         ->and((bool) $outOfWindow->post_sell_kpi_error)->toBeFalse()
-        ->and($outOfWindow->ops_bucket_code)->toBe('in_transit');
+        ->and($outOfWindow->ops_bucket_code)->toBe('ready_to_ship');
 });

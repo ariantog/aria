@@ -368,7 +368,7 @@ it('verify posts return with linked sell payable not marketplace line list amoun
         'last_event_at' => now(),
     ]);
 
-    $sellOrder = createMarketplaceChannelOrder([
+    $sellOrder = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -377,7 +377,7 @@ it('verify posts return with linked sell payable not marketplace line list amoun
         'last_event_at' => now()->subHour(),
         'first_received_at' => now()->subDays(2),
         'marketplace_ordered_at' => now()->subDays(2),
-    ]);
+    ]));
 
     expect(app(OmnichannelShippedOrderPoster::class)->postOrder($sellOrder->fresh(), false)['posted'])->toBeTrue();
 
@@ -784,7 +784,7 @@ it('allows verify for COMPLETED tiktok without webhook signal only when ops conf
         ]))
         ->assertOk()
         ->assertSee($rowTestId, false)
-        ->assertSee('data-testid="omnichannel-returns-confirm-completed-'.$order->id.'"', false);
+        ->assertDontSee('data-testid="omnichannel-returns-confirm-completed-'.$order->id.'"', false);
 });
 
 it('lists tiktok cancel after in-transit sell on pending verification tab', function () {

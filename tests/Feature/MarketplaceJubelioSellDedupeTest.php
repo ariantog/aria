@@ -58,7 +58,7 @@ function seedOmnichannelPostRow(string $orderRef = 'DEDUPE-001'): MarketplaceCha
         (int) $customer->id,
     );
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -67,7 +67,7 @@ function seedOmnichannelPostRow(string $orderRef = 'DEDUPE-001'): MarketplaceCha
         'last_event_at' => now(),
         'first_received_at' => now()->subHour(),
         'marketplace_ordered_at' => now()->subHour(),
-    ]);
+    ]));
 
     MarketplaceOrderShadow::create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,

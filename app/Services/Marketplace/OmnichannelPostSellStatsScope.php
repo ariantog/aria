@@ -14,6 +14,9 @@ class OmnichannelPostSellStatsScope
 {
     public function __construct(
         private OmnichannelPostSellEligibility $eligibility,
+        private OmnichannelSellPostOrderFilter $sellPostOrderFilter,
+        private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
+        private MarketplaceChannelOrderOpsBucket $opsBucket,
     ) {}
 
     public function orderInScope(MarketplaceChannelOrder $order): bool
@@ -30,11 +33,60 @@ class OmnichannelPostSellStatsScope
             return false;
         }
 
-        if ($this->eligibility->manualCourierHandoffSetsSellPostEligible($order)) {
+        if ($this->eligibility->orderIsCancelled($order)) {
+            return false;
+        }
+
+        if ($this->sellPostOrderFilter->orderMatchesNativePosted($order)) {
             return true;
         }
 
-        return $this->eligibility->marketplaceCourierHasPickedUp($order);
+        if ($this->workflowResolver->columnsReady()) {
+            $workflow = trim((string) ($order->workflow_status ?? ''));
+            if ($workflow === '') {
+                $workflow = $this->workflowResolver->resolveWorkflowStatus($order);
+            }
+
+            return in_array($workflow, [
+                MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP,
+                MarketplaceChannelOrderWorkflowStatus::IN_TRANSIT,
+                MarketplaceChannelOrderWorkflowStatus::COMPLETED,
+            ], true);
+        }
+
+        return $this->eligibility->passesGate($order);
+    }
+
+    /**
+     * SQL mirror of {@see orderInScope()} post-cancel / post-window checks (Siap Kirim + post-sell lifecycle).
+     *
+     * @param  Builder<MarketplaceChannelOrder>  $query
+     */
+    public function constrainMonitoringWorkflow(Builder $query): void
+    {
+        if ($this->workflowResolver->columnsReady()) {
+            $query->whereIn('marketplace_channel_orders.workflow_status', [
+                MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP,
+                MarketplaceChannelOrderWorkflowStatus::IN_TRANSIT,
+                MarketplaceChannelOrderWorkflowStatus::COMPLETED,
+            ]);
+
+            return;
+        }
+
+        $query->where(function (Builder $outer): void {
+            $first = true;
+            foreach ([
+                MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
+                MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED,
+            ] as $bucket) {
+                $boolean = $first ? 'where' : 'orWhere';
+                $first = false;
+                $outer->{$boolean}(function (Builder $scoped) use ($bucket): void {
+                    $this->opsBucket->applyOpsBucketFilter($scoped, $bucket, 'all', false);
+                });
+            }
+        });
     }
 
     public function scopeKey(): string

@@ -77,7 +77,7 @@ it('refreshes tokopedia order post flags via resolved pending line after seconda
     );
 
     $orderRef = '587597445129077976';
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -87,7 +87,8 @@ it('refreshes tokopedia order post flags via resolved pending line after seconda
         'first_received_at' => now()->subHour(),
         'marketplace_ordered_at' => now()->subHour(),
         'post_sell_block_reason' => 'Item tidak ditemukan untuk tiktok_shop_sku_id 1731317803947230727.',
-    ]);
+
+    ]));
 
     MarketplaceOnOrderPendingLine::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,

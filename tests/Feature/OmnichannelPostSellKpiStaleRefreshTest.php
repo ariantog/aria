@@ -77,7 +77,7 @@ it('clears stale post_sell_block_reason when shopee link is saved on item', func
     ]);
 
     $now = now();
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -88,7 +88,8 @@ it('clears stale post_sell_block_reason when shopee link is saved on item', func
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     MarketplaceOrderShadow::query()->create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
@@ -180,7 +181,7 @@ it('clears stale eligible kpi when item marketplace links are saved', function (
     ]);
 
     $now = now();
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -190,7 +191,8 @@ it('clears stale eligible kpi when item marketplace links are saved', function (
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     MarketplaceOrderShadow::query()->create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
@@ -258,7 +260,7 @@ it('moves stale eligible to blocked when shadow lines refresh without sku links'
     );
 
     $now = now();
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -268,7 +270,8 @@ it('moves stale eligible to blocked when shadow lines refresh without sku links'
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     $shadow = MarketplaceOrderShadow::query()->create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
@@ -323,7 +326,7 @@ it('backfill rebuilds post sell stats snapshot when rows are patched', function 
     $now = now();
     $warehouse = Addrbook::factory()->warehouse()->create();
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'BF-STAT-REBUILD',
         'shop_ref' => '9001',
@@ -333,7 +336,8 @@ it('backfill rebuilds post sell stats snapshot when rows are patched', function 
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     $order->forceFill([
         'post_sell_shipped' => true,

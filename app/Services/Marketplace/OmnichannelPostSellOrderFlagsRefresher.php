@@ -381,6 +381,16 @@ class OmnichannelPostSellOrderFlagsRefresher
             $patch['post_sell_block_reason'] = $computed['post_sell_block_reason'] ?? null;
         }
 
+        if (Schema::hasColumn('marketplace_channel_orders', 'workflow_status')) {
+            $patch['workflow_status'] = $computed['workflow_status'] ?? null;
+        }
+        if (Schema::hasColumn('marketplace_channel_orders', 'error_status')) {
+            $patch['error_status'] = $computed['error_status'] ?? null;
+        }
+        if (Schema::hasColumn('marketplace_channel_orders', 'error_message')) {
+            $patch['error_message'] = $computed['error_message'] ?? null;
+        }
+
         return $patch;
     }
 

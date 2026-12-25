@@ -484,6 +484,12 @@ class MarketplaceChannelOrderOpsBucket
      */
     public function resolveOpsBucketCodeForOrder(MarketplaceChannelOrder $order): ?string
     {
+        if ($this->workflowStatusColumnAvailable()) {
+            $resolver = app(MarketplaceChannelOrderWorkflowResolver::class);
+
+            return $resolver->opsBucketCodeForWorkflow($resolver->resolveWorkflowStatus($order));
+        }
+
         if ($this->orderOpsManuallyFinished($order)) {
             return self::BUCKET_COMPLETED;
         }
@@ -705,8 +711,17 @@ class MarketplaceChannelOrderOpsBucket
                 $this->applyActiveCancelRequestConstraints($inner);
             }
 
-            if ($opsBucket === self::BUCKET_READY_TO_SHIP && $this->readyToShipClearColumnAvailable()) {
-                $inner->whereNull('ready_to_ship_cleared_at');
+            if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
+                $inner->where(function (Builder $group) use ($upperStatuses): void {
+                    $group->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses);
+                    if ($this->readyToShipClearColumnAvailable()) {
+                        $group->orWhere(function (Builder $handoff): void {
+                            $this->applyReadyToShipHandoffStillInSiapKirim($handoff);
+                        });
+                    }
+                });
+
+                return;
             }
 
             $inner->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses);
@@ -744,23 +759,18 @@ class MarketplaceChannelOrderOpsBucket
                     $stale->whereRaw($this->shopeeStaleProcessedMintaDonePredicateSql());
                     $this->applyShopeeReadyToShipAwbGateConstraints($stale);
                 });
+                if ($this->readyToShipClearColumnAvailable()) {
+                    $group->orWhere(function (Builder $handoff): void {
+                        $this->applyReadyToShipHandoffStillInSiapKirim($handoff);
+                    });
+                }
             });
-            if ($this->readyToShipClearColumnAvailable()) {
-                $inner->whereNull('ready_to_ship_cleared_at');
-            }
 
             return;
         }
 
-        if ($opsBucket === self::BUCKET_IN_TRANSIT && $this->readyToShipClearColumnAvailable()) {
-            $preShipSql = $this->manualCourierHandoffPreShipStatusSql('shopee');
-            $inner->where(function (Builder $group) use ($upperStatuses, $preShipSql): void {
-                $group->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses)
-                    ->orWhere(function (Builder $handoff) use ($preShipSql): void {
-                        $handoff->whereNotNull('ready_to_ship_cleared_at')
-                            ->whereRaw($preShipSql);
-                    });
-            });
+        if ($opsBucket === self::BUCKET_IN_TRANSIT) {
+            $inner->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses);
 
             return;
         }
@@ -784,24 +794,23 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
-            $inner->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses);
-            $inner->whereRaw('awb_scanned_at IS NOT NULL');
-            if ($this->readyToShipClearColumnAvailable()) {
-                $inner->whereNull('ready_to_ship_cleared_at');
-            }
+            $inner->where(function (Builder $group) use ($upperStatuses): void {
+                $group->where(function (Builder $scanned) use ($upperStatuses): void {
+                    $scanned->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses)
+                        ->whereRaw('awb_scanned_at IS NOT NULL');
+                });
+                if ($this->readyToShipClearColumnAvailable()) {
+                    $group->orWhere(function (Builder $handoff): void {
+                        $this->applyReadyToShipHandoffStillInSiapKirim($handoff);
+                    });
+                }
+            });
 
             return;
         }
 
-        if ($opsBucket === self::BUCKET_IN_TRANSIT && $this->readyToShipClearColumnAvailable()) {
-            $preShipSql = $this->manualCourierHandoffPreShipStatusSql('tiktok');
-            $inner->where(function (Builder $group) use ($upperStatuses, $preShipSql): void {
-                $group->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses)
-                    ->orWhere(function (Builder $handoff) use ($preShipSql): void {
-                        $handoff->whereNotNull('ready_to_ship_cleared_at')
-                            ->whereRaw($preShipSql);
-                    });
-            });
+        if ($opsBucket === self::BUCKET_IN_TRANSIT) {
+            $inner->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses);
 
             return;
         }
@@ -879,7 +888,12 @@ class MarketplaceChannelOrderOpsBucket
             $workflow = $resolver->workflowFromOpsBucket($bucket);
             if ($workflow !== null) {
                 $esc = addslashes($workflow);
-                $parts[] = "COUNT(CASE WHEN workflow_status = '{$esc}' THEN 1 END) AS `{$bucket}`";
+                if ($bucket === self::BUCKET_REQUEST_CANCEL
+                    && Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
+                    $parts[] = "COUNT(CASE WHEN workflow_status = '{$esc}' AND (posted_transaction_id IS NULL OR posted_transaction_id <= 0) THEN 1 END) AS `{$bucket}`";
+                } else {
+                    $parts[] = "COUNT(CASE WHEN workflow_status = '{$esc}' THEN 1 END) AS `{$bucket}`";
+                }
             } else {
                 $parts[] = "0 AS `{$bucket}`";
             }
@@ -971,6 +985,9 @@ class MarketplaceChannelOrderOpsBucket
         $workflow = app(MarketplaceChannelOrderWorkflowResolver::class)->workflowFromOpsBucket($opsBucket);
         if ($workflow !== null) {
             $query->where('workflow_status', $workflow);
+            if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
+                $this->applyActiveCancelRequestConstraints($query);
+            }
 
             return;
         }
@@ -1294,6 +1311,24 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         $query->whereNotNull('awb_printed_at');
+    }
+
+    /**
+     * Dec 25: Sudah diserahkan kurir — stay on Siap kirim until native SELL posts.
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    private function applyReadyToShipHandoffStillInSiapKirim(Builder $query): void
+    {
+        $query->whereNotNull('ready_to_ship_cleared_at')
+            ->where(function (Builder $notPosted): void {
+                $notPosted->whereNull('posted_transaction_id')
+                    ->orWhere('posted_transaction_id', '<=', 0);
+            });
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')) {
+            $query->where('native_marketplace_posted', false);
+        }
     }
 
     public function orderReadyToShipCleared(MarketplaceChannelOrder $order): bool
