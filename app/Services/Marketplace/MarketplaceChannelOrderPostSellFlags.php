@@ -75,13 +75,28 @@ class MarketplaceChannelOrderPostSellFlags
     public function computeForOrder(MarketplaceChannelOrder $order): array
     {
         $postSellShipped = $this->statsScope->orderInScope($order);
+        $hasSellInvoice = $this->orderHasSellInvoice($order);
         $flags = [
             'post_sell_shipped' => $postSellShipped,
-            'has_sell_invoice' => $this->orderHasSellInvoice($order),
+            'has_sell_invoice' => $hasSellInvoice,
         ];
 
+        $kpiFlags = [];
+        if ($this->kpiColumnsReady()) {
+            $nativePosted = $this->sellPostOrderFilter->orderMatchesNativePosted($order);
+            $kpiFlags = $this->computeKpiFlags(
+                $postSellShipped,
+                $order,
+                $hasSellInvoice,
+                $nativePosted,
+                $this->jubelioBlocksNativeForOrder($order),
+            );
+            $flags = array_merge($flags, $kpiFlags);
+        }
+
         if ($this->workflowResolver->columnsReady()) {
-            $workflowPatch = $this->workflowResolver->computePatch($order);
+            $probe = $this->orderWithComputedKpiFlags($order, $kpiFlags);
+            $workflowPatch = $this->workflowResolver->computePatch($probe);
             $flags['workflow_status'] = $workflowPatch['workflow_status'];
             $flags['error_status'] = $workflowPatch['error_status'];
             $flags['error_message'] = $workflowPatch['error_message'];
@@ -92,19 +107,7 @@ class MarketplaceChannelOrderPostSellFlags
             $flags['ops_bucket_code'] = $this->opsBucket->resolveOpsBucketCodeForOrder($order);
         }
 
-        if (! $this->kpiColumnsReady()) {
-            return $flags;
-        }
-
-        $nativePosted = $this->sellPostOrderFilter->orderMatchesNativePosted($order);
-
-        return array_merge($flags, $this->computeKpiFlags(
-            $postSellShipped,
-            $order,
-            $flags['has_sell_invoice'],
-            $nativePosted,
-            $this->jubelioBlocksNativeForOrder($order),
-        ));
+        return $flags;
     }
 
     /**
@@ -131,8 +134,21 @@ class MarketplaceChannelOrderPostSellFlags
             'has_sell_invoice' => $hasSellInvoice,
         ];
 
+        $kpiFlags = [];
+        if ($this->kpiColumnsReady()) {
+            $kpiFlags = $this->computeKpiFlags(
+                $postSellShipped,
+                $order,
+                $hasSellInvoice,
+                $nativeMarketplacePosted,
+                $jubelioBlocksNative,
+            );
+            $flags = array_merge($flags, $kpiFlags);
+        }
+
         if ($this->workflowResolver->columnsReady()) {
-            $workflowPatch = $this->workflowResolver->computePatch($order);
+            $probe = $this->orderWithComputedKpiFlags($order, $kpiFlags);
+            $workflowPatch = $this->workflowResolver->computePatch($probe);
             $flags['workflow_status'] = $workflowPatch['workflow_status'];
             $flags['error_status'] = $workflowPatch['error_status'];
             $flags['error_message'] = $workflowPatch['error_message'];
@@ -143,17 +159,26 @@ class MarketplaceChannelOrderPostSellFlags
             $flags['ops_bucket_code'] = $this->opsBucket->resolveOpsBucketCodeForOrder($order);
         }
 
-        if (! $this->kpiColumnsReady()) {
-            return $flags;
+        return $flags;
+    }
+
+    /**
+     * @param  array<string, mixed>  $kpiFlags
+     */
+    private function orderWithComputedKpiFlags(MarketplaceChannelOrder $order, array $kpiFlags): MarketplaceChannelOrder
+    {
+        if ($kpiFlags === []) {
+            return $order;
         }
 
-        return array_merge($flags, $this->computeKpiFlags(
-            $postSellShipped,
-            $order,
-            $hasSellInvoice,
-            $nativeMarketplacePosted,
-            $jubelioBlocksNative,
-        ));
+        $probe = clone $order;
+        foreach (['native_marketplace_posted', 'post_sell_kpi_eligible', 'post_sell_kpi_error', 'post_sell_block_reason'] as $key) {
+            if (array_key_exists($key, $kpiFlags)) {
+                $probe->setAttribute($key, $kpiFlags[$key]);
+            }
+        }
+
+        return $probe;
     }
 
     /**

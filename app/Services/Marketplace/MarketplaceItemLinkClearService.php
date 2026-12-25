@@ -11,6 +11,7 @@ class MarketplaceItemLinkClearService
         private ItemMarketplaceLinkManageService $marketplaceLinkManage,
         private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
     ) {}
+
     public const CHANNEL_SHOPEE = 'shopee';
 
     public const CHANNEL_TIKTOK = 'tiktok';
@@ -41,6 +42,13 @@ class MarketplaceItemLinkClearService
             ];
         }
 
+        $removedPairs = [];
+        if ($channel === self::CHANNEL_SHOPEE) {
+            $removedPairs = app(ItemMarketplaceLinkResolver::class)->shopeePairsForItem($item);
+        } elseif ($channel === self::CHANNEL_TIKTOK) {
+            $removedPairs = app(ItemMarketplaceLinkResolver::class)->tiktokPairsForItem($item);
+        }
+
         Item::query()
             ->whereKey($item->getKey())
             ->update($updates);
@@ -51,6 +59,7 @@ class MarketplaceItemLinkClearService
 
         if (in_array($channel, [self::CHANNEL_SHOPEE, self::CHANNEL_TIKTOK], true)) {
             $this->marketplaceLinkManage->deleteAllLinksForChannel($item, $channel);
+            $this->postSellFlagsRefresher->refreshOrdersAffectedByRemovedLinks($item, $channel, $removedPairs);
             if ($channel === self::CHANNEL_SHOPEE) {
                 $this->postSellFlagsRefresher->refreshOrdersAffectedByItemLinkChange($item, [
                     'shopee_item_id',

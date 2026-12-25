@@ -27,8 +27,8 @@ class TikTokOrderLineSummary
         $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
 
         $candidates = [];
-        foreach (['return_line_items', 'line_items', 'sku_list', 'order_line_list', 'item_list'] as $key) {
-            if (isset($data[$key]) && is_array($data[$key])) {
+        foreach (['line_items', 'sku_list', 'order_line_list', 'item_list', 'return_line_items'] as $key) {
+            if (isset($data[$key]) && is_array($data[$key]) && $data[$key] !== []) {
                 $candidates = $data[$key];
                 break;
             }
@@ -48,6 +48,146 @@ class TikTokOrderLineSummary
         return $this->aggregateOrderDetailLines(
             $this->normalizeRows($candidates, applyUnitLineQtyDefault: false),
         );
+    }
+
+    /**
+     * Extract explicit returned/cancelled line rows from a TikTok webhook payload (partial returns).
+     * Returns empty when the payload carries no explicit return_line_items or line-level return/cancel markers.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return list<array{sku: string, qty: float, amount?: float|null, ...}>
+     */
+    public function extractExplicitReturnLinesFromWebhookPayload(array $payload): array
+    {
+        $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
+
+        if (isset($data['return_line_items']) && is_array($data['return_line_items']) && $data['return_line_items'] !== []) {
+            return $this->aggregateOrderDetailLines(
+                $this->normalizeRows(
+                    $this->flattenLineRowList($data['return_line_items']),
+                    applyUnitLineQtyDefault: true,
+                    preferReturnQuantity: true,
+                ),
+            );
+        }
+
+        $order = $this->openApi->extractFirstOrder($payload);
+        if (is_array($order) && isset($order['return_line_items']) && is_array($order['return_line_items']) && $order['return_line_items'] !== []) {
+            return $this->aggregateOrderDetailLines(
+                $this->normalizeRows(
+                    $this->flattenLineRowList($order['return_line_items']),
+                    applyUnitLineQtyDefault: true,
+                    preferReturnQuantity: true,
+                ),
+            );
+        }
+
+        $candidates = [];
+        foreach (['line_items', 'sku_list', 'order_line_list', 'item_list'] as $key) {
+            if (isset($data[$key]) && is_array($data[$key]) && $data[$key] !== []) {
+                $candidates = $this->flattenLineRowList($data[$key]);
+                break;
+            }
+        }
+
+        if ($candidates === [] && is_array($order)) {
+            $candidates = $this->collectRawLineRowsFromOrder($order);
+        }
+
+        return $this->extractMarkedReturnLinesFromCandidateRows($candidates);
+    }
+
+    /**
+     * Extract explicit returned/cancelled line rows from a TikTok Get Order Detail response / shadow payload.
+     *
+     * @param  array<string, mixed>|null  $apiResponse
+     * @return list<array{sku: string, qty: float, amount?: float|null, ...}>
+     */
+    public function extractExplicitReturnLinesFromOrderDetail(?array $apiResponse): array
+    {
+        if (! is_array($apiResponse)) {
+            return [];
+        }
+
+        $first = $this->openApi->extractFirstOrder($apiResponse);
+        if (is_array($first) && isset($first['return_line_items']) && is_array($first['return_line_items']) && $first['return_line_items'] !== []) {
+            return $this->aggregateOrderDetailLines(
+                $this->normalizeRows(
+                    $this->flattenLineRowList($first['return_line_items']),
+                    applyUnitLineQtyDefault: true,
+                    preferReturnQuantity: true,
+                ),
+            );
+        }
+
+        $data = is_array($apiResponse['data'] ?? null) ? $apiResponse['data'] : [];
+        if (isset($data['return_line_items']) && is_array($data['return_line_items']) && $data['return_line_items'] !== []) {
+            return $this->aggregateOrderDetailLines(
+                $this->normalizeRows(
+                    $this->flattenLineRowList($data['return_line_items']),
+                    applyUnitLineQtyDefault: true,
+                    preferReturnQuantity: true,
+                ),
+            );
+        }
+
+        $rawRows = $this->collectRawLineRowsFromDetailResponse($apiResponse);
+
+        return $this->extractMarkedReturnLinesFromCandidateRows($rawRows);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $candidateRows
+     * @return list<array{sku: string, qty: float, amount?: float|null, ...}>
+     */
+    private function extractMarkedReturnLinesFromCandidateRows(array $candidateRows): array
+    {
+        if ($candidateRows === []) {
+            return [];
+        }
+
+        $marked = [];
+        foreach ($candidateRows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            if ($this->lineRowIndicatesExplicitReturnOrCancel($row)) {
+                $marked[] = $row;
+            }
+        }
+
+        if ($marked === []) {
+            return [];
+        }
+
+        return $this->aggregateOrderDetailLines(
+            $this->normalizeRows(
+                $marked,
+                applyUnitLineQtyDefault: $this->tiktokUnitLineQtyDefaultEnabled(),
+                preferReturnQuantity: true,
+            ),
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function lineRowIndicatesExplicitReturnOrCancel(array $row): bool
+    {
+        if ((float) ($row['return_quantity'] ?? 0) > 0) {
+            return true;
+        }
+
+        $display = strtoupper(trim((string) ($row['display_status'] ?? '')));
+        if (in_array($display, ['CANCELLED', 'CANCELED', 'RETURNED', 'RETURN_OR_REFUND', 'REFUND'], true)) {
+            return true;
+        }
+
+        if (filled($row['cancel_reason'] ?? null)) {
+            return true;
+        }
+
+        return (int) ($row['cancel_time'] ?? 0) > 0;
     }
 
     /**
@@ -231,8 +371,11 @@ class TikTokOrderLineSummary
      * @param  list<array<string, mixed>>  $rows
      * @return list<array{sku: string, qty: float, amount?: float|null, product_name?: ?string, variant_sku?: ?string, tiktok_shop_product_id?: ?string, tiktok_shop_sku_id?: ?string}>
      */
-    protected function normalizeRows(array $rows, bool $applyUnitLineQtyDefault = false): array
-    {
+    protected function normalizeRows(
+        array $rows,
+        bool $applyUnitLineQtyDefault = false,
+        bool $preferReturnQuantity = false,
+    ): array {
         $lines = [];
 
         foreach ($rows as $row) {
@@ -240,7 +383,7 @@ class TikTokOrderLineSummary
                 continue;
             }
 
-            $qty = $this->readQuantityFromLineRow($row);
+            $qty = $this->readQuantityFromLineRow($row, $preferReturnQuantity);
 
             $productId = trim((string) ($row['product_id'] ?? $row['tiktok_product_id'] ?? ''));
             $skuId = trim((string) ($row['sku_id'] ?? $row['tiktok_sku_id'] ?? ''));
@@ -342,15 +485,19 @@ class TikTokOrderLineSummary
         return array_values($buckets);
     }
 
-    private function readQuantityFromLineRow(array $row): float
+    private function readQuantityFromLineRow(array $row, bool $preferReturnQuantity = false): float
     {
-        $qty = $row['return_quantity']
-            ?? $row['quantity']
+        if ($preferReturnQuantity && isset($row['return_quantity']) && (float) $row['return_quantity'] > 0) {
+            return (float) $row['return_quantity'];
+        }
+
+        $qty = $row['quantity']
             ?? $row['sku_quantity']
             ?? $row['product_quantity']
             ?? $row['qty']
             ?? $row['sku_count']
             ?? $row['item_count']
+            ?? $row['return_quantity']
             ?? 0;
 
         return (float) $qty;
@@ -394,6 +541,23 @@ class TikTokOrderLineSummary
         $cacheKey = $productId.'|'.$skuId;
         if (array_key_exists($cacheKey, $this->ariaSkuByTikTokLink)) {
             return $this->ariaSkuByTikTokLink[$cacheKey];
+        }
+
+        if (Schema::hasTable('item_marketplace_links')) {
+            $linkedItem = app(ItemMarketplaceLinkResolver::class)->resolveItemForLine(
+                MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+                [
+                    'tiktok_shop_product_id' => $productId,
+                    'tiktok_shop_sku_id' => $skuId,
+                ],
+                null,
+            );
+            if ($linkedItem !== null && filled($linkedItem->code)) {
+                $resolved = trim((string) $linkedItem->code);
+                $this->ariaSkuByTikTokLink[$cacheKey] = $resolved;
+
+                return $resolved;
+            }
         }
 
         if (! Schema::hasTable('items')
