@@ -74,6 +74,17 @@ class TikTokOrderLineSummary
     }
 
     /**
+     * Bucket persisted or shadow rows by TikTok catalog id + seller SKU (sums qty like getOrderDetail).
+     *
+     * @param  list<array<string, mixed>>  $lines
+     * @return list<array<string, mixed>>
+     */
+    public function aggregateNormalizedLines(array $lines): array
+    {
+        return $this->aggregateOrderDetailLines($lines);
+    }
+
+    /**
      * @param  list<array<string, mixed>>  $rawRows
      */
     public function countRawRowsWithExplicitPositiveQty(array $rawRows): int

@@ -2,7 +2,10 @@
 
 use App\Models\Addrbook;
 use App\Models\Item;
+use App\Models\ItemMarketplaceLink;
+use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
+use App\Models\MarketplaceWebhookEvent;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
@@ -291,6 +294,162 @@ it('chunks siap proses export by id so list sort does not drop older orders', fu
     foreach (['SP-CHUNK-01', 'SP-CHUNK-02', 'SP-CHUNK-03'] as $ref) {
         expect($body)->toContain($ref);
     }
+});
+
+it('exports qty 1 for 1-unit tiktok order when webhook catalog and on_order disagree on seller sku', function () {
+    $orderRef = '588012997623580251';
+    $warehouse = Addrbook::factory()->warehouse()->create();
+
+    $item = Item::factory()->create([
+        'code' => 'ANKLESTRAP-02-BLUE',
+        'tiktok_shop_product_id' => 'ITEM-DEFAULT-PROD',
+        'tiktok_shop_sku_id' => 'ITEM-DEFAULT-SKU',
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'item_id' => $item->id,
+        'channel' => 'tiktok',
+        'shop_ref' => '32327',
+        'tiktok_shop_product_id' => 'ORDER-PROD-1',
+        'tiktok_shop_sku_id' => 'ORDER-SKU-1',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => $orderRef,
+        'shop_ref' => '32327',
+        'order_status' => 'AWAITING_COLLECTION',
+        'shipping_agent' => 'J&T Express',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+        'marketplace_ordered_at' => now()->subDays(2),
+    ]);
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => 'tiktok',
+        'order_ref' => $orderRef,
+        'shop_ref' => '32327',
+        'idempotency_key' => 'ankle-export-webhook',
+        'received_at' => now(),
+        'payload' => [
+            'data' => [
+                'order_id' => $orderRef,
+                'line_items' => [[
+                    'seller_sku' => 'LEGACY-TIKTOK-CODE',
+                    'quantity' => 1,
+                    'sale_price' => 99000,
+                    'product_id' => 'ORDER-PROD-1',
+                    'sku_id' => 'ORDER-SKU-1',
+                ]],
+            ],
+        ],
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => 'tiktok',
+        'order_ref' => $orderRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 1,
+    ]);
+
+    $body = $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.export-siap-proses', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+            'invoice' => $orderRef,
+        ]))
+        ->assertOk()
+        ->streamedContent();
+
+    $dataRows = array_values(array_filter(
+        explode("\n", trim($body)),
+        fn ($line) => $line !== '' && ! str_starts_with($line, 'No Pesanan'),
+    ));
+
+    expect($dataRows)->toHaveCount(1)
+        ->and($dataRows[0])->toBe('588012997623580251,ANKLESTRAP-02-BLUE,1,J&T Express');
+});
+
+it('exports qty 2 when two distinct tiktok catalog lines map to the same aria sku', function () {
+    $orderRef = '588008159969510851';
+    $warehouse = Addrbook::factory()->warehouse()->create();
+
+    $item = Item::factory()->create([
+        'code' => 'KNEESUPPORT-22-BLACK-XL',
+        'price' => 189000,
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'item_id' => $item->id,
+        'channel' => 'tiktok',
+        'shop_ref' => '32327',
+        'tiktok_shop_product_id' => 'KNEE-PROD-A',
+        'tiktok_shop_sku_id' => 'KNEE-SKU-A',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+    ]);
+    ItemMarketplaceLink::query()->create([
+        'item_id' => $item->id,
+        'channel' => 'tiktok',
+        'shop_ref' => '32327',
+        'tiktok_shop_product_id' => 'KNEE-PROD-B',
+        'tiktok_shop_sku_id' => 'KNEE-SKU-B',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => $orderRef,
+        'shop_ref' => '32327',
+        'order_status' => 'AWAITING_COLLECTION',
+        'shipping_agent' => 'JNE Express',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]);
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => 'tiktok',
+        'order_ref' => $orderRef,
+        'shop_ref' => '32327',
+        'idempotency_key' => 'knee-export-dual',
+        'received_at' => now(),
+        'payload' => [
+            'data' => [
+                'order_id' => $orderRef,
+                'line_items' => [
+                    [
+                        'seller_sku' => 'KNEESUPPORT-22-BLACK-XL',
+                        'quantity' => 1,
+                        'product_id' => 'KNEE-PROD-A',
+                        'sku_id' => 'KNEE-SKU-A',
+                    ],
+                    [
+                        'seller_sku' => 'KNEESUPPORT-22-BLACK-XL',
+                        'quantity' => 1,
+                        'product_id' => 'KNEE-PROD-B',
+                        'sku_id' => 'KNEE-SKU-B',
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    $body = $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.export-siap-proses', [
+            'view' => 'orders',
+            'invoice' => $orderRef,
+        ]))
+        ->assertOk()
+        ->streamedContent();
+
+    expect($body)->toContain('588008159969510851,KNEESUPPORT-22-BLACK-XL,2,JNE Express');
 });
 
 it('exports unprocessed bucket when ops_bucket unprocessed is in the query', function () {
