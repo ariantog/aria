@@ -72,6 +72,40 @@ class OmnichannelReturnPartialPrefillService
     }
 
     /**
+     * Order detail entry: SELL must exist; marketplace return gate is not required.
+     */
+    public function rejectReasonForOrderDetailEntry(MarketplaceChannelOrder $order): ?string
+    {
+        if (! $this->eligibility->passesChannelAllowlist($order)) {
+            return 'Channel tidak diizinkan untuk native return.';
+        }
+        if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
+            return 'Gudang Aria belum dipetakan.';
+        }
+
+        $canonicalSellInvoice = $this->eligibility->resolveSellInvoice($order);
+        if (! $this->returnPostGuard->linkedSellExistsForOrder($order, $canonicalSellInvoice)) {
+            return 'Invoice jual tidak ditemukan.';
+        }
+
+        if ((int) ($order->posted_return_transaction_id ?? 0) > 0) {
+            return 'Transaksi retur sudah ada.';
+        }
+
+        $customerId = $this->customerResolver->customerIdForOrder($order);
+        if ($customerId <= 0) {
+            return 'Customer channel tidak ditemukan untuk gudang.';
+        }
+
+        $matched = $this->resolveMatchedItems($order);
+        if ($matched['error'] !== null) {
+            return $matched['error'];
+        }
+
+        return null;
+    }
+
+    /**
      * Partial manual entry blocks only when this native row is already posted — not when another
      * RETURN exists on the linked sell (ops remove lines in the form).
      */
@@ -111,9 +145,11 @@ class OmnichannelReturnPartialPrefillService
     /**
      * @return array{success: bool, message: string, prefill?: array<string, mixed>}
      */
-    public function build(MarketplaceChannelOrder $order): array
+    public function build(MarketplaceChannelOrder $order, bool $fromOrderDetail = false): array
     {
-        $reject = $this->rejectReason($order);
+        $reject = $fromOrderDetail
+            ? $this->rejectReasonForOrderDetailEntry($order)
+            : $this->rejectReason($order);
         if ($reject !== null) {
             return ['success' => false, 'message' => $reject];
         }

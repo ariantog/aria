@@ -192,6 +192,9 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/orders/{channel}/{orderRef}/create-manual-sell', [App\Http\Controllers\OmnichannelOrdersController::class, 'createManualSell'])
         ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
         ->name('omnichannel.orders.create-manual-sell');
+    Route::post('omnichannel/orders/{channel}/{orderRef}/create-partial-return', [App\Http\Controllers\OmnichannelOrdersController::class, 'createPartialReturn'])
+        ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
+        ->name('omnichannel.orders.create-partial-return');
     Route::post('omnichannel/orders/{channel}/{orderRef}/refresh-post-sell-status', [App\Http\Controllers\OmnichannelOrdersController::class, 'refreshPostSellStatus'])
         ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
         ->name('omnichannel.orders.refresh-post-sell-status');

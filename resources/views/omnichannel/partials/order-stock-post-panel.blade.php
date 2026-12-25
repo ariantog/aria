@@ -349,8 +349,24 @@ $canMarkFinished = $canMarkFinished ?? false;
         @elseif(!empty($manualPost['manual_sell_entry_block']))
         <p class="mt-2 text-[10px] text-amber-800" data-testid="omnichannel-manual-sell-entry-block">{{ $manualPost['manual_sell_entry_block'] }}</p>
         @endif
+        @if(!empty($manualPost['can_partial_return_entry']) && !empty($manualPost['partial_return_entry_url']))
+        <form method="POST"
+              action="{{ $manualPost['partial_return_entry_url'] }}"
+              class="mt-2"
+              onsubmit="return confirm('Buka form RETURN partial (RT-invoice sell) dengan qty bisa diedit?')">
+            @csrf
+            <button type="submit"
+                    class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-violet-700 bg-white px-4 text-[11px] font-medium text-violet-800 hover:bg-violet-50"
+                    data-testid="omnichannel-partial-return-entry">
+                Buat RETURN partial
+            </button>
+        </form>
+        <p class="mt-1 text-[10px] text-gray-600">Contoh: customer beli 2pc sama SKU, retur 1pc — ubah qty di form transaksi.</p>
+        @elseif(filled($manualPost['partial_return_entry_block'] ?? null))
+        <p class="mt-2 text-[10px] text-violet-900/80" data-testid="omnichannel-partial-return-entry-block">{{ $manualPost['partial_return_entry_block'] }}</p>
+        @endif
     </div>
-    @elseif(is_array($manualPost) && (!empty($manualPost['can_manual_sell_entry']) || filled($manualPost['manual_sell_entry_block'] ?? null)))
+    @elseif(is_array($manualPost) && (!empty($manualPost['can_manual_sell_entry']) || filled($manualPost['manual_sell_entry_block'] ?? null) || !empty($manualPost['can_partial_return_entry']) || filled($manualPost['partial_return_entry_block'] ?? null)))
     <div class="rounded-xl border border-gray-200 bg-white p-3 shadow-sm dark:border-gray-700 dark:bg-gray-800/50"
          data-testid="omnichannel-order-manual-sell-entry-only">
         <h3 class="text-xs font-semibold uppercase tracking-wide text-gray-500">Stok &amp; SELL manual</h3>
@@ -369,7 +385,38 @@ $canMarkFinished = $canMarkFinished ?? false;
         @elseif(filled($manualPost['manual_sell_entry_block'] ?? null))
         <p class="mt-2 text-[11px] text-amber-800" data-testid="omnichannel-manual-sell-entry-block">{{ $manualPost['manual_sell_entry_block'] }}</p>
         @endif
+        @if(!empty($manualPost['can_partial_return_entry']) && !empty($manualPost['partial_return_entry_url']))
+        <form method="POST" action="{{ $manualPost['partial_return_entry_url'] }}" class="mt-2">
+            @csrf
+            <button type="submit"
+                    class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-violet-700 bg-violet-50 px-4 text-[11px] font-medium text-violet-900 hover:bg-violet-100"
+                    data-testid="omnichannel-partial-return-entry">
+                Buat RETURN partial
+            </button>
+        </form>
+        @endif
     </div>
+    @endif
+</div>
+@elseif(is_array($manualPost) && (!empty($manualPost['can_partial_return_entry']) || filled($manualPost['partial_return_entry_block'] ?? null)))
+<div class="rounded-xl border border-violet-200 bg-violet-50/40 p-3 shadow-sm dark:border-violet-900/40 dark:bg-violet-950/20"
+     data-testid="omnichannel-order-partial-return-entry-only">
+    <h3 class="text-xs font-semibold uppercase tracking-wide text-violet-900/80">RETURN partial</h3>
+    @if(!empty($manualPost['can_partial_return_entry']) && !empty($manualPost['partial_return_entry_url']))
+    <form method="POST"
+          action="{{ $manualPost['partial_return_entry_url'] }}"
+          class="mt-2"
+          onsubmit="return confirm('Buka form RETURN partial (RT-invoice sell) dengan qty bisa diedit?')">
+        @csrf
+        <button type="submit"
+                class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-violet-700 bg-white px-4 text-[11px] font-medium text-violet-800 hover:bg-violet-50"
+                data-testid="omnichannel-partial-return-entry">
+            Buat RETURN partial
+        </button>
+    </form>
+    <p class="mt-1 text-[10px] text-gray-600">Contoh: customer beli 2pc sama SKU, retur 1pc — ubah qty di form transaksi.</p>
+    @elseif(filled($manualPost['partial_return_entry_block'] ?? null))
+    <p class="mt-2 text-[10px] text-violet-900/80" data-testid="omnichannel-partial-return-entry-block">{{ $manualPost['partial_return_entry_block'] }}</p>
     @endif
 </div>
 @endif
