@@ -372,7 +372,9 @@ it('verify posts one return unit when marketplace return json reports one of two
         'line_summary' => [
             'lines' => [[
                 'sku' => 'PARTIAL-SAME-SKU',
-                'qty' => 1,
+                'qty' => 2,
+                'tiktok_shop_product_id' => 'RET-PROD',
+                'tiktok_shop_sku_id' => 'RET-SKU',
             ]],
         ],
         'last_event_at' => now(),
@@ -474,7 +476,9 @@ it('partial prefill uses marketplace return qty one when sell had two of same sk
         'line_summary' => [
             'lines' => [[
                 'sku' => 'PARTIAL-PREFILL-SKU',
-                'qty' => 1,
+                'qty' => 2,
+                'tiktok_shop_product_id' => 'PREFILL-PROD',
+                'tiktok_shop_sku_id' => 'PREFILL-SKU',
             ]],
         ],
         'last_event_at' => now(),

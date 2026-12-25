@@ -27,17 +27,20 @@ class OmnichannelPostSellLineResolver
     /**
      * @return list<array<string, mixed>>
      */
-    public function linesForOrder(MarketplaceChannelOrder $order, bool $allowLiveMarketplaceApi = true): array
-    {
+    public function linesForOrder(
+        MarketplaceChannelOrder $order,
+        bool $allowLiveMarketplaceApi = true,
+        bool $includeOnOrderFallbacks = true,
+    ): array {
         $channel = strtolower((string) $order->channel);
         $orderRef = trim((string) $order->order_ref);
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-            return $this->linesForShopee($orderRef);
+            return $this->linesForShopee($orderRef, $includeOnOrderFallbacks);
         }
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            return $this->linesForTikTok($order, $allowLiveMarketplaceApi);
+            return $this->linesForTikTok($order, $allowLiveMarketplaceApi, $includeOnOrderFallbacks);
         }
 
         return [];
@@ -46,15 +49,21 @@ class OmnichannelPostSellLineResolver
     /**
      * Shadow / webhook / reservation only — no live TikTok or Shopee API.
      */
-    public function persistedLinesForOrder(MarketplaceChannelOrder $order): array
-    {
-        return $this->linesForOrder($order, allowLiveMarketplaceApi: false);
+    public function persistedLinesForOrder(
+        MarketplaceChannelOrder $order,
+        bool $includeOnOrderFallbacks = true,
+    ): array {
+        return $this->linesForOrder(
+            $order,
+            allowLiveMarketplaceApi: false,
+            includeOnOrderFallbacks: $includeOnOrderFallbacks,
+        );
     }
 
     /**
      * @return list<array{sku: string, qty: float, amount: float|null}>
      */
-    private function linesForShopee(string $orderRef): array
+    private function linesForShopee(string $orderRef, bool $includeOnOrderFallbacks = true): array
     {
         $merged = [];
 
@@ -77,7 +86,9 @@ class OmnichannelPostSellLineResolver
             }
         }
         $channel = MarketplaceWebhookRecorder::CHANNEL_SHOPEE;
-        $this->mergeMarketplaceQtyFallbacksWhenNoMarketplaceLines($merged, $channel, $orderRef);
+        if ($includeOnOrderFallbacks) {
+            $this->mergeMarketplaceQtyFallbacksWhenNoMarketplaceLines($merged, $channel, $orderRef);
+        }
 
         if ($merged === []) {
             return [];
@@ -91,8 +102,11 @@ class OmnichannelPostSellLineResolver
     /**
      * @return list<array{sku: string, qty: float, amount: float|null}>
      */
-    private function linesForTikTok(MarketplaceChannelOrder $order, bool $allowLiveMarketplaceApi): array
-    {
+    private function linesForTikTok(
+        MarketplaceChannelOrder $order,
+        bool $allowLiveMarketplaceApi,
+        bool $includeOnOrderFallbacks = true,
+    ): array {
         $channel = MarketplaceWebhookRecorder::CHANNEL_TIKTOK;
         $orderRef = (string) $order->order_ref;
 
@@ -119,7 +133,9 @@ class OmnichannelPostSellLineResolver
             $this->mergePostSellLines($merged, $this->linesFromTikTokOrderDetail($order), $channel);
         }
 
-        $this->mergeMarketplaceQtyFallbacksWhenNoMarketplaceLines($merged, $channel, $orderRef);
+        if ($includeOnOrderFallbacks) {
+            $this->mergeMarketplaceQtyFallbacksWhenNoMarketplaceLines($merged, $channel, $orderRef);
+        }
 
         if ($merged === []) {
             return [];

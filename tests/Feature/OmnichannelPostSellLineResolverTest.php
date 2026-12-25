@@ -677,3 +677,65 @@ it('clears shopee line block after shadow detail is persisted with item_list', f
 
     expect($order->post_sell_block_reason)->toBeNull();
 });
+
+it('unions zero-json pending_lines and on_order reservations without duplicating same linked item', function () {
+    if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
+        Artisan::call('migrate', ['--force' => true]);
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $itemA = Item::factory()->create([
+        'code' => 'ZERO-JSON-DEDUPE-A',
+        'tiktok_shop_product_id' => 'ZJ-PROD-A',
+        'tiktok_shop_sku_id' => 'ZJ-SKU-A',
+    ]);
+
+    $orderRef = '587999000111222333';
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'commerce_platform' => 'TOKOPEDIA',
+        'order_ref' => $orderRef,
+        'shop_ref' => '7023563899186267906',
+        'order_status' => 'AWAITING_COLLECTION',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]));
+
+    // Both tables hold a row for ZJ-PROD-A / itemA (qty 1), plus a second open pending SKU B (qty 2).
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $itemA->id,
+        'qty' => 1,
+    ]);
+
+    MarketplaceOnOrderPendingLine::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'aria_warehouse_id' => $warehouse->id,
+        'tiktok_shop_product_id' => 'ZJ-PROD-A',
+        'tiktok_shop_sku_id' => 'ZJ-SKU-A',
+        'seller_sku' => 'LEGACY-SELLER-A',
+        'qty' => 1,
+    ]);
+
+    MarketplaceOnOrderPendingLine::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'aria_warehouse_id' => $warehouse->id,
+        'tiktok_shop_product_id' => 'ZJ-PROD-B',
+        'tiktok_shop_sku_id' => 'ZJ-SKU-B',
+        'seller_sku' => 'UNLINKED-B',
+        'qty' => 2,
+    ]);
+
+    $lines = app(OmnichannelPostSellLineResolver::class)->persistedLinesForOrder($order);
+    expect($lines)->toHaveCount(2);
+
+    $byProduct = collect($lines)->keyBy('tiktok_shop_product_id');
+    expect((float) ($byProduct->get('ZJ-PROD-A')['qty'] ?? 0))->toBe(1.0)
+        ->and((float) ($byProduct->get('ZJ-PROD-B')['qty'] ?? 0))->toBe(2.0);
+});

@@ -269,6 +269,11 @@ class OmnichannelOnOrderPendingLineService
         $pending->item_id = $itemId > 0 ? $itemId : null;
         $pending->resolved_at = now();
         $pending->save();
+
+        $this->workflowResolver->refreshByOrderRef(
+            (string) $pending->channel,
+            (string) $pending->order_ref,
+        );
     }
 
     /**

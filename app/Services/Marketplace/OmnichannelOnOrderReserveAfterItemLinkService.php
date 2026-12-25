@@ -64,11 +64,11 @@ class OmnichannelOnOrderReserveAfterItemLinkService
             foreach ($orders as $order) {
                 if ($this->reserveForOrderIfEligible($order)) {
                     $reservedOrderCount++;
-                    $this->workflowResolver->refreshByOrderRef(
-                        (string) $order->channel,
-                        (string) $order->order_ref,
-                    );
                 }
+                $this->workflowResolver->refreshByOrderRef(
+                    (string) $order->channel,
+                    (string) $order->order_ref,
+                );
             }
         });
 

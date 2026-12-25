@@ -54,7 +54,10 @@ class OmnichannelReturnPartialPrefillService
             return 'Invoice jual tidak ditemukan.';
         }
 
-        if ((int) ($order->posted_return_transaction_id ?? 0) > 0) {
+        $linkedSellInvoice = $this->eligibility->resolveLinkedSellInvoice($order);
+        $returnInvoice = $this->returnPostGuard->resolveReturnInvoice($linkedSellInvoice);
+        if ((int) ($order->posted_return_transaction_id ?? 0) > 0
+            || $this->returnPostGuard->shouldSkipNativeReturnPost($order, $linkedSellInvoice, $returnInvoice)) {
             return 'Transaksi retur sudah ada.';
         }
 
@@ -88,7 +91,10 @@ class OmnichannelReturnPartialPrefillService
             return 'Invoice jual tidak ditemukan.';
         }
 
-        if ((int) ($order->posted_return_transaction_id ?? 0) > 0) {
+        $linkedSellInvoice = $this->eligibility->resolveLinkedSellInvoice($order);
+        $returnInvoice = $this->returnPostGuard->resolveReturnInvoice($linkedSellInvoice);
+        if ((int) ($order->posted_return_transaction_id ?? 0) > 0
+            || $this->returnPostGuard->shouldSkipNativeReturnPost($order, $linkedSellInvoice, $returnInvoice)) {
             return 'Transaksi retur sudah ada.';
         }
 
@@ -270,10 +276,18 @@ class OmnichannelReturnPartialPrefillService
         $rawLines = $this->lineResolver->linesForOrder($order);
         if ($rawLines !== []) {
             $matched = $this->itemMatcher->match((string) $order->channel, $rawLines, (string) ($order->shop_ref ?? ''));
+            if ($matched['error'] !== null) {
+                return $matched;
+            }
+
+            $aligned = $this->returnQtyAligner->alignMatchedItems($order, $matched['items']);
+            if ($aligned === []) {
+                return ['error' => 'Tidak ada baris item retur yang cocok.', 'items' => []];
+            }
 
             return [
-                'error' => $matched['error'],
-                'items' => $this->returnQtyAligner->alignMatchedItems($order, $matched['items']),
+                'error' => null,
+                'items' => $aligned,
             ];
         }
 
@@ -311,8 +325,6 @@ class OmnichannelReturnPartialPrefillService
             return ['error' => 'Baris item tidak ditemukan (shadow/reservasi).', 'items' => []];
         }
 
-        $returnQtyBySku = $this->returnQtyAligner->quantityOverlayBySku($order);
-
         $itemIds = $details->pluck('item_id')->map(fn ($id) => (int) $id)->filter(fn (int $id) => $id > 0)->unique()->values()->all();
         /** @var \Illuminate\Support\Collection<int, Item> $itemsById */
         $itemsById = Item::query()
@@ -328,27 +340,24 @@ class OmnichannelReturnPartialPrefillService
                 continue;
             }
 
-            $sku = strtoupper(trim((string) $item->code));
             $sellQty = abs((float) $detail->quantity);
-            $qty = $returnQtyBySku[$sku] ?? $sellQty;
-            if ($qty <= 0) {
+            if ($sellQty <= 0) {
                 continue;
             }
 
-            $detailQty = abs((float) $detail->quantity);
-            $unit = $detailQty > 0
-                ? abs((float) $detail->total) / $detailQty
-                : abs((float) $detail->price);
-            $lineSubtotal = round($unit * $qty, 2);
+            $unit = abs((float) $detail->total) / $sellQty;
+            $lineSubtotal = round($unit * $sellQty, 2);
 
             $items[] = [
                 'itemId' => $itemId,
                 'code' => (string) $item->code,
-                'quantity' => $qty,
+                'quantity' => $sellQty,
                 'price' => $unit,
                 'subtotal' => $lineSubtotal,
             ];
         }
+
+        $items = $this->returnQtyAligner->alignMatchedItems($order, $items);
 
         if ($items === []) {
             return ['error' => 'Baris item tidak ditemukan (shadow/reservasi).', 'items' => []];
@@ -356,5 +365,4 @@ class OmnichannelReturnPartialPrefillService
 
         return ['error' => null, 'items' => $items];
     }
-
 }

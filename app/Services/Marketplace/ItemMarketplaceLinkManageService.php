@@ -120,13 +120,25 @@ class ItemMarketplaceLinkManageService
         }
 
         $channel = (string) $row->channel;
+        $removedPair = $channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
+            ? [[
+                'shopee_item_id' => (int) $row->shopee_item_id,
+                'shopee_model_id' => (int) $row->shopee_model_id,
+            ]]
+            : [[
+                'tiktok_shop_product_id' => (string) $row->tiktok_shop_product_id,
+                'tiktok_shop_sku_id' => (string) $row->tiktok_shop_sku_id,
+            ]];
+
         $row->delete();
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
             $this->syncPrimaryShopeeColumns($item);
+            $this->postSellFlagsRefresher->refreshOrdersAffectedByRemovedLinks($item, $channel, $removedPair);
             $this->refreshShopeeFlags($item);
         } elseif ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
             $this->syncPrimaryTikTokColumns($item);
+            $this->postSellFlagsRefresher->refreshOrdersAffectedByRemovedLinks($item, $channel, $removedPair);
             $this->refreshTikTokFlags($item);
         }
 

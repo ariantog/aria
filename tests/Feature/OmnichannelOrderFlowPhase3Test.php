@@ -253,3 +253,150 @@ it('does not push cross-channel listing sync when settings toggle is off', funct
         'ORDER-LISTING-OFF',
     );
 });
+
+it('clears shopee unlinked_item error_status on ready_to_ship order without shadow when item is linked', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'workflow_status')) {
+        test()->markTestSkipped('workflow_status missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    seedNativeShopCustomerMapping(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        '76610113',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
+    $orderRef = 'SHOPEE-RTS-LINK-CLEAR-P3';
+    $now = now();
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '76610113',
+        'order_status' => 'READY_TO_SHIP',
+        'aria_warehouse_id' => $warehouse->id,
+        'awb_document_ready_at' => $now,
+        'awb_printed_at' => $now,
+        'awb_scanned_at' => $now,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+    ]);
+
+    app(\App\Services\Marketplace\OmnichannelOnOrderPendingLineService::class)->queueUnlinkedLine(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        $orderRef,
+        $warehouse->id,
+        ['sku' => 'SHP-LATE-LINK', 'qty' => 1, 'shopee_item_id' => 7711001, 'shopee_model_id' => 7711002],
+    );
+
+    $order->refresh();
+    expect($order->workflow_status)->toBe(MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP)
+        ->and($order->error_status)->toBe(MarketplaceChannelOrderWorkflowStatus::ERROR_UNLINKED_ITEM);
+
+    $item = Item::factory()->create(['code' => 'SHP-LATE-LINK']);
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 5,
+        'on_order' => 0,
+    ]);
+
+    $created = app(\App\Services\Marketplace\ItemMarketplaceLinkManageService::class)->createShopeeLink(
+        $item,
+        7711001,
+        7711002,
+    );
+    expect($created['ok'])->toBeTrue();
+
+    $order->refresh();
+    expect($order->workflow_status)->toBe(MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP)
+        ->and($order->error_status)->toBeNull()
+        ->and($order->error_message)->toBeNull();
+});
+
+it('releases wrong item on_order and restores unlinked_item error when link is deleted and remapped before post', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'workflow_status')) {
+        test()->markTestSkipped('workflow_status missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    seedNativeShopCustomerMapping(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        '76610113',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
+    $wrongItem = Item::factory()->create(['code' => 'WRONG-LINK-SKU']);
+    $rightItem = Item::factory()->create(['code' => 'RIGHT-LINK-SKU']);
+    foreach ([$wrongItem, $rightItem] as $it) {
+        WarehouseItem::create([
+            'warehouse_id' => $warehouse->id,
+            'item_id' => $it->id,
+            'quantity' => 10,
+            'on_order' => 0,
+        ]);
+    }
+
+    $linkManage = app(\App\Services\Marketplace\ItemMarketplaceLinkManageService::class);
+    $firstLink = $linkManage->createShopeeLink($wrongItem, 8812001, 8812002);
+    expect($firstLink['ok'])->toBeTrue();
+
+    $orderRef = 'SHOPEE-REMAP-LINK-P3';
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '76610113',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 76610113,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [[
+                'sku' => 'MP-SELLER-SKU',
+                'qty' => 2,
+                'shopee_item_id' => 8812001,
+                'shopee_model_id' => 8812002,
+            ]],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    app(\App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator::class)->applyLines(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        $orderRef,
+        $warehouse->id,
+        [['sku' => 'MP-SELLER-SKU', 'qty' => 2, 'shopee_item_id' => 8812001, 'shopee_model_id' => 8812002]],
+    );
+
+    expect((float) WarehouseItem::query()->where('item_id', $wrongItem->id)->value('on_order'))->toBe(2.0);
+
+    // Delete link on wrong item -> releases wrong item on_order, queues pending line, sets error_status = unlinked_item.
+    $deleted = $linkManage->deleteLink($wrongItem->fresh(), (int) $firstLink['link_id']);
+    expect($deleted['ok'])->toBeTrue();
+
+    $order->refresh();
+    expect((float) WarehouseItem::query()->where('item_id', $wrongItem->id)->value('on_order'))->toBe(0.0)
+        ->and(MarketplaceOnOrderReservation::query()->where('order_ref', $orderRef)->where('item_id', $wrongItem->id)->count())->toBe(0)
+        ->and(MarketplaceOnOrderPendingLine::query()->where('order_ref', $orderRef)->whereNull('resolved_at')->count())->toBe(1)
+        ->and($order->error_status)->toBe(MarketplaceChannelOrderWorkflowStatus::ERROR_UNLINKED_ITEM);
+
+    // Link onto right item -> reserves on_order on right item and clears error_status.
+    $remapped = $linkManage->createShopeeLink($rightItem->fresh(), 8812001, 8812002);
+    expect($remapped['ok'])->toBeTrue();
+
+    $order->refresh();
+    expect((float) WarehouseItem::query()->where('item_id', $rightItem->id)->value('on_order'))->toBe(2.0)
+        ->and((float) WarehouseItem::query()->where('item_id', $wrongItem->id)->value('on_order'))->toBe(0.0)
+        ->and($order->error_status)->toBeNull();
+});

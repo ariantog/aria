@@ -5,6 +5,7 @@ namespace App\Services\Marketplace;
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderPendingLine;
+use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWebhookEvent;
 use Illuminate\Database\Eloquent\Builder;
@@ -105,6 +106,78 @@ class OmnichannelPostSellOrderFlagsRefresher
     }
 
     /**
+     * Reconcile unposted reservations, pending lines, and order error/post-sell flags after link removal.
+     *
+     * @param  list<array<string, mixed>>  $removedPairs
+     */
+    public function refreshOrdersAffectedByRemovedLinks(Item $item, string $channel, array $removedPairs = []): int
+    {
+        $channel = strtolower(trim($channel));
+        if (! in_array($channel, [
+            MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        ], true)) {
+            return 0;
+        }
+
+        $refs = [];
+        if (Schema::hasTable('marketplace_on_order_reservations')) {
+            $refs = array_merge(
+                $refs,
+                DB::table('marketplace_on_order_reservations')
+                    ->where('channel', $channel)
+                    ->where('item_id', (int) $item->id)
+                    ->pluck('order_ref')
+                    ->map(static fn ($v) => trim((string) $v))
+                    ->filter(static fn (string $v) => $v !== '')
+                    ->all(),
+            );
+        }
+
+        foreach ($removedPairs as $pair) {
+            if (! is_array($pair)) {
+                continue;
+            }
+            if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+                $shopeeItemId = (int) ($pair['shopee_item_id'] ?? 0);
+                $shopeeModelId = (int) ($pair['shopee_model_id'] ?? 0);
+                if ($shopeeItemId > 0 && $shopeeModelId > 0) {
+                    $refs = array_merge(
+                        $refs,
+                        $this->shadowOrderRefsForShopeePair($shopeeItemId, $shopeeModelId),
+                        $this->pendingLineOrderRefsForShopeePair($shopeeItemId, $shopeeModelId),
+                        $this->webhookOrderRefsForShopeePair($shopeeItemId, $shopeeModelId),
+                    );
+                }
+            } else {
+                $productId = trim((string) ($pair['tiktok_shop_product_id'] ?? ''));
+                $skuId = trim((string) ($pair['tiktok_shop_sku_id'] ?? ''));
+                if ($productId !== '' && $skuId !== '') {
+                    $refs = array_merge(
+                        $refs,
+                        $this->shadowOrderRefsForTikTokPair($productId, $skuId),
+                        $this->pendingLineOrderRefsForTikTokPair($productId, $skuId),
+                        $this->webhookOrderRefsForTikTokPair($productId, $skuId),
+                    );
+                }
+            }
+        }
+
+        $refs = array_values(array_unique(array_filter($refs, static fn (string $v) => $v !== '')));
+        if ($refs === []) {
+            return 0;
+        }
+
+        $this->reconcileUnpostedOrdersAfterLinkRemoval($item, $channel, $refs, $removedPairs);
+
+        if (! $this->postSellFlags->columnsReady()) {
+            return 0;
+        }
+
+        return $this->refreshOrdersByRefs($refs, $channel);
+    }
+
+    /**
      * @param  list<string>  $orderRefs
      */
     private function refreshOrdersByRefs(array $orderRefs, ?string $channel = null): int
@@ -163,7 +236,13 @@ class OmnichannelPostSellOrderFlagsRefresher
                 $shopeeItemId = (int) ($pair['shopee_item_id'] ?? 0);
                 $shopeeModelId = (int) ($pair['shopee_model_id'] ?? 0);
                 if ($shopeeItemId > 0 && $shopeeModelId > 0) {
-                    $refs = array_merge($refs, $this->shadowOrderRefsForShopeePair($shopeeItemId, $shopeeModelId));
+                    $refs = array_merge(
+                        $refs,
+                        $this->shadowOrderRefsForShopeePair($shopeeItemId, $shopeeModelId),
+                        $this->pendingLineOrderRefsForShopeePair($shopeeItemId, $shopeeModelId),
+                        $this->webhookOrderRefsForShopeePair($shopeeItemId, $shopeeModelId),
+                        $this->channelOrderRefsWithStaleShopeeLinkBlock($shopeeItemId, $shopeeModelId),
+                    );
                 }
             }
         }
@@ -234,6 +313,260 @@ class OmnichannelPostSellOrderFlagsRefresher
     /**
      * @return list<string>
      */
+    private function pendingLineOrderRefsForShopeePair(int $shopeeItemId, int $shopeeModelId): array
+    {
+        if (! Schema::hasTable('marketplace_on_order_pending_lines') || $shopeeItemId <= 0 || $shopeeModelId <= 0) {
+            return [];
+        }
+
+        return MarketplaceOnOrderPendingLine::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('shopee_item_id', $shopeeItemId)
+            ->where('shopee_model_id', $shopeeModelId)
+            ->pluck('order_ref')
+            ->map(static fn ($v) => trim((string) $v))
+            ->filter(static fn (string $v) => $v !== '')
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function webhookOrderRefsForShopeePair(int $shopeeItemId, int $shopeeModelId): array
+    {
+        if (! Schema::hasTable('marketplace_webhook_events') || $shopeeItemId <= 0 || $shopeeModelId <= 0) {
+            return [];
+        }
+
+        $earliest = $this->statsScope->earliestRollingAnchor();
+        $itemNeedles = [
+            '"item_id":'.$shopeeItemId,
+            '"item_id": '.$shopeeItemId,
+            '"shopee_item_id":'.$shopeeItemId,
+            '"shopee_item_id": '.$shopeeItemId,
+        ];
+        $modelNeedles = [
+            '"model_id":'.$shopeeModelId,
+            '"model_id": '.$shopeeModelId,
+            '"shopee_model_id":'.$shopeeModelId,
+            '"shopee_model_id": '.$shopeeModelId,
+        ];
+
+        return MarketplaceWebhookEvent::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('received_at', '>=', $earliest)
+            ->where(function ($builder) use ($itemNeedles): void {
+                foreach ($itemNeedles as $needle) {
+                    $builder->orWhere('payload', 'like', '%'.$needle.'%');
+                }
+            })
+            ->where(function ($builder) use ($modelNeedles): void {
+                foreach ($modelNeedles as $needle) {
+                    $builder->orWhere('payload', 'like', '%'.$needle.'%');
+                }
+            })
+            ->pluck('order_ref')
+            ->map(static fn ($v) => trim((string) $v))
+            ->filter(static fn (string $v) => $v !== '')
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function channelOrderRefsWithStaleShopeeLinkBlock(int $shopeeItemId, int $shopeeModelId): array
+    {
+        if (! $this->postSellFlags->blockReasonColumnReady() || ($shopeeItemId <= 0 && $shopeeModelId <= 0)) {
+            return [];
+        }
+
+        $needle = $shopeeModelId > 0 ? (string) $shopeeModelId : (string) $shopeeItemId;
+
+        return $this->postSellCandidateQuery()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('post_sell_block_reason', 'like', '%'.addcslashes($needle, '%_\\').'%')
+            ->pluck('order_ref')
+            ->map(static fn ($v) => trim((string) $v))
+            ->filter(static fn (string $v) => $v !== '')
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @param  list<string>  $orderRefs
+     * @param  list<array<string, mixed>>  $removedPairs
+     */
+    private function reconcileUnpostedOrdersAfterLinkRemoval(
+        Item $item,
+        string $channel,
+        array $orderRefs,
+        array $removedPairs,
+    ): void {
+        if (! Schema::hasTable('marketplace_channel_orders') || $orderRefs === []) {
+            return;
+        }
+
+        $lineResolver = app(OmnichannelPostSellLineResolver::class);
+        $itemMatcher = app(OmnichannelPostSellItemMatcher::class);
+        $reserveEligibility = app(MarketplaceOnOrderReserveEligibility::class);
+        $ledgerSync = app(MarketplaceOnOrderLedgerSync::class);
+        $workflowResolver = app(MarketplaceChannelOrderWorkflowResolver::class);
+        $itemStillHasChannelLinks = $channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
+            ? $this->marketplaceLinkResolver->shopeePairsForItem($item) !== []
+            : $this->marketplaceLinkResolver->tiktokPairsForItem($item) !== [];
+
+        $query = MarketplaceChannelOrder::query()
+            ->where('channel', $channel)
+            ->whereIn('order_ref', $orderRefs);
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
+            $query->where(function ($q): void {
+                $q->whereNull('posted_transaction_id')->orWhere('posted_transaction_id', '<=', 0);
+            });
+        }
+
+        $query->orderBy('id')->chunkById(50, function ($orders) use (
+            $item,
+            $channel,
+            $removedPairs,
+            $lineResolver,
+            $itemMatcher,
+            $reserveEligibility,
+            $ledgerSync,
+            $workflowResolver,
+            $itemStillHasChannelLinks,
+        ): void {
+            /** @var MarketplaceChannelOrder $order */
+            foreach ($orders as $order) {
+                $orderRef = (string) $order->order_ref;
+                $reopenedPending = $this->reopenResolvedPendingLinesForRemovedPairs(
+                    $channel,
+                    $orderRef,
+                    (int) $item->id,
+                    $removedPairs,
+                    $itemMatcher,
+                );
+
+                $jsonLines = $lineResolver->persistedLinesForOrder($order, includeOnOrderFallbacks: false);
+
+                if (Schema::hasTable('marketplace_on_order_reservations')) {
+                    $reservations = MarketplaceOnOrderReservation::query()
+                        ->where('channel', $channel)
+                        ->where('order_ref', $orderRef)
+                        ->where('item_id', (int) $item->id)
+                        ->get();
+
+                    if ($reservations->isNotEmpty()) {
+                        $remainingQty = null;
+                        if ($jsonLines !== []) {
+                            $remainingQty = 0.0;
+                            foreach ($jsonLines as $line) {
+                                $resolved = $itemMatcher->resolveItemForOnOrderReservation($channel, $line);
+                                if ($resolved !== null && (int) $resolved->id === (int) $item->id) {
+                                    $remainingQty += (float) ($line['qty'] ?? 0);
+                                }
+                            }
+                        } elseif ($reopenedPending || ! $itemStillHasChannelLinks) {
+                            $remainingQty = 0.0;
+                        }
+
+                        if ($remainingQty !== null) {
+                            foreach ($reservations as $reservation) {
+                                $whId = (int) $reservation->warehouse_id;
+                                if ($remainingQty <= 0) {
+                                    $reservation->delete();
+                                } else {
+                                    $reservation->update(['qty' => $remainingQty]);
+                                }
+                                if ($whId > 0 && $ledgerSync->ready()) {
+                                    $ledgerSync->syncPair($whId, (int) $item->id);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                $whId = (int) ($order->aria_warehouse_id ?? 0);
+                if ($whId > 0 && $jsonLines !== [] && $reserveEligibility->shouldReserve($order)) {
+                    if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+                        app(ShopeePushWebhookOnOrderApplicator::class)->applyLines($channel, $orderRef, $whId, $jsonLines);
+                    } else {
+                        app(TikTokShopWebhookOnOrderApplicator::class)->applyLines($channel, $orderRef, $whId, $jsonLines);
+                    }
+                }
+
+                $workflowResolver->refreshOrder($order->fresh() ?? $order);
+            }
+        });
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $removedPairs
+     */
+    private function reopenResolvedPendingLinesForRemovedPairs(
+        string $channel,
+        string $orderRef,
+        int $itemId,
+        array $removedPairs,
+        OmnichannelPostSellItemMatcher $itemMatcher,
+    ): bool {
+        if (! Schema::hasTable('marketplace_on_order_pending_lines') || $removedPairs === []) {
+            return false;
+        }
+
+        $reopened = false;
+        foreach ($removedPairs as $pair) {
+            $query = MarketplaceOnOrderPendingLine::query()
+                ->where('channel', $channel)
+                ->where('order_ref', $orderRef)
+                ->whereNotNull('resolved_at');
+
+            if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+                $shopeeItemId = (int) ($pair['shopee_item_id'] ?? 0);
+                $shopeeModelId = (int) ($pair['shopee_model_id'] ?? 0);
+                if ($shopeeItemId <= 0 || $shopeeModelId <= 0) {
+                    continue;
+                }
+                $query->where('shopee_item_id', $shopeeItemId)->where('shopee_model_id', $shopeeModelId);
+            } else {
+                $productId = trim((string) ($pair['tiktok_shop_product_id'] ?? ''));
+                $skuId = trim((string) ($pair['tiktok_shop_sku_id'] ?? ''));
+                if ($productId === '' || $skuId === '') {
+                    continue;
+                }
+                $query->where('tiktok_shop_product_id', $productId)->where('tiktok_shop_sku_id', $skuId);
+            }
+
+            foreach ($query->get() as $pending) {
+                if ($pending->item_id !== null && (int) $pending->item_id !== $itemId) {
+                    continue;
+                }
+                $probeLine = [
+                    'sku' => (string) $pending->seller_sku,
+                    'qty' => (float) $pending->qty,
+                    'shopee_item_id' => (int) $pending->shopee_item_id,
+                    'shopee_model_id' => (int) $pending->shopee_model_id,
+                    'tiktok_shop_product_id' => (string) $pending->tiktok_shop_product_id,
+                    'tiktok_shop_sku_id' => (string) $pending->tiktok_shop_sku_id,
+                ];
+                if ($itemMatcher->resolveItemForOnOrderReservation($channel, $probeLine) !== null) {
+                    continue;
+                }
+                $pending->resolved_at = null;
+                $pending->item_id = null;
+                $pending->save();
+                $reopened = true;
+            }
+        }
+
+        return $reopened;
+    }
+
     /**
      * @return list<string>
      */
