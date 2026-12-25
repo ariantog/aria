@@ -486,10 +486,6 @@ class OmnichannelPostSellLineResolver
             $channel,
         );
 
-        if ($merged !== []) {
-            return;
-        }
-
         $this->mergePostSellLines(
             $merged,
             $this->linesFromReservations($channel, $orderRef),
