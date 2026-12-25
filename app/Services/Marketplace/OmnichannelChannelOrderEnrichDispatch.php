@@ -30,9 +30,21 @@ class OmnichannelChannelOrderEnrichDispatch
             return;
         }
 
-        Bus::dispatch(new EnrichMarketplaceChannelOrderJob(
+        if (EnrichMarketplaceChannelOrderJob::isHandlingInProcess()) {
+            return;
+        }
+
+        $job = new EnrichMarketplaceChannelOrderJob(
             (string) $order->channel,
             (string) $order->order_ref,
-        ));
+        );
+
+        if (! app()->runningUnitTests() && ! app()->runningInConsole()) {
+            Bus::dispatchAfterResponse($job);
+
+            return;
+        }
+
+        Bus::dispatch($job);
     }
 }

@@ -16,6 +16,8 @@ class EnrichMarketplaceChannelOrderJob implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 
+    private static int $handlingDepth = 0;
+
     /** Avoid endless retries on permanent API failures (403, bad creds). */
     public int $tries = 1;
 
@@ -29,6 +31,11 @@ class EnrichMarketplaceChannelOrderJob implements ShouldBeUnique, ShouldQueue
     public function uniqueId(): string
     {
         return strtolower(trim($this->channel)).':'.trim($this->orderRef);
+    }
+
+    public static function isHandlingInProcess(): bool
+    {
+        return self::$handlingDepth > 0;
     }
 
     public function handle(OmnichannelOrdersPageRefreshService $pageRefresh): void
@@ -48,10 +55,15 @@ class EnrichMarketplaceChannelOrderJob implements ShouldBeUnique, ShouldQueue
             return;
         }
 
+        self::$handlingDepth++;
         try {
-            $pageRefresh->enrichAfterIngest($order);
-        } catch (Throwable $e) {
-            // enrichAfterIngest is non-throwing; guard nested failures for sync-queue webhook tests.
+            try {
+                $pageRefresh->enrichAfterIngest($order);
+            } catch (Throwable $e) {
+                // enrichAfterIngest is non-throwing; guard nested failures for sync-queue webhook tests.
+            }
+        } finally {
+            self::$handlingDepth--;
         }
     }
 }

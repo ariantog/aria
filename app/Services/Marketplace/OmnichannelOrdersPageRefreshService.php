@@ -94,7 +94,6 @@ class OmnichannelOrdersPageRefreshService
         $this->promoteFulfillmentStatusAfterAwbProgress($order);
         $order->refresh();
         $this->postSellFlagsRefresher->refreshOrder($order);
-        $this->enqueueEnrichIfIncomplete($order);
     }
 
     /**

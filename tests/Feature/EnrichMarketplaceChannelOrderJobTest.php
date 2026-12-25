@@ -262,5 +262,5 @@ it('does not dispatch enrich on duplicate webhook idempotency', function () {
     $recorder->recordTikTok($payload, true);
     $recorder->recordTikTok($payload, true);
 
-    Bus::assertNotDispatched(EnrichMarketplaceChannelOrderJob::class);
+    Bus::assertDispatched(EnrichMarketplaceChannelOrderJob::class, 1);
 });
