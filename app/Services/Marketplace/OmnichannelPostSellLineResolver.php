@@ -277,7 +277,11 @@ class OmnichannelPostSellLineResolver
             $out[] = $row;
         }
 
-        return $out;
+        if ($out === []) {
+            return [];
+        }
+
+        return $this->tikTokLineSummary->aggregateNormalizedLines($out);
     }
 
     /**

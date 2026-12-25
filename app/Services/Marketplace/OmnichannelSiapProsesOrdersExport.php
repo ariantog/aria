@@ -35,28 +35,51 @@ class OmnichannelSiapProsesOrdersExport
         /** @var MarketplaceChannelOrder $order */
         foreach ($query->lazyById(100, 'id') as $order) {
             $expedisi = trim((string) ($order->shipping_agent ?? ''));
-            $channel = strtolower((string) $order->channel);
             $orderRef = (string) $order->order_ref;
 
-            foreach ($this->lineResolver->linesForOrder($order) as $line) {
-                $sku = $this->resolveAriaSku($channel, $line);
-                if ($sku === '') {
-                    continue;
-                }
-
-                $qty = $this->exportQty($line['qty'] ?? 0);
-                if ($qty <= 0) {
-                    continue;
-                }
-
+            foreach ($this->aggregatedSkuQtyRowsForOrder($order) as $row) {
                 yield [
                     $orderRef,
-                    $sku,
-                    $qty,
+                    $row['sku'],
+                    $row['qty'],
                     $expedisi,
                 ];
             }
         }
+    }
+
+    /**
+     * DB/shadow lines only (no live marketplace API) — one CSV row per order + resolved Aria SKU with summed qty.
+     *
+     * @return list<array{sku: string, qty: int}>
+     */
+    public function aggregatedSkuQtyRowsForOrder(MarketplaceChannelOrder $order): array
+    {
+        $channel = strtolower((string) $order->channel);
+        $bySku = [];
+
+        foreach ($this->lineResolver->persistedLinesForOrder($order) as $line) {
+            $sku = $this->resolveAriaSku($channel, $line);
+            if ($sku === '') {
+                continue;
+            }
+
+            $qty = $this->exportQty($line['qty'] ?? 0);
+            if ($qty <= 0) {
+                continue;
+            }
+
+            $bySku[$sku] = ($bySku[$sku] ?? 0) + $qty;
+        }
+
+        $rows = [];
+        foreach ($bySku as $sku => $qty) {
+            $rows[] = ['sku' => $sku, 'qty' => (int) $qty];
+        }
+
+        usort($rows, fn (array $a, array $b) => strcmp($a['sku'], $b['sku']));
+
+        return $rows;
     }
 
     /**
@@ -117,5 +140,4 @@ class OmnichannelSiapProsesOrdersExport
         $query->getQuery()->limit = null;
         $query->getQuery()->offset = null;
     }
-
 }

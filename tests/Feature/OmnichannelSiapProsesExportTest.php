@@ -293,6 +293,69 @@ it('chunks siap proses export by id so list sort does not drop older orders', fu
     }
 });
 
+it('exports one csv row per order sku when persisted lines duplicate the same aria code', function () {
+    $orderRef = '588012997623580251';
+
+    Item::factory()->create([
+        'code' => 'ANKLESTRAP-02-BLUE',
+        'tiktok_shop_product_id' => 'PROD-ANKLE-1',
+        'tiktok_shop_sku_id' => 'SKU-ANKLE-1',
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'tiktok',
+        'order_ref' => $orderRef,
+        'shop_ref' => '32327',
+        'order_status' => 'AWAITING_COLLECTION',
+        'shipping_agent' => 'J&T Express',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+        'marketplace_ordered_at' => now()->subDays(2),
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => 'tiktok',
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'AWAITING_COLLECTION',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'ANKLESTRAP-02-BLUE',
+                    'qty' => 1,
+                    'tiktok_shop_product_id' => 'PROD-ANKLE-1',
+                    'tiktok_shop_sku_id' => 'SKU-ANKLE-1',
+                ],
+                [
+                    'sku' => 'ANKLESTRAP-02-BLUE',
+                    'qty' => 1,
+                    'tiktok_shop_product_id' => 'PROD-ANKLE-ALT',
+                    'tiktok_shop_sku_id' => 'SKU-ANKLE-ALT',
+                ],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $body = $this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.export-siap-proses', [
+            'view' => 'orders',
+            'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+            'invoice' => $orderRef,
+        ]))
+        ->assertOk()
+        ->streamedContent();
+
+    $dataRows = array_values(array_filter(
+        explode("\n", trim($body)),
+        fn ($line) => $line !== '' && ! str_starts_with($line, 'No Pesanan'),
+    ));
+
+    expect($dataRows)->toHaveCount(1)
+        ->and($dataRows[0])->toBe('588012997623580251,ANKLESTRAP-02-BLUE,2,J&T Express');
+});
+
 it('exports unprocessed bucket when ops_bucket unprocessed is in the query', function () {
     Item::factory()->create(['code' => 'LOOPBAND-01', 'shopee_item_id' => 1, 'shopee_model_id' => 2]);
 
