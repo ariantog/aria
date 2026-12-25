@@ -19,6 +19,7 @@ class OmnichannelSiapProsesOrdersExport
         private MarketplaceWebhookInboxQuery $inboxQuery,
         private OmnichannelPostSellLineResolver $lineResolver,
         private OmnichannelPostSellItemMatcher $itemMatcher,
+        private ItemMarketplaceLinkResolver $marketplaceLinkResolver,
     ) {}
 
     /**
@@ -49,17 +50,20 @@ class OmnichannelSiapProsesOrdersExport
     }
 
     /**
-     * DB/shadow lines only (no live marketplace API) — one CSV row per order + resolved Aria SKU with summed qty.
+     * DB/shadow lines only (no live marketplace API). Rolls up to one CSV row per resolved Aria SKU:
+     * sum qty across distinct marketplace catalog signatures, max when the same signature repeats.
      *
      * @return list<array{sku: string, qty: int}>
      */
     public function aggregatedSkuQtyRowsForOrder(MarketplaceChannelOrder $order): array
     {
         $channel = strtolower((string) $order->channel);
-        $bySku = [];
+        $shopRef = filled($order->shop_ref) ? (string) $order->shop_ref : null;
+        /** @var array<string, array<string, int>> $qtyBySkuThenSignature */
+        $qtyBySkuThenSignature = [];
 
         foreach ($this->lineResolver->persistedLinesForOrder($order) as $line) {
-            $sku = $this->resolveAriaSku($channel, $line);
+            $sku = $this->resolveAriaSku($channel, $line, $shopRef);
             if ($sku === '') {
                 continue;
             }
@@ -69,17 +73,48 @@ class OmnichannelSiapProsesOrdersExport
                 continue;
             }
 
-            $bySku[$sku] = ($bySku[$sku] ?? 0) + $qty;
+            $signature = $this->exportLineCatalogSignature($channel, $line);
+            $qtyBySkuThenSignature[$sku][$signature] = max(
+                $qtyBySkuThenSignature[$sku][$signature] ?? 0,
+                $qty,
+            );
         }
 
         $rows = [];
-        foreach ($bySku as $sku => $qty) {
-            $rows[] = ['sku' => $sku, 'qty' => (int) $qty];
+        foreach ($qtyBySkuThenSignature as $sku => $signatureQtys) {
+            $rows[] = [
+                'sku' => $sku,
+                'qty' => (int) array_sum($signatureQtys),
+            ];
         }
 
         usort($rows, fn (array $a, array $b) => strcmp($a['sku'], $b['sku']));
 
         return $rows;
+    }
+
+    /**
+     * @param  array<string, mixed>  $line
+     */
+    private function exportLineCatalogSignature(string $channel, array $line): string
+    {
+        if ($channel === 'tiktok') {
+            $productId = trim((string) ($line['tiktok_shop_product_id'] ?? ''));
+            $skuId = trim((string) ($line['tiktok_shop_sku_id'] ?? ''));
+            if ($productId !== '' && $skuId !== '') {
+                return 'tt:'.$productId.':'.$skuId;
+            }
+        }
+
+        if ($channel === 'shopee') {
+            $itemId = (int) ($line['shopee_item_id'] ?? 0);
+            $modelId = (int) ($line['shopee_model_id'] ?? 0);
+            if ($itemId > 0 && $modelId > 0) {
+                return 'sp:'.$itemId.':'.$modelId;
+            }
+        }
+
+        return 'sku:'.strtoupper(trim((string) ($line['sku'] ?? '')));
     }
 
     /**
@@ -109,11 +144,16 @@ class OmnichannelSiapProsesOrdersExport
     /**
      * @param  array<string, mixed>  $line
      */
-    private function resolveAriaSku(string $channel, array $line): string
+    private function resolveAriaSku(string $channel, array $line, ?string $shopRef = null): string
     {
-        $matched = $this->itemMatcher->match($channel, [$line]);
+        $matched = $this->itemMatcher->match($channel, [$line], $shopRef);
         if ($matched['error'] === null && isset($matched['items'][0]['code'])) {
             return strtoupper(trim((string) $matched['items'][0]['code']));
+        }
+
+        $linked = $this->marketplaceLinkResolver->resolveItemForLine($channel, $line, $shopRef ?? '');
+        if ($linked !== null) {
+            return strtoupper(trim((string) $linked->code));
         }
 
         return strtoupper(trim((string) ($line['sku'] ?? '')));

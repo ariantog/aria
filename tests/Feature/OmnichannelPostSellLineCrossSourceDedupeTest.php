@@ -280,6 +280,71 @@ it('dedupes shopee sp catalog row with sku-only shadow line', function () {
         ->and((float) $lines[0]['amount'])->toBe(158665.0);
 });
 
+it('collapses tiktok webhook catalog and on_order reservation when seller sku differs but item link matches order ids', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create([
+        'code' => 'ANKLESTRAP-02-BLUE',
+        'tiktok_shop_product_id' => 'ITEM-DEFAULT-PROD',
+        'tiktok_shop_sku_id' => 'ITEM-DEFAULT-SKU',
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'item_id' => $item->id,
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'shop_ref' => '32327',
+        'tiktok_shop_product_id' => 'ORDER-PROD-1',
+        'tiktok_shop_sku_id' => 'ORDER-SKU-1',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+    ]);
+
+    $orderRef = '588012997623580251';
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'shop_ref' => '32327',
+        'order_status' => 'IN_TRANSIT',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]));
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'shop_ref' => '32327',
+        'idempotency_key' => 'ankle-dedupe-webhook',
+        'received_at' => now(),
+        'payload' => [
+            'data' => [
+                'order_id' => $orderRef,
+                'line_items' => [[
+                    'seller_sku' => 'LEGACY-TIKTOK-CODE',
+                    'quantity' => 1,
+                    'sale_price' => 99000,
+                    'product_id' => 'ORDER-PROD-1',
+                    'sku_id' => 'ORDER-SKU-1',
+                ]],
+            ],
+        ],
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 1,
+    ]);
+
+    $lines = app(OmnichannelPostSellLineResolver::class)->persistedLinesForOrder($order);
+
+    expect($lines)->toHaveCount(1)
+        ->and($lines[0]['qty'])->toBe(1.0)
+        ->and($lines[0]['tiktok_shop_product_id'] ?? null)->toBe('ORDER-PROD-1');
+});
+
 it('keeps two distinct tiktok catalog lines for same aria item and drops redundant sku-only shadow qty', function () {
     if (! Schema::hasTable('item_marketplace_links')) {
         test()->markTestSkipped('item_marketplace_links missing');

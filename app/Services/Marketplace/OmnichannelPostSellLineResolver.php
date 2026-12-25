@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\Item;
+use App\Models\ItemMarketplaceLink;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderPendingLine;
 use App\Models\MarketplaceOnOrderReservation;
@@ -346,29 +347,15 @@ class OmnichannelPostSellLineResolver
             if ($sku === '' || $qty <= 0) {
                 continue;
             }
-            $line = [
+            // Keep Aria identity only — do not copy items.* marketplace catalog ids onto the line.
+            // Those ids are often a legacy single-listing default and create a second tt:/sp: merge key
+            // alongside webhook/API rows for the same physical unit (seller_sku may differ).
+            $out[] = [
                 'sku' => $sku,
                 'qty' => $qty,
                 'amount' => null,
                 'item_id' => (int) $row->item_id,
             ];
-
-            if ($item !== null) {
-                if ((int) ($item->shopee_item_id ?? 0) > 0) {
-                    $line['shopee_item_id'] = (int) $item->shopee_item_id;
-                }
-                if ((int) ($item->shopee_model_id ?? 0) > 0) {
-                    $line['shopee_model_id'] = (int) $item->shopee_model_id;
-                }
-                if (trim((string) ($item->tiktok_shop_product_id ?? '')) !== '') {
-                    $line['tiktok_shop_product_id'] = (string) $item->tiktok_shop_product_id;
-                }
-                if (trim((string) ($item->tiktok_shop_sku_id ?? '')) !== '') {
-                    $line['tiktok_shop_sku_id'] = (string) $item->tiktok_shop_sku_id;
-                }
-            }
-
-            $out[] = $line;
         }
 
         return $out;
@@ -634,11 +621,187 @@ class OmnichannelPostSellLineResolver
             $keysToRemove[] = $weakKey;
         }
 
+        $this->collapseRedundantCatalogKeysForSameAriaItem(
+            $merged,
+            $channel,
+            $shopRef,
+            $catalogKeys,
+            $ariaIdByKey,
+            $keysToRemove,
+        );
+
         foreach (array_unique($keysToRemove) as $removeKey) {
             unset($merged[$removeKey]);
         }
 
         return array_values($merged);
+    }
+
+    /**
+     * Merge multiple tt:/sp: keys that resolve to the same Aria item but are not distinct linked listings.
+     * Uses max qty per combine (never sum duplicate-source units).
+     *
+     * @param  array<string, array<string, mixed>>  $merged
+     * @param  list<string>  $catalogKeys
+     * @param  array<string, int>  $ariaIdByKey
+     * @param  list<string>  $keysToRemove
+     */
+    private function collapseRedundantCatalogKeysForSameAriaItem(
+        array &$merged,
+        string $channel,
+        ?string $shopRef,
+        array $catalogKeys,
+        array $ariaIdByKey,
+        array &$keysToRemove,
+    ): void {
+        /** @var array<int, list<string>> $keysByAria */
+        $keysByAria = [];
+        foreach ($catalogKeys as $key) {
+            if (in_array($key, $keysToRemove, true)) {
+                continue;
+            }
+            $ariaId = $ariaIdByKey[$key] ?? 0;
+            if ($ariaId <= 0) {
+                continue;
+            }
+            $keysByAria[$ariaId][] = $key;
+        }
+
+        foreach ($keysByAria as $ariaItemId => $keys) {
+            $keys = array_values(array_filter(
+                $keys,
+                fn (string $key) => ! in_array($key, $keysToRemove, true),
+            ));
+            if (count($keys) <= 1) {
+                continue;
+            }
+
+            if ($this->catalogKeysAreDistinctLinkedListings($channel, $shopRef, $ariaItemId, $keys, $merged)) {
+                continue;
+            }
+
+            $keepKey = $this->pickRichestMergedLineKey($keys, $merged);
+            foreach ($keys as $key) {
+                if ($key === $keepKey) {
+                    continue;
+                }
+                $merged[$keepKey] = $this->combinePostSellLineRows($merged[$keepKey], $merged[$key]);
+                $keysToRemove[] = $key;
+            }
+        }
+    }
+
+    /**
+     * @param  list<string>  $catalogKeys
+     * @param  array<string, array<string, mixed>>  $merged
+     */
+    private function catalogKeysAreDistinctLinkedListings(
+        string $channel,
+        ?string $shopRef,
+        int $ariaItemId,
+        array $catalogKeys,
+        array $merged,
+    ): bool {
+        $pairKeys = [];
+        foreach ($catalogKeys as $key) {
+            $pair = $this->lineCatalogPairKey($channel, $merged[$key]);
+            if ($pair !== '') {
+                $pairKeys[$pair] = true;
+            }
+        }
+
+        if (count($pairKeys) < 2) {
+            return false;
+        }
+
+        if (! Schema::hasTable('item_marketplace_links')) {
+            return count($pairKeys) >= 2;
+        }
+
+        $links = ItemMarketplaceLink::query()
+            ->where('item_id', $ariaItemId)
+            ->where('channel', $channel)
+            ->get();
+
+        if ($links->isEmpty()) {
+            return false;
+        }
+
+        $matchedDistinctLinks = 0;
+        foreach (array_keys($pairKeys) as $pairKey) {
+            foreach ($links as $link) {
+                if ($this->linkMatchesCatalogPairKey($channel, $link, $pairKey, $shopRef)) {
+                    $matchedDistinctLinks++;
+
+                    break;
+                }
+            }
+        }
+
+        return $matchedDistinctLinks >= 2 && $matchedDistinctLinks === count($pairKeys);
+    }
+
+    /**
+     * @param  array<string, mixed>  $line
+     */
+    private function lineCatalogPairKey(string $channel, array $line): string
+    {
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            $productId = trim((string) ($line['tiktok_shop_product_id'] ?? ''));
+            $skuId = trim((string) ($line['tiktok_shop_sku_id'] ?? ''));
+
+            return $productId !== '' && $skuId !== '' ? $productId.':'.$skuId : '';
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $itemId = (int) ($line['shopee_item_id'] ?? 0);
+            $modelId = (int) ($line['shopee_model_id'] ?? 0);
+
+            return $itemId > 0 && $modelId > 0 ? $itemId.':'.$modelId : '';
+        }
+
+        return '';
+    }
+
+    /**
+     * @param  list<string>  $keys
+     * @param  array<string, array<string, mixed>>  $merged
+     */
+    private function pickRichestMergedLineKey(array $keys, array $merged): string
+    {
+        $keep = $keys[0];
+        foreach ($keys as $key) {
+            if ($this->postSellLineIsRicher($merged[$key], $merged[$keep])) {
+                $keep = $key;
+            }
+        }
+
+        return $keep;
+    }
+
+    private function linkMatchesCatalogPairKey(
+        string $channel,
+        ItemMarketplaceLink $link,
+        string $pairKey,
+        ?string $shopRef,
+    ): bool {
+        $shopRef = $shopRef ?? '';
+        $linkShop = (string) ($link->shop_ref ?? '');
+        if ($shopRef !== '' && $linkShop !== '' && $linkShop !== $shopRef) {
+            return false;
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            [$productId, $skuId] = array_pad(explode(':', $pairKey, 2), 2, '');
+
+            return trim((string) $link->tiktok_shop_product_id) === $productId
+                && trim((string) $link->tiktok_shop_sku_id) === $skuId;
+        }
+
+        [$itemId, $modelId] = array_pad(explode(':', $pairKey, 2), 2, '');
+
+        return (int) $link->shopee_item_id === (int) $itemId
+            && (int) $link->shopee_model_id === (int) $modelId;
     }
 
     /**
