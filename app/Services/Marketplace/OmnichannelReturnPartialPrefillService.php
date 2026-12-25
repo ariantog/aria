@@ -26,6 +26,7 @@ class OmnichannelReturnPartialPrefillService
         private OmnichannelReturnSellPricing $returnSellPricing,
         private MarketplaceReturnPostGuard $returnPostGuard,
         private OmnichannelMarketplaceReturnWorkflow $workflow,
+        private OmnichannelReturnMarketplaceQtyAligner $returnQtyAligner,
     ) {}
 
     public function rejectReason(MarketplaceChannelOrder $order): ?string
@@ -236,7 +237,7 @@ class OmnichannelReturnPartialPrefillService
 
             return [
                 'error' => $matched['error'],
-                'items' => $matched['items'],
+                'items' => $this->returnQtyAligner->alignMatchedItems($order, $matched['items']),
             ];
         }
 
@@ -274,7 +275,7 @@ class OmnichannelReturnPartialPrefillService
             return ['error' => 'Baris item tidak ditemukan (shadow/reservasi).', 'items' => []];
         }
 
-        $returnQtyBySku = $this->returnQuantityOverlayBySku($order);
+        $returnQtyBySku = $this->returnQtyAligner->quantityOverlayBySku($order);
 
         $itemIds = $details->pluck('item_id')->map(fn ($id) => (int) $id)->filter(fn (int $id) => $id > 0)->unique()->values()->all();
         /** @var \Illuminate\Support\Collection<int, Item> $itemsById */
@@ -320,26 +321,4 @@ class OmnichannelReturnPartialPrefillService
         return ['error' => null, 'items' => $items];
     }
 
-    /**
-     * @return array<string, float> uppercase SKU => qty
-     */
-    private function returnQuantityOverlayBySku(MarketplaceChannelOrder $order): array
-    {
-        $overlayLines = $this->lineResolver->persistedLinesForOrder($order);
-        if ($overlayLines === []) {
-            $overlayLines = $this->lineResolver->linesForOrder($order, allowLiveMarketplaceApi: true);
-        }
-
-        $bySku = [];
-        foreach ($overlayLines as $line) {
-            $sku = strtoupper(trim((string) ($line['sku'] ?? '')));
-            $qty = (float) ($line['qty'] ?? 0);
-            if ($sku === '' || $qty <= 0) {
-                continue;
-            }
-            $bySku[$sku] = ($bySku[$sku] ?? 0) + $qty;
-        }
-
-        return $bySku;
-    }
 }
