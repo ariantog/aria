@@ -6,8 +6,8 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
-use App\Services\Marketplace\OmnichannelPostSellStatsClassifier;
 use App\Services\Marketplace\OmnichannelPostSellStatsChannelRecount;
+use App\Services\Marketplace\OmnichannelPostSellStatsClassifier;
 use App\Services\Marketplace\OmnichannelPostSellStatsQuery;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
 use App\Services\Marketplace\OmnichannelSellPostOrderFilter;
@@ -41,7 +41,7 @@ function seedPostedChannelOrderPair(
         'receiver_id' => $customer->id,
     ]);
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -52,7 +52,8 @@ function seedPostedChannelOrderPair(
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     return compact('warehouse', 'customer', 'txn', 'order');
 }
@@ -80,7 +81,7 @@ it('classifier eligible is shipped plus no duplicate while unmapped warehouse is
 
     $mapped = createPostSellKpiEligibleOrder(['order_ref' => 'CLS-MAP']);
 
-    $unmapped = createMarketplaceChannelOrder([
+    $unmapped = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'CLS-UNMAP',
         'shop_ref' => '9001',
@@ -90,7 +91,8 @@ it('classifier eligible is shipped plus no duplicate while unmapped warehouse is
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     $classifier = app(OmnichannelPostSellStatsClassifier::class);
 
@@ -121,7 +123,7 @@ it('reconcile jubelio backfill does not increment posted kpi snapshot', function
         'receiver_id' => $customer->id,
     ]);
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'RECON-KPI',
         'shop_ref' => '9001',
@@ -131,7 +133,8 @@ it('reconcile jubelio backfill does not increment posted kpi snapshot', function
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     app(OmnichannelPostSellStatsStore::class)->rebuildFull();
     $before = app(OmnichannelPostSellStatsStore::class)->countsForDashboard();
@@ -156,7 +159,7 @@ it('orders inbox eligible pill uses fast flag filter and matches kpi count', fun
 
     createPostSellKpiEligibleOrder(['order_ref' => 'PILL-ELIG-A']);
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'PILL-ELIG-B',
         'shop_ref' => '9001',
@@ -166,7 +169,8 @@ it('orders inbox eligible pill uses fast flag filter and matches kpi count', fun
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     $kpi = app(OmnichannelPostSellStatsQuery::class)->computeCountsFromDatabase();
 
@@ -241,7 +245,7 @@ it('channel split recount totals match list filters and sum of per-channel break
 
     createPostSellKpiEligibleOrder(['order_ref' => 'CH-SPLIT-SH']);
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => 'CH-SPLIT-TT',
         'shop_ref' => '9002',
@@ -251,7 +255,8 @@ it('channel split recount totals match list filters and sum of per-channel break
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     $recount = app(OmnichannelPostSellStatsChannelRecount::class);
     expect($recount->canUseChannelRecount())->toBeTrue();
@@ -298,7 +303,7 @@ it('full scan fast path counts match list filters when expected sell invoice is 
 
     createPostSellKpiEligibleOrder(['order_ref' => 'FAST-ELIG']);
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'FAST-ERR',
         'shop_ref' => '9001',
@@ -308,7 +313,8 @@ it('full scan fast path counts match list filters when expected sell invoice is 
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     $statsQuery = app(OmnichannelPostSellStatsQuery::class);
     $scan = $statsQuery->computeCountsFromDatabase();
@@ -349,7 +355,7 @@ it('sell invoice exists filter matches transaction via expected_sell_invoice col
         'receiver_id' => $customer->id,
     ]);
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'LINKED-SQL',
         'shop_ref' => '9001',
@@ -359,7 +365,8 @@ it('sell invoice exists filter matches transaction via expected_sell_invoice col
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     $order = MarketplaceChannelOrder::query()->where('order_ref', 'LINKED-SQL')->first();
     expect($order->expected_sell_invoice)->toBe('SP-LINKED-SQL');
@@ -382,7 +389,7 @@ it('classifier excludes eligible when has_sell_invoice flag is true', function (
     $warehouse = Addrbook::factory()->warehouse()->create();
     $now = now();
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'CLS-HAS-INV',
         'shop_ref' => '9001',
@@ -392,7 +399,8 @@ it('classifier excludes eligible when has_sell_invoice flag is true', function (
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     MarketplaceChannelOrder::query()
         ->whereKey($order->id)
@@ -468,7 +476,7 @@ it('incremental snapshot stays aligned with kpi flag recount when sell invoice a
     $store->rebuildFull();
     $beforeCounts = $store->countsForDashboard();
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'SNAP-LINK',
         'shop_ref' => '9001',
@@ -478,7 +486,8 @@ it('incremental snapshot stays aligned with kpi flag recount when sell invoice a
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     $order = MarketplaceChannelOrder::query()->where('order_ref', 'SNAP-LINK')->first();
     expect($order->has_sell_invoice)->toBeTrue()
@@ -503,7 +512,7 @@ it('transaction observer calls stats store after sell invoice flag refresh', fun
     $customer = Addrbook::factory()->customer()->create();
     $now = now();
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'OBS-CALL',
         'shop_ref' => '9001',
@@ -513,7 +522,8 @@ it('transaction observer calls stats store after sell invoice flag refresh', fun
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     $order = MarketplaceChannelOrder::query()->where('order_ref', 'OBS-CALL')->first();
 
@@ -587,7 +597,7 @@ it('maintains post sell flags on order save and transaction sell create', functi
     $customer = Addrbook::factory()->customer()->create();
     $now = now();
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'FLAG-ELIG',
         'shop_ref' => '9001',
@@ -597,7 +607,8 @@ it('maintains post sell flags on order save and transaction sell create', functi
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     $order = MarketplaceChannelOrder::query()->where('order_ref', 'FLAG-ELIG')->first();
     expect($order->post_sell_shipped)->toBeTrue()
@@ -627,7 +638,7 @@ it('channel recount uses denormalized flags after backfill', function () {
     createPostSellKpiEligibleOrder(['order_ref' => 'FLAG-FAST-OK']);
     $now = now();
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'FLAG-FAST-ERR',
         'shop_ref' => '9001',
@@ -637,7 +648,8 @@ it('channel recount uses denormalized flags after backfill', function () {
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     Artisan::call('omnichannel:backfill-post-sell-flags');
 
@@ -661,7 +673,7 @@ it('channel recount uses denormalized flags after backfill', function () {
 });
 
 it('reconcile post sell stats alias command matches refresh command', function () {
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'ALIAS-ERR',
         'shop_ref' => '9001',
@@ -671,7 +683,8 @@ it('reconcile post sell stats alias command matches refresh command', function (
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+
+    ]));
 
     Artisan::call('omnichannel:reconcile-post-sell-stats');
 
@@ -690,7 +703,7 @@ it('kpi flags require expected_sell_invoice for eligible and ignore native pendi
     $warehouse = Addrbook::factory()->warehouse()->create();
     $now = now();
 
-    $missingInvoice = createMarketplaceChannelOrder([
+    $missingInvoice = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'KPI-NO-INV',
         'shop_ref' => '9001',
@@ -700,7 +713,8 @@ it('kpi flags require expected_sell_invoice for eligible and ignore native pendi
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
     $missingInvoice->forceFill(['expected_sell_invoice' => null]);
     $missingFlags = app(\App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags::class)
         ->computeForOrder($missingInvoice);
@@ -708,7 +722,7 @@ it('kpi flags require expected_sell_invoice for eligible and ignore native pendi
     expect($missingFlags['post_sell_kpi_eligible'])->toBeFalse()
         ->and($missingFlags['post_sell_kpi_error'])->toBeFalse();
 
-    $jubelioOrder = createMarketplaceChannelOrder([
+    $jubelioOrder = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => 'KPI-JUB-BLOCK',
         'shop_ref' => 'tik-1',
@@ -718,7 +732,8 @@ it('kpi flags require expected_sell_invoice for eligible and ignore native pendi
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
     $invoice = (string) $jubelioOrder->expected_sell_invoice;
     \App\Models\Jubelioorder::query()->create([
         'jubelio_order_id' => 'jub-'.$jubelioOrder->order_ref,
@@ -746,7 +761,7 @@ it('backfill sets has_sell_invoice for tiktok TT invoice prefix', function () {
     $customer = Addrbook::factory()->customer()->create();
     $now = now();
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => '7799TT',
         'shop_ref' => 'tik-77',
@@ -756,7 +771,8 @@ it('backfill sets has_sell_invoice for tiktok TT invoice prefix', function () {
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+
+    ]));
 
     Transaction::factory()->create([
         'type' => Transaction::TYPE_SELL,

@@ -9,8 +9,8 @@ use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\WarehouseItem;
-use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelPostSellLinePrefetcher;
 use App\Services\Marketplace\OmnichannelPostSellLineResolver;
 use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
@@ -94,7 +94,7 @@ function seedTikTokPostOrder(array $overrides = []): MarketplaceChannelOrder
         (int) $customer->id,
     );
 
-    return createMarketplaceChannelOrder(array_merge([
+    return createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras(array_merge([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => '70001TT',
         'shop_ref' => 'shop-cipher-1',
@@ -103,7 +103,7 @@ function seedTikTokPostOrder(array $overrides = []): MarketplaceChannelOrder
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ], $overrides));
+    ], $overrides)));
 }
 
 it('merges tiktok reservation lines with open pending lines for the same order', function () {
@@ -118,7 +118,7 @@ it('merges tiktok reservation lines with open pending lines for the same order',
         'tiktok_shop_sku_id' => '1735460790892791303',
     ]);
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'commerce_platform' => 'TOKOPEDIA',
         'order_ref' => '587924706802042863',
@@ -128,7 +128,8 @@ it('merges tiktok reservation lines with open pending lines for the same order',
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+
+    ]));
 
     MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -460,7 +461,7 @@ it('resolves shopee lines from open on order pending rows', function () {
         'bin_id' => 0,
     ]);
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'PEND-RESOLVER-SHOPEE',
         'order_status' => 'COMPLETED',
@@ -468,7 +469,8 @@ it('resolves shopee lines from open on order pending rows', function () {
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+
+    ]));
 
     MarketplaceOnOrderPendingLine::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
@@ -508,7 +510,7 @@ it('resolves shopee lines from reservations when shadow detail stub has empty it
 
     $orderRef = 'SHOPEE-STUB-NO-ITEM-LIST';
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'order_status' => 'COMPLETED',
@@ -516,7 +518,8 @@ it('resolves shopee lines from reservations when shadow detail stub has empty it
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+
+    ]));
 
     MarketplaceOrderShadow::query()->create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
@@ -599,7 +602,7 @@ it('clears shopee line block after shadow detail is persisted with item_list', f
 
     $orderRef = 'SHOPEE-REFRESH-LINES-1';
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -609,7 +612,8 @@ it('clears shopee line block after shadow detail is persisted with item_list', f
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+
+    ]));
 
     MarketplaceOrderShadow::query()->create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,

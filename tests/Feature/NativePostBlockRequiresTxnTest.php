@@ -167,11 +167,13 @@ function stalePostedFixture(string $orderRef = 'STALE-POSTED-FLAGS'): array
         'shop_ref' => '9001',
         'order_status' => 'SHIPPED',
         'aria_warehouse_id' => $warehouse->id,
-        'posted_transaction_id' => 88888888,
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
     ]);
+
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update(['posted_transaction_id' => 88888888]);
+    $order->refresh();
 
     return compact('order');
 }

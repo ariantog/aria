@@ -133,6 +133,7 @@ return new class extends Migration
         (require __DIR__.'/2026_12_10_120000_add_warehouse_relocation_log_to_marketplace_channel_orders.php')->up();
         (require __DIR__.'/2026_12_11_120000_add_shopee_shipping_parameter_snapshot_to_marketplace_channel_orders.php')->up();
         (require __DIR__.'/2026_12_16_120000_add_fulfilment_warehouse_frozen_at_to_marketplace_channel_orders.php')->up();
+        (require __DIR__.'/2026_12_24_160000_add_workflow_status_columns_to_marketplace_channel_orders.php')->up();
         (require __DIR__.'/2026_12_08_130000_create_omnichannel_stats_table.php')->up();
         (require __DIR__.'/2026_12_08_140000_drop_omnichannel_orders_dashboard_snapshots_table.php')->up();
         (require __DIR__.'/2026_12_09_120000_install_omnichannel_return_jubelio_stock_pushes_table.php')->up();

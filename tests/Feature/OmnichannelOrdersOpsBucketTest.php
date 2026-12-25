@@ -53,11 +53,14 @@ it('defaults current orders view to siap proses when no query params', function 
     expect($filters['apply_date_window'])->toBeFalse();
     expect($filters['list_status']['ops_buckets'] ?? [])->toBe([]);
 
+    $defaultIndexFilters = $inbox->parseFilters(Request::create('/', 'GET', []));
+    expect($defaultIndexFilters['view'])->toBe('orders');
+
     $this->actingAs($this->admin)
-        ->get(route('omnichannel.orders.index', ['view' => 'orders']))
+        ->get(route('omnichannel.orders.index'))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-ops-bucket-cards"', false)
-        ->assertSee('data-testid="omnichannel-ops-bucket-unprocessed"', false)
+        ->assertSee('data-testid="omnichannel-orders-pill-bar"', false)
+        ->assertSee('data-testid="omnichannel-pill-unprocessed"', false)
         ->assertSee('OPS-UNPROC-S', false)
         ->assertSee('OPS-UNPROC-T', false)
         ->assertDontSee('OPS-SHIP-S', false)
@@ -158,7 +161,7 @@ it('exposes stat card counts per ops bucket', function () {
             'ops_bucket' => 'all',
         ]))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-ops-bucket-unprocessed"', false)
+        ->assertSee('data-testid="omnichannel-pill-unprocessed"', false)
         ->assertSee('>2<', false);
 });
 
@@ -188,7 +191,7 @@ it('filters request cancel bucket to shopee in_cancel only', function () {
         ->assertOk()
         ->assertSee('OPS-REQ-CANCEL', false)
         ->assertDontSee('OPS-TERM-CANCEL', false)
-        ->assertSee('data-testid="omnichannel-ops-bucket-request_cancel"', false);
+        ->assertSee('data-testid="omnichannel-pill-request_cancel"', false);
 });
 
 it('excludes in_cancel with posted sell from request cancel bucket count and list', function () {
@@ -205,12 +208,22 @@ it('excludes in_cancel with posted sell from request cancel bucket count and lis
         'last_event_at' => now(),
         'first_received_at' => now(),
     ]);
+    $warehouse = \App\Models\Addrbook::factory()->warehouse()->create();
+    $customer = \App\Models\Addrbook::factory()->customer()->create();
+    $postedTxn = \App\Models\Transaction::factory()->create([
+        'type' => \App\Models\Transaction::TYPE_SELL,
+        'invoice' => 'SP-REQ-CANCEL-POSTED',
+        'submit_type' => \App\Models\Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
     createMarketplaceChannelOrder([
         'channel' => 'shopee',
         'order_ref' => 'REQ-CANCEL-POSTED',
         'shop_ref' => 'shop-1',
         'order_status' => 'IN_CANCEL',
-        'posted_transaction_id' => 9001,
+        'expected_sell_invoice' => 'SP-REQ-CANCEL-POSTED',
+        'posted_transaction_id' => $postedTxn->id,
         'last_event_at' => now(),
         'first_received_at' => now(),
     ]);

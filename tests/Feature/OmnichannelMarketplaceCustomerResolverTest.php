@@ -61,7 +61,7 @@ it('resolves tiktok channel customer from native marketplace_warehouse_syncs', f
     ]);
 
     $orderRef = '587583352877844404';
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => $orderRef,
         'shop_ref' => '7495540735365777507',
@@ -70,7 +70,7 @@ it('resolves tiktok channel customer from native marketplace_warehouse_syncs', f
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+    ]));
 
     $item = Item::factory()->create([
         'code' => 'TT-CUST-SKU',

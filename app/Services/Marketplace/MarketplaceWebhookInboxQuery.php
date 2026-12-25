@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Schema;
 class MarketplaceWebhookInboxQuery
 {
     private const SHIPPING_AGENTS_CACHE_PREFIX = 'omnichannel.webhook.shipping_agents.';
+
     public function __construct(
         protected MarketplaceWebhookShopWarehouseResolver $shopResolver,
         protected MarketplaceChannelOrderOpsBucket $opsBucket,
@@ -35,9 +36,9 @@ class MarketplaceWebhookInboxQuery
             $channel = 'all';
         }
 
-        $view = strtolower(trim((string) $request->query('view', 'events')));
+        $view = strtolower(trim((string) $request->query('view', 'orders')));
         if (! in_array($view, ['events', 'orders', 'missed_push'], true)) {
-            $view = 'events';
+            $view = 'orders';
         }
 
         $orderRef = trim((string) $request->query('order_ref', ''));

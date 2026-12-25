@@ -438,6 +438,15 @@ class OmnichannelSellPostOrderFilter
      */
     protected function constrainShippedGate(Builder $query): void
     {
+        if (Schema::hasColumn('marketplace_channel_orders', 'workflow_status')) {
+            $query->where(
+                'marketplace_channel_orders.workflow_status',
+                MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP,
+            );
+
+            return;
+        }
+
         $query->where(function (Builder $outer): void {
             $first = true;
             foreach (

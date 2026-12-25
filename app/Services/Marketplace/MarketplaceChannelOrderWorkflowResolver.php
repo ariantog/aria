@@ -1,0 +1,421 @@
+<?php
+
+namespace App\Services\Marketplace;
+
+use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderPendingLine;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * Deterministic workflow_status + error_status for marketplace_channel_orders.
+ * Keeps ops_bucket_code aligned for legacy filters and caches.
+ *
+ * Dec 25 Siap Proses → Siap Kirim: AWB print + mobile scan, or Sudah diserahkan kurir only.
+ * Premature marketplace SHIPPED/COMPLETED stays Siap Proses until scan/handoff (in-window unposted).
+ */
+class MarketplaceChannelOrderWorkflowResolver
+{
+    public function __construct(
+        private MarketplaceChannelOrderOpsBucket $opsBucket,
+        private MarketplaceSellPostGuard $sellPostGuard,
+        private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
+    ) {}
+
+    public function columnsReady(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'workflow_status');
+    }
+
+    /**
+     * @return array{workflow_status: string, error_status: ?string, error_message: ?string, ops_bucket_code?: ?string}
+     */
+    public function computePatch(MarketplaceChannelOrder $order): array
+    {
+        $workflow = $this->resolveWorkflowStatus($order);
+        $error = $this->resolveErrorStatus($order, $workflow);
+
+        $patch = [
+            'workflow_status' => $workflow,
+            'error_status' => $error,
+            'error_message' => $error !== null ? $this->resolveErrorMessage($order, $error) : null,
+        ];
+
+        if ($this->opsBucketColumnReady()) {
+            $patch['ops_bucket_code'] = $this->opsBucketCodeForWorkflow($workflow);
+        }
+
+        return $patch;
+    }
+
+    public function applyToModel(MarketplaceChannelOrder $order): void
+    {
+        if (! $this->columnsReady()) {
+            return;
+        }
+
+        foreach ($this->computePatch($order) as $key => $value) {
+            $order->{$key} = $value;
+        }
+    }
+
+    public function refreshOrder(MarketplaceChannelOrder $order): void
+    {
+        if (! $this->columnsReady()) {
+            return;
+        }
+
+        $this->applyToModel($order);
+        if ($order->isDirty(['workflow_status', 'error_status', 'error_message', 'ops_bucket_code'])) {
+            $order->saveQuietly();
+        }
+    }
+
+    public function refreshByOrderRef(string $channel, string $orderRef): void
+    {
+        if (! $this->columnsReady()) {
+            return;
+        }
+
+        $channel = strtolower(trim($channel));
+        $orderRef = trim($orderRef);
+        if ($orderRef === '') {
+            return;
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $channel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order !== null) {
+            $this->refreshOrder($order);
+        }
+    }
+
+    public function resolveWorkflowStatus(MarketplaceChannelOrder $order): string
+    {
+        if ($this->isUnpaidOrder($order)) {
+            return MarketplaceChannelOrderWorkflowStatus::UNPAID;
+        }
+
+        $postedTransactionId = (int) ($order->posted_transaction_id ?? 0) > 0
+            ? (int) $order->posted_transaction_id
+            : null;
+
+        $cancelBucket = $this->opsBucket->opsBucketForOrderStatus(
+            (string) $order->channel,
+            $order->commerce_platform,
+            $order->order_status,
+            $order->awb_printed_at !== null,
+            $postedTransactionId,
+            $this->opsBucket->awbScannedFlagForOrder($order),
+            $this->opsBucket->awbMintaDoneForOrder($order),
+            $this->opsBucket->orderReadyToShipCleared($order),
+        );
+
+        if ($cancelBucket === MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED) {
+            return MarketplaceChannelOrderWorkflowStatus::CANCELLED;
+        }
+
+        if ($this->nativeSellPosted($order)) {
+            return $this->workflowAfterNativeSellPosted($order);
+        }
+
+        if ($cancelBucket === MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL) {
+            return MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL;
+        }
+
+        if ($this->orderEnteredSiapKirim($order)) {
+            return MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP;
+        }
+
+        if ($this->prematurePostPickupShouldStaySiapProses($order)) {
+            return MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS;
+        }
+
+        if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
+            $flexiBucket = $cancelBucket;
+            if ($flexiBucket !== null) {
+                $mapped = $this->workflowFromOpsBucket($flexiBucket);
+                if ($mapped !== null) {
+                    return $mapped;
+                }
+            }
+        }
+
+        if ($cancelBucket !== null) {
+            $mapped = $this->workflowFromOpsBucket($cancelBucket);
+            if ($mapped !== null) {
+                return $mapped;
+            }
+        }
+
+        return MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS;
+    }
+
+    /**
+     * Cron / native post-sell: row is in Siap Kirim (Dec 25 gate).
+     */
+    public function orderInSiapKirimForSellPosting(MarketplaceChannelOrder $order): bool
+    {
+        if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
+            return false;
+        }
+
+        return $this->orderEnteredSiapKirim($order);
+    }
+
+    /**
+     * Way 1: printed AWB + Aria Mobile scan. Way 2: Sudah diserahkan kurir.
+     */
+    public function orderEnteredSiapKirim(MarketplaceChannelOrder $order): bool
+    {
+        if ($this->nativeSellPosted($order)) {
+            return false;
+        }
+
+        if ($this->opsBucket->orderReadyToShipCleared($order)) {
+            return true;
+        }
+
+        if (! $this->marketplaceAwbScanColumnReady()) {
+            return false;
+        }
+
+        if ($order->awb_scanned_at === null) {
+            return false;
+        }
+
+        if (strtolower((string) $order->channel) === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
+            && $order->awb_printed_at === null) {
+            return false;
+        }
+
+        return true;
+    }
+
+    public function resolveErrorStatus(MarketplaceChannelOrder $order, string $workflow): ?string
+    {
+        if (in_array($workflow, [
+            MarketplaceChannelOrderWorkflowStatus::CANCELLED,
+            MarketplaceChannelOrderWorkflowStatus::COMPLETED,
+        ], true)) {
+            return null;
+        }
+
+        if ($this->nativeSellPosted($order)) {
+            return null;
+        }
+
+        if ($this->hasOpenPendingLines($order)) {
+            return MarketplaceChannelOrderWorkflowStatus::ERROR_UNLINKED_ITEM;
+        }
+
+        $block = strtolower(trim((string) ($order->post_sell_block_reason ?? '')));
+        if ($block !== '') {
+            if (str_contains($block, 'stok') || str_contains($block, 'stock')) {
+                return MarketplaceChannelOrderWorkflowStatus::ERROR_STOCK_SHORTAGE;
+            }
+            if (str_contains($block, 'belum terhubung') || str_contains($block, 'unlinked') || str_contains($block, 'link')) {
+                return MarketplaceChannelOrderWorkflowStatus::ERROR_UNLINKED_ITEM;
+            }
+            if (str_contains($block, 'perkaya') || str_contains($block, 'enrich') || str_contains($block, 'shadow')) {
+                return MarketplaceChannelOrderWorkflowStatus::ERROR_ENRICH_FAILED;
+            }
+            if (str_contains($block, 'awb') || str_contains($block, 'label')) {
+                return MarketplaceChannelOrderWorkflowStatus::ERROR_AWB_FAILED;
+            }
+
+            return MarketplaceChannelOrderWorkflowStatus::ERROR_POST_FAILED;
+        }
+
+        if (filled($order->detail_enrich_error ?? null) && blank($order->detail_enriched_at ?? null)) {
+            return MarketplaceChannelOrderWorkflowStatus::ERROR_ENRICH_FAILED;
+        }
+
+        if ((bool) ($order->post_sell_kpi_error ?? false)) {
+            return MarketplaceChannelOrderWorkflowStatus::ERROR_POST_FAILED;
+        }
+
+        return null;
+    }
+
+    public function resolveErrorMessage(MarketplaceChannelOrder $order, string $errorStatus): string
+    {
+        $label = MarketplaceChannelOrderWorkflowStatus::errorLabel($errorStatus) ?? $errorStatus;
+        $block = trim((string) ($order->post_sell_block_reason ?? ''));
+        if ($block !== '') {
+            return mb_substr($block, 0, 255);
+        }
+        $enrich = trim((string) ($order->detail_enrich_error ?? ''));
+
+        return mb_substr($enrich !== '' ? $enrich : $label, 0, 255);
+    }
+
+    public function opsBucketCodeForWorkflow(string $workflow): ?string
+    {
+        return match ($workflow) {
+            MarketplaceChannelOrderWorkflowStatus::UNPAID => MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID,
+            MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+            MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL => MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL,
+            MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP,
+            MarketplaceChannelOrderWorkflowStatus::IN_TRANSIT => MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
+            MarketplaceChannelOrderWorkflowStatus::COMPLETED => MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED,
+            MarketplaceChannelOrderWorkflowStatus::CANCELLED => MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED,
+            default => null,
+        };
+    }
+
+    public function workflowFromOpsBucket(string $opsBucket): ?string
+    {
+        return match ($opsBucket) {
+            MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID => MarketplaceChannelOrderWorkflowStatus::UNPAID,
+            MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+            MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT => MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS,
+            MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL => MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL,
+            MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP => MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP,
+            MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT => MarketplaceChannelOrderWorkflowStatus::IN_TRANSIT,
+            MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED => MarketplaceChannelOrderWorkflowStatus::COMPLETED,
+            MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED => MarketplaceChannelOrderWorkflowStatus::CANCELLED,
+            default => null,
+        };
+    }
+
+    private function workflowAfterNativeSellPosted(MarketplaceChannelOrder $order): string
+    {
+        $upper = MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($order->order_status);
+        $statusKey = match (strtolower((string) $order->channel)) {
+            MarketplaceWebhookRecorder::CHANNEL_SHOPEE => 'shopee',
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK => strtoupper((string) $order->commerce_platform) === 'TOKOPEDIA'
+                ? 'tokopedia'
+                : 'tiktok',
+            default => null,
+        };
+
+        if ($statusKey !== null) {
+            $completedStatuses = array_map(
+                'strtoupper',
+                $this->opsBucket->statusesForBucket($statusKey, MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED),
+            );
+            if (in_array($upper, $completedStatuses, true)) {
+                return MarketplaceChannelOrderWorkflowStatus::COMPLETED;
+            }
+        }
+
+        return MarketplaceChannelOrderWorkflowStatus::IN_TRANSIT;
+    }
+
+    private function prematurePostPickupShouldStaySiapProses(MarketplaceChannelOrder $order): bool
+    {
+        if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
+            return false;
+        }
+
+        if ($this->nativeSellPosted($order)) {
+            return false;
+        }
+
+        if ($this->orderEnteredSiapKirim($order)) {
+            return false;
+        }
+
+        if (! $this->marketplaceStatusIsPostPickup($order)) {
+            return false;
+        }
+
+        if (! $this->passesActiveSellPostWindow($order)) {
+            return false;
+        }
+
+        if ($this->sellPostGuard->resolveExistingSellInvoice($order) !== null) {
+            return false;
+        }
+
+        $block = strtolower(trim((string) ($order->post_sell_block_reason ?? '')));
+        if ($block !== '' && (str_contains($block, 'older_than') || str_contains($block, 'duplicate'))) {
+            return false;
+        }
+
+        return true;
+    }
+
+    private function marketplaceStatusIsPostPickup(MarketplaceChannelOrder $order): bool
+    {
+        $bucket = $this->opsBucket->opsBucketForOrderStatus(
+            (string) $order->channel,
+            $order->commerce_platform,
+            $order->order_status,
+            null,
+            null,
+            null,
+            null,
+            false,
+        );
+
+        return in_array($bucket, [
+            MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
+            MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED,
+        ], true);
+    }
+
+    private function passesActiveSellPostWindow(MarketplaceChannelOrder $order): bool
+    {
+        $maxDays = (int) config('marketplace.post_sell.max_age_days', 30);
+        $anchor = $order->marketplace_ordered_at ?? $order->last_event_at ?? $order->first_received_at;
+        if ($anchor === null) {
+            return false;
+        }
+
+        $earliest = Carbon::now()->subDays($maxDays)->startOfDay();
+
+        return Carbon::parse($anchor)->greaterThanOrEqualTo($earliest);
+    }
+
+    private function nativeSellPosted(MarketplaceChannelOrder $order): bool
+    {
+        if ((int) ($order->posted_transaction_id ?? 0) > 0) {
+            return true;
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')
+            && (bool) ($order->native_marketplace_posted ?? false)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    private function isUnpaidOrder(MarketplaceChannelOrder $order): bool
+    {
+        $upper = MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($order->order_status);
+
+        return $upper === 'UNPAID';
+    }
+
+    private function hasOpenPendingLines(MarketplaceChannelOrder $order): bool
+    {
+        if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
+            return false;
+        }
+
+        return MarketplaceOnOrderPendingLine::query()
+            ->where('channel', (string) $order->channel)
+            ->where('order_ref', (string) $order->order_ref)
+            ->whereNull('resolved_at')
+            ->exists();
+    }
+
+    private function marketplaceAwbScanColumnReady(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at');
+    }
+
+    private function opsBucketColumnReady(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'ops_bucket_code');
+    }
+}

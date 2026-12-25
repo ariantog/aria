@@ -87,12 +87,22 @@ it('renders multi status filter on orders page', function () {
 
 it('unions posted and jubelio queue sell states', function () {
     $now = now();
+    $warehouse = \App\Models\Addrbook::factory()->warehouse()->create();
+    $customer = \App\Models\Addrbook::factory()->customer()->create();
+    $postedTxn = \App\Models\Transaction::factory()->create([
+        'type' => \App\Models\Transaction::TYPE_SELL,
+        'invoice' => 'SP-MULTI-POSTED',
+        'submit_type' => \App\Models\Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
     $posted = createMarketplaceChannelOrder([
         'channel' => 'shopee',
         'order_ref' => 'MULTI-POSTED',
         'shop_ref' => 'shop-1',
         'order_status' => 'SHIPPED',
-        'posted_transaction_id' => 99901,
+        'posted_transaction_id' => $postedTxn->id,
+        'expected_sell_invoice' => 'SP-MULTI-POSTED',
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
@@ -102,6 +112,7 @@ it('unions posted and jubelio queue sell states', function () {
         'order_ref' => 'MULTI-JUB',
         'shop_ref' => 'shop-1',
         'order_status' => 'PROCESSED',
+        'expected_sell_invoice' => 'SP-MULTI-JUB',
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,

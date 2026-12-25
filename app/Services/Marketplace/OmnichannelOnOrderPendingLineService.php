@@ -16,6 +16,7 @@ class OmnichannelOnOrderPendingLineService
     public function __construct(
         private MarketplaceOnOrderReserveEligibility $reserveEligibility,
         private ItemMarketplaceLinkResolver $marketplaceLinkResolver,
+        private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
     ) {}
 
     public function tableReady(): bool
@@ -62,6 +63,8 @@ class OmnichannelOnOrderPendingLineService
                 $existing->save();
             }
 
+            $this->workflowResolver->refreshByOrderRef($channel, $orderRef);
+
             return;
         }
 
@@ -71,6 +74,8 @@ class OmnichannelOnOrderPendingLineService
             'aria_warehouse_id' => $ariaWarehouseId,
             'qty' => $qty,
         ]));
+
+        $this->workflowResolver->refreshByOrderRef($channel, $orderRef);
     }
 
     /**

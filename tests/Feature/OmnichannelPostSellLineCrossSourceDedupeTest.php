@@ -53,7 +53,7 @@ it('dedupes tiktok catalog sale_price line with sku-only shadow and on_order sou
     );
 
     $orderRef = '587977736794965954';
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => $orderRef,
         'shop_ref' => '32327',
@@ -63,7 +63,8 @@ it('dedupes tiktok catalog sale_price line with sku-only shadow and on_order sou
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+
+    ]));
 
     MarketplaceWebhookEvent::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -170,7 +171,7 @@ it('dedupes tiktok catalog line without seller sku using item link and sku-only 
     ]);
 
     $orderRef = '587977736794965955';
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => $orderRef,
         'shop_ref' => 'etalase-1',
@@ -179,7 +180,8 @@ it('dedupes tiktok catalog line without seller sku using item link and sku-only 
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+
+    ]));
 
     MarketplaceWebhookEvent::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -226,7 +228,7 @@ it('dedupes shopee sp catalog row with sku-only shadow line', function () {
     ]);
 
     $orderRef = '261224SHPDEDUPE';
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '88001',
@@ -235,7 +237,8 @@ it('dedupes shopee sp catalog row with sku-only shadow line', function () {
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+
+    ]));
 
     MarketplaceOrderShadow::query()->create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
@@ -308,7 +311,7 @@ it('keeps two distinct tiktok catalog lines for same aria item and drops redunda
     ]);
 
     $orderRef = 'DUAL-CATALOG-ORDER';
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => $orderRef,
         'shop_ref' => 'shop-dual',
@@ -317,7 +320,8 @@ it('keeps two distinct tiktok catalog lines for same aria item and drops redunda
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+
+    ]));
 
     MarketplaceWebhookEvent::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,

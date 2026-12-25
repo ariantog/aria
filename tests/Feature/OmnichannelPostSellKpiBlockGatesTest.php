@@ -77,7 +77,7 @@ function seedKpiPostableOrder(string $orderRef = 'KPI-POSTABLE'): MarketplaceCha
     );
 
     $now = now();
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -87,7 +87,7 @@ function seedKpiPostableOrder(string $orderRef = 'KPI-POSTABLE'): MarketplaceCha
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+    ]));
 
     MarketplaceOrderShadow::query()->updateOrCreate(
         [
@@ -139,7 +139,7 @@ it('kpi flags mark missing lines as error not eligible', function () {
         (int) $customer->id,
     );
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'KPI-NO-LINES',
         'shop_ref' => '9001',
@@ -149,7 +149,7 @@ it('kpi flags mark missing lines as error not eligible', function () {
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+    ]));
 
     $flags = app(MarketplaceChannelOrderPostSellFlags::class)->computeForOrder($order);
 
@@ -194,7 +194,7 @@ it('kpi flags error for unlinked shopee sku', function () {
         (int) $customer->id,
     );
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -204,7 +204,7 @@ it('kpi flags error for unlinked shopee sku', function () {
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
-    ]);
+    ]));
 
     MarketplaceOrderShadow::query()->create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,

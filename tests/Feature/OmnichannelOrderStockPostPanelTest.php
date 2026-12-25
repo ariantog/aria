@@ -82,7 +82,7 @@ function seedStockPanelFixture(array $orderOverrides = []): array
     );
 
     $orderRef = $orderOverrides['order_ref'] ?? 'STOCK-PANEL-1';
-    $order = createMarketplaceChannelOrder(array_merge([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras(array_merge([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -91,7 +91,7 @@ function seedStockPanelFixture(array $orderOverrides = []): array
         'last_event_at' => now(),
         'first_received_at' => now()->subHour(),
         'marketplace_ordered_at' => now()->subHour(),
-    ], $orderOverrides));
+    ], $orderOverrides)));
 
     MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -220,7 +220,7 @@ it('hides stale shopee link block banner on panel when sku is linked now', funct
     ]);
 
     $orderRef = 'STALE-PANEL-LINK-BANNER';
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -229,7 +229,7 @@ it('hides stale shopee link block banner on panel when sku is linked now', funct
         'last_event_at' => now(),
         'first_received_at' => now()->subHour(),
         'marketplace_ordered_at' => now()->subHour(),
-    ]);
+    ]));
 
     MarketplaceOrderShadow::create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,

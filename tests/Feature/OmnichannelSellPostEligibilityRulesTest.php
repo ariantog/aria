@@ -4,22 +4,25 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
-use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\Omnichannel;
+use App\Models\Transaction;
 use App\Models\User;
-use App\Services\PermissionGenerator;
-use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbDocumentState;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPrintGuard;
+use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
+use App\Services\Marketplace\MarketplaceChannelOrderWorkflowResolver;
+use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelOrderSellPostListState;
+use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
+use App\Services\PermissionGenerator;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
 
@@ -40,6 +43,7 @@ beforeEach(function () {
         'database/migrations/2026_12_03_160000_add_post_sell_block_reason_to_marketplace_channel_orders.php',
         'database/migrations/2026_12_05_200000_add_ready_to_ship_cleared_columns_to_marketplace_channel_orders.php',
         'database/migrations/2026_11_24_220000_add_awb_document_ready_columns_to_marketplace_channel_orders.php',
+        'database/migrations/2026_12_24_160000_add_workflow_status_columns_to_marketplace_channel_orders.php',
     ] as $migration) {
         if (! Schema::hasTable('marketplace_channel_orders')) {
             Artisan::call('migrate', ['--force' => true]);
@@ -231,7 +235,7 @@ it('marks order eligible after sudah diserahkan kurir on pre-ship status', funct
     assertSellPostEligible($order->fresh());
 });
 
-it('marks order eligible after real courier pickup status from marketplace', function () {
+it('does not mark order eligible from marketplace shipped alone without scan or handoff', function () {
     $order = sellPostEligibilityFixture(
         'PICKUP-SHIPPED',
         MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
@@ -239,7 +243,9 @@ it('marks order eligible after real courier pickup status from marketplace', fun
         ['shipping_agent' => 'JNE Express'],
     );
 
-    assertSellPostEligible($order);
+    assertSellPostNotEligible($order);
+    expect(app(MarketplaceChannelOrderWorkflowResolver::class)->resolveWorkflowStatus($order->fresh()))
+        ->toBe(\App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS);
 });
 
 it('allows minta awb on premature shipped row without awb and handoff path still works', function () {
@@ -251,7 +257,7 @@ it('allows minta awb on premature shipped row without awb and handoff path still
         ['shipping_agent' => 'GoSend Instant'],
     );
 
-    assertSellPostEligible($order);
+    assertSellPostNotEligible($order);
 
     $partition = app(MarketplaceChannelOrderAwbPrintGuard::class)->partitionOrdersForAwbPrint(
         MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
@@ -485,3 +491,72 @@ it('unique case 1b: sudah diserahkan kurir on detail makes unprocessed premature
         ['commerce_platform' => 'TOKOPEDIA'],
     ],
 ]);
+
+it('marks order eligible in siap kirim after awb print and mobile scan while marketplace still pre-ship', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
+        $this->markTestSkipped('awb_scanned_at column missing');
+    }
+
+    $order = sellPostEligibilityFixture(
+        'SCAN-PRESHIP',
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'READY_TO_SHIP',
+        ['awb_printed_at' => now(), 'awb_scanned_at' => now()],
+    );
+
+    app(OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($order->fresh());
+
+    expect(app(MarketplaceChannelOrderWorkflowResolver::class)->resolveWorkflowStatus($order->fresh()))
+        ->toBe(MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP);
+    assertSellPostEligible($order->fresh());
+});
+
+it('moves workflow out of siap kirim after native sell is posted', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'workflow_status')) {
+        $this->markTestSkipped('workflow_status column missing');
+    }
+
+    $order = sellPostEligibilityFixture(
+        'POST-MOVE-WF',
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'READY_TO_SHIP',
+        [
+            'awb_printed_at' => now(),
+            'awb_scanned_at' => now(),
+            'posted_transaction_id' => 0,
+        ],
+    );
+
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'invoice' => $order->expected_sell_invoice,
+    ]);
+    $order->update(['posted_transaction_id' => $txn->id, 'native_marketplace_posted' => true]);
+    app(OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($order->fresh());
+
+    expect($order->fresh()->workflow_status)
+        ->toBe(MarketplaceChannelOrderWorkflowStatus::IN_TRANSIT);
+});
+
+it('classifies historical shipped outside window as in transit not siap proses', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'workflow_status')) {
+        $this->markTestSkipped('workflow_status column missing');
+    }
+
+    $order = sellPostEligibilityFixture(
+        'HIST-SHIPPED',
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'SHIPPED',
+        [
+            'marketplace_ordered_at' => now()->subDays(60),
+            'last_event_at' => now()->subDays(60),
+            'first_received_at' => now()->subDays(60),
+        ],
+    );
+
+    app(OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($order->fresh());
+
+    expect($order->fresh()->workflow_status)
+        ->toBe(MarketplaceChannelOrderWorkflowStatus::IN_TRANSIT);
+});

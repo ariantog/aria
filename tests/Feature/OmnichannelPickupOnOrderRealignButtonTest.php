@@ -231,7 +231,7 @@ it('shows realign fix action on stock panel when shadow lines exist and post_sel
         'qty' => 1,
     ]);
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '76610114',
@@ -241,7 +241,7 @@ it('shows realign fix action on stock panel when shadow lines exist and post_sel
         'first_received_at' => now()->subHour(),
         'marketplace_ordered_at' => now()->subHour(),
         'post_sell_block_reason' => null,
-    ]);
+    ]));
 
     MarketplaceOrderShadow::create([
         'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,

@@ -93,7 +93,7 @@ it('native poster posts after jubelio defers sp sell without transaction', funct
     );
 
     $orderRef = 'DEFER-NATIVE-1';
-    $channelOrder = createMarketplaceChannelOrder([
+    $channelOrder = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => \App\Services\Marketplace\MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -102,7 +102,7 @@ it('native poster posts after jubelio defers sp sell without transaction', funct
         'last_event_at' => now(),
         'first_received_at' => now()->subHour(),
         'marketplace_ordered_at' => now()->subHour(),
-    ]);
+    ]));
 
     \App\Models\MarketplaceOrderShadow::create([
         'channel' => \App\Models\MarketplaceOrderShadow::CHANNEL_SHOPEE,
@@ -190,7 +190,7 @@ it('reclassifies legacy success defer so native cron can post', function () {
     );
 
     $orderRef = 'LEGACY-DEFER-1';
-    $channelOrder = createMarketplaceChannelOrder([
+    $channelOrder = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => \App\Services\Marketplace\MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -199,7 +199,7 @@ it('reclassifies legacy success defer so native cron can post', function () {
         'last_event_at' => now(),
         'first_received_at' => now()->subHour(),
         'marketplace_ordered_at' => now()->subHour(),
-    ]);
+    ]));
 
     \App\Models\MarketplaceOrderShadow::create([
         'channel' => \App\Models\MarketplaceOrderShadow::CHANNEL_SHOPEE,

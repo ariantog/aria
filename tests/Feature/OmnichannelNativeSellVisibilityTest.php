@@ -103,7 +103,7 @@ it('filters orders to native_posted marketplace sells only', function () {
 
 it('orders page native posted kpi link applies sell_post filter', function () {
     $this->actingAs($this->user)
-        ->get(route('omnichannel.orders.index', ['view' => 'orders']))
+        ->get(route('omnichannel.orders.index', ['view' => 'orders', 'sell_post' => 'native_posted']))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-post-sell-posted-kpi"', false)
         ->assertSee('sell_post=native_posted', false);

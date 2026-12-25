@@ -8,8 +8,8 @@ use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\TikTokPostShipReturnDetector;
+
 use function Pest\Laravel\actingAs;
-use function Pest\Laravel\post;
 
 beforeEach(function () {
     config([
@@ -294,18 +294,26 @@ it('does not pass return gate for IN_TRANSIT tiktok without cancel or refund det
 it('shows verify with ops checkbox on returns index for IN_TRANSIT tiktok without return signal on invoice search', function () {
     $user = User::factory()->create(['id' => 1]);
     $orderRef = '587717515020895294';
+    $sellInvoice = 'TT-'.$orderRef.'-1';
+
+    $sellTxn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $sellInvoice,
+    ]);
 
     $order = createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => $orderRef,
         'order_status' => 'IN_TRANSIT',
-        'expected_sell_invoice' => 'TT-'.$orderRef.'-1',
-        'posted_transaction_id' => 1,
+        'expected_sell_invoice' => $sellInvoice,
         'return_verified_at' => null,
         'last_event_at' => now(),
         'first_received_at' => now()->subDay(),
         'marketplace_ordered_at' => now()->subDays(2),
     ]);
+
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update(['posted_transaction_id' => $sellTxn->id]);
+    $order->refresh();
 
     MarketplaceWebhookEvent::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,

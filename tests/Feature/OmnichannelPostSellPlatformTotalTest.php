@@ -3,7 +3,6 @@
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Jubeliosync;
-use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\Transaction;
@@ -58,7 +57,7 @@ it('posts tiktok sell with header total_amount when line sale prices sum higher'
 
     $orderRef = '587583352877844404';
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => $orderRef,
         'shop_ref' => '7495540735365777507',
@@ -67,7 +66,8 @@ it('posts tiktok sell with header total_amount when line sale prices sum higher'
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+
+    ]));
 
     MarketplaceWebhookEvent::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -146,7 +146,7 @@ it('posts tiktok sell using payment.total_amount when line prices are zero', fun
 
     $orderRef = '587674726805308867';
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => $orderRef,
         'shop_ref' => '7495540735365777507',
@@ -155,7 +155,8 @@ it('posts tiktok sell using payment.total_amount when line prices are zero', fun
         'last_event_at' => now(),
         'first_received_at' => now(),
         'marketplace_ordered_at' => now(),
-    ]);
+
+    ]));
 
     MarketplaceWebhookEvent::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -261,7 +262,7 @@ it('posts shopee sell with header total_amount when line amounts sum higher', fu
         ],
     );
 
-    $order = createMarketplaceChannelOrder([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
@@ -270,7 +271,8 @@ it('posts shopee sell with header total_amount when line amounts sum higher', fu
         'last_event_at' => now(),
         'first_received_at' => now()->subHour(),
         'marketplace_ordered_at' => now()->subHour(),
-    ]);
+
+    ]));
 
     $result = app(OmnichannelShippedOrderPoster::class)->postOrder($order->fresh(), false);
 

@@ -109,7 +109,7 @@ it('runs bounded shopee dry-run via settings and stores last run', function () {
         'last_event_at' => now(),
     ]);
 
-    createMarketplaceChannelOrder([
+    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'HARNESS241201',
         'shop_ref' => '9001',
@@ -118,7 +118,8 @@ it('runs bounded shopee dry-run via settings and stores last run', function () {
         'last_event_at' => now(),
         'first_received_at' => now()->subHour(),
         'marketplace_ordered_at' => now()->subHour(),
-    ]);
+
+    ]));
 
     $user = User::factory()->create(['id' => 1204]);
     $user->givePermissionTo([

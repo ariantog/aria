@@ -65,16 +65,19 @@ function seedTikTokSuffixReconcileOrder(string $orderRef = '587217622065645445')
         'customer_id' => $customer->id,
     ]);
 
-    $order = createMarketplaceChannelOrder([
-        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
-        'order_ref' => $orderRef,
-        'shop_ref' => 'shop-cipher-1',
-        'order_status' => 'IN_TRANSIT',
-        'aria_warehouse_id' => $warehouse->id,
-        'last_event_at' => now(),
-        'first_received_at' => now(),
-        'marketplace_ordered_at' => now(),
-    ]);
+    $order = createMarketplaceChannelOrder(array_merge(
+        omnichannelSiapKirimSellPostExtras(),
+        [
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            'order_ref' => $orderRef,
+            'shop_ref' => 'shop-cipher-1',
+            'order_status' => 'IN_TRANSIT',
+            'aria_warehouse_id' => $warehouse->id,
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+            'marketplace_ordered_at' => now(),
+        ],
+    ));
 
     MarketplaceWebhookEvent::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
