@@ -710,12 +710,16 @@ class OmnichannelOrderDataExport
     {
         $query = $this->inboxQuery->ordersQuery($filters, $viewer);
         $this->stripPaginationFromQuery($query);
-        $query->reorder()
-            ->orderByDesc('first_received_at')
-            ->orderByDesc('last_event_at')
-            ->orderByDesc('id');
 
-        return $query->pluck('id')->all();
+        $table = $query->getModel()->getTable();
+        $idColumn = $table.'.id';
+
+        $query->reorder()
+            ->orderByDesc($table.'.first_received_at')
+            ->orderByDesc($table.'.last_event_at')
+            ->orderByDesc($idColumn);
+
+        return $query->pluck($idColumn)->all();
     }
 
     /**
@@ -729,12 +733,14 @@ class OmnichannelOrderDataExport
         }
 
         foreach (array_chunk($ids, self::ORDER_QUERY_CHUNK) as $idChunk) {
+            $query = $this->inboxQuery->ordersQuery($filters, $viewer);
+            $this->stripPaginationFromQuery($query);
+
+            $idColumn = $query->getModel()->getQualifiedKeyName();
+            $query->whereIn($idColumn, $idChunk);
+
             /** @var array<int, MarketplaceChannelOrder> $byId */
-            $byId = MarketplaceChannelOrder::query()
-                ->whereIn('id', $idChunk)
-                ->get()
-                ->keyBy('id')
-                ->all();
+            $byId = $query->get()->keyBy('id')->all();
 
             $buffer = [];
             foreach ($idChunk as $id) {

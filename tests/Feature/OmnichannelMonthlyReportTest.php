@@ -3,6 +3,7 @@
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceOrderShadow;
+use App\Models\Shopeesync;
 use App\Models\User;
 use App\Services\Marketplace\OmnichannelOrderDataExport;
 use App\Services\PermissionGenerator;
@@ -204,6 +205,113 @@ it('shows full kurir from shopee shadow when stored shipping_agent is normalized
 
     expect($dataRow)->not->toBeNull()
         ->and($dataRow[6])->toBe('SPX Instant');
+});
+
+it('downloads csv scoped to the selected warehouse filter', function () {
+    $this->admin->givePermissionTo('omnichannel-orders');
+
+    $warehouseA = Addrbook::factory()->warehouse()->create(['name' => 'Monthly Gudang A']);
+    $warehouseB = Addrbook::factory()->warehouse()->create(['name' => 'Monthly Gudang B']);
+
+    Shopeesync::factory()->create([
+        'warehouse_id' => $warehouseA->id,
+        'shop_id' => 89031,
+    ]);
+    Shopeesync::factory()->create([
+        'warehouse_id' => $warehouseB->id,
+        'shop_id' => 89032,
+    ]);
+
+    Item::factory()->create([
+        'code' => 'MONTHLY-WH-SKU-A',
+        'shopee_item_id' => 8601,
+        'shopee_model_id' => 8602,
+    ]);
+
+    $refA = '261205MONTHWHA';
+    $refB = '261205MONTHWHB';
+    $orderedAt = '2026-12-05 12:00:00';
+
+    foreach ([
+        ['ref' => $refA, 'warehouse_id' => $warehouseA->id, 'shop_ref' => '89031', 'sku' => 'MONTHLY-WH-SKU-A'],
+        ['ref' => $refB, 'warehouse_id' => $warehouseB->id, 'shop_ref' => '89032', 'sku' => 'MONTHLY-WH-SKU-B'],
+    ] as $spec) {
+        createMarketplaceChannelOrder([
+            'channel' => 'shopee',
+            'order_ref' => $spec['ref'],
+            'shop_ref' => $spec['shop_ref'],
+            'order_status' => 'PROCESSED',
+            'aria_warehouse_id' => $spec['warehouse_id'],
+            'last_event_at' => $orderedAt,
+            'first_received_at' => $orderedAt,
+            'marketplace_ordered_at' => $orderedAt,
+        ]);
+
+        MarketplaceOrderShadow::query()->create([
+            'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+            'external_order_sn' => $spec['ref'],
+            'shop_id' => (int) $spec['shop_ref'],
+            'channel_status' => 'PROCESSED',
+            'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+            'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+            'line_summary' => [
+                'lines' => [
+                    [
+                        'sku' => $spec['sku'],
+                        'qty' => 1,
+                        'amount' => 99000,
+                        'shopee_item_id' => $spec['sku'] === 'MONTHLY-WH-SKU-A' ? 8601 : 8603,
+                        'shopee_model_id' => $spec['sku'] === 'MONTHLY-WH-SKU-A' ? 8602 : 8604,
+                    ],
+                ],
+                'line_count' => 1,
+                'total_amount' => 99000,
+            ],
+            'channel_payload' => [
+                'response' => [
+                    'order_list' => [
+                        [
+                            'order_sn' => $spec['ref'],
+                            'order_status' => 'PROCESSED',
+                            'total_amount' => 99000,
+                            'item_list' => [
+                                [
+                                    'model_sku' => $spec['sku'],
+                                    'model_quantity_purchased' => 1,
+                                    'model_discounted_price' => 99000,
+                                    'item_id' => $spec['sku'] === 'MONTHLY-WH-SKU-A' ? 8601 : 8603,
+                                    'model_id' => $spec['sku'] === 'MONTHLY-WH-SKU-A' ? 8602 : 8604,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'last_event_at' => $orderedAt,
+        ]);
+    }
+
+    $csv = $this->actingAs($this->admin)
+        ->get(route('omnichannel.monthly-report.download', [
+            'year_month' => '2026-12',
+            'warehouse_id' => $warehouseA->id,
+        ]))
+        ->assertOk()
+        ->streamedContent();
+
+    $refs = [];
+    foreach (preg_split("/\r\n|\n|\r/", trim($csv)) as $line) {
+        if ($line === '' || str_starts_with($line, 'Tanggal,')) {
+            continue;
+        }
+        $parsed = str_getcsv($line);
+        if (filled($parsed[2] ?? null)) {
+            $refs[] = (string) $parsed[2];
+        }
+    }
+
+    expect($refs)->toBe([$refA])
+        ->and($refs)->not->toContain($refB);
 });
 
 it('downloads csv with report headers for the selected month', function () {

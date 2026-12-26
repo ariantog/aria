@@ -4,6 +4,7 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWebhookEvent;
+use App\Models\Shopeesync;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
@@ -567,6 +568,212 @@ it('exports tiktok ref column as excel text preserving full 18 digit order id', 
     $invoiceCell = $sheet->getCell('B2');
     expect($invoiceCell->getDataType())->toBe(DataType::TYPE_STRING)
         ->and((string) $invoiceCell->getValue())->toBe('TT-'.$orderRef);
+});
+
+it('exports rows for mapped shop_ref when aria warehouse id is still unset', function () {
+    $warehouseA = Addrbook::factory()->warehouse()->create(['name' => 'Export Gudang A']);
+    $warehouseB = Addrbook::factory()->warehouse()->create(['name' => 'Export Gudang B']);
+
+    Shopeesync::factory()->create([
+        'warehouse_id' => $warehouseA->id,
+        'shop_id' => 88021,
+    ]);
+    Shopeesync::factory()->create([
+        'warehouse_id' => $warehouseB->id,
+        'shop_id' => 88022,
+    ]);
+
+    Item::factory()->create([
+        'code' => 'WH-UNMAPPED-SKU',
+        'shopee_item_id' => 8501,
+        'shopee_model_id' => 8502,
+    ]);
+
+    $ref = '261220WHUNMAP';
+    $orderedAt = '2026-11-24 11:00:00';
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $ref,
+        'shop_ref' => '88021',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => 0,
+        'last_event_at' => $orderedAt,
+        'first_received_at' => $orderedAt,
+        'marketplace_ordered_at' => $orderedAt,
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => $ref,
+        'shop_id' => 88021,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => 'WH-UNMAPPED-SKU',
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 8501,
+                    'shopee_model_id' => 8502,
+                ],
+            ],
+            'line_count' => 1,
+            'total_amount' => 50000,
+        ],
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $ref,
+                        'order_status' => 'PROCESSED',
+                        'total_amount' => 50000,
+                        'item_list' => [
+                            [
+                                'model_sku' => 'WH-UNMAPPED-SKU',
+                                'model_quantity_purchased' => 1,
+                                'model_discounted_price' => 50000,
+                                'item_id' => 8501,
+                                'model_id' => 8502,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'last_event_at' => $orderedAt,
+    ]);
+
+    $response = $this->actingAs($this->admin)
+        ->get(route('omnichannel.export-data.download', [
+            'date_from' => '2026-11-20',
+            'date_to' => '2026-11-25',
+            'channel' => 'shopee',
+            'warehouse_id' => $warehouseA->id,
+        ]));
+
+    $response->assertOk();
+
+    $tmp = tempnam(sys_get_temp_dir(), 'cts-export-unmapped-').'.xlsx';
+    file_put_contents($tmp, $response->streamedContent());
+    $sheet = IOFactory::load($tmp)->getSheetByName('Data1');
+    unlink($tmp);
+
+    expect((int) $sheet->getHighestRow())->toBeGreaterThan(1)
+        ->and((string) $sheet->getCell('C2')->getValue())->toBe($ref);
+});
+
+it('exports only rows for the selected warehouse gudang filter', function () {
+    $warehouseA = Addrbook::factory()->warehouse()->create(['name' => 'Export Gudang A']);
+    $warehouseB = Addrbook::factory()->warehouse()->create(['name' => 'Export Gudang B']);
+
+    Shopeesync::factory()->create([
+        'warehouse_id' => $warehouseA->id,
+        'shop_id' => 88011,
+    ]);
+    Shopeesync::factory()->create([
+        'warehouse_id' => $warehouseB->id,
+        'shop_id' => 88012,
+    ]);
+
+    $item = Item::factory()->create([
+        'code' => 'WH-FILTER-SKU-A',
+        'shopee_item_id' => 8401,
+        'shopee_model_id' => 8402,
+    ]);
+
+    $refA = '261220WHFILTA';
+    $refB = '261220WHFILTB';
+    $orderedAt = '2026-11-24 10:00:00';
+
+    foreach ([
+        ['ref' => $refA, 'warehouse_id' => $warehouseA->id, 'shop_ref' => '88011', 'sku' => 'WH-FILTER-SKU-A'],
+        ['ref' => $refB, 'warehouse_id' => $warehouseB->id, 'shop_ref' => '88012', 'sku' => 'WH-FILTER-SKU-B'],
+    ] as $spec) {
+        createMarketplaceChannelOrder([
+            'channel' => 'shopee',
+            'order_ref' => $spec['ref'],
+            'shop_ref' => $spec['shop_ref'],
+            'order_status' => 'PROCESSED',
+            'aria_warehouse_id' => $spec['warehouse_id'],
+            'last_event_at' => $orderedAt,
+            'first_received_at' => $orderedAt,
+            'marketplace_ordered_at' => $orderedAt,
+        ]);
+
+        MarketplaceOrderShadow::query()->create([
+            'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+            'external_order_sn' => $spec['ref'],
+            'shop_id' => (int) $spec['shop_ref'],
+            'channel_status' => 'PROCESSED',
+            'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+            'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+            'line_summary' => [
+                'lines' => [
+                    [
+                        'sku' => $spec['sku'],
+                        'qty' => 1,
+                        'amount' => 75000,
+                        'shopee_item_id' => $spec['sku'] === 'WH-FILTER-SKU-A' ? 8401 : 8403,
+                        'shopee_model_id' => $spec['sku'] === 'WH-FILTER-SKU-A' ? 8402 : 8404,
+                    ],
+                ],
+                'line_count' => 1,
+                'total_amount' => 75000,
+            ],
+            'channel_payload' => [
+                'response' => [
+                    'order_list' => [
+                        [
+                            'order_sn' => $spec['ref'],
+                            'order_status' => 'PROCESSED',
+                            'total_amount' => 75000,
+                            'item_list' => [
+                                [
+                                    'model_sku' => $spec['sku'],
+                                    'model_quantity_purchased' => 1,
+                                    'model_discounted_price' => 75000,
+                                    'item_id' => $spec['sku'] === 'WH-FILTER-SKU-A' ? 8401 : 8403,
+                                    'model_id' => $spec['sku'] === 'WH-FILTER-SKU-A' ? 8402 : 8404,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'last_event_at' => $orderedAt,
+        ]);
+    }
+
+    expect($item->code)->toBe('WH-FILTER-SKU-A');
+
+    $response = $this->actingAs($this->admin)
+        ->get(route('omnichannel.export-data.download', [
+            'date_from' => '2026-11-20',
+            'date_to' => '2026-11-25',
+            'channel' => 'shopee',
+            'warehouse_id' => $warehouseA->id,
+        ]));
+
+    $response->assertOk();
+
+    $tmp = tempnam(sys_get_temp_dir(), 'cts-export-wh-').'.xlsx';
+    file_put_contents($tmp, $response->streamedContent());
+    $sheet = IOFactory::load($tmp)->getSheetByName('Data1');
+    unlink($tmp);
+
+    $exportedRefs = [];
+    for ($row = 2; $row <= (int) $sheet->getHighestRow(); $row++) {
+        $ref = (string) $sheet->getCell('C'.$row)->getValue();
+        if ($ref !== '') {
+            $exportedRefs[] = $ref;
+        }
+    }
+
+    expect($exportedRefs)->toBe([$refA])
+        ->and($exportedRefs)->not->toContain($refB);
 });
 
 it('uses aria first received time in tanggal column not marketplace order date', function () {

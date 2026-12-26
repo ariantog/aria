@@ -70,10 +70,13 @@ class OmnichannelExportDataController extends Controller
     {
         $query = array_merge($request->query(), [
             'view' => 'orders',
-            'ops_bucket' => $request->query('ops_bucket', MarketplaceChannelOrderOpsBucket::BUCKET_ALL),
+            'warehouse_id' => max(0, (int) $request->query('warehouse_id', 0)),
+            'ops_bucket' => $request->query->has('ops_bucket')
+                ? (string) $request->query('ops_bucket')
+                : MarketplaceChannelOrderOpsBucket::BUCKET_ALL,
         ]);
 
-        $filterRequest = Request::create($request->url(), 'GET', $query);
+        $filterRequest = Request::create('/', 'GET', $query);
 
         return $inboxQuery->parseFilters($filterRequest);
     }
