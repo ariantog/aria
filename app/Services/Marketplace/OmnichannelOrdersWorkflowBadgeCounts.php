@@ -3,7 +3,9 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -11,9 +13,58 @@ use Illuminate\Support\Facades\Schema;
  */
 class OmnichannelOrdersWorkflowBadgeCounts
 {
+    private const CACHE_PREFIX = 'omnichannel.workflow_badges.v1.';
+
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
+        private OmnichannelUserWarehouseScope $warehouseScope,
     ) {}
+
+    /**
+     * Cached Siap Proses / Request Batal badge SUM for the orders index shell.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, int>
+     */
+    public function countBadgesForIndex(
+        array $filters,
+        ?User $viewer,
+        MarketplaceWebhookInboxQuery $inboxQuery,
+    ): array {
+        $ttl = max(15, (int) config('marketplace.dashboard_cache.workflow_badge_ttl_seconds', 60));
+        $cacheKey = self::CACHE_PREFIX.$this->indexBadgeFingerprint($filters, $viewer);
+
+        return Cache::remember($cacheKey, $ttl, function () use ($filters, $viewer, $inboxQuery): array {
+            $statsBaseQuery = $inboxQuery->ordersQueryForStats($filters, $viewer);
+
+            return $this->countBadges(
+                $statsBaseQuery,
+                (string) ($filters['channel'] ?? 'all'),
+            );
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     */
+    private function indexBadgeFingerprint(array $filters, ?User $viewer): string
+    {
+        $warehouseAcl = '';
+        if ($viewer !== null && ! $this->warehouseScope->seesAllWarehousesIncludingUnmapped($viewer)) {
+            $warehouseAcl = implode(',', $this->warehouseScope->allowedWarehouseIdsForUser($viewer));
+        }
+
+        return hash('xxh128', json_encode([
+            'channel' => (string) ($filters['channel'] ?? 'all'),
+            'warehouse_id' => (string) ($filters['warehouse_id'] ?? ''),
+            'shop_ref' => (string) ($filters['shop_ref'] ?? ''),
+            'order_ref' => (string) ($filters['order_ref'] ?? ''),
+            'tracking' => (string) ($filters['tracking'] ?? ''),
+            'shipping_agent' => (string) ($filters['shipping_agent'] ?? ''),
+            'awb_state' => (string) ($filters['awb_state'] ?? ''),
+            'warehouse_acl' => $warehouseAcl,
+        ], JSON_THROW_ON_ERROR));
+    }
 
     /**
      * @return array{

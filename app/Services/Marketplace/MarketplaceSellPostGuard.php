@@ -176,6 +176,143 @@ class MarketplaceSellPostGuard
     }
 
     /**
+     * List-page batch: one transactions scan per candidate invoice set (avoids per-row exists()).
+     *
+     * @param  iterable<int, MarketplaceChannelOrder>  $orders
+     * @return array<int, string|null> channel order id => linked sell invoice, or null
+     */
+    public function batchResolveExistingSellInvoicesForOrders(iterable $orders): array
+    {
+        $result = [];
+        $candidateToOrderIds = [];
+        $allCandidates = [];
+        /** @var array<int, MarketplaceChannelOrder> $tiktokUnresolved */
+        $tiktokUnresolved = [];
+
+        foreach ($orders as $order) {
+            $orderId = (int) $order->id;
+            if ((int) ($order->posted_transaction_id ?? 0) > 0) {
+                $result[$orderId] = null;
+
+                continue;
+            }
+
+            $result[$orderId] = null;
+            foreach ($this->sellInvoiceCandidates($order) as $invoice) {
+                $invoice = trim($invoice);
+                if ($invoice === '') {
+                    continue;
+                }
+                $allCandidates[$invoice] = $invoice;
+                $candidateToOrderIds[$invoice][] = $orderId;
+            }
+
+            if (strtolower((string) $order->channel) === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+                $tiktokUnresolved[$orderId] = $order;
+            }
+        }
+
+        if ($allCandidates !== []) {
+            foreach (array_chunk(array_values($allCandidates), 200) as $chunk) {
+                Transaction::query()
+                    ->where('type', Transaction::TYPE_SELL)
+                    ->whereIn('invoice', $chunk)
+                    ->pluck('invoice')
+                    ->each(function (mixed $invoice) use (&$result, $candidateToOrderIds): void {
+                        $invoice = (string) $invoice;
+                        foreach ($candidateToOrderIds[$invoice] ?? [] as $orderId) {
+                            if ($result[$orderId] === null) {
+                                $result[$orderId] = $invoice;
+                            }
+                        }
+                    });
+            }
+        }
+
+        $tiktokStillUnresolved = [];
+        foreach ($tiktokUnresolved as $orderId => $order) {
+            if (($result[$orderId] ?? null) === null) {
+                $tiktokStillUnresolved[$orderId] = $order;
+            }
+        }
+
+        if ($tiktokStillUnresolved !== []) {
+            $prefixed = $this->batchFindPrefixedSellInvoicesInTransactions(array_values($tiktokStillUnresolved));
+            foreach ($prefixed as $orderId => $invoice) {
+                if (($result[$orderId] ?? null) === null) {
+                    $result[$orderId] = $invoice;
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  list<MarketplaceChannelOrder>  $orders
+     * @return array<int, string> channel order id => invoice
+     */
+    private function batchFindPrefixedSellInvoicesInTransactions(array $orders): array
+    {
+        $orders = array_values(array_filter($orders, static function (MarketplaceChannelOrder $order): bool {
+            return trim((string) $order->order_ref) !== '';
+        }));
+
+        if ($orders === []) {
+            return [];
+        }
+
+        $rows = Transaction::query()
+            ->where('type', Transaction::TYPE_SELL)
+            ->where(function ($query) use ($orders): void {
+                foreach ($orders as $order) {
+                    $orderRef = trim((string) $order->order_ref);
+                    $query->orWhere('invoice', $orderRef);
+                    $prefixes = ['TT'];
+                    if (strtoupper((string) ($order->commerce_platform ?? '')) === 'TOKOPEDIA') {
+                        $prefixes[] = 'TP';
+                    }
+                    foreach ($prefixes as $prefix) {
+                        $base = $prefix.'-'.$orderRef;
+                        $query->orWhere('invoice', $base)
+                            ->orWhere('invoice', 'like', $base.'-%');
+                    }
+                }
+            })
+            ->orderByDesc('id')
+            ->get(['id', 'invoice']);
+
+        $mapped = [];
+        foreach ($orders as $order) {
+            $orderId = (int) $order->id;
+            $orderRef = trim((string) $order->order_ref);
+            $prefixes = ['TT'];
+            if (strtoupper((string) ($order->commerce_platform ?? '')) === 'TOKOPEDIA') {
+                $prefixes[] = 'TP';
+            }
+
+            foreach ($rows as $row) {
+                $invoice = (string) $row->invoice;
+                if ($invoice === $orderRef) {
+                    $mapped[$orderId] = $invoice;
+
+                    break;
+                }
+                foreach ($prefixes as $prefix) {
+                    $base = $prefix.'-'.$orderRef;
+                    if ($invoice === $base || str_starts_with($invoice, $base.'-')) {
+                        $mapped[$orderId] = $invoice;
+
+                        break 2;
+                    }
+                }
+            }
+        }
+
+        return $mapped;
+    }
+
+    /**
      * Match Jubelio/production invoices such as TT-{order_ref}-{store_suffix} and TP- for Tokopedia.
      */
     public function findPrefixedSellInvoiceInTransactions(MarketplaceChannelOrder $order): ?string

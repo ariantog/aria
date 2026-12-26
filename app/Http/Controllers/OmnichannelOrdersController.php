@@ -18,6 +18,7 @@ use App\Services\Marketplace\MarketplaceChannelOrderAwbPromoter;
 use App\Services\Marketplace\MarketplaceChannelOrderDataCompleteness;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
+use App\Services\Marketplace\MarketplaceChannelOrderWarehouseRelocation;
 use App\Services\Marketplace\MarketplaceMissedPushGapQuery;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\MarketplaceShopeePickupOnOrderRealign;
@@ -121,10 +122,10 @@ class OmnichannelOrdersController extends Controller
         $postSellDashboardCounts = null;
 
         if ($filters['view'] === 'orders' && $ordersTableExists) {
-            $statsBaseQuery = $inboxQuery->ordersQueryForStats($filters, $viewer);
-            $workflowBadgeCountsByKey = $workflowBadgeCounts->countBadges(
-                $statsBaseQuery,
-                (string) ($filters['channel'] ?? 'all'),
+            $workflowBadgeCountsByKey = $workflowBadgeCounts->countBadgesForIndex(
+                $filters,
+                $viewer,
+                $inboxQuery,
             );
             if (filled($filters['sell_post'] ?? null) || $request->query->has('sell_post')) {
                 $postSellDashboardCounts = $postSellDashboardStats->counts();
@@ -167,6 +168,7 @@ class OmnichannelOrdersController extends Controller
         $pendingWarehouseIds = [];
         $initialWarehouseLabels = [];
         $incompleteRefreshOrderIds = [];
+        $warehouseRelocationChipsByOrderId = [];
         if ($filters['view'] === 'orders' && $rows !== null) {
             $shopResolver->primeListWebhookPayloads(
                 $warehousePersist->webhookWarehousePayloadHintsForList($rows->getCollection()),
@@ -195,6 +197,8 @@ class OmnichannelOrdersController extends Controller
                 ? Transaction::query()->whereIn('id', $txnIds)->get()->keyBy('id')
                 : collect();
 
+            $linkedInvoicesByOrderId = $sellPostGuard->batchResolveExistingSellInvoicesForOrders($rows);
+
             $invoices = [];
             foreach ($rows as $row) {
                 foreach ($sellPostGuard->sellInvoiceCandidates($row) as $candidate) {
@@ -202,11 +206,13 @@ class OmnichannelOrdersController extends Controller
                         $invoices[] = $candidate;
                     }
                 }
-                if ((int) ($row->posted_transaction_id ?? 0) <= 0) {
-                    $existingInvoice = $sellPostGuard->resolveExistingSellInvoice($row);
-                    if ($existingInvoice !== null && $existingInvoice !== '') {
-                        $invoices[] = $existingInvoice;
-                    }
+                $linkedInvoice = $linkedInvoicesByOrderId[(int) $row->id] ?? null;
+                if ($linkedInvoice !== null && $linkedInvoice !== '') {
+                    $invoices[] = $linkedInvoice;
+                }
+                $eligibilityInvoice = $postSellEligibility->resolveInvoice($row);
+                if ($eligibilityInvoice !== '') {
+                    $invoices[] = $eligibilityInvoice;
                 }
             }
             $invoices = array_values(array_unique($invoices));
@@ -227,6 +233,19 @@ class OmnichannelOrdersController extends Controller
 
             $incompleteRefreshOrderIds = $dataCompleteness->incompleteOrderIds($rows);
 
+            $txnIdsForPage = $rows->pluck('posted_transaction_id')
+                ->map(fn ($id) => (int) $id)
+                ->filter(fn (int $id) => $id > 0);
+            foreach ($linkedInvoicesByOrderId as $linkedInvoice) {
+                if ($linkedInvoice !== null && $linkedInvoice !== '' && isset($txnsByInvoice[$linkedInvoice])) {
+                    $txnIdsForPage->push((int) $txnsByInvoice[$linkedInvoice]->id);
+                }
+            }
+            $txnsByIdForResolve = $txnIdsForPage->unique()->isNotEmpty()
+                ? Transaction::query()->whereIn('id', $txnIdsForPage->unique()->values()->all())->get()->keyBy('id')->all()
+                : [];
+
+            $warehouseRelocation = app(MarketplaceChannelOrderWarehouseRelocation::class);
             foreach ($rows as $row) {
                 $postedId = (int) ($row->posted_transaction_id ?? 0);
                 $prefetched = $postedId > 0 ? $txnsById->get($postedId) : null;
@@ -235,7 +254,13 @@ class OmnichannelOrdersController extends Controller
                     $prefetched,
                     $txnsByInvoice,
                     $jubelioBlocksByInvoice,
+                    $linkedInvoicesByOrderId,
+                    $txnsByIdForResolve,
                 );
+                $relocationChip = $warehouseRelocation->listChipForOrder($row);
+                if ($relocationChip !== null) {
+                    $warehouseRelocationChipsByOrderId[(int) $row->id] = $relocationChip;
+                }
             }
         }
 
@@ -269,6 +294,7 @@ class OmnichannelOrdersController extends Controller
             'pendingWarehouseIds' => $pendingWarehouseIds,
             'initialWarehouseLabels' => $initialWarehouseLabels,
             'incompleteRefreshOrderIds' => $incompleteRefreshOrderIds,
+            'warehouseRelocationChipsByOrderId' => $warehouseRelocationChipsByOrderId,
         ]);
     }
 

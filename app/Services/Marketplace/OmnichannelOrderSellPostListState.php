@@ -43,6 +43,8 @@ class OmnichannelOrderSellPostListState
         ?Transaction $prefetchedTxn = null,
         array $txnsByInvoice = [],
         array $jubelioBlocksByInvoice = [],
+        ?array $linkedInvoicesByOrderId = null,
+        array $txnsById = [],
     ): array {
         $postedId = (int) ($order->posted_transaction_id ?? 0);
         $invoice = $this->eligibility->resolveInvoice($order);
@@ -53,20 +55,24 @@ class OmnichannelOrderSellPostListState
         }
         $txnId = $txn?->id;
         if ($txn === null && $postedId > 0) {
-            $txn = Transaction::query()->find($postedId);
+            $txn = $txnsById[$postedId] ?? Transaction::query()->find($postedId);
             $txnId = $txn?->id ?? $postedId;
         }
 
         $linkedInvoice = null;
         if ($txn === null && $postedId <= 0) {
-            $linkedInvoice = $this->sellPostGuard->resolveExistingSellInvoice($order);
+            if ($linkedInvoicesByOrderId !== null && array_key_exists($order->id, $linkedInvoicesByOrderId)) {
+                $linkedInvoice = $linkedInvoicesByOrderId[$order->id];
+            } else {
+                $linkedInvoice = $this->sellPostGuard->resolveExistingSellInvoice($order);
+            }
             if ($linkedInvoice !== null && $linkedInvoice !== '') {
                 if (isset($txnsByInvoice[$linkedInvoice])) {
                     $txn = $txnsByInvoice[$linkedInvoice];
                 } else {
                     $txnId = $this->sellPostGuard->existingSellTransactionId($linkedInvoice);
                     if ($txnId !== null) {
-                        $txn = Transaction::query()->find($txnId);
+                        $txn = $txnsById[$txnId] ?? Transaction::query()->find($txnId);
                     }
                 }
                 $txnId = $txn?->id ?? $txnId;
