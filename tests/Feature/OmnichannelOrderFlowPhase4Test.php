@@ -20,7 +20,155 @@ use App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator;
 use Illuminate\Support\Facades\Schema;
 
 beforeEach(function () {
-    config(['marketplace.on_order.enabled' => true]);
+    config([
+        'marketplace.on_order.enabled' => true,
+        'marketplace.on_order.cross_channel_listing_sync' => false,
+    ]);
+});
+
+it('crossChannelEnabled is false when db key unset and env default false', function () {
+    config(['marketplace.on_order.cross_channel_listing_sync' => false]);
+
+    $store = app(OmnichannelSettingStore::class);
+    if ($store->tableExists()) {
+        \App\Models\OmnichannelSetting::query()
+            ->where('key', OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC)
+            ->delete();
+    }
+
+    expect(app(OmnichannelOnOrderListingSyncSettings::class)->crossChannelEnabled())->toBeFalse();
+});
+
+it('does not run cross channel listing sync when late pending line resolves and toggle is off', function () {
+    if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
+        test()->markTestSkipped('marketplace_on_order_pending_lines missing');
+    }
+
+    app(OmnichannelSettingStore::class)->set(
+        OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC,
+        '0',
+    );
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $orderRef = 'PH4-LATE-LINK-OFF';
+    $shopeeItemId = 99120001;
+    $shopeeModelId = 99120002;
+
+    $item = Item::factory()->create([
+        'code' => 'SKU-PH4-LATE-OFF',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 8,
+        'on_order' => 0,
+    ]);
+
+    MarketplaceWarehouseSync::query()->create([
+        'warehouse_id' => $warehouse->id,
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'shop_ref' => 'peer-tts-ph4-off',
+        'shop_cipher' => 'cipher-ph4-off',
+        'platform_warehouse_id' => 'w1',
+    ]);
+
+    $now = now();
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '89',
+        'order_status' => 'READY_TO_SHIP',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => $now,
+        'first_received_at' => $now,
+        'marketplace_ordered_at' => $now,
+    ]);
+
+    app(ShopeePushWebhookOnOrderApplicator::class)->applyLines(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        $orderRef,
+        $warehouse->id,
+        [
+            [
+                'sku' => 'SKU-PH4-LATE-OFF',
+                'qty' => 1,
+                'shopee_item_id' => $shopeeItemId,
+                'shopee_model_id' => $shopeeModelId,
+            ],
+        ],
+    );
+
+    expect(app(OmnichannelOnOrderListingSyncSettings::class)->crossChannelEnabled())->toBeFalse();
+
+    $pusher = Mockery::mock(MarketplaceListingStockPusher::class);
+    $pusher->shouldReceive('pushOnOrderCrossChannelTarget')->never();
+    app()->instance(MarketplaceListingStockPusher::class, $pusher);
+
+    $item->shopee_item_id = $shopeeItemId;
+    $item->shopee_model_id = $shopeeModelId;
+    $item->save();
+
+    app(OmnichannelOnOrderPendingLineService::class)->resolveForLinkedItem($item, ['shopee_item_id', 'shopee_model_id']);
+
+    expect(MarketplaceOnOrderReservation::query()->where('order_ref', $orderRef)->count())->toBe(1);
+});
+
+it('does not run cross channel listing sync after cancel release when toggle is off', function () {
+    app(OmnichannelSettingStore::class)->set(
+        OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC,
+        '0',
+    );
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create();
+
+    MarketplaceWarehouseSync::query()->create([
+        'warehouse_id' => $warehouse->id,
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'shop_ref' => 'peer-cancel-ph4-off',
+        'shop_cipher' => 'c',
+        'platform_warehouse_id' => 'w1',
+    ]);
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'PH4-CANCEL-REL-OFF',
+        'shop_ref' => '78',
+        'order_status' => 'CANCELLED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 2,
+    ]);
+
+    MarketplaceOnOrderReservation::create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'PH4-CANCEL-REL-OFF',
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 2,
+    ]);
+
+    $pusher = Mockery::mock(MarketplaceListingStockPusher::class);
+    $pusher->shouldReceive('pushOnOrderCrossChannelTarget')->never();
+    app()->instance(MarketplaceListingStockPusher::class, $pusher);
+
+    expect(app(OmnichannelOnOrderListingSyncSettings::class)->crossChannelEnabled())->toBeFalse();
+
+    app(MarketplaceOnOrderCancelRelease::class)->releaseForOrder(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'PH4-CANCEL-REL-OFF',
+    );
 });
 
 it('runs cross channel listing sync when late pending line resolves after item link', function () {
