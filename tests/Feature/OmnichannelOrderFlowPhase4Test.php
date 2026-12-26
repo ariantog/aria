@@ -22,12 +22,23 @@ use Illuminate\Support\Facades\Schema;
 beforeEach(function () {
     config([
         'marketplace.on_order.enabled' => true,
-        'marketplace.on_order.cross_channel_listing_sync' => false,
     ]);
 });
 
-it('crossChannelEnabled is false when db key unset and env default false', function () {
-    config(['marketplace.on_order.cross_channel_listing_sync' => false]);
+it('crossChannelEnabled is false when db key unset', function () {
+    $store = app(OmnichannelSettingStore::class);
+    if ($store->tableExists()) {
+        \App\Models\OmnichannelSetting::query()
+            ->where('key', OmnichannelSettingStore::KEY_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC)
+            ->delete();
+    }
+
+    expect(app(OmnichannelOnOrderListingSyncSettings::class)->crossChannelEnabled())->toBeFalse()
+        ->and(app(OmnichannelOnOrderListingSyncSettings::class)->flexiEnabled())->toBeFalse();
+});
+
+it('flexiEnabled stays off when env flexi listing sync is true but db toggle unset', function () {
+    config(['marketplace.flexi.on_order_listing_sync' => true]);
 
     $store = app(OmnichannelSettingStore::class);
     if ($store->tableExists()) {
@@ -36,7 +47,7 @@ it('crossChannelEnabled is false when db key unset and env default false', funct
             ->delete();
     }
 
-    expect(app(OmnichannelOnOrderListingSyncSettings::class)->crossChannelEnabled())->toBeFalse();
+    expect(app(OmnichannelOnOrderListingSyncSettings::class)->flexiEnabled())->toBeFalse();
 });
 
 it('does not run cross channel listing sync when late pending line resolves and toggle is off', function () {

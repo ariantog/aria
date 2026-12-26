@@ -11,7 +11,7 @@
     </ul>
     <p class="mt-2 text-xs text-gray-500">
         Semua SKU terhubung pada gudang yang sama ikut disinkronkan ke toko marketplace lain yang ter-mapping.
-        Env fallback when unset here: <code class="text-[11px]">MARKETPLACE_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC</code> (default off).
+        Default off until this checkbox is saved as enabled.
     </p>
 
     @if(! ($settingsTableExists ?? false))
