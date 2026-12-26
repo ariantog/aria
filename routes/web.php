@@ -228,6 +228,12 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/orders/{channel}/{orderRef}/clear-ready-to-ship', [App\Http\Controllers\OmnichannelOrdersController::class, 'clearShopeeReadyToShip'])
         ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
         ->name('omnichannel.orders.clear-ready-to-ship');
+    Route::post('omnichannel/orders/{channel}/{orderRef}/accept-buyer-cancellation', [App\Http\Controllers\OmnichannelOrdersController::class, 'acceptBuyerCancellation'])
+        ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
+        ->name('omnichannel.orders.accept-buyer-cancellation');
+    Route::post('omnichannel/orders/{channel}/{orderRef}/reject-buyer-cancellation', [App\Http\Controllers\OmnichannelOrdersController::class, 'rejectBuyerCancellation'])
+        ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
+        ->name('omnichannel.orders.reject-buyer-cancellation');
     Route::post('omnichannel/orders/clear-ready-to-ship', [App\Http\Controllers\OmnichannelOrdersController::class, 'bulkClearShopeeReadyToShip'])
         ->name('omnichannel.orders.bulk-clear-ready-to-ship');
     Route::post('omnichannel/orders/{channel}/{orderRef}/mark-finished', [App\Http\Controllers\OmnichannelOrdersController::class, 'markOrderFinished'])

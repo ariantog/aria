@@ -58,11 +58,7 @@ class MarketplaceChannelOrderBuyerCancelEvaluator
         MarketplaceChannelOrder $order,
         MarketplaceChannelOrderOpsBucket $opsBucket,
     ): bool {
-        if (! $this->cancelInProgressNonTerminal($order)) {
-            return false;
-        }
-
-        return $opsBucket->orderHasPostAwbCancelProgress($order);
+        return $this->cancelInProgressNonTerminal($order);
     }
 
     private function latestWebhookBuyerCancelRequest(MarketplaceChannelOrder $order): bool

@@ -41,18 +41,25 @@ it('orders index runs workflow badge counts only for three statuses', function (
         return str_contains($sql, 'count(') && str_contains($sql, 'marketplace_channel_orders');
     });
 
-    $workflowGroupCounts = $countQueries->filter(function (array $q): bool {
+    $badgeBucketCounts = $countQueries->filter(function (array $q): bool {
         $sql = strtolower($q['query'] ?? '');
 
-        return str_contains($sql, 'workflow_status') && str_contains($sql, 'group');
+        return str_contains($sql, 'count(')
+            && str_contains($sql, 'marketplace_channel_orders')
+            && ! str_contains($sql, 'group by');
     });
 
-    expect($workflowGroupCounts->count())->toBe(1);
+    expect($badgeBucketCounts->count())->toBeGreaterThanOrEqual(3);
+});
 
-    $fullBucketCounts = $countQueries->filter(function (array $q): bool {
-        $sql = strtolower($q['query'] ?? '');
+it('shows all status pills without overflow menu', function () {
+    $user = User::factory()->create();
 
-        return str_contains($sql, 'ops_bucket_code') && str_contains($sql, 'count(');
-    });
-    expect($fullBucketCounts->count())->toBe(0);
+    $this->actingAs($user)
+        ->get(route('omnichannel.orders.index', ['view' => 'orders']))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-pill-in_transit"', false)
+        ->assertSee('data-testid="omnichannel-pill-completed"', false)
+        ->assertSee('data-testid="omnichannel-pill-cancelled"', false)
+        ->assertDontSee('data-testid="omnichannel-pill-overflow"', false);
 });

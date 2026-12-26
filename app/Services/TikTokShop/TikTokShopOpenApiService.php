@@ -1078,6 +1078,77 @@ class TikTokShopOpenApiService
         ];
     }
 
+    public function extractActiveCancellationId(?array $orderDetailResponse, string $orderId): ?string
+    {
+        $order = $this->extractFirstOrder($orderDetailResponse);
+        if ($order === null) {
+            return null;
+        }
+
+        foreach (['cancellation_id', 'cancel_id', 'cancel_order_id'] as $key) {
+            $value = $order[$key] ?? null;
+            if (is_string($value) && trim($value) !== '') {
+                return trim($value);
+            }
+        }
+
+        $candidates = $order['cancel_records'] ?? $order['cancellations'] ?? $order['cancel_info'] ?? null;
+        if (is_array($candidates)) {
+            foreach ($candidates as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+                $id = $row['cancellation_id'] ?? $row['cancel_id'] ?? null;
+                if (is_string($id) && trim($id) !== '') {
+                    return trim($id);
+                }
+            }
+        }
+
+        if ($this->isMock()) {
+            return 'MOCK-CANCEL-'.trim($orderId);
+        }
+
+        return null;
+    }
+
+    public function approveBuyerCancellation(string $shopCipher, string $cancellationId): bool
+    {
+        return $this->postBuyerCancellationDecision($shopCipher, $cancellationId, 'approve');
+    }
+
+    public function rejectBuyerCancellation(string $shopCipher, string $cancellationId): bool
+    {
+        return $this->postBuyerCancellationDecision($shopCipher, $cancellationId, 'reject');
+    }
+
+    private function postBuyerCancellationDecision(string $shopCipher, string $cancellationId, string $action): bool
+    {
+        $shopCipher = trim($shopCipher);
+        $cancellationId = trim($cancellationId);
+        if ($shopCipher === '' || $cancellationId === '') {
+            return false;
+        }
+
+        if ($this->isMock()) {
+            return true;
+        }
+
+        $version = (string) config('tiktok_shop.api_version', '202309');
+        $path = '/return_refund/'.$version.'/cancellations/'.$action;
+        $json = $this->liveSignedPost($path, ['shop_cipher' => $shopCipher], [
+            'cancellation_id' => $cancellationId,
+        ]);
+
+        if (! is_array($json)) {
+            return false;
+        }
+
+        $code = $json['code'] ?? null;
+
+        return $code === 0 || $code === '0';
+    }
+
     /**
      * @return list<array{id: string, name: string, type: string, effect_status: string}>
      */

@@ -484,13 +484,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
         );
         unset($pillQueryBase['ops_bucket'], $pillQueryBase['sell_post'], $pillQueryBase['status']);
         $pillActiveBucket = $activeOpsBucket;
-        $overflowBuckets = [
-            MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
-            MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED,
-            MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED,
-        ];
-        $overflowActive = in_array($pillActiveBucket, $overflowBuckets, true);
-        $pillIsActive = static function (string $bucket) use ($listStatusTokens, $listStatusMode, $pillActiveBucket, $overflowActive, $overflowBuckets): bool {
+        $pillIsActive = static function (string $bucket) use ($listStatusTokens, $listStatusMode, $pillActiveBucket): bool {
             if (in_array($bucket, $listStatusTokens, true)) {
                 return true;
             }
@@ -503,20 +497,12 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                 && ! request()->query->has('status')) {
                 return true;
             }
-            if (in_array($bucket, $overflowBuckets, true)) {
-                return $overflowActive && $pillActiveBucket === $bucket;
-            }
 
             return $pillActiveBucket === $bucket;
         };
     @endphp
     <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
-         data-testid="omnichannel-orders-pill-bar"
-         x-data="{
-             overflowOpen: false,
-             toggleOverflow() { this.overflowOpen = ! this.overflowOpen; },
-             closeOverflow() { this.overflowOpen = false; },
-         }">
+         data-testid="omnichannel-orders-pill-bar">
         <div class="flex min-w-0 flex-wrap items-center gap-1.5">
             @foreach([
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ALL, 'label' => 'Semua', 'badge' => null],
@@ -525,6 +511,9 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED, 'label' => 'Siap Proses', 'badge' => 'blue'],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL, 'label' => 'Request Batal', 'badge' => 'red'],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP, 'label' => 'Siap Kirim', 'badge' => 'gray'],
+                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT, 'label' => 'Dalam Pengiriman', 'badge' => null],
+                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED, 'label' => 'Selesai', 'badge' => null],
+                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED, 'label' => 'Dibatalkan', 'badge' => null],
             ] as $pill)
             @php
                 $pillHref = route('omnichannel.orders.index', array_merge($pillQueryBase, ['ops_bucket' => $pill['bucket']]));
@@ -555,33 +544,6 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                 @endif
             </a>
             @endforeach
-            <div class="relative">
-                <button type="button"
-                        @click="toggleOverflow()"
-                        data-testid="omnichannel-pill-overflow"
-                        @class([
-                            'inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-medium',
-                            'border-gray-900 bg-gray-900 text-white' => $overflowActive,
-                            'border-gray-200 bg-white text-gray-700 hover:bg-gray-50' => ! $overflowActive,
-                        ])>
-                    @if($overflowActive && $pillActiveBucket)
-                    {{ $opsBucketService->cardTitle($pillActiveBucket) }}
-                    @else
-                    …
-                    @endif
-                </button>
-                <div x-show="overflowOpen"
-                     x-cloak
-                     @click.outside="closeOverflow()"
-                     class="absolute left-0 z-20 mt-1 min-w-[10rem] rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
-                    @foreach($overflowBuckets as $ob)
-                    <a href="{{ route('omnichannel.orders.index', array_merge($pillQueryBase, ['ops_bucket' => $ob])) }}"
-                       class="block px-3 py-2 text-xs text-gray-800 hover:bg-gray-50"
-                       data-testid="omnichannel-pill-overflow-{{ $ob }}"
-                       @click="closeOverflow()">{{ $opsBucketService->cardTitle($ob) }}</a>
-                    @endforeach
-                </div>
-            </div>
         </div>
         <div class="flex shrink-0 flex-wrap items-center gap-2 text-xs text-gray-600">
             <a href="{{ $eventsViewUrl }}"
@@ -1039,6 +1001,31 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             <span class="ml-1 inline-flex rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-semibold text-amber-950"
                                   title="{{ $row->error_message ?? '' }}"
                                   data-testid="omnichannel-order-error-chip-{{ $row->id }}">{{ MarketplaceChannelOrderWorkflowStatus::errorLabel((string) $row->error_status) }}</span>
+                            @endif
+                            @php
+                                $buyerCancelActive = app(\App\Services\Marketplace\OmnichannelBuyerCancellationResponseService::class)->qualifies($row);
+                            @endphp
+                            @if($buyerCancelActive)
+                            <div class="mt-1.5 flex flex-wrap gap-1" data-testid="omnichannel-buyer-cancel-actions-{{ $row->id }}">
+                                <form method="post" action="{{ route('omnichannel.orders.accept-buyer-cancellation', ['channel' => $row->channel, 'orderRef' => $row->order_ref]) }}"
+                                      onsubmit="return confirm('Terima pembatalan pembeli untuk order ini?');">
+                                    @csrf
+                                    <button type="submit"
+                                            class="rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-900 hover:bg-red-100"
+                                            data-testid="omnichannel-accept-buyer-cancel-{{ $row->id }}">
+                                        Terima pembatalan
+                                    </button>
+                                </form>
+                                <form method="post" action="{{ route('omnichannel.orders.reject-buyer-cancellation', ['channel' => $row->channel, 'orderRef' => $row->order_ref]) }}"
+                                      onsubmit="return confirm('Tolak pembatalan dan lanjutkan proses order?');">
+                                    @csrf
+                                    <button type="submit"
+                                            class="rounded-md border border-gray-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-gray-800 hover:bg-gray-50"
+                                            data-testid="omnichannel-reject-buyer-cancel-{{ $row->id }}">
+                                        Tolak pembatalan
+                                    </button>
+                                </form>
+                            </div>
                             @endif
                         </td>
                         <td class="{{ $td }} text-[11px] text-gray-600"

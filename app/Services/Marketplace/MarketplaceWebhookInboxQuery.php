@@ -334,8 +334,14 @@ class MarketplaceWebhookInboxQuery
         }
 
         $mode = (string) ($resolution['mode'] ?? 'default');
+        if ($mode === 'union') {
+            $opsBuckets = $resolution['ops_buckets'] ?? [];
+            $sellPosts = $resolution['sell_posts'] ?? [];
 
-        return $mode === 'default';
+            return $opsBuckets === [] && $sellPosts === [];
+        }
+
+        return true;
     }
 
     /**
