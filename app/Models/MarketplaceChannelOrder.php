@@ -14,6 +14,10 @@ class MarketplaceChannelOrder extends Model
 
     public const CREATED_AT = null;
 
+    public const COL_OPS_BUCKET_CODE = 'ops_bucket_code';
+
+    public const COL_WORKFLOW_STATUS = 'workflow_status';
+
     protected $table = 'marketplace_channel_orders';
 
     protected $fillable = [

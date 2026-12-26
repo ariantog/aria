@@ -342,15 +342,20 @@ class MarketplaceChannelOrderOpsBucket
             return;
         }
 
-        if ($useCachedOpsBucketColumn && $this->workflowStatusColumnAvailable()
-            && $opsBucket !== self::BUCKET_NEED_AWB_PRINT) {
-            $this->applyWorkflowStatusFilter($query, $opsBucket);
+        if ($useCachedOpsBucketColumn && $this->opsBucketCodeColumnAvailable()
+            && $opsBucket !== self::BUCKET_NEED_AWB_PRINT
+            && $opsBucket !== self::BUCKET_ERROR) {
+            $query->where(MarketplaceChannelOrder::COL_OPS_BUCKET_CODE, $opsBucket);
+            if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
+                $this->applyActiveCancelRequestConstraints($query);
+            }
 
             return;
         }
 
-        if ($useCachedOpsBucketColumn && $this->opsBucketCodeColumnAvailable()) {
-            $query->where('ops_bucket_code', $opsBucket);
+        if ($useCachedOpsBucketColumn && $this->workflowStatusColumnAvailable()
+            && $opsBucket !== self::BUCKET_NEED_AWB_PRINT) {
+            $this->applyWorkflowStatusFilter($query, $opsBucket);
 
             return;
         }
@@ -442,6 +447,18 @@ class MarketplaceChannelOrderOpsBucket
             ->orderByDesc('id');
     }
 
+    /**
+     * Key for {@see OmnichannelOrdersWorkflowBadgeCounts::countBadges()} / orders pill badge HTML.
+     */
+    public static function workflowBadgeCountKey(string $opsBucket): ?string
+    {
+        return match ($opsBucket) {
+            self::BUCKET_UNPROCESSED => MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS,
+            self::BUCKET_REQUEST_CANCEL => MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL,
+            default => null,
+        };
+    }
+
     public function cardTitle(string $bucket): string
     {
         return match ($bucket) {
@@ -484,12 +501,6 @@ class MarketplaceChannelOrderOpsBucket
      */
     public function resolveOpsBucketCodeForOrder(MarketplaceChannelOrder $order): ?string
     {
-        if ($this->workflowStatusColumnAvailable()) {
-            $resolver = app(MarketplaceChannelOrderWorkflowResolver::class);
-
-            return $resolver->opsBucketCodeForWorkflow($resolver->resolveWorkflowStatus($order));
-        }
-
         if ($this->orderOpsManuallyFinished($order)) {
             return self::BUCKET_COMPLETED;
         }
@@ -967,10 +978,15 @@ class MarketplaceChannelOrderOpsBucket
             && Schema::hasColumn('marketplace_channel_orders', 'ops_bucket_code');
     }
 
-    private function workflowStatusColumnAvailable(): bool
+    public function usesWorkflowStatusColumn(): bool
     {
         return Schema::hasTable('marketplace_channel_orders')
-            && Schema::hasColumn('marketplace_channel_orders', 'workflow_status');
+            && Schema::hasColumn('marketplace_channel_orders', MarketplaceChannelOrder::COL_WORKFLOW_STATUS);
+    }
+
+    private function workflowStatusColumnAvailable(): bool
+    {
+        return $this->usesWorkflowStatusColumn();
     }
 
     /**
@@ -986,7 +1002,7 @@ class MarketplaceChannelOrderOpsBucket
 
         $workflow = app(MarketplaceChannelOrderWorkflowResolver::class)->workflowFromOpsBucket($opsBucket);
         if ($workflow !== null) {
-            $query->where('workflow_status', $workflow);
+            $query->where(MarketplaceChannelOrder::COL_WORKFLOW_STATUS, $workflow);
             if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
                 $this->applyActiveCancelRequestConstraints($query);
             }

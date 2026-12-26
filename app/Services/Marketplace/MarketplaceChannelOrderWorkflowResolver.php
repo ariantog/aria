@@ -44,7 +44,7 @@ class MarketplaceChannelOrderWorkflowResolver
         ];
 
         if ($this->opsBucketColumnReady()) {
-            $patch['ops_bucket_code'] = $this->opsBucketCodeForWorkflow($workflow);
+            $patch['ops_bucket_code'] = $this->opsBucket->resolveOpsBucketCodeForOrder($order);
         }
 
         return $patch;
@@ -404,10 +404,9 @@ class MarketplaceChannelOrderWorkflowResolver
             false,
         );
 
-        return in_array($bucket, [
-            MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT,
-            MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED,
-        ], true);
+        // Terminal COMPLETED uses workflow_status completed for fast list counts; only in-transit
+        // statuses may stay Siap proses when native SELL is not posted yet (Dec 25 gate).
+        return $bucket === MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT;
     }
 
     private function passesActiveSellPostWindow(MarketplaceChannelOrder $order): bool

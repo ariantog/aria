@@ -2,8 +2,10 @@
 
 namespace App\Services\Marketplace;
 
+use App\Models\MarketplaceChannelOrder;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Multi-select list status filter for Omnichannel → Current orders (ops buckets + post-sell states).
@@ -180,7 +182,12 @@ class OmnichannelOrdersListStatusFilter
                         $method = $first ? 'where' : 'orWhere';
                         $first = false;
                         $outer->{$method}(function (Builder $sub) use ($token, $channelFilter): void {
-                            $this->opsBucket->applyOpsBucketFilter($sub, $token, $channelFilter, false);
+                            $this->opsBucket->applyOpsBucketFilter(
+                                $sub,
+                                $token,
+                                $channelFilter,
+                                $this->preferCachedOpsBucketColumn(),
+                            );
                         });
 
                         continue;
@@ -201,14 +208,16 @@ class OmnichannelOrdersListStatusFilter
             return;
         }
 
+        $useCached = $this->preferCachedOpsBucketColumn();
+
         foreach ($opsBuckets as $bucket) {
-            $this->opsBucket->applyOpsBucketFilter($query, $bucket, $channelFilter, false);
+            $this->opsBucket->applyOpsBucketFilter($query, $bucket, $channelFilter, $useCached);
         }
 
         if ($mode === 'default' && $opsBuckets === []) {
             $legacyBucket = $filters['ops_bucket'] ?? null;
             if ($legacyBucket !== null && $legacyBucket !== MarketplaceChannelOrderOpsBucket::BUCKET_ALL) {
-                $this->opsBucket->applyOpsBucketFilter($query, (string) $legacyBucket, $channelFilter, false);
+                $this->opsBucket->applyOpsBucketFilter($query, (string) $legacyBucket, $channelFilter, $useCached);
             }
         }
 
@@ -376,5 +385,12 @@ class OmnichannelOrdersListStatusFilter
         if ($sellPost !== null && $sellPost !== self::SELL_POSTED && $sellPost !== self::SELL_JUBELIO_QUEUE) {
             $this->sellPostOrderFilter->apply($query, $sellPost, $fastPath);
         }
+    }
+
+    private function preferCachedOpsBucketColumn(): bool
+    {
+        return $this->opsBucket->usesWorkflowStatusColumn()
+            || (Schema::hasTable('marketplace_channel_orders')
+                && Schema::hasColumn('marketplace_channel_orders', 'ops_bucket_code'));
     }
 }

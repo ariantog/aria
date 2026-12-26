@@ -162,7 +162,7 @@ it('exposes stat card counts per ops bucket', function () {
         ]))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-pill-unprocessed"', false)
-        ->assertSee('>2<', false);
+        ->assertSee('>3<', false);
 });
 
 it('filters request cancel bucket to shopee in_cancel only', function () {
