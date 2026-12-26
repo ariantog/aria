@@ -169,7 +169,7 @@ class OmnichannelReturnPartialPrefillService
             return ['success' => false, 'message' => $matched['error']];
         }
 
-        $sellPriced = $this->returnSellPricing->applyLinkedSell($sellInvoice, $matched['items']);
+        $sellPriced = $this->returnSellPricing->priceForReturn($order, $sellInvoice, $matched['items']);
         $matchedItems = $sellPriced['items'];
         $adjustment = $sellPriced['adjustment'];
 
