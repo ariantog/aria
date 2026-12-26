@@ -113,7 +113,7 @@ class OmnichannelReturnOrderPoster
             return ['posted' => false, 'skipped' => false, 'dry_run' => false, 'error' => 'Tidak ada baris untuk RETURN (semua baris dikecualikan atau kosong).'];
         }
 
-        $sellPriced = $this->returnSellPricing->applyLinkedSell($sellInvoice, $matched['items']);
+        $sellPriced = $this->returnSellPricing->priceForReturn($order, $sellInvoice, $matched['items']);
         $matched['items'] = $sellPriced['items'];
         $matched['adjustment'] = $sellPriced['adjustment'];
 
