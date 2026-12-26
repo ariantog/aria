@@ -107,6 +107,10 @@ class OmnichannelMonthlyReportService
 
         return $this->inboxQuery
             ->ordersQuery($inbox, $viewer)
+            ->reorder()
+            ->orderByDesc('first_received_at')
+            ->orderByDesc('last_event_at')
+            ->orderByDesc('id')
             ->paginate($perPage)
             ->withQueryString();
     }

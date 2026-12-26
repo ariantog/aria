@@ -111,21 +111,7 @@ class OmnichannelOrderDataExport
      */
     public function rows(array $filters, ?User $viewer = null): Generator
     {
-        $query = $this->prepareOrdersExportQuery($filters, $viewer);
-
-        $buffer = [];
-        /** @var MarketplaceChannelOrder $order */
-        foreach ($query->lazyById(self::ORDER_QUERY_CHUNK, 'id') as $order) {
-            $buffer[] = $order;
-            if (count($buffer) < self::ORDER_QUERY_CHUNK) {
-                continue;
-            }
-
-            yield from $this->yieldRowsForOrderBuffer($buffer, $viewer);
-            $buffer = [];
-        }
-
-        if ($buffer !== []) {
+        foreach ($this->sortedOrderChunksForExport($filters, $viewer) as $buffer) {
             yield from $this->yieldRowsForOrderBuffer($buffer, $viewer);
         }
     }
@@ -174,8 +160,8 @@ class OmnichannelOrderDataExport
      */
     public function mapNumericRowToReportCsv(array $row): array
     {
-        $tanggal = $row[0] instanceof Carbon
-            ? $row[0]->format('Y-m-d H:i:s')
+        $tanggal = $row[0] instanceof CarbonInterface
+            ? $this->formatExportTanggal($row[0])
             : (string) $row[0];
 
         return [
@@ -213,13 +199,13 @@ class OmnichannelOrderDataExport
      */
     public function monthlyReportCsvRows(array $filters, ?User $viewer = null): Generator
     {
-        $query = $this->prepareOrdersExportQuery($filters, $viewer);
-
-        /** @var MarketplaceChannelOrder $order */
-        foreach ($query->lazyById(self::ORDER_QUERY_CHUNK, 'id') as $order) {
-            $this->primeShadowForOrder($order);
-            foreach ($this->rowsForOrder($order, $viewer) as $row) {
-                yield $this->mapNumericRowToMonthlyReportCsv($row, $order);
+        foreach ($this->sortedOrderChunksForExport($filters, $viewer) as $buffer) {
+            $this->primeAriaFirstReceivedCache($buffer);
+            foreach ($buffer as $order) {
+                $this->primeShadowForOrder($order);
+                foreach ($this->rowsForOrder($order, $viewer) as $row) {
+                    yield $this->mapNumericRowToMonthlyReportCsv($row, $order);
+                }
             }
         }
     }
@@ -715,6 +701,54 @@ class OmnichannelOrderDataExport
         return $query;
     }
 
+    /**
+     * MOR / CTS exports: newest Tanggal (Aria first received) first, same as maintainer sample files.
+     *
+     * @return list<int>
+     */
+    private function exportOrderIdsSortedByTanggalDesc(array $filters, ?User $viewer): array
+    {
+        $query = $this->inboxQuery->ordersQuery($filters, $viewer);
+        $this->stripPaginationFromQuery($query);
+        $query->reorder()
+            ->orderByDesc('first_received_at')
+            ->orderByDesc('last_event_at')
+            ->orderByDesc('id');
+
+        return $query->pluck('id')->all();
+    }
+
+    /**
+     * @return Generator<int, list<MarketplaceChannelOrder>>
+     */
+    private function sortedOrderChunksForExport(array $filters, ?User $viewer): Generator
+    {
+        $ids = $this->exportOrderIdsSortedByTanggalDesc($filters, $viewer);
+        if ($ids === []) {
+            return;
+        }
+
+        foreach (array_chunk($ids, self::ORDER_QUERY_CHUNK) as $idChunk) {
+            /** @var array<int, MarketplaceChannelOrder> $byId */
+            $byId = MarketplaceChannelOrder::query()
+                ->whereIn('id', $idChunk)
+                ->get()
+                ->keyBy('id')
+                ->all();
+
+            $buffer = [];
+            foreach ($idChunk as $id) {
+                if (isset($byId[$id])) {
+                    $buffer[] = $byId[$id];
+                }
+            }
+
+            if ($buffer !== []) {
+                yield $buffer;
+            }
+        }
+    }
+
     private function stripPaginationFromQuery(Builder $query): void
     {
         $query->getQuery()->limit = null;
@@ -770,7 +804,7 @@ class OmnichannelOrderDataExport
 
     private function formatExportTanggal(CarbonInterface $moment): string
     {
-        return $moment->copy()->timezone(OmnichannelReceivedTimes::TZ)->format('Y-m-d H:i:s');
+        return $moment->copy()->timezone(OmnichannelReceivedTimes::TZ)->format('d.m.Y H:i');
     }
 
     /**
