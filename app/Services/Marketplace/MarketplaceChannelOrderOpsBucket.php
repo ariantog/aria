@@ -564,6 +564,22 @@ class MarketplaceChannelOrderOpsBucket
             }
         }
 
+        if ($readyToShipCleared !== true
+            && in_array($statusKey, ['tiktok', 'tokopedia'], true)
+            && ! ($postedTransactionId !== null && $postedTransactionId > 0)) {
+            $inTransitStatuses = array_map(
+                'strtoupper',
+                $this->statusesForBucket($statusKey, self::BUCKET_IN_TRANSIT),
+            );
+            if (in_array($upper, $inTransitStatuses, true)) {
+                if ($awbScanned === true) {
+                    return self::BUCKET_READY_TO_SHIP;
+                }
+
+                return self::BUCKET_UNPROCESSED;
+            }
+        }
+
         foreach (self::ALLOWED as $bucket) {
             if ($bucket === self::BUCKET_ALL) {
                 continue;
@@ -607,13 +623,6 @@ class MarketplaceChannelOrderOpsBucket
      */
     private function resolveOpsBucketAfterManualCourierHandoff(string $statusKey, string $upperStatus): ?string
     {
-        foreach ([self::BUCKET_COMPLETED, self::BUCKET_IN_TRANSIT] as $bucket) {
-            $statuses = array_map('strtoupper', $this->statusesForBucket($statusKey, $bucket));
-            if (in_array($upperStatus, $statuses, true)) {
-                return $bucket;
-            }
-        }
-
         foreach ([self::BUCKET_CANCELLED, self::BUCKET_REQUEST_CANCEL] as $bucket) {
             $statuses = array_map('strtoupper', $this->statusesForBucket($statusKey, $bucket));
             if (in_array($upperStatus, $statuses, true)) {
@@ -621,11 +630,8 @@ class MarketplaceChannelOrderOpsBucket
             }
         }
 
-        if ($this->orderStatusCountsAsPreShipOps($statusKey, $upperStatus)) {
-            return self::BUCKET_IN_TRANSIT;
-        }
-
-        return null;
+        // Sudah diserahkan kurir: stay on Siap kirim until native SELL posts.
+        return self::BUCKET_READY_TO_SHIP;
     }
 
     private function orderStatusCountsAsPreShipOps(string $statusKey, string $upperStatus): bool

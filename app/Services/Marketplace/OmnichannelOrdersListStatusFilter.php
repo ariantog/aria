@@ -186,7 +186,7 @@ class OmnichannelOrdersListStatusFilter
                                 $sub,
                                 $token,
                                 $channelFilter,
-                                $this->preferCachedOpsBucketColumn(),
+                                false,
                             );
                         });
 
@@ -208,16 +208,24 @@ class OmnichannelOrdersListStatusFilter
             return;
         }
 
-        $useCached = $this->preferCachedOpsBucketColumn();
-
         foreach ($opsBuckets as $bucket) {
-            $this->opsBucket->applyOpsBucketFilter($query, $bucket, $channelFilter, $useCached);
+            $this->opsBucket->applyOpsBucketFilter(
+                $query,
+                $bucket,
+                $channelFilter,
+                $this->preferCachedOpsBucketColumn($bucket),
+            );
         }
 
         if ($mode === 'default' && $opsBuckets === []) {
             $legacyBucket = $filters['ops_bucket'] ?? null;
             if ($legacyBucket !== null && $legacyBucket !== MarketplaceChannelOrderOpsBucket::BUCKET_ALL) {
-                $this->opsBucket->applyOpsBucketFilter($query, (string) $legacyBucket, $channelFilter, $useCached);
+                $this->opsBucket->applyOpsBucketFilter(
+                    $query,
+                    (string) $legacyBucket,
+                    $channelFilter,
+                    $this->preferCachedOpsBucketColumn((string) $legacyBucket),
+                );
             }
         }
 
@@ -387,10 +395,13 @@ class OmnichannelOrdersListStatusFilter
         }
     }
 
-    private function preferCachedOpsBucketColumn(): bool
+    private function preferCachedOpsBucketColumn(?string $opsBucket): bool
     {
-        return $this->opsBucket->usesWorkflowStatusColumn()
-            || (Schema::hasTable('marketplace_channel_orders')
-                && Schema::hasColumn('marketplace_channel_orders', 'ops_bucket_code'));
+        if ($opsBucket !== MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED) {
+            return false;
+        }
+
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'ops_bucket_code');
     }
 }
