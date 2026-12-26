@@ -364,6 +364,88 @@ it('exports shopee lines for every day in an inclusive date range', function () 
     expect(array_keys($exportedRefs))->toEqualCanonicalizing(array_keys($refs));
 });
 
+it('sorts export rows by tanggal descending like mor sample files', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
+
+    $olderRef = '261120SORT-OLD';
+    $newerRef = '261124SORT-NEW';
+
+    foreach ([
+        ['ref' => $olderRef, 'at' => '2026-11-20 10:00:00'],
+        ['ref' => $newerRef, 'at' => '2026-11-24 18:00:00'],
+    ] as $spec) {
+        createMarketplaceChannelOrder([
+            'channel' => 'shopee',
+            'order_ref' => $spec['ref'],
+            'shop_ref' => '9010',
+            'order_status' => 'PROCESSED',
+            'shipping_agent' => 'SPX',
+            'aria_warehouse_id' => $warehouse->id,
+            'last_event_at' => $spec['at'],
+            'first_received_at' => $spec['at'],
+            'marketplace_ordered_at' => $spec['at'],
+        ]);
+
+        MarketplaceOrderShadow::query()->create([
+            'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+            'external_order_sn' => $spec['ref'],
+            'shop_id' => 9010,
+            'channel_status' => 'PROCESSED',
+            'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+            'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+            'line_summary' => [
+                'lines' => [['sku' => 'SKU-SORT-'.$spec['ref'], 'qty' => 1, 'amount' => 10000]],
+                'line_count' => 1,
+                'total_amount' => 10000,
+            ],
+            'channel_payload' => [
+                'response' => [
+                    'order_list' => [
+                        [
+                            'order_sn' => $spec['ref'],
+                            'order_status' => 'PROCESSED',
+                            'total_amount' => 10000,
+                            'item_list' => [
+                                [
+                                    'model_sku' => 'SKU-SORT-'.$spec['ref'],
+                                    'model_quantity_purchased' => 1,
+                                    'model_discounted_price' => 10000,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'last_event_at' => now(),
+        ]);
+    }
+
+    $response = $this->actingAs($this->admin)
+        ->get(route('omnichannel.export-data.download', [
+            'date_from' => '2026-11-20',
+            'date_to' => '2026-11-24',
+            'channel' => 'shopee',
+            'ops_bucket' => 'all',
+        ]));
+
+    $response->assertOk();
+
+    $tmp = tempnam(sys_get_temp_dir(), 'cts-export-sort-').'.xlsx';
+    file_put_contents($tmp, $response->streamedContent());
+    $sheet = IOFactory::load($tmp)->getSheetByName('Data1');
+    unlink($tmp);
+
+    $refs = [];
+    for ($row = 2; $row <= (int) $sheet->getHighestRow(); $row++) {
+        $ref = (string) $sheet->getCell('C'.$row)->getValue();
+        if ($ref !== '') {
+            $refs[] = $ref;
+        }
+    }
+
+    expect($refs)->toBe([$newerRef, $olderRef]);
+});
+
 it('chunks export queries by id so list sort does not drop older orders', function () {
     $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
 
@@ -570,11 +652,13 @@ it('uses aria first received time in tanggal column not marketplace order date',
 
     $tanggalCell = $sheet->getCell('A2');
     $tanggal = (string) $tanggalCell->getValue();
+    $expectedTanggal = \Carbon\Carbon::parse($firstReceivedAt)
+        ->timezone(\App\Services\Marketplace\OmnichannelReceivedTimes::TZ)
+        ->format('d.m.Y H:i');
 
     expect($tanggalCell->getDataType())->toBe(DataType::TYPE_STRING)
-        ->and($tanggal)->toBe($firstReceivedAt)
-        ->and($tanggal)->not->toBe($marketplaceOrderedAt);
+        ->and($tanggal)->toBe($expectedTanggal)
+        ->and($tanggal)->toContain('02:11');
 
-    expect(app(OmnichannelReceivedTimes::class)->formatWib(\Carbon\Carbon::parse($firstReceivedAt)))
-        ->toContain('02:11');
+    expect($tanggal)->not->toBe($marketplaceOrderedAt);
 });
