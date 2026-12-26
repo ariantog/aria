@@ -17,6 +17,7 @@ class OmnichannelOnOrderPendingLineService
         private MarketplaceOnOrderReserveEligibility $reserveEligibility,
         private ItemMarketplaceLinkResolver $marketplaceLinkResolver,
         private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
+        private OmnichannelOnOrderReserveCrossChannelHook $crossChannelHook,
     ) {}
 
     public function tableReady(): bool
@@ -217,15 +218,16 @@ class OmnichannelOnOrderPendingLineService
         }
 
         $line = $this->lineArrayFromPending($pending);
+        $newItemIds = [];
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-            app(ShopeePushWebhookOnOrderApplicator::class)->applyLines(
+            $newItemIds = app(ShopeePushWebhookOnOrderApplicator::class)->applyLines(
                 MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
                 $orderRef,
                 $warehouseId,
                 [$line],
             );
         } elseif ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            app(TikTokShopWebhookOnOrderApplicator::class)->applyLines(
+            $newItemIds = app(TikTokShopWebhookOnOrderApplicator::class)->applyLines(
                 MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
                 $orderRef,
                 $warehouseId,
@@ -234,6 +236,8 @@ class OmnichannelOnOrderPendingLineService
         } else {
             return false;
         }
+
+        $this->crossChannelHook->afterNewReservations($channel, $orderRef, $warehouseId, $newItemIds);
 
         $this->markResolved($pending, (int) $item->id);
 

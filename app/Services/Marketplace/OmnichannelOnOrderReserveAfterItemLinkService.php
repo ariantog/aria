@@ -20,6 +20,7 @@ class OmnichannelOnOrderReserveAfterItemLinkService
         private OmnichannelPostSellEligibility $postSellEligibility,
         private OmnichannelPostSellStatsScope $statsScope,
         private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
+        private OmnichannelOnOrderReserveCrossChannelHook $crossChannelHook,
     ) {}
 
     /**
@@ -128,13 +129,16 @@ class OmnichannelOnOrderReserveAfterItemLinkService
             ->where('warehouse_id', $whId)
             ->count();
 
+        $newItemIds = [];
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-            $this->shopeeOnOrder->applyLines(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef, $whId, $normalized);
+            $newItemIds = $this->shopeeOnOrder->applyLines(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef, $whId, $normalized);
         } elseif ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            $this->tiktokOnOrder->applyLines(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $orderRef, $whId, $normalized);
+            $newItemIds = $this->tiktokOnOrder->applyLines(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $orderRef, $whId, $normalized);
         } else {
             return false;
         }
+
+        $this->crossChannelHook->afterNewReservations($channel, $orderRef, $whId, $newItemIds);
 
         $afterCount = MarketplaceOnOrderReservation::query()
             ->where('channel', $channel)

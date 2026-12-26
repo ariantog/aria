@@ -239,8 +239,6 @@ it('retains on_order for request cancel and releases on terminal cancelled', fun
 });
 
 it('does not push cross-channel listing sync when settings toggle is off', function () {
-    config(['marketplace.on_order.cross_channel_listing_sync' => false]);
-
     $pusher = \Mockery::mock(MarketplaceListingStockPusher::class);
     $pusher->shouldNotReceive('pushSellableForWarehouseItem');
     app()->instance(MarketplaceListingStockPusher::class, $pusher);

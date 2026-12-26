@@ -18,6 +18,7 @@ class MarketplaceOnOrderCancelRelease
     public function __construct(
         private WarehouseOnOrderService $warehouseOnOrder,
         private MarketplaceOnOrderLedgerSync $ledgerSync,
+        private OmnichannelOnOrderReserveCrossChannelHook $crossChannelHook,
     ) {}
 
     public function releaseForOrder(string $channel, string $orderRef): void
@@ -42,14 +43,21 @@ class MarketplaceOnOrderCancelRelease
             return;
         }
 
-        DB::transaction(function () use ($reservations, $channel, $orderRef): void {
+        $releasedByWarehouse = [];
+
+        DB::transaction(function () use ($reservations, $channel, $orderRef, &$releasedByWarehouse): void {
             $pairs = [];
 
             foreach ($reservations as $reservation) {
+                $whId = (int) $reservation->warehouse_id;
+                $itemId = (int) $reservation->item_id;
                 $pairs[] = [
-                    'warehouse_id' => (int) $reservation->warehouse_id,
-                    'item_id' => (int) $reservation->item_id,
+                    'warehouse_id' => $whId,
+                    'item_id' => $itemId,
                 ];
+                if ($whId > 0 && $itemId > 0) {
+                    $releasedByWarehouse[$whId][] = $itemId;
+                }
                 $reservation->delete();
             }
 
@@ -67,5 +75,11 @@ class MarketplaceOnOrderCancelRelease
                     ->update(['resolved_at' => now()]);
             }
         });
+
+        foreach ($releasedByWarehouse as $whId => $ids) {
+            $releasedByWarehouse[$whId] = array_values(array_unique($ids));
+        }
+
+        $this->crossChannelHook->afterReleasedReservations($channel, $orderRef, $releasedByWarehouse);
     }
 }

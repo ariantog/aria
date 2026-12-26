@@ -12,6 +12,7 @@ use App\Models\Transaction;
 use App\Models\WarehouseItem;
 use App\Services\Jubelio\JubelioSellInvoiceGuard;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbDocumentState;
+use App\Services\Marketplace\MarketplaceChannelOrderAwbErrorState;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPrintGuard;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPromoter;
 use App\Services\Marketplace\MarketplaceChannelOrderDataCompleteness;
@@ -2412,6 +2413,7 @@ class OmnichannelOrdersController extends Controller
         TikTokShopShippingDocumentService $tiktokAwb,
         MarketplaceChannelOrderAwbPrintGuard $awbPrintGuard,
         MarketplaceChannelOrderAwbDocumentState $awbDocumentState,
+        MarketplaceChannelOrderAwbErrorState $awbErrorState,
         OmnichannelTikTokAwbStaleHeal $tikTokAwbStaleHeal,
         ShopeeFlexiAwbStagingMoveCoordinator $flexiAwbStagingMove,
     ): RedirectResponse {
@@ -2468,6 +2470,7 @@ class OmnichannelOrdersController extends Controller
             if ($outcome['error'] !== null) {
                 $lastError = $outcome['error'];
             }
+            $this->recordAwbPrepareOutcomes($awbErrorState, $shopeeChannel, $outcome);
 
             foreach ($outcome['prepared'] as $preparedRef) {
                 $flexiMoveError = $flexiAwbStagingMove->afterAwbPrepareSucceeded((int) $shopId, (string) $preparedRef);
@@ -2510,6 +2513,7 @@ class OmnichannelOrdersController extends Controller
             if ($outcome['error'] !== null) {
                 $lastError = $outcome['error'];
             }
+            $this->recordAwbPrepareOutcomes($awbErrorState, $tiktokChannel, $outcome);
         }
 
         $shopeePrepared = array_values(array_unique($shopeePrepared));
@@ -2554,6 +2558,7 @@ class OmnichannelOrdersController extends Controller
         MarketplaceChannelOrderAwbPromoter $awbStatusPromoter,
         MarketplaceChannelOrderAwbPrintGuard $awbPrintGuard,
         MarketplaceChannelOrderAwbDocumentState $awbDocumentState,
+        MarketplaceChannelOrderAwbErrorState $awbErrorState,
     ): StreamedResponse|RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -2646,8 +2651,19 @@ class OmnichannelOrdersController extends Controller
                 }
             }
         } catch (\Throwable $e) {
-            return redirect()->back()->with('error', $e->getMessage());
+            $message = $e->getMessage();
+            if ($allowedShopee['order_refs'] !== []) {
+                $awbErrorState->persistFailures($shopeeChannel, $allowedShopee['order_refs'], $message);
+            }
+            if ($allowedTiktok['order_refs'] !== []) {
+                $awbErrorState->persistFailures($tiktokChannel, $allowedTiktok['order_refs'], $message);
+            }
+
+            return redirect()->back()->with('error', $message);
         }
+
+        $awbErrorState->clearForSuccessfulAwb($shopeeChannel, $allowedShopee['order_refs']);
+        $awbErrorState->clearForSuccessfulAwb($tiktokChannel, $allowedTiktok['order_refs']);
 
         $printerUserId = (int) $request->user()->id;
         if ($allowedShopee['order_refs'] !== []) {
@@ -2676,7 +2692,7 @@ class OmnichannelOrdersController extends Controller
      * @param  list<string>  $batchRefs
      * @param  callable(list<string>): void  $prepare
      * @param  callable(list<string>): void  $clearRequested
-     * @return array{prepared: list<string>, error: \Throwable|null}
+     * @return array{prepared: list<string>, failed: list<string>, error: \Throwable|null}
      */
     private function prepareAwbBatchWithPerOrderFallback(
         string $channel,
@@ -2689,11 +2705,11 @@ class OmnichannelOrdersController extends Controller
         try {
             $prepare($batchRefs);
 
-            return ['prepared' => $batchRefs, 'error' => null];
+            return ['prepared' => $batchRefs, 'failed' => [], 'error' => null];
         } catch (\Throwable $e) {
             $clearRequested($batchRefs);
             if (count($batchRefs) <= 1) {
-                return ['prepared' => [], 'error' => $e];
+                return ['prepared' => [], 'failed' => $batchRefs, 'error' => $e];
             }
 
             $prepared = [];
@@ -2708,14 +2724,40 @@ class OmnichannelOrdersController extends Controller
                 }
             }
 
+            $failed = array_values(array_diff($batchRefs, $prepared));
+
             if ($prepared === []) {
-                return ['prepared' => [], 'error' => $lastError];
+                return ['prepared' => [], 'failed' => $failed, 'error' => $lastError];
             }
 
             $partialFailure = count($prepared) < count($batchRefs);
 
-            return ['prepared' => $prepared, 'error' => $partialFailure ? $lastError : null];
+            return [
+                'prepared' => $prepared,
+                'failed' => $failed,
+                'error' => $partialFailure ? $lastError : null,
+            ];
         }
+    }
+
+    /**
+     * @param  array{prepared: list<string>, failed: list<string>, error: \Throwable|null}  $outcome
+     */
+    private function recordAwbPrepareOutcomes(
+        MarketplaceChannelOrderAwbErrorState $awbErrorState,
+        string $channel,
+        array $outcome,
+    ): void {
+        $awbErrorState->clearForSuccessfulAwb($channel, $outcome['prepared'] ?? []);
+        $failed = $outcome['failed'] ?? [];
+        if ($failed === []) {
+            return;
+        }
+
+        $message = $outcome['error'] instanceof \Throwable
+            ? $outcome['error']->getMessage()
+            : 'Gagal menyiapkan AWB.';
+        $awbErrorState->persistFailures($channel, $failed, $message);
     }
 
     /**

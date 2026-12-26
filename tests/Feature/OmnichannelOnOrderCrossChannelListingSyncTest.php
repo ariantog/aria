@@ -21,7 +21,6 @@ beforeEach(function () {
     app(\App\Services\PermissionGenerator::class)->generateForModule('Omnichannel');
     config([
         'marketplace.on_order.enabled' => true,
-        'marketplace.on_order.cross_channel_listing_sync' => false,
     ]);
 });
 
@@ -103,8 +102,6 @@ it('tiktok origin includes shopee shops but excludes originating tiktok shop', f
 });
 
 it('settings gate disables cross channel push after domestic shopee reserve', function () {
-    config(['marketplace.on_order.cross_channel_listing_sync' => true]);
-
     $warehouse = Addrbook::factory()->warehouse()->create();
     $item = Item::factory()->create(['code' => 'SKU-CROSS-OFF', 'shopee_item_id' => 88001, 'shopee_model_id' => 88002]);
 
