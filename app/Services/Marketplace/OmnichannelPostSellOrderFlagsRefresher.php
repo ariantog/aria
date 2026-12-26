@@ -476,10 +476,14 @@ class OmnichannelPostSellOrderFlagsRefresher
                         }
 
                         if ($remainingQty !== null) {
+                            $releasedByWarehouse = [];
                             foreach ($reservations as $reservation) {
                                 $whId = (int) $reservation->warehouse_id;
                                 if ($remainingQty <= 0) {
                                     $reservation->delete();
+                                    if ($whId > 0) {
+                                        $releasedByWarehouse[$whId][] = (int) $item->id;
+                                    }
                                 } else {
                                     $reservation->update(['qty' => $remainingQty]);
                                 }
@@ -487,17 +491,34 @@ class OmnichannelPostSellOrderFlagsRefresher
                                     $ledgerSync->syncPair($whId, (int) $item->id);
                                 }
                             }
+                            if ($releasedByWarehouse !== []) {
+                                foreach ($releasedByWarehouse as $whId => $ids) {
+                                    $releasedByWarehouse[$whId] = array_values(array_unique($ids));
+                                }
+                                app(OmnichannelOnOrderReserveCrossChannelHook::class)->afterReleasedReservations(
+                                    $channel,
+                                    $orderRef,
+                                    $releasedByWarehouse,
+                                );
+                            }
                         }
                     }
                 }
 
                 $whId = (int) ($order->aria_warehouse_id ?? 0);
                 if ($whId > 0 && $jsonLines !== [] && $reserveEligibility->shouldReserve($order)) {
+                    $newItemIds = [];
                     if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-                        app(ShopeePushWebhookOnOrderApplicator::class)->applyLines($channel, $orderRef, $whId, $jsonLines);
+                        $newItemIds = app(ShopeePushWebhookOnOrderApplicator::class)->applyLines($channel, $orderRef, $whId, $jsonLines);
                     } else {
-                        app(TikTokShopWebhookOnOrderApplicator::class)->applyLines($channel, $orderRef, $whId, $jsonLines);
+                        $newItemIds = app(TikTokShopWebhookOnOrderApplicator::class)->applyLines($channel, $orderRef, $whId, $jsonLines);
                     }
+                    app(OmnichannelOnOrderReserveCrossChannelHook::class)->afterNewReservations(
+                        $channel,
+                        $orderRef,
+                        $whId,
+                        $newItemIds,
+                    );
                 }
 
                 $workflowResolver->refreshOrder($order->fresh() ?? $order);
