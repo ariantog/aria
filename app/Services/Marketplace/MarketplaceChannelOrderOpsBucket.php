@@ -342,9 +342,18 @@ class MarketplaceChannelOrderOpsBucket
             return;
         }
 
+        if ($opsBucket === self::BUCKET_ERROR) {
+            if ($this->errorStatusColumnAvailable()) {
+                $query->whereNotNull('error_status');
+            } else {
+                $query->whereRaw('1 = 0');
+            }
+
+            return;
+        }
+
         if ($useCachedOpsBucketColumn && $this->opsBucketCodeColumnAvailable()
-            && $opsBucket !== self::BUCKET_NEED_AWB_PRINT
-            && $opsBucket !== self::BUCKET_ERROR) {
+            && $opsBucket !== self::BUCKET_NEED_AWB_PRINT) {
             $query->where(MarketplaceChannelOrder::COL_OPS_BUCKET_CODE, $opsBucket);
             if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
                 $this->applyActiveCancelRequestConstraints($query);
@@ -979,6 +988,22 @@ class MarketplaceChannelOrderOpsBucket
                 continue;
             }
 
+            if ($bucket === self::BUCKET_ERROR) {
+                if ($this->errorStatusColumnAvailable()) {
+                    $parts[] = 'COUNT(CASE WHEN error_status IS NOT NULL THEN 1 END) AS `'.self::BUCKET_ERROR.'`';
+                } else {
+                    $parts[] = '0 AS `'.self::BUCKET_ERROR.'`';
+                }
+
+                continue;
+            }
+
+            if ($bucket === self::BUCKET_NEED_AWB_PRINT) {
+                $parts[] = 'COUNT(CASE WHEN ('.$this->needAwbPrintPredicateSql().') THEN 1 END) AS `'.self::BUCKET_NEED_AWB_PRINT.'`';
+
+                continue;
+            }
+
             $esc = addslashes($bucket);
             $parts[] = "COUNT(CASE WHEN ops_bucket_code = '{$esc}' THEN 1 END) AS `{$bucket}`";
         }
@@ -1028,6 +1053,12 @@ class MarketplaceChannelOrderOpsBucket
     private function workflowStatusColumnAvailable(): bool
     {
         return $this->usesWorkflowStatusColumn();
+    }
+
+    private function errorStatusColumnAvailable(): bool
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            && Schema::hasColumn('marketplace_channel_orders', 'error_status');
     }
 
     /**
