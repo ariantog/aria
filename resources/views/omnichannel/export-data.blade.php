@@ -40,6 +40,7 @@ $selectedStatuses = $filters['list_status_tokens'] ?? [];
               action="{{ route('omnichannel.export-data.download') }}"
               class="p-3"
               data-testid="omnichannel-export-data-form">
+            <input type="hidden" name="ops_bucket" value="all">
             <div class="flex flex-wrap items-end gap-2">
             <div class="flex flex-col gap-1">
                 <label for="date_from" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Date from</label>
