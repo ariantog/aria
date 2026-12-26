@@ -10,6 +10,10 @@ use Illuminate\Support\Facades\Schema;
  */
 class MarketplaceChannelOrderAwbDocumentState
 {
+    public function __construct(
+        private MarketplaceChannelOrderAwbErrorState $awbErrorState,
+    ) {}
+
     public function columnsEnabled(): bool
     {
         return Schema::hasTable('marketplace_channel_orders')
@@ -67,6 +71,8 @@ class MarketplaceChannelOrderAwbDocumentState
                     ->update(['awb_document_requested_at' => $now]);
             }
         }
+
+        $this->awbErrorState->clearForSuccessfulAwb($channel, $orderRefs);
     }
 
     /**
