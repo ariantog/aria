@@ -144,15 +144,15 @@ class MarketplaceChannelOrderOpsBucket
      */
     public function aggregateBucketCounts(Builder $baseQuery, string $channelFilter = 'all'): array
     {
-        if ($this->workflowStatusColumnAvailable()) {
-            return $this->aggregateBucketCountsByWorkflow($baseQuery);
-        }
-
         if ($this->opsBucketCodeColumnAvailable()) {
             $counts = $this->aggregateBucketCountsByColumn($baseQuery);
             $this->reconcileLiveRequestCancelBucketCounts($baseQuery, $counts, $channelFilter);
 
             return $counts;
+        }
+
+        if ($this->workflowStatusColumnAvailable()) {
+            return $this->aggregateBucketCountsByWorkflow($baseQuery);
         }
 
         $parts = ['COUNT(*) AS `'.self::BUCKET_ALL.'`'];
@@ -505,7 +505,7 @@ class MarketplaceChannelOrderOpsBucket
             return self::BUCKET_COMPLETED;
         }
 
-        return $this->opsBucketForOrderStatus(
+        $bucket = $this->opsBucketForOrderStatus(
             (string) $order->channel,
             $order->commerce_platform,
             $order->order_status,
@@ -518,6 +518,43 @@ class MarketplaceChannelOrderOpsBucket
             $this->orderReadyToShipCleared($order),
             $this->orderHasPostAwbCancelProgress($order),
         );
+
+        return $this->applyResolveOnlyOpsBucketOverrides($order, $bucket);
+    }
+
+    /**
+     * List/chip overrides that must not change raw status→bucket helpers (on_order, workflow gates).
+     */
+    private function applyResolveOnlyOpsBucketOverrides(MarketplaceChannelOrder $order, ?string $bucket): ?string
+    {
+        if ($bucket !== self::BUCKET_IN_TRANSIT) {
+            return $bucket;
+        }
+
+        if ($this->orderReadyToShipCleared($order)) {
+            return $bucket;
+        }
+
+        if ((int) ($order->posted_transaction_id ?? 0) > 0) {
+            return $bucket;
+        }
+
+        $statusKey = match (strtolower((string) $order->channel)) {
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK => strtoupper((string) $order->commerce_platform) === 'TOKOPEDIA'
+                ? 'tokopedia'
+                : 'tiktok',
+            default => null,
+        };
+
+        if (! in_array($statusKey, ['tiktok', 'tokopedia'], true)) {
+            return $bucket;
+        }
+
+        if ($this->awbScannedFlagForOrder($order) === true) {
+            return self::BUCKET_READY_TO_SHIP;
+        }
+
+        return self::BUCKET_UNPROCESSED;
     }
 
     public function opsBucketForOrderStatus(
@@ -555,6 +592,10 @@ class MarketplaceChannelOrderOpsBucket
 
         if ($statusKey === null) {
             return null;
+        }
+
+        if ($statusKey === 'shopee' && $this->shopeeManualFinishQueueStatus($upper)) {
+            return self::BUCKET_UNPROCESSED;
         }
 
         if ($readyToShipCleared === true) {
@@ -607,13 +648,6 @@ class MarketplaceChannelOrderOpsBucket
      */
     private function resolveOpsBucketAfterManualCourierHandoff(string $statusKey, string $upperStatus): ?string
     {
-        foreach ([self::BUCKET_COMPLETED, self::BUCKET_IN_TRANSIT] as $bucket) {
-            $statuses = array_map('strtoupper', $this->statusesForBucket($statusKey, $bucket));
-            if (in_array($upperStatus, $statuses, true)) {
-                return $bucket;
-            }
-        }
-
         foreach ([self::BUCKET_CANCELLED, self::BUCKET_REQUEST_CANCEL] as $bucket) {
             $statuses = array_map('strtoupper', $this->statusesForBucket($statusKey, $bucket));
             if (in_array($upperStatus, $statuses, true)) {
@@ -621,11 +655,18 @@ class MarketplaceChannelOrderOpsBucket
             }
         }
 
-        if ($this->orderStatusCountsAsPreShipOps($statusKey, $upperStatus)) {
-            return self::BUCKET_IN_TRANSIT;
-        }
+        // Sudah diserahkan kurir: stay on Siap kirim until native SELL posts.
+        return self::BUCKET_READY_TO_SHIP;
+    }
 
-        return null;
+    private function shopeeManualFinishQueueStatus(string $upperStatus): bool
+    {
+        $allowed = array_map(
+            static fn (string $s) => strtoupper(trim($s)),
+            (array) config('marketplace.ops_manual_finish.shopee_statuses', ['TO_RETURN']),
+        );
+
+        return in_array($upperStatus, $allowed, true);
     }
 
     private function orderStatusCountsAsPreShipOps(string $statusKey, string $upperStatus): bool
