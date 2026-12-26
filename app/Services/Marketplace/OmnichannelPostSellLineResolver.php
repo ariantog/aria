@@ -74,15 +74,15 @@ class OmnichannelPostSellLineResolver
                 ->first();
 
             if ($shadow !== null) {
-                $fromSummary = $this->linesFromShadowSummary($shadow);
-                $this->mergePostSellLines($merged, $fromSummary, MarketplaceWebhookRecorder::CHANNEL_SHOPEE);
-
                 if ($shadow->detailLoaded()) {
                     $orderRow = $shadow->channel_payload['response']['order_list'][0] ?? null;
                     $parsed = $this->shopeeLineSummary->fromOrderRow(is_array($orderRow) ? $orderRow : null);
                     $fromRow = $this->normalizeShopeeLines($parsed['lines'] ?? []);
                     $this->mergePostSellLines($merged, $fromRow, MarketplaceWebhookRecorder::CHANNEL_SHOPEE);
                 }
+
+                $fromSummary = $this->linesFromShadowSummary($shadow);
+                $this->mergePostSellLines($merged, $fromSummary, MarketplaceWebhookRecorder::CHANNEL_SHOPEE);
             }
         }
         $channel = MarketplaceWebhookRecorder::CHANNEL_SHOPEE;

@@ -9,7 +9,7 @@ class ShopeeOrderLineSummary
 {
     /**
      * @param  array<string, mixed>|null  $orderRow  order_list[0] from Shopee API
-     * @return array{lines: list<array{sku: string, qty: float, amount: float}>, line_count: int, total_amount: float|null}
+     * @return array{lines: list<array{sku: string, qty: float, amount: float|null}>, line_count: int, total_amount: float|null}
      */
     public function fromOrderRow(?array $orderRow): array
     {
@@ -42,10 +42,13 @@ class ShopeeOrderLineSummary
                 $qty = 1.0;
             }
 
-            $unit = (float) ($row['model_discounted_price'] ?? $row['model_original_price'] ?? 0);
-            $lineAmount = isset($row['model_discounted_price']) || isset($row['model_original_price'])
-                ? round($unit * $qty, 2)
-                : (float) ($row['item_price'] ?? 0);
+            $lineAmount = null;
+            if (isset($row['model_discounted_price']) && is_numeric($row['model_discounted_price'])) {
+                $lineAmount = round((float) $row['model_discounted_price'] * $qty, 2);
+            } elseif (isset($row['item_price']) && is_numeric($row['item_price'])) {
+                // Legacy item_list rows without model_discounted_price (pre-discount field snapshots).
+                $lineAmount = (float) $row['item_price'];
+            }
 
             $shopeeItemId = (int) ($row['item_id'] ?? 0);
             $shopeeModelId = (int) ($row['model_id'] ?? 0);

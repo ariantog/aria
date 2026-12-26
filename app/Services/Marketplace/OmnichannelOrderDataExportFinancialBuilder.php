@@ -254,20 +254,6 @@ class OmnichannelOrderDataExportFinancialBuilder
             }
             $unit = $qty > 0 ? ((float) ($row['amount'] ?? 0)) / $qty : 0.0;
 
-            foreach ($itemList as $raw) {
-                if (! is_array($raw)) {
-                    continue;
-                }
-                $rawSku = strtoupper(trim((string) ($raw['model_sku'] ?? $raw['item_sku'] ?? '')));
-                if ($rawSku !== $sku) {
-                    continue;
-                }
-                if (isset($raw['model_original_price']) && is_numeric($raw['model_original_price'])) {
-                    $unit = (float) $raw['model_original_price'];
-                }
-                break;
-            }
-
             $out[] = [
                 'sku' => $sku,
                 'qty' => (float) $qty,
