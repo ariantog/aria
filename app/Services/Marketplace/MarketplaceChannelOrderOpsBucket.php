@@ -345,7 +345,7 @@ class MarketplaceChannelOrderOpsBucket
         if ($useCachedOpsBucketColumn && $this->opsBucketCodeColumnAvailable()
             && $opsBucket !== self::BUCKET_NEED_AWB_PRINT
             && $opsBucket !== self::BUCKET_ERROR) {
-            $query->where('ops_bucket_code', $opsBucket);
+            $query->where(MarketplaceChannelOrder::COL_OPS_BUCKET_CODE, $opsBucket);
             if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
                 $this->applyActiveCancelRequestConstraints($query);
             }
@@ -445,6 +445,18 @@ class MarketplaceChannelOrderOpsBucket
         $query->orderBy(new Expression($priorityCase))
             ->orderByDesc('last_event_at')
             ->orderByDesc('id');
+    }
+
+    /**
+     * Key for {@see OmnichannelOrdersWorkflowBadgeCounts::countBadges()} / orders pill badge HTML.
+     */
+    public static function workflowBadgeCountKey(string $opsBucket): ?string
+    {
+        return match ($opsBucket) {
+            self::BUCKET_UNPROCESSED => MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS,
+            self::BUCKET_REQUEST_CANCEL => MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL,
+            default => null,
+        };
     }
 
     public function cardTitle(string $bucket): string
@@ -969,7 +981,7 @@ class MarketplaceChannelOrderOpsBucket
     public function usesWorkflowStatusColumn(): bool
     {
         return Schema::hasTable('marketplace_channel_orders')
-            && Schema::hasColumn('marketplace_channel_orders', 'workflow_status');
+            && Schema::hasColumn('marketplace_channel_orders', MarketplaceChannelOrder::COL_WORKFLOW_STATUS);
     }
 
     private function workflowStatusColumnAvailable(): bool
@@ -990,7 +1002,7 @@ class MarketplaceChannelOrderOpsBucket
 
         $workflow = app(MarketplaceChannelOrderWorkflowResolver::class)->workflowFromOpsBucket($opsBucket);
         if ($workflow !== null) {
-            $query->where('workflow_status', $workflow);
+            $query->where(MarketplaceChannelOrder::COL_WORKFLOW_STATUS, $workflow);
             if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
                 $this->applyActiveCancelRequestConstraints($query);
             }

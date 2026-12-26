@@ -1,7 +1,9 @@
 <?php
 
+use App\Models\MarketplaceChannelOrder;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
+use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -41,7 +43,7 @@ it('orders index runs one indexed workflow badge aggregate for two pills', funct
         $sql = strtolower($q['query'] ?? '');
 
         return str_contains($sql, 'marketplace_channel_orders')
-            && str_contains($sql, 'ops_bucket_code')
+            && str_contains($sql, MarketplaceChannelOrder::COL_OPS_BUCKET_CODE)
             && str_contains($sql, 'sum(case');
     });
 
@@ -72,12 +74,8 @@ it('default siap proses list excludes completed workflow_status rows', function 
         'first_received_at' => $now,
     ]);
 
-    expect($active->workflow_status)->toBe(
-        \App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS,
-    );
-    expect($done->workflow_status)->toBe(
-        \App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus::COMPLETED,
-    );
+    expect($active->workflow_status)->toBe(MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS);
+    expect($done->workflow_status)->toBe(MarketplaceChannelOrderWorkflowStatus::COMPLETED);
     expect($done->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED);
 
     $user = User::factory()->create();
@@ -101,8 +99,8 @@ it('default siap proses list excludes completed workflow_status rows', function 
         $sql = strtolower($q['query'] ?? '');
 
         return str_contains($sql, 'marketplace_channel_orders')
-            && str_contains($sql, 'ops_bucket_code')
-            && str_contains($sql, 'unprocessed');
+            && str_contains($sql, MarketplaceChannelOrder::COL_OPS_BUCKET_CODE)
+            && str_contains($sql, MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
     });
 
     expect($listQueries->count())->toBeGreaterThanOrEqual(1);

@@ -518,11 +518,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
             @php
                 $pillHref = route('omnichannel.orders.index', array_merge($pillQueryBase, ['ops_bucket' => $pill['bucket']]));
                 $active = $pillIsActive($pill['bucket']);
-                $countKey = match ($pill['bucket']) {
-                    MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED => 'ready_to_process',
-                    MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL => 'request_cancel',
-                    default => null,
-                };
+                $countKey = MarketplaceChannelOrderOpsBucket::workflowBadgeCountKey($pill['bucket']);
             @endphp
             <a href="{{ $pillHref }}"
                data-testid="omnichannel-pill-{{ $pill['bucket'] }}"
