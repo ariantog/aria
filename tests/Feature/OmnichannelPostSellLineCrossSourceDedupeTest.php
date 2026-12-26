@@ -220,6 +220,7 @@ it('dedupes tiktok catalog line without seller sku using item link and sku-only 
 
 it('dedupes shopee sp catalog row with sku-only shadow line', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
     $item = Item::factory()->create([
         'code' => 'SHP-DEDUPE-SKU',
         'price' => 189000,
@@ -227,8 +228,22 @@ it('dedupes shopee sp catalog row with sku-only shadow line', function () {
         'shopee_model_id' => 90002,
     ]);
 
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 3,
+        'on_order' => 0,
+    ]);
+
+    seedNativeShopCustomerMapping(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        '88001',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
     $orderRef = '261224SHPDEDUPE';
-    createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'shop_ref' => '88001',
@@ -250,6 +265,9 @@ it('dedupes shopee sp catalog row with sku-only shadow line', function () {
             'lines' => [[
                 'sku' => 'SHP-DEDUPE-SKU',
                 'qty' => 1,
+                'amount' => 189000,
+                'shopee_item_id' => 90001,
+                'shopee_model_id' => 90002,
             ]],
         ],
         'channel_payload' => [
@@ -278,6 +296,157 @@ it('dedupes shopee sp catalog row with sku-only shadow line', function () {
     expect($lines)->toHaveCount(1)
         ->and($lines[0]['qty'])->toBe(1.0)
         ->and((float) $lines[0]['amount'])->toBe(158665.0);
+
+    $matched = app(OmnichannelPostSellItemMatcher::class)->match(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        $lines,
+        '88001',
+    );
+
+    expect($matched['error'])->toBeNull()
+        ->and($matched['items'][0]['price'])->toBe(158665.0);
+
+    $result = app(OmnichannelShippedOrderPoster::class)->postOrder($order->fresh(), false);
+
+    expect($result['posted'] ?? false)->toBeTrue();
+
+    $invoice = app(\App\Services\Marketplace\OmnichannelPostSellEligibility::class)->resolveInvoice($order);
+    $sell = Transaction::query()->where('type', Transaction::TYPE_SELL)->where('invoice', $invoice)->first();
+    $details = TransactionDetail::query()->where('transaction_id', $sell->id)->where('item_id', $item->id)->get();
+
+    expect($details)->toHaveCount(1)
+        ->and((float) $details->first()->price)->toBe(158665.0);
+});
+
+it('shopee order line summary uses original price only when discounted field is absent', function () {
+    $summary = app(\App\Services\Marketplace\ShopeeOrderLineSummary::class)->fromOrderRow([
+        'item_list' => [[
+            'model_sku' => 'SKU-ORIG-ONLY',
+            'model_quantity_purchased' => 2,
+            'model_original_price' => 99000,
+        ]],
+    ]);
+
+    expect($summary['lines'])->toHaveCount(1)
+        ->and((float) $summary['lines'][0]['amount'])->toBe(198000.0);
+
+    $withDiscount = app(\App\Services\Marketplace\ShopeeOrderLineSummary::class)->fromOrderRow([
+        'item_list' => [[
+            'model_sku' => 'SKU-DISC',
+            'model_quantity_purchased' => 1,
+            'model_original_price' => 120000,
+            'model_discounted_price' => 95000,
+        ]],
+    ]);
+
+    expect((float) $withDiscount['lines'][0]['amount'])->toBe(95000.0);
+
+    $gwpZero = app(\App\Services\Marketplace\ShopeeOrderLineSummary::class)->fromOrderRow([
+        'item_list' => [[
+            'model_sku' => 'GWP-FREE',
+            'model_quantity_purchased' => 1,
+            'model_original_price' => 5000000,
+            'model_discounted_price' => 0,
+        ]],
+    ]);
+
+    expect((float) $gwpZero['lines'][0]['amount'])->toBe(0.0);
+});
+
+it('posts shopee gwp line at zero unit when model_discounted_price is zero', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create([
+        'code' => 'GWP-GIFT-BOX',
+        'price' => 5000000,
+        'shopee_item_id' => 91001,
+        'shopee_model_id' => 91002,
+    ]);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 5,
+        'on_order' => 0,
+    ]);
+
+    seedNativeShopCustomerMapping(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        '88002',
+        (int) $warehouse->id,
+        (int) $customer->id,
+    );
+
+    $orderRef = '261226GWPZERO01';
+    $order = createMarketplaceChannelOrder(omnichannelSiapKirimSellPostExtras([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '88002',
+        'order_status' => 'SHIPPED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ]));
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'shop_id' => 88002,
+        'external_order_sn' => $orderRef,
+        'channel_status' => 'SHIPPED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_summary' => [
+            'lines' => [[
+                'sku' => 'GWP-GIFT-BOX',
+                'qty' => 1,
+                'amount' => 5000000,
+                'shopee_item_id' => 91001,
+                'shopee_model_id' => 91002,
+            ]],
+        ],
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [[
+                    'order_sn' => $orderRef,
+                    'item_list' => [[
+                        'item_sku' => 'GWP-GIFT-BOX',
+                        'model_quantity_purchased' => 1,
+                        'model_original_price' => 5000000,
+                        'model_discounted_price' => 0,
+                        'item_id' => 91001,
+                        'model_id' => 91002,
+                    ]],
+                ]],
+            ],
+        ],
+        'last_event_at' => now(),
+    ]);
+
+    $lines = app(OmnichannelPostSellLineResolver::class)->persistedLinesForOrder($order);
+
+    expect($lines)->toHaveCount(1)
+        ->and((float) $lines[0]['amount'])->toBe(0.0);
+
+    $matched = app(OmnichannelPostSellItemMatcher::class)->match(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        $lines,
+        '88002',
+    );
+
+    expect($matched['error'])->toBeNull()
+        ->and($matched['items'][0]['price'])->toBe(0.0)
+        ->and($matched['items'][0]['subtotal'])->toBe(0.0);
+
+    $result = app(OmnichannelShippedOrderPoster::class)->postOrder($order->fresh(), false);
+
+    expect($result['posted'] ?? false)->toBeTrue();
+
+    $invoice = app(\App\Services\Marketplace\OmnichannelPostSellEligibility::class)->resolveInvoice($order);
+    $sell = Transaction::query()->where('type', Transaction::TYPE_SELL)->where('invoice', $invoice)->first();
+    $details = TransactionDetail::query()->where('transaction_id', $sell->id)->where('item_id', $item->id)->get();
+
+    expect($details)->toHaveCount(1)
+        ->and((float) $details->first()->price)->toBe(0.0);
 });
 
 it('collapses tiktok webhook catalog and on_order reservation when seller sku differs but item link matches order ids', function () {

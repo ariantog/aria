@@ -32,9 +32,9 @@ class OmnichannelPostSellItemMatcher
 
             $item = $resolved['item'];
             $qty = (float) ($line['qty'] ?? 0);
-            $amount = $line['amount'] ?? null;
+            $amount = array_key_exists('amount', $line) ? $line['amount'] : null;
 
-            if ($amount !== null && (float) $amount > 0) {
+            if ($amount !== null) {
                 $lineSubtotal = (float) $amount;
                 $unit = $qty > 0 ? $lineSubtotal / $qty : $lineSubtotal;
             } else {
