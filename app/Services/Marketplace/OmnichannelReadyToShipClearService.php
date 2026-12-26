@@ -16,6 +16,7 @@ class OmnichannelReadyToShipClearService
         private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
         private OmnichannelLegacyCourierHandoffPolicy $legacyHandoff,
         private OmnichannelLegacyHandoffReturnFollowUp $legacyReturnFollowUp,
+        private ShopeeFlexiAwbStagingMoveCoordinator $flexiStagingMove,
     ) {}
 
     public function columnsReady(): bool
@@ -157,12 +158,15 @@ class OmnichannelReadyToShipClearService
         return 'Order tidak dapat ditandai diserahkan kurir.';
     }
 
-    public function clear(User $user, MarketplaceChannelOrder $order): void
+    /**
+     * @return string|null User-visible FLEXI MOVE warning when handoff succeeded but MOVE failed; null otherwise
+     */
+    public function clear(User $user, MarketplaceChannelOrder $order): ?string
     {
         if ($this->columnsReady() && filled($order->ready_to_ship_cleared_at ?? null)) {
             $this->postSellFlagsRefresher->refreshOrder($order->fresh() ?? $order);
 
-            return;
+            return null;
         }
 
         if (! $this->qualifiesForClear($order)) {
@@ -181,5 +185,26 @@ class OmnichannelReadyToShipClearService
         if ($wasLegacyHandoff) {
             $this->legacyReturnFollowUp->afterLegacyHandoff($user, $fresh->fresh() ?? $fresh);
         }
+
+        return $this->flexiStagingMoveAfterHandoff($fresh->fresh() ?? $fresh);
+    }
+
+    private function flexiStagingMoveAfterHandoff(MarketplaceChannelOrder $order): ?string
+    {
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return null;
+        }
+
+        $shopId = (int) ($order->shop_ref ?? 0);
+        if ($shopId <= 0) {
+            return null;
+        }
+
+        $orderRef = trim((string) $order->order_ref);
+        if ($orderRef === '') {
+            return null;
+        }
+
+        return $this->flexiStagingMove->afterFlexiOpsTrigger($shopId, $orderRef);
     }
 }

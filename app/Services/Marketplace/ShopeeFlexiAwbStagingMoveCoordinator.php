@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * After successful Minta AWB on a FLEXI export shop: idempotent MOVE pickup → staging gudang.
+ * FLEXI export shops: idempotent MOVE pickup → staging after Minta AWB, Sudah diserahkan kurir, or Lewati scan.
  */
 class ShopeeFlexiAwbStagingMoveCoordinator
 {
@@ -23,6 +23,14 @@ class ShopeeFlexiAwbStagingMoveCoordinator
      * @return string|null User-visible error when MOVE was attempted but failed; null on success or skip
      */
     public function afterAwbPrepareSucceeded(int $shopId, string $orderRef): ?string
+    {
+        return $this->afterFlexiOpsTrigger($shopId, $orderRef);
+    }
+
+    /**
+     * @return string|null User-visible error when MOVE was attempted but failed; null on success or skip
+     */
+    public function afterFlexiOpsTrigger(int $shopId, string $orderRef): ?string
     {
         if ($shopId <= 0 || trim($orderRef) === '' || ! $this->invoicePrefix->isFlexiExportShop($shopId)) {
             return null;
