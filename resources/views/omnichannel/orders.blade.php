@@ -510,7 +510,7 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, 'label' => 'Error', 'badge' => null],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED, 'label' => 'Siap Proses', 'badge' => 'blue'],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL, 'label' => 'Request Batal', 'badge' => 'red'],
-                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP, 'label' => 'Siap Kirim', 'badge' => 'gray'],
+                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP, 'label' => 'Siap Kirim', 'badge' => null],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT, 'label' => 'Dalam Pengiriman', 'badge' => null],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED, 'label' => 'Selesai', 'badge' => null],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED, 'label' => 'Dibatalkan', 'badge' => null],
@@ -520,7 +520,6 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                 $active = $pillIsActive($pill['bucket']);
                 $countKey = match ($pill['bucket']) {
                     MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED => 'ready_to_process',
-                    MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP => 'ready_to_ship',
                     MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL => 'request_cancel',
                     default => null,
                 };

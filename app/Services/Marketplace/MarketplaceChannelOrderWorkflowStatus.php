@@ -32,10 +32,9 @@ final class MarketplaceChannelOrderWorkflowStatus
         self::CANCELLED,
     ];
 
-    /** Badges on /omnichannel/orders (indexed COUNT only for these three). */
+    /** Badges on /omnichannel/orders (indexed COUNT only for these two). */
     public const BADGE_COUNT_STATUSES = [
         self::READY_TO_PROCESS,
-        self::READY_TO_SHIP,
         self::REQUEST_CANCEL,
     ];
 

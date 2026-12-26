@@ -342,15 +342,20 @@ class MarketplaceChannelOrderOpsBucket
             return;
         }
 
-        if ($useCachedOpsBucketColumn && $this->workflowStatusColumnAvailable()
-            && $opsBucket !== self::BUCKET_NEED_AWB_PRINT) {
-            $this->applyWorkflowStatusFilter($query, $opsBucket);
+        if ($useCachedOpsBucketColumn && $this->opsBucketCodeColumnAvailable()
+            && $opsBucket !== self::BUCKET_NEED_AWB_PRINT
+            && $opsBucket !== self::BUCKET_ERROR) {
+            $query->where('ops_bucket_code', $opsBucket);
+            if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
+                $this->applyActiveCancelRequestConstraints($query);
+            }
 
             return;
         }
 
-        if ($useCachedOpsBucketColumn && $this->opsBucketCodeColumnAvailable()) {
-            $query->where('ops_bucket_code', $opsBucket);
+        if ($useCachedOpsBucketColumn && $this->workflowStatusColumnAvailable()
+            && $opsBucket !== self::BUCKET_NEED_AWB_PRINT) {
+            $this->applyWorkflowStatusFilter($query, $opsBucket);
 
             return;
         }
@@ -484,12 +489,6 @@ class MarketplaceChannelOrderOpsBucket
      */
     public function resolveOpsBucketCodeForOrder(MarketplaceChannelOrder $order): ?string
     {
-        if ($this->workflowStatusColumnAvailable()) {
-            $resolver = app(MarketplaceChannelOrderWorkflowResolver::class);
-
-            return $resolver->opsBucketCodeForWorkflow($resolver->resolveWorkflowStatus($order));
-        }
-
         if ($this->orderOpsManuallyFinished($order)) {
             return self::BUCKET_COMPLETED;
         }
@@ -967,10 +966,15 @@ class MarketplaceChannelOrderOpsBucket
             && Schema::hasColumn('marketplace_channel_orders', 'ops_bucket_code');
     }
 
-    private function workflowStatusColumnAvailable(): bool
+    public function usesWorkflowStatusColumn(): bool
     {
         return Schema::hasTable('marketplace_channel_orders')
             && Schema::hasColumn('marketplace_channel_orders', 'workflow_status');
+    }
+
+    private function workflowStatusColumnAvailable(): bool
+    {
+        return $this->usesWorkflowStatusColumn();
     }
 
     /**
