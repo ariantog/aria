@@ -19,6 +19,7 @@ class OmnichannelAwbScanService
         private OmnichannelShopeeAwbScanLookup $shopeeScanLookup,
         private OmnichannelTikTokAwbScanLookup $tikTokScanLookup,
         private OmnichannelUserWarehouseScope $warehouseScope,
+        private ShopeeFlexiAwbStagingMoveCoordinator $flexiStagingMove,
     ) {}
 
     /**
@@ -169,7 +170,10 @@ class OmnichannelAwbScanService
         ];
     }
 
-    public function markScannedWithoutBarcode(User $user, MarketplaceChannelOrder $order): void
+    /**
+     * @return string|null User-visible FLEXI MOVE warning when skip-scan succeeded but MOVE failed; null otherwise
+     */
+    public function markScannedWithoutBarcode(User $user, MarketplaceChannelOrder $order): ?string
     {
         if (! Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')) {
             throw new InvalidArgumentException('Fitur scan AWB belum tersedia di database.');
@@ -202,6 +206,14 @@ class OmnichannelAwbScanService
 
         $order->save();
         $this->flagsRefresher->refreshOrder($order->fresh() ?? $order);
+
+        $shopId = (int) ($order->shop_ref ?? 0);
+        $orderRef = trim((string) $order->order_ref);
+        if ($shopId <= 0 || $orderRef === '') {
+            return null;
+        }
+
+        return $this->flexiStagingMove->afterFlexiOpsTrigger($shopId, $orderRef);
     }
 
     public function findOrderForMarkReady(

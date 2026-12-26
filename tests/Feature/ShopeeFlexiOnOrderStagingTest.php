@@ -9,8 +9,11 @@ use App\Models\MarketplaceWarehouseSync;
 use App\Models\ShopeeFlexiShop;
 use App\Models\Shopeesync;
 use App\Models\Transaction;
+use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelAwbScanService;
+use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\Marketplace\ShopeeFlexiAwbStagingMoveCoordinator;
 use App\Services\Marketplace\ShopeeFlexiOnOrderListingSync;
@@ -181,4 +184,108 @@ it('does not auto move when SHOPEE_FLEXI_AUTO_STAGING_MOVE is false', function (
             ->where('warehouse_id', $setup['pickup']->id)
             ->where('item_id', $setup['item']->id)
             ->value('on_order'))->toBe(0.0);
+});
+
+function flexiOnOrderOpsMigrations(): void
+{
+    $paths = [
+        'database/migrations/2026_11_24_220000_add_awb_document_ready_columns_to_marketplace_channel_orders.php',
+        'database/migrations/2026_12_05_180000_add_awb_scan_columns_to_marketplace_channel_orders.php',
+        'database/migrations/2026_12_05_200000_add_ready_to_ship_cleared_columns_to_marketplace_channel_orders.php',
+        'database/migrations/2026_12_03_140000_add_ops_bucket_and_kpi_flags_to_marketplace_channel_orders.php',
+        'database/migrations/2026_12_24_160000_add_workflow_status_columns_to_marketplace_channel_orders.php',
+    ];
+    foreach ($paths as $path) {
+        test()->artisan('migrate', ['--path' => $path]);
+    }
+}
+
+it('posts staging move on flexi sudah diserahkan kurir handoff', function () {
+    flexiOnOrderOpsMigrations();
+    $setup = flexiOnOrderSetup();
+    $user = User::factory()->create();
+
+    $order = MarketplaceChannelOrder::query()
+        ->where('order_ref', 'FLEXI-ON-001')
+        ->first();
+    $order->awb_document_requested_at = now();
+    $order->awb_document_ready_at = now();
+    $order->awb_scanned_at = now();
+    $order->awb_scanned_by = $user->id;
+    $order->order_status = 'READY_TO_SHIP';
+    $order->save();
+
+    app(OmnichannelReadyToShipClearService::class)->clear($user, $order->fresh());
+
+    $move = Transaction::query()
+        ->where('type', Transaction::TYPE_MOVE)
+        ->where('invoice', 'FLEXI-STG-FLEXI-ON-001')
+        ->first();
+
+    expect($move)->not->toBeNull()
+        ->and((int) $move->sender_id)->toBe($setup['pickup']->id)
+        ->and((int) $move->receiver_id)->toBe($setup['staging']->id);
+});
+
+it('posts staging move on flexi lewati scan and does not duplicate after minta awb', function () {
+    flexiOnOrderOpsMigrations();
+    $setup = flexiOnOrderSetup();
+    $user = User::factory()->create(['id' => 1, 'username' => 'superadmin']);
+
+    $order = MarketplaceChannelOrder::query()
+        ->where('order_ref', 'FLEXI-ON-001')
+        ->first();
+    $order->awb_document_requested_at = now();
+    $order->awb_document_ready_at = now();
+    $order->order_status = 'PROCESSED';
+    $order->save();
+
+    app(OmnichannelAwbScanService::class)->markScannedWithoutBarcode($user, $order->fresh());
+
+    expect(Transaction::query()->where('type', Transaction::TYPE_MOVE)->count())->toBe(1);
+
+    app(ShopeeFlexiAwbStagingMoveCoordinator::class)->afterAwbPrepareSucceeded(9999, 'FLEXI-ON-001');
+
+    expect(Transaction::query()->where('type', Transaction::TYPE_MOVE)->count())->toBe(1)
+        ->and((int) Transaction::query()->where('invoice', 'FLEXI-STG-FLEXI-ON-001')->value('receiver_id'))
+        ->toBe($setup['staging']->id);
+});
+
+it('does not post staging move on domestic shopee handoff', function () {
+    flexiOnOrderOpsMigrations();
+    $pickup = Addrbook::factory()->warehouse()->create(['name' => 'ID Pickup']);
+    $item = Item::factory()->create(['code' => 'SKU-DOM-HO', 'price' => 50000]);
+    WarehouseItem::create([
+        'warehouse_id' => $pickup->id,
+        'warehouse_type' => $pickup->type,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 0,
+    ]);
+    Shopeesync::create([
+        'warehouse_id' => $pickup->id,
+        'shop_id' => 88002,
+        'shopee_location_id' => 'ID-WH',
+        'shopee_warehouse_id' => 88002,
+        'shopee_warehouse_name' => 'ID',
+    ]);
+
+    $user = User::factory()->create();
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'DOM-HO-001',
+        'shop_ref' => '88002',
+        'order_status' => 'READY_TO_SHIP',
+        'aria_warehouse_id' => $pickup->id,
+        'awb_document_requested_at' => now(),
+        'awb_document_ready_at' => now(),
+        'awb_scanned_at' => now(),
+        'awb_scanned_by' => $user->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    app(OmnichannelReadyToShipClearService::class)->clear($user, $order->fresh());
+
+    expect(Transaction::query()->where('type', Transaction::TYPE_MOVE)->count())->toBe(0);
 });

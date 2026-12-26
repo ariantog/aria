@@ -744,14 +744,19 @@ class OmnichannelOrdersController extends Controller
         }
 
         try {
-            $scan->markScannedWithoutBarcode($request->user(), $order);
+            $flexiMoveError = $scan->markScannedWithoutBarcode($request->user(), $order);
         } catch (\InvalidArgumentException $e) {
             return $this->redirectToOrderShow($urlChannel, $orderRef)
                 ->with('error', $e->getMessage());
         }
 
-        return $this->redirectToOrderShow($urlChannel, $orderRef)
+        $response = $this->redirectToOrderShow($urlChannel, $orderRef)
             ->with('success', 'Pesanan dipindah ke Siap kirim tanpa scan barcode.');
+        if ($flexiMoveError !== null) {
+            $response = $response->with('warning', 'FLEXI MOVE '.$orderRef.': '.$flexiMoveError);
+        }
+
+        return $response;
     }
 
     public function clearShopeeReadyToShip(
@@ -785,14 +790,19 @@ class OmnichannelOrdersController extends Controller
         }
 
         try {
-            $clearService->clear($request->user(), $order);
+            $flexiMoveError = $clearService->clear($request->user(), $order);
         } catch (\InvalidArgumentException $e) {
             return $this->redirectToOrderShow($urlChannel, $orderRef)
                 ->with('error', $e->getMessage());
         }
 
-        return $this->redirectToOrderShow($urlChannel, $orderRef)
+        $response = $this->redirectToOrderShow($urlChannel, $orderRef)
             ->with('success', 'Order dikeluarkan dari Siap kirim (diserahkan kurir).');
+        if ($flexiMoveError !== null) {
+            $response = $response->with('warning', 'FLEXI MOVE '.$orderRef.': '.$flexiMoveError);
+        }
+
+        return $response;
     }
 
     public function acceptBuyerCancellation(
@@ -913,8 +923,11 @@ class OmnichannelOrdersController extends Controller
             }
 
             try {
-                $clearService->clear($request->user(), $order);
+                $flexiMoveError = $clearService->clear($request->user(), $order);
                 $successRefs[] = $orderRef;
+                if ($flexiMoveError !== null) {
+                    session()->flash('warning', 'FLEXI MOVE '.$orderRef.': '.$flexiMoveError);
+                }
             } catch (\InvalidArgumentException $e) {
                 $skippedLines[] = "{$orderRef}: {$e->getMessage()}";
             }
