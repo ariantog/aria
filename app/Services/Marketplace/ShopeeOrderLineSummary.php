@@ -45,6 +45,8 @@ class ShopeeOrderLineSummary
             $lineAmount = null;
             if (isset($row['model_discounted_price']) && is_numeric($row['model_discounted_price'])) {
                 $lineAmount = round((float) $row['model_discounted_price'] * $qty, 2);
+            } elseif (isset($row['model_original_price']) && is_numeric($row['model_original_price'])) {
+                $lineAmount = round((float) $row['model_original_price'] * $qty, 2);
             } elseif (isset($row['item_price']) && is_numeric($row['item_price'])) {
                 // Legacy item_list rows without model_discounted_price (pre-discount field snapshots).
                 $lineAmount = (float) $row['item_price'];
