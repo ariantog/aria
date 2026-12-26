@@ -229,6 +229,8 @@ return [
         'ops_bucket_sync_warm' => filter_var(env('OMNICHANNEL_OPS_BUCKET_SYNC_WARM', false), FILTER_VALIDATE_BOOL),
         'compare_stats_ttl_seconds' => 120,
         'shop_warehouse_resolver_ttl_seconds' => 120,
+        /** Siap Proses / Request Batal pill badge SUM cache on orders index. */
+        'workflow_badge_ttl_seconds' => (int) env('OMNICHANNEL_WORKFLOW_BADGE_TTL_SECONDS', 60),
     ],
 
     /**

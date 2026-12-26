@@ -101,11 +101,53 @@ class MarketplaceChannelOrderDataCompleteness
     {
         $ids = [];
         foreach ($orders as $order) {
-            if (! $this->isDataComplete($order)) {
+            if ($this->isIncompleteForRefresh($order)) {
                 $ids[] = (int) $order->id;
             }
         }
 
         return $ids;
+    }
+
+    /**
+     * Column checks first; line presence only when enrich timestamp still null (avoids shadow/webhook N+1).
+     */
+    private function isIncompleteForRefresh(MarketplaceChannelOrder $order): bool
+    {
+        $channel = strtolower((string) $order->channel);
+
+        if (! in_array($channel, [
+            MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        ], true)) {
+            return false;
+        }
+
+        if ($this->warehousePersist->orderNeedsWarehouseHydration($order)) {
+            return true;
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK
+            && Schema::hasColumn('marketplace_channel_orders', 'commerce_platform')
+            && ! filled($order->commerce_platform)) {
+            return true;
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'shipping_agent')
+            && $this->warehousePersist->orderNeedsShippingAgentHydration($order)) {
+            return true;
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'detail_enriched_at')
+            && $order->detail_enriched_at === null) {
+            return true;
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'detail_enriched_at')
+            && $order->detail_enriched_at !== null) {
+            return false;
+        }
+
+        return $this->lineResolver->persistedLinesForOrder($order) === [];
     }
 }

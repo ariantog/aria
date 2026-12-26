@@ -922,8 +922,7 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                         $gudangName = $warehouseDisplay['aria_name'];
                         $platformWhLabel = $warehouseDisplay['platform_label'];
                         $gudangUnmapped = $warehouseDisplay['unmapped'];
-                        $warehouseRelocationChip = app(\App\Services\Marketplace\MarketplaceChannelOrderWarehouseRelocation::class)
-                            ->listChipForOrder($row);
+                        $warehouseRelocationChip = $warehouseRelocationChipsByOrderId[(int) $row->id] ?? null;
                         $detailUrl = route('omnichannel.orders.show', ['channel' => $row->channel, 'orderRef' => $row->order_ref]);
                         $channelDetailPageUrl = OmnichannelChannelOrderDetailUrl::pageUrl(
                             (string) $row->channel,
