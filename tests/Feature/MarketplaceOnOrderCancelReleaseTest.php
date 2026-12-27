@@ -4,7 +4,9 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
+use App\Models\Transaction;
 use App\Models\WarehouseItem;
+use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus;
 use App\Services\Marketplace\MarketplaceOnOrderCancelRelease;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 
@@ -124,6 +126,96 @@ it('heals stale reservations when terminal cancelled order is saved without stat
     ]);
 
     $order->forceFill(['shop_ref' => '9'])->save();
+
+    expect(MarketplaceOnOrderReservation::query()->where('order_ref', $orderRef)->count())->toBe(0)
+        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(0.0);
+});
+
+it('skips cancel release when native sell is already posted', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $customer = Addrbook::factory()->customer()->create();
+    $item = Item::factory()->create();
+    $orderRef = 'CANCEL-SKIP-POSTED';
+
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'invoice' => 'SP-'.$orderRef,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9',
+        'order_status' => 'CANCELLED',
+        'workflow_status' => MarketplaceChannelOrderWorkflowStatus::IN_TRANSIT,
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => $txn->id,
+        'posted_at' => now(),
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 3,
+    ]);
+
+    WarehouseItem::query()->create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 7,
+        'on_order' => 2,
+    ]);
+
+    app(MarketplaceOnOrderCancelRelease::class)->releaseForOrder(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        $orderRef,
+    );
+
+    expect(MarketplaceOnOrderReservation::query()->where('order_ref', $orderRef)->count())->toBe(1)
+        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(2.0);
+});
+
+it('releases on_order on pre-ship terminal cancel', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create();
+    $orderRef = 'CANCEL-PRE-SHIP';
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => 0,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 2,
+    ]);
+
+    WarehouseItem::query()->create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 12,
+        'on_order' => 2,
+    ]);
+
+    $order = MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->first();
+    $order->order_status = 'CANCELLED';
+    $order->save();
 
     expect(MarketplaceOnOrderReservation::query()->where('order_ref', $orderRef)->count())->toBe(0)
         ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(0.0);

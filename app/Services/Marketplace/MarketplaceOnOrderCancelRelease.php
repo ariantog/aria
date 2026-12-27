@@ -2,8 +2,10 @@
 
 namespace App\Services\Marketplace;
 
+use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderPendingLine;
 use App\Models\MarketplaceOnOrderReservation;
+use App\Models\Transaction;
 use App\Services\WarehouseOnOrderService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -19,7 +21,50 @@ class MarketplaceOnOrderCancelRelease
         private WarehouseOnOrderService $warehouseOnOrder,
         private MarketplaceOnOrderLedgerSync $ledgerSync,
         private OmnichannelOnOrderReserveCrossChannelHook $crossChannelHook,
+        private MarketplaceSellPostGuard $sellPostGuard,
     ) {}
+
+    /**
+     * Cancel must not claw back on_order when native SELL already consumed warehouse stock.
+     */
+    public function shouldSkipCancelRelease(MarketplaceChannelOrder $order): bool
+    {
+        if ($this->sellPostGuard->verifiedPostedSellTransactionId($order) !== null) {
+            return true;
+        }
+
+        if ($this->sellPostGuard->nativeAlreadyPosted($order)) {
+            return true;
+        }
+
+        return $this->orderInShippedWorkflowAfterNativeSell($order);
+    }
+
+    private function orderInShippedWorkflowAfterNativeSell(MarketplaceChannelOrder $order): bool
+    {
+        if (! Schema::hasTable('marketplace_channel_orders')
+            || ! Schema::hasColumn('marketplace_channel_orders', 'workflow_status')) {
+            return false;
+        }
+
+        $workflow = (string) ($order->workflow_status ?? '');
+        if (! in_array($workflow, [
+            MarketplaceChannelOrderWorkflowStatus::IN_TRANSIT,
+            MarketplaceChannelOrderWorkflowStatus::COMPLETED,
+        ], true)) {
+            return false;
+        }
+
+        $postedId = (int) ($order->posted_transaction_id ?? 0);
+        if ($postedId <= 0) {
+            return false;
+        }
+
+        return Transaction::query()
+            ->whereKey($postedId)
+            ->where('type', Transaction::TYPE_SELL)
+            ->exists();
+    }
 
     public function hasActiveReservations(string $channel, string $orderRef): bool
     {
@@ -50,6 +95,15 @@ class MarketplaceOnOrderCancelRelease
         $channel = strtolower(trim($channel));
         $orderRef = trim($orderRef);
         if ($channel === '' || $orderRef === '') {
+            return;
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $channel)
+            ->where('order_ref', $orderRef)
+            ->first();
+
+        if ($order !== null && $this->shouldSkipCancelRelease($order)) {
             return;
         }
 
