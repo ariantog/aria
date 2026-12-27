@@ -141,12 +141,12 @@ class OmnichannelOrderDataExport
      * @param  iterable<int, MarketplaceChannelOrder>  $orders
      * @return list<array<string, mixed>>
      */
-    public function displayRowsForOrders(iterable $orders, ?User $viewer = null): array
+    public function displayRowsForOrders(iterable $orders, ?User $viewer = null, ?string $itemSkuFilter = null): array
     {
         $out = [];
         foreach ($orders as $order) {
             $this->primeShadowForOrder($order);
-            foreach ($this->rowsForOrder($order, $viewer) as $row) {
+            foreach ($this->rowsForOrder($order, $viewer, $itemSkuFilter) as $row) {
                 $out[] = $this->mapNumericRowToDisplay($row, $order);
             }
         }
@@ -199,11 +199,15 @@ class OmnichannelOrderDataExport
      */
     public function monthlyReportCsvRows(array $filters, ?User $viewer = null): Generator
     {
+        $itemSkuFilter = filled($filters['item_sku'] ?? null)
+            ? trim((string) $filters['item_sku'])
+            : null;
+
         foreach ($this->sortedOrderChunksForExport($filters, $viewer) as $buffer) {
             $this->primeAriaFirstReceivedCache($buffer);
             foreach ($buffer as $order) {
                 $this->primeShadowForOrder($order);
-                foreach ($this->rowsForOrder($order, $viewer) as $row) {
+                foreach ($this->rowsForOrder($order, $viewer, $itemSkuFilter) as $row) {
                     yield $this->mapNumericRowToMonthlyReportCsv($row, $order);
                 }
             }
@@ -339,7 +343,7 @@ class OmnichannelOrderDataExport
     /**
      * @return Generator<int, list<mixed>>
      */
-    private function rowsForOrder(MarketplaceChannelOrder $order, ?User $viewer): Generator
+    private function rowsForOrder(MarketplaceChannelOrder $order, ?User $viewer, ?string $itemSkuFilter = null): Generator
     {
         $channel = strtolower((string) $order->channel);
         $lines = $this->lineResolver->persistedLinesForOrder($order);
@@ -383,6 +387,11 @@ class OmnichannelOrderDataExport
 
             $sku = $this->resolveAriaSku($channel, $line, $lines);
             if ($sku === '') {
+                continue;
+            }
+
+            if ($itemSkuFilter !== null && $itemSkuFilter !== ''
+                && ! str_contains(strtoupper($sku), strtoupper($itemSkuFilter))) {
                 continue;
             }
 

@@ -17,34 +17,51 @@ class OmnichannelMonthlyReportService
 
     /**
      * @return array{
-     *     year_month: string,
+     *     date_from: Carbon,
+     *     date_to: Carbon,
      *     channel: string,
      *     warehouse_id: int,
      *     per_page: int,
      *     gudang_pindah: bool,
-     *     month_start: Carbon,
-     *     month_end: Carbon,
+     *     order_ref: ?string,
+     *     item_sku: ?string,
+     *     status: list<string>,
      * }
      */
     public function parseFilters(Request $request): array
     {
-        $yearMonth = trim((string) $request->query('year_month', now()->format('Y-m')));
-        if (! preg_match('/^(\d{4})-(\d{2})$/', $yearMonth, $matches)) {
-            $yearMonth = now()->format('Y-m');
-            $matches = [];
-            preg_match('/^(\d{4})-(\d{2})$/', $yearMonth, $matches);
+        $tz = config('app.timezone');
+        $now = Carbon::now($tz);
+        $defaultFrom = $now->copy()->startOfMonth()->toDateString();
+        $defaultTo = $now->copy()->endOfMonth()->toDateString();
+
+        $dateFrom = $this->parseReportDate($request->query('date_from'), $defaultFrom)->startOfDay();
+        $dateTo = $this->parseReportDate($request->query('date_to'), $defaultTo);
+        if (is_string($request->query('date_to')) && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($request->query('date_to')))) {
+            $dateTo = $dateTo->copy()->endOfDay();
+        } else {
+            $dateTo = $dateTo->copy()->endOfDay();
         }
 
-        $year = (int) $matches[1];
-        $month = (int) $matches[2];
-        if ($month < 1 || $month > 12) {
-            $yearMonth = now()->format('Y-m');
-            $year = (int) now()->format('Y');
-            $month = (int) now()->format('m');
+        if ($dateFrom->gt($dateTo)) {
+            [$dateFrom, $dateTo] = [$dateTo->copy()->startOfDay(), $dateFrom->copy()->endOfDay()];
         }
 
-        $monthStart = Carbon::create($year, $month, 1, 0, 0, 0, config('app.timezone'))->startOfMonth();
-        $monthEnd = $monthStart->copy()->endOfMonth()->endOfDay();
+        $orderRef = trim((string) $request->query('order_ref', ''));
+        $orderRef = $orderRef !== '' ? $orderRef : null;
+
+        $itemSku = trim((string) $request->query('item_sku', ''));
+        $itemSku = $itemSku !== '' ? $itemSku : null;
+
+        $statusParam = $request->query('status', []);
+        if (! is_array($statusParam)) {
+            $statusParam = filled($statusParam) ? explode(',', (string) $statusParam) : [];
+        }
+        /** @var list<string> $status */
+        $status = array_values(array_filter(array_map(
+            static fn ($token) => strtolower(trim((string) $token)),
+            $statusParam,
+        )));
 
         $channel = strtolower(trim((string) $request->query('channel', 'all')));
         if (! in_array($channel, ['all', 'shopee', 'tiktok', 'tokopedia'], true)) {
@@ -57,14 +74,25 @@ class OmnichannelMonthlyReportService
         $gudangPindah = in_array($gudangPindahRaw, ['1', 'true', 'yes', 'on'], true);
 
         return [
-            'year_month' => sprintf('%04d-%02d', $year, $month),
+            'date_from' => $dateFrom,
+            'date_to' => $dateTo,
             'channel' => $channel,
             'warehouse_id' => $warehouseId,
             'per_page' => $perPage,
             'gudang_pindah' => $gudangPindah,
-            'month_start' => $monthStart,
-            'month_end' => $monthEnd,
+            'order_ref' => $orderRef,
+            'item_sku' => $itemSku,
+            'status' => $status,
         ];
+    }
+
+    private function parseReportDate(mixed $value, string $fallback): Carbon
+    {
+        if (is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($value))) {
+            return Carbon::parse(trim($value), config('app.timezone'));
+        }
+
+        return Carbon::parse($fallback, config('app.timezone'));
     }
 
     /**
@@ -75,20 +103,32 @@ class OmnichannelMonthlyReportService
      */
     public function inboxFilters(array $reportFilters): array
     {
-        /** @var Carbon $monthStart */
-        $monthStart = $reportFilters['month_start'];
-        /** @var Carbon $monthEnd */
-        $monthEnd = $reportFilters['month_end'];
+        /** @var Carbon $dateFrom */
+        $dateFrom = $reportFilters['date_from'];
+        /** @var Carbon $dateTo */
+        $dateTo = $reportFilters['date_to'];
 
-        $filterRequest = Request::create('/', 'GET', [
+        $payload = [
             'view' => 'orders',
-            'date_from' => $monthStart->toDateString(),
-            'date_to' => $monthEnd->toDateString(),
+            'date_from' => $dateFrom->toDateString(),
+            'date_to' => $dateTo->toDateString(),
             'channel' => $reportFilters['channel'] ?? 'all',
             'warehouse_id' => (int) ($reportFilters['warehouse_id'] ?? 0),
             'ops_bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ALL,
             'gudang_pindah' => ! empty($reportFilters['gudang_pindah']) ? '1' : '',
-        ]);
+        ];
+
+        if (filled($reportFilters['order_ref'] ?? null)) {
+            $payload['order_ref'] = (string) $reportFilters['order_ref'];
+        }
+        if (filled($reportFilters['item_sku'] ?? null)) {
+            $payload['item_sku'] = (string) $reportFilters['item_sku'];
+        }
+        if (! empty($reportFilters['status'])) {
+            $payload['status'] = $reportFilters['status'];
+        }
+
+        $filterRequest = Request::create('/', 'GET', $payload);
 
         return $this->inboxQuery->parseFilters($filterRequest);
     }
@@ -119,13 +159,17 @@ class OmnichannelMonthlyReportService
      * @param  array<string, mixed>  $reportFilters
      * @return list<array<string, mixed>>
      */
-    public function lineRowsForPaginator(?LengthAwarePaginator $orders, ?User $viewer): array
+    public function lineRowsForPaginator(?LengthAwarePaginator $orders, ?User $viewer, array $reportFilters = []): array
     {
         if ($orders === null || $orders->count() === 0) {
             return [];
         }
 
-        return $this->export->displayRowsForOrders($orders->getCollection(), $viewer);
+        $itemSku = filled($reportFilters['item_sku'] ?? null)
+            ? (string) $reportFilters['item_sku']
+            : null;
+
+        return $this->export->displayRowsForOrders($orders->getCollection(), $viewer, $itemSku);
     }
 
     /**
@@ -133,9 +177,12 @@ class OmnichannelMonthlyReportService
      */
     public function csvDownloadFilename(array $reportFilters): string
     {
-        $yearMonth = (string) ($reportFilters['year_month'] ?? now()->format('Y-m'));
+        /** @var Carbon $dateFrom */
+        $dateFrom = $reportFilters['date_from'];
+        /** @var Carbon $dateTo */
+        $dateTo = $reportFilters['date_to'];
 
-        return 'omnichannel-monthly-report-'.$yearMonth.'.csv';
+        return 'omnichannel-monthly-report-'.$dateFrom->toDateString().'_'.$dateTo->toDateString().'.csv';
     }
 
     public function tableReady(): bool

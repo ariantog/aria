@@ -24,15 +24,19 @@ it('denies monthly report without orders permission', function () {
 
 it('renders monthly report for current month by default', function () {
     $this->admin->givePermissionTo('omnichannel-orders');
+    $monthStart = now()->startOfMonth()->toDateString();
+    $monthEnd = now()->endOfMonth()->toDateString();
 
     $this->actingAs($this->admin)
         ->get(route('omnichannel.monthly-report.index'))
         ->assertOk()
         ->assertSee('Monthly order report')
-        ->assertSee('data-testid="omnichannel-monthly-report-page"', false);
+        ->assertSee('data-testid="omnichannel-monthly-report-page"', false)
+        ->assertSee('value="'.$monthStart.'"', false)
+        ->assertSee('value="'.$monthEnd.'"', false);
 });
 
-it('filters monthly report by year_month and shows a linked line row', function () {
+it('filters monthly report by date range and shows a linked line row', function () {
     $this->admin->givePermissionTo('omnichannel-orders');
 
     $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
@@ -98,7 +102,10 @@ it('filters monthly report by year_month and shows a linked line row', function 
     expect($detailUrl)->not->toBeNull();
 
     $this->actingAs($this->admin)
-        ->get(route('omnichannel.monthly-report.index', ['year_month' => '2026-12']))
+        ->get(route('omnichannel.monthly-report.index', [
+            'date_from' => '2026-12-01',
+            'date_to' => '2026-12-31',
+        ]))
         ->assertOk()
         ->assertSee($orderRef)
         ->assertSee('GLOVE-01-LAVENDER-S')
@@ -180,13 +187,19 @@ it('shows full kurir from shopee shadow when stored shipping_agent is normalized
     ]);
 
     $this->actingAs($this->admin)
-        ->get(route('omnichannel.monthly-report.index', ['year_month' => '2026-11']))
+        ->get(route('omnichannel.monthly-report.index', [
+            'date_from' => '2026-11-01',
+            'date_to' => '2026-11-30',
+        ]))
         ->assertOk()
         ->assertSee($orderRef)
         ->assertSee('SPX Instant');
 
     $csv = $this->actingAs($this->admin)
-        ->get(route('omnichannel.monthly-report.download', ['year_month' => '2026-11']))
+        ->get(route('omnichannel.monthly-report.download', [
+            'date_from' => '2026-11-01',
+            'date_to' => '2026-11-30',
+        ]))
         ->assertOk()
         ->streamedContent();
 
@@ -293,7 +306,8 @@ it('downloads csv scoped to the selected warehouse filter', function () {
 
     $csv = $this->actingAs($this->admin)
         ->get(route('omnichannel.monthly-report.download', [
-            'year_month' => '2026-12',
+            'date_from' => '2026-12-01',
+            'date_to' => '2026-12-31',
             'warehouse_id' => $warehouseA->id,
         ]))
         ->assertOk()
@@ -314,11 +328,14 @@ it('downloads csv scoped to the selected warehouse filter', function () {
         ->and($refs)->not->toContain($refB);
 });
 
-it('downloads csv with report headers for the selected month', function () {
+it('downloads csv with report headers for the selected date range', function () {
     $this->admin->givePermissionTo('omnichannel-orders');
 
     $response = $this->actingAs($this->admin)
-        ->get(route('omnichannel.monthly-report.download', ['year_month' => '2026-11']));
+        ->get(route('omnichannel.monthly-report.download', [
+            'date_from' => '2026-11-01',
+            'date_to' => '2026-11-30',
+        ]));
 
     $response->assertOk();
     $response->assertHeader('content-type', 'text/csv; charset=UTF-8');
@@ -398,7 +415,11 @@ it('filters monthly report to gudang pindah orders and shows relocation column',
     }
 
     $this->actingAs($this->admin)
-        ->get(route('omnichannel.monthly-report.index', ['year_month' => '2026-12', 'gudang_pindah' => '1']))
+        ->get(route('omnichannel.monthly-report.index', [
+            'date_from' => '2026-12-01',
+            'date_to' => '2026-12-31',
+            'gudang_pindah' => '1',
+        ]))
         ->assertOk()
         ->assertSee($movedRef)
         ->assertDontSee($plainRef)
@@ -406,7 +427,11 @@ it('filters monthly report to gudang pindah orders and shows relocation column',
         ->assertSee('WTC - Online → CITOS - Online');
 
     $csv = $this->actingAs($this->admin)
-        ->get(route('omnichannel.monthly-report.download', ['year_month' => '2026-12', 'gudang_pindah' => '1']))
+        ->get(route('omnichannel.monthly-report.download', [
+            'date_from' => '2026-12-01',
+            'date_to' => '2026-12-31',
+            'gudang_pindah' => '1',
+        ]))
         ->assertOk()
         ->streamedContent();
 
@@ -417,4 +442,303 @@ it('filters monthly report to gudang pindah orders and shows relocation column',
         ->and($dataRow[count($dataRow) - 2])->toBe('Ya')
         ->and($dataRow[count($dataRow) - 1])->toContain('WTC - Online')
         ->and($dataRow[count($dataRow) - 1])->toContain('CITOS - Online');
+});
+
+it('filters monthly report by partial order ref', function () {
+    $this->admin->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
+    $item = Item::factory()->create([
+        'code' => 'MOR-REF-SKU-S',
+        'shopee_item_id' => 8201,
+        'shopee_model_id' => 8202,
+    ]);
+
+    $orderRef = '261210REFPART01';
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => '9301',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $warehouse->id,
+        'marketplace_ordered_at' => '2025-01-15 10:00:00',
+        'first_received_at' => now(),
+        'last_event_at' => now(),
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => $orderRef,
+        'shop_id' => 9301,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => $item->code,
+                    'qty' => 1,
+                    'amount' => 50000,
+                    'shopee_item_id' => 8201,
+                    'shopee_model_id' => 8202,
+                ],
+            ],
+            'line_count' => 1,
+            'total_amount' => 50000,
+        ],
+        'channel_payload' => [],
+    ]);
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.monthly-report.index', [
+            'order_ref' => 'REFPART',
+        ]))
+        ->assertOk()
+        ->assertSee($orderRef)
+        ->assertDontSee('No linked line rows for this date range and filter.');
+});
+
+it('filters monthly report by ops status token', function () {
+    $this->admin->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
+    $sku = 'MOR-STATUS-SKU-S';
+    Item::factory()->create([
+        'code' => $sku,
+        'shopee_item_id' => 8301,
+        'shopee_model_id' => 8302,
+    ]);
+
+    $completedRef = '261210STATUSDONE';
+    $unprocessedRef = '261210STATUSOPEN';
+
+    foreach ([
+        ['ref' => $completedRef, 'order_status' => 'COMPLETED'],
+        ['ref' => $unprocessedRef, 'order_status' => 'PROCESSED'],
+    ] as $spec) {
+        createMarketplaceChannelOrder([
+            'channel' => 'shopee',
+            'order_ref' => $spec['ref'],
+            'shop_ref' => '9401',
+            'order_status' => $spec['order_status'],
+            'aria_warehouse_id' => $warehouse->id,
+            'marketplace_ordered_at' => '2026-12-10 12:00:00',
+            'first_received_at' => now(),
+            'last_event_at' => now(),
+        ]);
+
+        MarketplaceOrderShadow::query()->create([
+            'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+            'external_order_sn' => $spec['ref'],
+            'shop_id' => 9401,
+            'channel_status' => 'PROCESSED',
+            'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+            'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+            'line_summary' => [
+                'lines' => [
+                    [
+                        'sku' => $sku,
+                        'qty' => 1,
+                        'amount' => 10000,
+                        'shopee_item_id' => 8301,
+                        'shopee_model_id' => 8302,
+                    ],
+                ],
+                'line_count' => 1,
+                'total_amount' => 10000,
+            ],
+            'channel_payload' => [],
+        ]);
+    }
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.monthly-report.index', [
+            'date_from' => '2026-12-01',
+            'date_to' => '2026-12-31',
+            'status' => ['completed'],
+        ]))
+        ->assertOk()
+        ->assertSee($completedRef)
+        ->assertDontSee($unprocessedRef);
+});
+
+it('filters monthly report lines by item sku on screen and csv', function () {
+    $this->admin->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
+    $skuA = 'MOR-MULTI-SKU-A-S';
+    $skuB = 'MOR-MULTI-SKU-B-M';
+    Item::factory()->create([
+        'code' => $skuA,
+        'shopee_item_id' => 8401,
+        'shopee_model_id' => 8402,
+    ]);
+    Item::factory()->create([
+        'code' => $skuB,
+        'shopee_item_id' => 8403,
+        'shopee_model_id' => 8404,
+    ]);
+
+    $orderRef = '261210MULTISKU1';
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => '9501',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $warehouse->id,
+        'marketplace_ordered_at' => '2026-12-08 09:00:00',
+        'first_received_at' => now(),
+        'last_event_at' => now(),
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => $orderRef,
+        'shop_id' => 9501,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => $skuA,
+                    'qty' => 1,
+                    'amount' => 60000,
+                    'shopee_item_id' => 8401,
+                    'shopee_model_id' => 8402,
+                ],
+                [
+                    'sku' => $skuB,
+                    'qty' => 2,
+                    'amount' => 80000,
+                    'shopee_item_id' => 8403,
+                    'shopee_model_id' => 8404,
+                ],
+            ],
+            'line_count' => 2,
+            'total_amount' => 140000,
+        ],
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'order_status' => 'PROCESSED',
+                        'total_amount' => 140000,
+                        'item_list' => [
+                            [
+                                'model_sku' => $skuA,
+                                'model_quantity_purchased' => 1,
+                                'model_discounted_price' => 60000,
+                                'item_id' => 8401,
+                                'model_id' => 8402,
+                            ],
+                            [
+                                'model_sku' => $skuB,
+                                'model_quantity_purchased' => 2,
+                                'model_discounted_price' => 40000,
+                                'item_id' => 8403,
+                                'model_id' => 8404,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.monthly-report.index', [
+            'date_from' => '2026-12-01',
+            'date_to' => '2026-12-31',
+            'item_sku' => 'multi-sku-a',
+        ]))
+        ->assertOk()
+        ->assertSee($skuA)
+        ->assertDontSee($skuB);
+
+    $csv = $this->actingAs($this->admin)
+        ->get(route('omnichannel.monthly-report.download', [
+            'date_from' => '2026-12-01',
+            'date_to' => '2026-12-31',
+            'item_sku' => $skuA,
+        ]))
+        ->assertOk()
+        ->streamedContent();
+
+    $skus = [];
+    foreach (preg_split("/\r\n|\n|\r/", trim($csv)) as $line) {
+        if ($line === '' || str_starts_with($line, 'Tanggal,')) {
+            continue;
+        }
+        $parsed = str_getcsv($line);
+        if (filled($parsed[3] ?? null)) {
+            $skus[] = (string) $parsed[3];
+        }
+    }
+
+    expect($skus)->toBe([$skuA]);
+});
+
+it('excludes orders outside the selected date range', function () {
+    $this->admin->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
+    $sku = 'MOR-DATERANGE-SKU';
+    Item::factory()->create([
+        'code' => $sku,
+        'shopee_item_id' => 8501,
+        'shopee_model_id' => 8502,
+    ]);
+
+    $inRangeRef = '261201DATERANGEIN';
+    $outRangeRef = '261201DATERANGEOUT';
+
+    foreach ([
+        ['ref' => $inRangeRef, 'ordered_at' => '2026-12-15 12:00:00'],
+        ['ref' => $outRangeRef, 'ordered_at' => '2026-11-15 12:00:00'],
+    ] as $spec) {
+        createMarketplaceChannelOrder([
+            'channel' => 'shopee',
+            'order_ref' => $spec['ref'],
+            'shop_ref' => '9601',
+            'order_status' => 'PROCESSED',
+            'aria_warehouse_id' => $warehouse->id,
+            'marketplace_ordered_at' => $spec['ordered_at'],
+            'first_received_at' => now(),
+            'last_event_at' => now(),
+        ]);
+
+        MarketplaceOrderShadow::query()->create([
+            'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+            'external_order_sn' => $spec['ref'],
+            'shop_id' => 9601,
+            'channel_status' => 'PROCESSED',
+            'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+            'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+            'line_summary' => [
+                'lines' => [
+                    [
+                        'sku' => $sku,
+                        'qty' => 1,
+                        'amount' => 10000,
+                        'shopee_item_id' => 8501,
+                        'shopee_model_id' => 8502,
+                    ],
+                ],
+                'line_count' => 1,
+                'total_amount' => 10000,
+            ],
+            'channel_payload' => [],
+        ]);
+    }
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.monthly-report.index', [
+            'date_from' => '2026-12-01',
+            'date_to' => '2026-12-31',
+        ]))
+        ->assertOk()
+        ->assertSee($inRangeRef)
+        ->assertDontSee($outRangeRef);
 });

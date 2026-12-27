@@ -44,6 +44,9 @@ class MarketplaceWebhookInboxQuery
         $orderRef = trim((string) $request->query('order_ref', ''));
         $orderRef = $orderRef !== '' ? $orderRef : null;
 
+        $itemSku = trim((string) $request->query('item_sku', $request->query('sku', '')));
+        $itemSku = $itemSku !== '' ? $itemSku : null;
+
         $tracking = null;
         if ($view === 'orders'
             && Schema::hasColumn('marketplace_channel_orders', 'tracking_number')) {
@@ -145,6 +148,7 @@ class MarketplaceWebhookInboxQuery
             'warehouse_id' => $warehouseId,
             'order_status' => $orderStatus,
             'order_ref' => $orderRef,
+            'item_sku' => $itemSku,
             'tracking' => $tracking,
             'per_page' => $perPage,
             'ops_bucket' => $opsBucket,
@@ -190,6 +194,7 @@ class MarketplaceWebhookInboxQuery
         $this->applyShopAndWarehouse($query, 'shop_ref', $filters);
         $this->applyOrderStatus($query, 'order_status', $filters['order_status']);
         $this->applyOrderRef($query, $filters);
+        $this->applyItemSku($query, $filters);
         $this->applyTracking($query, $filters);
 
         $skipOpsBucket = filled($filters['tracking'] ?? null)
@@ -504,6 +509,35 @@ class MarketplaceWebhookInboxQuery
         }
 
         $query->where('order_ref', 'like', '%'.$orderRef.'%');
+    }
+
+    /**
+     * Orders whose stored shadow line_summary includes a matching Aria SKU (case-insensitive substring).
+     *
+     * @param  Builder<MarketplaceChannelOrder>  $query
+     * @param  array<string, mixed>  $filters
+     */
+    protected function applyItemSku(Builder $query, array $filters): void
+    {
+        $itemSku = $filters['item_sku'] ?? null;
+        if (! filled($itemSku) || ! Schema::hasTable('marketplace_order_shadows')) {
+            return;
+        }
+
+        $needle = '%'.str_replace(
+            ['%', '_'],
+            ['\\%', '\\_'],
+            strtoupper(trim((string) $itemSku)),
+        ).'%';
+
+        $query->whereExists(function ($sub) use ($needle) {
+            $sub->selectRaw('1')
+                ->from('marketplace_order_shadows as mos')
+                ->whereColumn('mos.external_order_sn', 'marketplace_channel_orders.order_ref')
+                ->whereColumn('mos.channel', 'marketplace_channel_orders.channel')
+                ->whereNotNull('mos.line_summary')
+                ->whereRaw('UPPER(mos.line_summary) LIKE ?', [$needle]);
+        });
     }
 
     /**
