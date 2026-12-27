@@ -12,7 +12,9 @@ $breadcrumbs = [
 ];
 $th = 'px-2 py-2 text-[10px] font-semibold tracking-wide text-gray-500 uppercase whitespace-nowrap';
 $td = 'px-2 py-2 align-top text-sm text-gray-900';
-$monthInputValue = $filters['year_month'];
+$dateFrom = $filters['date_from']->format('Y-m-d');
+$dateTo = $filters['date_to']->format('Y-m-d');
+$selectedStatuses = $filters['list_status_tokens'] ?? [];
 $gudangPindahOnly = (bool) ($filters['gudang_pindah'] ?? false);
 $queryForCsv = request()->query();
 unset($queryForCsv['page']);
@@ -29,7 +31,7 @@ $btnOutline = 'inline-flex h-9 shrink-0 items-center justify-center rounded-lg b
         <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
             One row per linked order line SKU — same order scope and financial allocation as
             <a href="{{ route('omnichannel.export-data.index') }}" class="text-blue-700 hover:underline dark:text-blue-400">Export order data</a>,
-            filtered by marketplace order month (<code class="rounded bg-gray-100 px-1 text-xs dark:bg-gray-800">marketplace_ordered_at</code>).
+            filtered by marketplace order date range (<code class="rounded bg-gray-100 px-1 text-xs dark:bg-gray-800">marketplace_ordered_at</code>).
         </p>
     </div>
 
@@ -48,14 +50,44 @@ $btnOutline = 'inline-flex h-9 shrink-0 items-center justify-center rounded-lg b
               class="flex flex-wrap items-end gap-3 p-3"
               data-testid="omnichannel-monthly-report-filters">
             <label class="flex min-w-[9rem] flex-col gap-1">
-                <span class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Month</span>
-                <input type="month"
-                       name="year_month"
-                       id="year_month"
-                       value="{{ $monthInputValue }}"
+                <span class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Date from</span>
+                <input type="date"
+                       name="date_from"
+                       id="date_from"
+                       value="{{ $dateFrom }}"
                        required
                        class="{{ $formControlClassSm }}"
-                       data-testid="omnichannel-monthly-report-month">
+                       data-testid="omnichannel-monthly-report-date-from">
+            </label>
+            <label class="flex min-w-[9rem] flex-col gap-1">
+                <span class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Date to</span>
+                <input type="date"
+                       name="date_to"
+                       id="date_to"
+                       value="{{ $dateTo }}"
+                       required
+                       class="{{ $formControlClassSm }}"
+                       data-testid="omnichannel-monthly-report-date-to">
+            </label>
+            <label class="flex min-w-[9rem] flex-col gap-1">
+                <span class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Order ref</span>
+                <input type="text"
+                       name="order_ref"
+                       id="order_ref"
+                       value="{{ $filters['order_ref'] ?? '' }}"
+                       placeholder="Partial match"
+                       class="{{ $formControlClassSm }}"
+                       data-testid="omnichannel-monthly-report-order-ref">
+            </label>
+            <label class="flex min-w-[9rem] flex-col gap-1">
+                <span class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Item SKU</span>
+                <input type="text"
+                       name="item_sku"
+                       id="item_sku"
+                       value="{{ $filters['item_sku'] ?? '' }}"
+                       placeholder="Aria items.code"
+                       class="{{ $formControlClassSm }}"
+                       data-testid="omnichannel-monthly-report-item-sku">
             </label>
             <label class="flex min-w-[8rem] flex-col gap-1">
                 <span class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Channel</span>
@@ -75,6 +107,26 @@ $btnOutline = 'inline-flex h-9 shrink-0 items-center justify-center rounded-lg b
                     @endforeach
                 </select>
             </label>
+            <div class="flex min-w-[12rem] flex-col gap-1"
+                 x-data="{ open: false }">
+                <span class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Status / bucket (optional)</span>
+                <button type="button"
+                        @click="open = !open"
+                        class="{{ $formControlClassSm }} text-left"
+                        data-testid="omnichannel-monthly-report-status-toggle">
+                    {{ count($selectedStatuses) > 0 ? count($selectedStatuses).' selected' : 'All (no extra filter)' }}
+                </button>
+                <div x-show="open" x-cloak class="max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-white p-2 text-xs shadow-sm dark:border-gray-600 dark:bg-gray-900">
+                    @foreach($statusOptions as $option)
+                    <label class="flex items-center gap-2 py-0.5">
+                        <input type="checkbox" name="status[]" value="{{ $option['value'] }}"
+                               @checked(in_array($option['value'], $selectedStatuses, true))
+                               class="rounded border-gray-300">
+                        <span>{{ $option['label'] }}</span>
+                    </label>
+                    @endforeach
+                </div>
+            </div>
             <label class="flex h-9 shrink-0 items-center gap-2 self-end rounded-lg border border-gray-200 px-3 dark:border-gray-600">
                 <input type="checkbox"
                        name="gudang_pindah"
@@ -103,7 +155,8 @@ $btnOutline = 'inline-flex h-9 shrink-0 items-center justify-center rounded-lg b
         </form>
         <p class="px-3 pb-3 text-[10px] text-gray-500 dark:text-gray-400">
             Table pagination is by order ({{ $filters['per_page'] }} orders per page); multi-SKU orders expand to several rows.
-            CSV includes all matching rows for the selected month.
+            When Item SKU is set, only matching line rows are shown. CSV includes all matching rows for the selected date range.
+            Order ref search skips the date window (same as Current orders). Default range is the current calendar month.
         </p>
     </div>
 
@@ -189,7 +242,7 @@ $btnOutline = 'inline-flex h-9 shrink-0 items-center justify-center rounded-lg b
                 </tr>
                 @empty
                 <tr>
-                    <td colspan="12" class="px-4 py-8 text-center text-sm text-gray-500">No linked line rows for this month and filter.</td>
+                    <td colspan="12" class="px-4 py-8 text-center text-sm text-gray-500">No linked line rows for this date range and filter.</td>
                 </tr>
                 @endforelse
             </tbody>

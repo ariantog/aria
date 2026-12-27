@@ -6,6 +6,7 @@ use App\Models\Omnichannel;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use App\Services\Marketplace\OmnichannelMonthlyReportService;
 use App\Services\Marketplace\OmnichannelOrderDataExport;
+use App\Services\Marketplace\OmnichannelOrdersListStatusFilter;
 use App\Services\Marketplace\OmnichannelUserWarehouseScope;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -22,6 +23,8 @@ class OmnichannelMonthlyReportController extends Controller
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
         $filters = $report->parseFilters($request);
+        $inboxFilters = $report->inboxFilters($filters);
+        $filters['list_status_tokens'] = $inboxFilters['list_status_tokens'] ?? [];
         $viewer = $request->user();
         $tableReady = $report->tableReady();
 
@@ -31,12 +34,13 @@ class OmnichannelMonthlyReportController extends Controller
         );
 
         $orders = $tableReady ? $report->paginatedOrders($filters, $viewer) : null;
-        $lineRows = $report->lineRowsForPaginator($orders, $viewer);
+        $lineRows = $report->lineRowsForPaginator($orders, $viewer, $filters);
 
         return view('omnichannel.monthly-report', [
             'filters' => $filters,
             'tableReady' => $tableReady,
             'warehouseOptions' => $warehouseOptions,
+            'statusOptions' => OmnichannelOrdersListStatusFilter::filterSelectOptions(),
             'orders' => $orders,
             'lineRows' => $lineRows,
         ]);
