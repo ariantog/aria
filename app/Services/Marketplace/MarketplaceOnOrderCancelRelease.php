@@ -5,7 +5,6 @@ namespace App\Services\Marketplace;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderPendingLine;
 use App\Models\MarketplaceOnOrderReservation;
-use App\Models\Transaction;
 use App\Services\WarehouseOnOrderService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -22,13 +21,21 @@ class MarketplaceOnOrderCancelRelease
         private MarketplaceOnOrderLedgerSync $ledgerSync,
         private OmnichannelOnOrderReserveCrossChannelHook $crossChannelHook,
         private MarketplaceSellPostGuard $sellPostGuard,
+        private MarketplaceChannelOrderOpsBucket $opsBucket,
+        private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
+        private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
     ) {}
 
     /**
-     * Cancel must not claw back on_order when native SELL already consumed warehouse stock.
+     * Terminal cancel must not release on_order when stock already left via native SELL (RETURN owns
+     * reversal), or when courier handoff happened but SELL is still missing — on_order stays until SELL posts.
      */
     public function shouldSkipCancelRelease(MarketplaceChannelOrder $order): bool
     {
+        if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
+            return false;
+        }
+
         if ($this->sellPostGuard->verifiedPostedSellTransactionId($order) !== null) {
             return true;
         }
@@ -37,33 +44,35 @@ class MarketplaceOnOrderCancelRelease
             return true;
         }
 
-        return $this->orderInShippedWorkflowAfterNativeSell($order);
+        return $this->orderPastCourierHandoffWithoutNativeSell($order);
     }
 
-    private function orderInShippedWorkflowAfterNativeSell(MarketplaceChannelOrder $order): bool
+    private function orderPastCourierHandoffWithoutNativeSell(MarketplaceChannelOrder $order): bool
     {
-        if (! Schema::hasTable('marketplace_channel_orders')
-            || ! Schema::hasColumn('marketplace_channel_orders', 'workflow_status')) {
+        if ($this->opsBucket->orderReadyToShipCleared($order)) {
+            return true;
+        }
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')
+            && $order->awb_scanned_at !== null) {
+            return true;
+        }
+
+        if ($this->workflowResolver->orderEnteredSiapKirim($order)) {
+            return true;
+        }
+
+        if (! Schema::hasColumn('marketplace_channel_orders', 'workflow_status')) {
             return false;
         }
 
         $workflow = (string) ($order->workflow_status ?? '');
-        if (! in_array($workflow, [
+
+        return in_array($workflow, [
+            MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP,
             MarketplaceChannelOrderWorkflowStatus::IN_TRANSIT,
             MarketplaceChannelOrderWorkflowStatus::COMPLETED,
-        ], true)) {
-            return false;
-        }
-
-        $postedId = (int) ($order->posted_transaction_id ?? 0);
-        if ($postedId <= 0) {
-            return false;
-        }
-
-        return Transaction::query()
-            ->whereKey($postedId)
-            ->where('type', Transaction::TYPE_SELL)
-            ->exists();
+        ], true);
     }
 
     public function hasActiveReservations(string $channel, string $orderRef): bool

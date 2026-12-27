@@ -9,6 +9,7 @@ use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus;
 use App\Services\Marketplace\MarketplaceOnOrderCancelRelease;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use Illuminate\Support\Facades\Schema;
 
 beforeEach(function () {
     config(['marketplace.on_order.enabled' => true]);
@@ -180,6 +181,52 @@ it('skips cancel release when native sell is already posted', function () {
 
     expect(MarketplaceOnOrderReservation::query()->where('order_ref', $orderRef)->count())->toBe(1)
         ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(2.0);
+});
+
+it('skips cancel release after courier handoff when native sell is not posted yet', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'ready_to_ship_cleared_at')) {
+        test()->markTestSkipped('ready_to_ship_cleared_at missing');
+    }
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create();
+    $orderRef = 'CANCEL-HANDOFF-NO-SELL';
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9',
+        'order_status' => 'CANCELLED',
+        'workflow_status' => MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP,
+        'aria_warehouse_id' => $warehouse->id,
+        'ready_to_ship_cleared_at' => now(),
+        'posted_transaction_id' => 0,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 4,
+    ]);
+
+    WarehouseItem::query()->create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 10,
+        'on_order' => 4,
+    ]);
+
+    app(MarketplaceOnOrderCancelRelease::class)->releaseForOrder(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        $orderRef,
+    );
+
+    expect(MarketplaceOnOrderReservation::query()->where('order_ref', $orderRef)->count())->toBe(1)
+        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(4.0);
 });
 
 it('releases on_order on pre-ship terminal cancel', function () {
