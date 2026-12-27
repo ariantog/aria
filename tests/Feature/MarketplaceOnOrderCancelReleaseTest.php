@@ -92,3 +92,66 @@ it('releases on_order when channel order summary becomes terminal cancelled', fu
     expect(MarketplaceOnOrderReservation::count())->toBe(0)
         ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(0.0);
 });
+
+it('heals stale reservations when terminal cancelled order is saved without status change', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create();
+    $orderRef = 'CANCEL-HEAL-1';
+
+    $order = MarketplaceChannelOrder::withoutEvents(fn () => MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9',
+        'order_status' => 'CANCELLED',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]));
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 4,
+    ]);
+
+    WarehouseItem::query()->create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'quantity' => 20,
+        'on_order' => 4,
+    ]);
+
+    $order->forceFill(['shop_ref' => '9'])->save();
+
+    expect(MarketplaceOnOrderReservation::query()->where('order_ref', $orderRef)->count())->toBe(0)
+        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(0.0);
+});
+
+it('retains on_order ledger for shopee request batal in_cancel', function () {
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $item = Item::factory()->create();
+    $orderRef = 'IN-CANCEL-KEEP-1';
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9',
+        'order_status' => 'IN_CANCEL',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $orderRef,
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $item->id,
+        'qty' => 3,
+    ]);
+
+    expect(app(\App\Services\Marketplace\MarketplaceOnOrderLedgerSync::class)->activeQty($warehouse->id, $item->id))
+        ->toBe(3.0);
+});

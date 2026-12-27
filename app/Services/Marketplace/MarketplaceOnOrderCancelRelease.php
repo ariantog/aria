@@ -21,6 +21,25 @@ class MarketplaceOnOrderCancelRelease
         private OmnichannelOnOrderReserveCrossChannelHook $crossChannelHook,
     ) {}
 
+    public function hasActiveReservations(string $channel, string $orderRef): bool
+    {
+        if (! Schema::hasTable('marketplace_on_order_reservations')) {
+            return false;
+        }
+
+        $channel = strtolower(trim($channel));
+        $orderRef = trim($orderRef);
+
+        if ($channel === '' || $orderRef === '') {
+            return false;
+        }
+
+        return MarketplaceOnOrderReservation::query()
+            ->where('channel', $channel)
+            ->where('order_ref', $orderRef)
+            ->exists();
+    }
+
     public function releaseForOrder(string $channel, string $orderRef): void
     {
         if (! Schema::hasTable('marketplace_on_order_reservations')

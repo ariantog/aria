@@ -27,6 +27,8 @@ class TikTokShopWebhookOnOrderApplicator
         private OmnichannelOnOrderPendingLineService $pendingLines,
         private OmnichannelOnOrderCrossChannelListingSync $crossChannelListingSync,
         private MarketplaceOnOrderLedgerSync $ledgerSync,
+        private MarketplaceOnOrderCancelRelease $cancelRelease,
+        private MarketplaceWebhookStatusPresenter $statusPresenter,
     ) {}
 
     public function enabled(): bool
@@ -48,6 +50,10 @@ class TikTokShopWebhookOnOrderApplicator
         $orderStatus = isset($data['order_status']) ? (string) $data['order_status'] : null;
 
         if ($orderRef === '') {
+            return;
+        }
+
+        if ($this->maybeReleaseTerminalCancel(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $orderRef, $orderStatus)) {
             return;
         }
 
@@ -98,6 +104,10 @@ class TikTokShopWebhookOnOrderApplicator
 
         $orderRef = trim($orderRef);
         if ($orderRef === '') {
+            return;
+        }
+
+        if ($this->maybeReleaseTerminalCancel(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $orderRef, $orderStatus)) {
             return;
         }
 
@@ -182,6 +192,24 @@ class TikTokShopWebhookOnOrderApplicator
                 'message' => $e->getMessage(),
             ]);
         }
+    }
+
+    private function maybeReleaseTerminalCancel(string $channel, string $orderRef, ?string $pushStatus): bool
+    {
+        $orderRef = trim($orderRef);
+        if ($orderRef === '' || $pushStatus === null || trim($pushStatus) === '') {
+            return false;
+        }
+
+        $channel = strtolower(trim($channel));
+        $statusKey = strtoupper(trim($pushStatus));
+        if (! $this->statusPresenter->isTerminalCancelledStatus($channel, $statusKey)) {
+            return false;
+        }
+
+        $this->cancelRelease->releaseForOrder($channel, $orderRef);
+
+        return true;
     }
 
     private function channelOrderForEligibility(string $orderRef, ?string $fallbackStatus): MarketplaceChannelOrder
