@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\Addrbook;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\Transaction;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\User;
@@ -41,7 +42,7 @@ class OmnichannelOrderDataExport
         'Status',
         'QTY',
         'Total baris',
-        'Grand total',
+        'Total invoice (setelah diskon)',
         'Gudang pindah',
         'Perpindahan gudang',
     ];
@@ -146,8 +147,11 @@ class OmnichannelOrderDataExport
         $out = [];
         foreach ($orders as $order) {
             $this->primeShadowForOrder($order);
+            $lineIndex = 0;
             foreach ($this->rowsForOrder($order, $viewer, $itemSkuFilter) as $row) {
-                $out[] = $this->mapNumericRowToDisplay($row, $order);
+                $invoiceFinalPaid = $this->invoiceFinalPaidForExportLine($order, $row, $lineIndex);
+                $out[] = $this->mapNumericRowToDisplay($row, $order, $invoiceFinalPaid);
+                $lineIndex++;
             }
         }
 
@@ -158,11 +162,16 @@ class OmnichannelOrderDataExport
      * @param  list<mixed>  $row
      * @return list<mixed>
      */
-    public function mapNumericRowToReportCsv(array $row): array
+    public function mapNumericRowToReportCsv(array $row, mixed $invoiceFinalPaid = null): array
     {
         $tanggal = $row[0] instanceof CarbonInterface
             ? $this->formatExportTanggal($row[0])
             : (string) $row[0];
+
+        $invoiceTotalCell = '';
+        if ($invoiceFinalPaid !== null && is_numeric($invoiceFinalPaid)) {
+            $invoiceTotalCell = $invoiceFinalPaid;
+        }
 
         return [
             $tanggal,
@@ -175,7 +184,7 @@ class OmnichannelOrderDataExport
             $row[10],
             $row[11],
             $row[19],
-            $row[20],
+            $invoiceTotalCell,
         ];
     }
 
@@ -183,11 +192,14 @@ class OmnichannelOrderDataExport
      * @param  list<mixed>  $row
      * @return list<mixed>
      */
-    public function mapNumericRowToMonthlyReportCsv(array $row, MarketplaceChannelOrder $order): array
-    {
+    public function mapNumericRowToMonthlyReportCsv(
+        array $row,
+        MarketplaceChannelOrder $order,
+        mixed $invoiceFinalPaid = null,
+    ): array {
         $summary = $this->warehouseRelocation->reportSummaryForOrder($order);
 
-        return array_merge($this->mapNumericRowToReportCsv($row), [
+        return array_merge($this->mapNumericRowToReportCsv($row, $invoiceFinalPaid), [
             $summary['yes'] ? 'Ya' : 'Tidak',
             $summary['detail'] ?? '',
         ]);
@@ -207,8 +219,11 @@ class OmnichannelOrderDataExport
             $this->primeAriaFirstReceivedCache($buffer);
             foreach ($buffer as $order) {
                 $this->primeShadowForOrder($order);
+                $lineIndex = 0;
                 foreach ($this->rowsForOrder($order, $viewer, $itemSkuFilter) as $row) {
-                    yield $this->mapNumericRowToMonthlyReportCsv($row, $order);
+                    $invoiceFinalPaid = $this->invoiceFinalPaidForExportLine($order, $row, $lineIndex);
+                    yield $this->mapNumericRowToMonthlyReportCsv($row, $order, $invoiceFinalPaid);
+                    $lineIndex++;
                 }
             }
         }
@@ -218,7 +233,7 @@ class OmnichannelOrderDataExport
      * @param  list<mixed>  $row
      * @return array<string, mixed>
      */
-    private function mapNumericRowToDisplay(array $row, MarketplaceChannelOrder $order): array
+    private function mapNumericRowToDisplay(array $row, MarketplaceChannelOrder $order, mixed $invoiceFinalPaid): array
     {
         $tanggal = $row[0] instanceof Carbon ? $row[0] : Carbon::parse($row[0]);
         $relocation = $this->warehouseRelocation->reportSummaryForOrder($order);
@@ -236,10 +251,53 @@ class OmnichannelOrderDataExport
             'status' => (string) $row[10],
             'qty' => $row[11],
             'line_total' => $row[19],
-            'order_grand_total' => $row[20],
+            'invoice_final_paid' => is_numeric($invoiceFinalPaid) ? (float) $invoiceFinalPaid : null,
             'gudang_pindah' => $relocation['yes'],
             'gudang_pindah_detail' => $relocation['detail'],
         ];
+    }
+
+    /**
+     * Order-level payable after discounts — shown on the first exported line row only (UI + CSV).
+     *
+     * @param  list<mixed>  $row
+     */
+    private function invoiceFinalPaidForExportLine(
+        MarketplaceChannelOrder $order,
+        array $row,
+        int $lineIndex,
+    ): ?float {
+        if ($lineIndex > 0) {
+            return null;
+        }
+
+        $marketplaceGrand = is_numeric($row[21] ?? null) ? (float) $row[21] : 0.0;
+
+        return $this->resolveOrderInvoiceFinalPaid($order, $marketplaceGrand);
+    }
+
+    private function resolveOrderInvoiceFinalPaid(MarketplaceChannelOrder $order, float $marketplaceGrand): float
+    {
+        $postedId = $this->sellPostGuard->verifiedPostedSellTransactionId($order);
+        if ($postedId !== null) {
+            $total = Transaction::query()->whereKey($postedId)->value('total');
+            if ($total !== null) {
+                return abs((float) $total);
+            }
+        }
+
+        $invoice = $this->sellPostGuard->resolveExistingSellInvoice($order);
+        if ($invoice !== null) {
+            $total = Transaction::query()
+                ->where('type', Transaction::TYPE_SELL)
+                ->where('invoice', $invoice)
+                ->value('total');
+            if ($total !== null) {
+                return abs((float) $total);
+            }
+        }
+
+        return $marketplaceGrand;
     }
 
     /**
