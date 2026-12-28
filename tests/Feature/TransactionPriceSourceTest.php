@@ -23,6 +23,7 @@ class TransactionPriceSourceTest extends TestCase
 
         $response->assertSee('const _PriceSource = "cost"', false);
         $response->assertSee('resolveRowPrice', false);
+        $response->assertSee('source.csv_price !== undefined', false);
     }
 
     public function test_sell_transaction_exposes_reseller_price_helpers()

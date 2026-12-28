@@ -1027,7 +1027,8 @@ function createTransaction() {
                 return null;
             }
 
-            if (preferLinePrice && source.price !== null && source.price !== undefined && source.price !== '') {
+            // Batch CSV sets csv_price; only then is source.price the spreadsheet unit price (not catalog sell).
+            if (preferLinePrice && source.csv_price !== undefined && source.csv_price !== null) {
                 const linePrice = Number(source.price);
                 if (! Number.isNaN(linePrice)) {
                     return linePrice;

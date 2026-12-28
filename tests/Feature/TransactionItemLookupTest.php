@@ -290,6 +290,37 @@ it('transaction item lookup uses effective sell price and cost from parent group
         ->and((float) $response->json('item.cost'))->toBe(105_000.0);
 });
 
+it('buy item lookup resolves cost from parent when sku cost is zero', function () {
+    Permission::firstOrCreate(['name' => 'transactions-type-buy']);
+    $this->user->givePermissionTo('transactions-type-buy');
+
+    $group = \App\Models\ItemGroup::factory()->create([
+        'master' => 'CX-BUY-COST-01',
+        'variant' => '01',
+        'price' => 250_000,
+        'cost' => 0,
+    ]);
+    $item = Item::factory()->create([
+        'group_id' => $group->id,
+        'pcode' => 'CX-BUY-COST-01',
+        'code' => 'AJD-BUY-COST-S',
+        'price' => 0,
+        'cost' => 0,
+    ]);
+
+    $parent = seedParentCatalogFromGroup($group, $item);
+    $parent->cost = 88_000;
+    $parent->save();
+    ItemPricing::flushRequestCache();
+
+    $response = $this->actingAs($this->user)
+        ->getJson(route('transactions.item-by-code', ['type' => 'buy', 'code' => 'AJD-BUY-COST-S']));
+
+    $response->assertSuccessful();
+    expect((float) $response->json('item.cost'))->toBe(88_000.0)
+        ->and((float) $response->json('item.price'))->toBe(250_000.0);
+});
+
 it('resolves an item by canonical code for transaction rows', function () {
     $this->user->givePermissionTo('transactions-type-sell');
 
