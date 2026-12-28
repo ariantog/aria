@@ -15,8 +15,7 @@ $filters = $filters ?? ['drift' => false, 'warehouse_id' => null, 'item_id' => n
     <div class="max-w-4xl">
         <h1 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Tools</h1>
         <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-            Pemeliharaan omnichannel (sementara). Mirror dari <code class="rounded bg-gray-100 px-1 text-xs dark:bg-gray-800">php artisan omnichannel:reconcile-on-order</code>
-            — memanggil service langsung, bukan shell artisan.
+            Perbaiki selisih <strong>on order</strong> antara gudang dan reservasi marketplace. Operator memakai filter dan tombol <strong>Perbaiki</strong> di bawah.
         </p>
         <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
             Permission: <code>omnichannel-tools</code> atau superadmin.

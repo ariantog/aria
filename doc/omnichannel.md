@@ -112,19 +112,23 @@ When Jubelio cron posts that sell (`submit_type = 2`), `TransactionService` dedu
 
 Permissions: `omnichannel-view`, `omnichannel-orders`, `omnichannel-orders-awb-reprint`, `omnichannel-settings`, `omnichannel-settings-edit`, `omnichannel-listing-push`, `omnichannel-tools` via `App\Models\Omnichannel` + `PermissionGenerator`. Listing push from transaction show: `doc/transaction-marketplace-listing-sync.md`.
 
-### Tools — on order reconcile (maintainer UI)
+### Tools — on order selisih (ops UI) + maintainer forms
 
 **Route:** `GET /omnichannel/tools` (`Omnichannel::userCanTools`).
 
-Temporary web mirror of `php artisan omnichannel:reconcile-on-order` — calls `OmnichannelOnOrderReconcileService`, `OmnichannelOnOrderReconcileDiagnostics`, and `OmnichannelOnOrderReservationBackfillService` directly (no Artisan shell).
+Daily ops with **`omnichannel-tools`** see **Selisih on order**: filter gudang/SKU, tabel drift, **Perbaiki** per baris atau bulk (`POST …/fix-on-order-drift`). No backfill, bulk APPLY/FORCE, ledger SYNC, or diagnostics dump in the default UI.
 
-| Action | Route | Notes |
-|--------|-------|--------|
-| Preview drift | `POST /omnichannel/tools/preview-drift` | Optional `warehouse_id`, `item_id`, `limit` — reloads drift table (read-only). |
-| Backfill reservations | `POST /omnichannel/tools/backfill-reservations` | Dry-run by default; `execute` + type `BACKFILL` to write. Optional `fetch_order_lines` (live API) only when executing. |
-| Apply reconcile | `POST /omnichannel/tools/apply-reconcile` | Dry-run unless `execute` + confirm `APPLY`; optional `force` + confirm `FORCE` for decreases. |
+**Superadmin only** (collapsed **Opsi lanjutan** on the same page): backfill reservasi, preview/apply reconcile, ledger sync, diagnostics — same POST routes as before. Maintainers without superadmin can use CLI: `php artisan omnichannel:reconcile-on-order`, `omnichannel:sync-on-order-from-ledger`, `--backfill-reservations`.
 
-Aligns `warehouse_item.on_order` with the active reservation ledger only. When the ledger is empty for open orders, run backfill first. After deploy: `generateForModule('Omnichannel')` and assign **`omnichannel-tools`** to maintainer roles.
+| Action | Route | UI |
+|--------|-------|-----|
+| Preview drift / filter | `POST /omnichannel/tools/preview-drift` | Ops |
+| Fix selected drift rows | `POST /omnichannel/tools/fix-on-order-drift` | Ops |
+| Backfill reservations | `POST /omnichannel/tools/backfill-reservations` | Superadmin advanced |
+| Apply reconcile | `POST /omnichannel/tools/apply-reconcile` | Superadmin advanced |
+| Ledger sync | `POST /omnichannel/tools/sync-on-order-from-ledger` | Superadmin advanced |
+
+When the ledger is empty for open orders, run backfill first (superadmin UI or artisan). After deploy: `generateForModule('Omnichannel')` and assign **`omnichannel-tools`** to ops roles that may fix selisih.
 
 **Panduan ops (PDF):** `GET /omnichannel/tools/panduan.pdf` (`omnichannel.tools.panduan-pdf`) — `doc/panduan-omnichannel-tools-id.md` / `resources/views/omnichannel/pdf/tools-panduan.blade.php`; tautan unduh di halaman Tools.
 
