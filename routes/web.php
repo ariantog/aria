@@ -272,6 +272,7 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::get('omnichannel/tools/panduan.pdf', [App\Http\Controllers\OmnichannelToolsController::class, 'panduanPdf'])->name('omnichannel.tools.panduan-pdf');
     Route::get('omnichannel/tools', [App\Http\Controllers\OmnichannelToolsController::class, 'index'])->name('omnichannel.tools.index');
     Route::post('omnichannel/tools/preview-drift', [App\Http\Controllers\OmnichannelToolsController::class, 'previewDrift'])->name('omnichannel.tools.preview-drift');
+    Route::post('omnichannel/tools/fix-on-order-drift', [App\Http\Controllers\OmnichannelToolsController::class, 'fixOnOrderDrift'])->name('omnichannel.tools.fix-on-order-drift');
     Route::post('omnichannel/tools/backfill-reservations', [App\Http\Controllers\OmnichannelToolsController::class, 'backfillReservations'])->name('omnichannel.tools.backfill-reservations');
     Route::post('omnichannel/tools/apply-reconcile', [App\Http\Controllers\OmnichannelToolsController::class, 'applyReconcile'])->name('omnichannel.tools.apply-reconcile');
     Route::post('omnichannel/tools/sync-on-order-from-ledger', [App\Http\Controllers\OmnichannelToolsController::class, 'syncFromLedger'])->name('omnichannel.tools.sync-on-order-from-ledger');
