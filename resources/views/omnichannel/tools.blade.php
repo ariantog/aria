@@ -8,7 +8,7 @@ $breadcrumbs = [
     ['title' => 'Omnichannel', 'href' => route('omnichannel.orders.index', ['view' => 'orders'])],
     ['title' => 'Tools', 'href' => route('omnichannel.tools.index')],
 ];
-$filters = $filters ?? ['warehouse_id' => null, 'item_id' => null, 'limit' => null];
+$filters = $filters ?? ['drift' => false, 'warehouse_id' => null, 'item_id' => null, 'sku' => null, 'limit' => null];
 @endphp
 
 <div class="flex flex-col gap-4 p-2 sm:gap-6 sm:p-4" data-testid="omnichannel-tools-page">
@@ -47,6 +47,7 @@ $filters = $filters ?? ['warehouse_id' => null, 'item_id' => null, 'limit' => nu
     @else
     @include('omnichannel.partials.tools-on-order-reconcile', [
         'filters' => $filters,
+        'warehouseOptions' => $warehouseOptions ?? [],
         'diagnostics' => $diagnostics ?? [],
         'driftRows' => $driftRows ?? [],
         'driftMeta' => $driftMeta ?? [],

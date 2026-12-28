@@ -59,6 +59,7 @@ class OmnichannelOnOrderReconcileService
      *     delta: float,
      *     stale_reservation_qty: float,
      *     cancelled_reservation_qty: float,
+     *     physical_qty: float,
      *     requires_force: bool,
      * }>
      */
@@ -74,6 +75,7 @@ class OmnichannelOnOrderReconcileService
         $staleSums = $this->activeReservationSum->staleReservationSumByPair($physicalWarehouseIds, $itemId);
         $cancelledSums = $this->activeReservationSum->cancelledReservationSumByPair($physicalWarehouseIds, $itemId);
         $currentByPair = $this->currentOnOrderByPair($physicalWarehouseIds, $itemId);
+        $physicalByPair = $this->physicalQtyByPair($physicalWarehouseIds, $itemId);
 
         $keys = collect(array_keys($activeSums))
             ->merge(array_keys($currentByPair))
@@ -113,6 +115,7 @@ class OmnichannelOnOrderReconcileService
                 'current_on_order' => $current,
                 'target_on_order' => $target,
                 'delta' => $delta,
+                'physical_qty' => max(0.0, (float) ($physicalByPair[$key] ?? 0)),
                 'stale_reservation_qty' => $stale,
                 'cancelled_reservation_qty' => $cancelled,
                 'requires_force' => $delta < -OmnichannelOnOrderJubelioAuditService::QTY_EPSILON,
@@ -207,6 +210,36 @@ class OmnichannelOnOrderReconcileService
         foreach ($query->get() as $row) {
             $key = (int) $row->item_id.':'.(int) $row->warehouse_id;
             $out[$key] = max(0.0, (float) ($row->on_order ?? 0));
+        }
+
+        return $out;
+    }
+
+    /**
+     * Physical warehouse_item.quantity by item_id:warehouse_id key.
+     *
+     * @param  list<int>  $physicalWarehouseIds
+     * @return array<string, float>
+     */
+    private function physicalQtyByPair(array $physicalWarehouseIds, ?int $itemId): array
+    {
+        if ($physicalWarehouseIds === []) {
+            return [];
+        }
+
+        $query = WarehouseItem::query()
+            ->forAvailableStock()
+            ->whereIn('warehouse_id', $physicalWarehouseIds)
+            ->select(['warehouse_id', 'item_id', 'quantity']);
+
+        if ($itemId !== null && $itemId > 0) {
+            $query->where('item_id', $itemId);
+        }
+
+        $out = [];
+        foreach ($query->get() as $row) {
+            $key = (int) $row->item_id.':'.(int) $row->warehouse_id;
+            $out[$key] = max(0.0, (float) ($row->quantity ?? 0));
         }
 
         return $out;

@@ -41,6 +41,10 @@ it('forbids omnichannel tools without permission', function () {
     actingAs($user)
         ->post(route('omnichannel.tools.sync-on-order-from-ledger'))
         ->assertForbidden();
+
+    actingAs($user)
+        ->post(route('omnichannel.tools.fix-on-order-drift'))
+        ->assertForbidden();
 });
 
 it('loads tools page with permission', function () {
@@ -52,8 +56,8 @@ it('loads tools page with permission', function () {
         ->get(route('omnichannel.tools.index'))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-tools-page"', false)
-        ->assertSee('On order reconcile')
-        ->assertSee('data-testid="omnichannel-tools-ledger-sync-form"', false)
+        ->assertSee('Selisih on order')
+        ->assertSee('data-testid="omnichannel-tools-advanced-options"', false)
         ->assertSee('data-testid="omnichannel-tools-drift-deferred"', false)
         ->assertDontSee('data-testid="omnichannel-tools-drift-table-wrap"', false)
         ->assertSee('data-testid="omnichannel-tools-diagnostics"', false);
@@ -114,7 +118,7 @@ it('shows clickable item and warehouse links in drift preview table', function (
     ]);
 
     actingAs($user)
-        ->get(route('omnichannel.tools.index', ['warehouse_id' => $warehouse->id]))
+        ->get(route('omnichannel.tools.index', ['drift' => '1', 'warehouse_id' => $warehouse->id]))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-tools-drift-item-'.$item->id.'"', false)
         ->assertSee('data-testid="omnichannel-tools-drift-warehouse-'.$warehouse->id.'"', false)
@@ -154,7 +158,7 @@ it('apply reconcile dry-run via web does not mutate warehouse_item', function ()
         ->post(route('omnichannel.tools.apply-reconcile'), [
             'warehouse_id' => $warehouse->id,
         ])
-        ->assertRedirect(route('omnichannel.tools.index', ['warehouse_id' => $warehouse->id]));
+        ->assertRedirect(route('omnichannel.tools.index', ['drift' => '1', 'warehouse_id' => $warehouse->id]));
 
     $mutating = collect(DB::getQueryLog())->filter(function (array $q) {
         $sql = strtoupper($q['query']);
@@ -233,6 +237,7 @@ it('ledger sync dry-run via web does not mutate warehouse_item', function () {
             'warehouse_id' => $warehouse->id,
         ])
         ->assertRedirect(route('omnichannel.tools.index', [
+            'drift' => '1',
             'warehouse_id' => $warehouse->id,
             'limit' => 100,
         ]));
@@ -282,6 +287,7 @@ it('ledger sync execute clears orphan on_order without touching quantity', funct
             'execute_confirm' => 'SYNC',
         ])
         ->assertRedirect(route('omnichannel.tools.index', [
+            'drift' => '1',
             'warehouse_id' => $warehouse->id,
             'limit' => 100,
         ]))
@@ -331,4 +337,99 @@ it('ledger sync execute without warehouse_id syncs drift across physical warehou
 
     expect((float) $row->on_order)->toBe(0.0)
         ->and((float) $row->quantity)->toBe(8.0);
+});
+
+it('fix on order drift bulk fixes two drift rows via web', function () {
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-tools');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $itemA = Item::factory()->create(['code' => 'TOOLS-FIX-A']);
+    $itemB = Item::factory()->create(['code' => 'TOOLS-FIX-B']);
+
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $itemA->id,
+        'quantity' => 50,
+        'on_order' => 0,
+    ]);
+    WarehouseItem::create([
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $itemB->id,
+        'quantity' => 40,
+        'on_order' => 10,
+    ]);
+
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'TOOLS-FIX-ORD-A',
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $itemA->id,
+        'qty' => 2,
+    ]);
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => 'TOOLS-FIX-ORD-B',
+        'warehouse_id' => $warehouse->id,
+        'item_id' => $itemB->id,
+        'qty' => 1,
+    ]);
+
+    actingAs($user)
+        ->post(route('omnichannel.tools.fix-on-order-drift'), [
+            'warehouse_id' => $warehouse->id,
+            'limit' => 100,
+            'pairs' => [
+                ['pick' => '1', 'warehouse_id' => $warehouse->id, 'item_id' => $itemA->id],
+                ['pick' => '1', 'warehouse_id' => $warehouse->id, 'item_id' => $itemB->id],
+            ],
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    $rowA = WarehouseItem::query()->where('warehouse_id', $warehouse->id)->where('item_id', $itemA->id)->first();
+    $rowB = WarehouseItem::query()->where('warehouse_id', $warehouse->id)->where('item_id', $itemB->id)->first();
+
+    expect((float) $rowA->on_order)->toBe(2.0)
+        ->and((float) $rowB->on_order)->toBe(1.0)
+        ->and((float) $rowA->quantity)->toBe(50.0)
+        ->and((float) $rowB->quantity)->toBe(40.0);
+});
+
+it('filters drift preview by sku code prefix', function () {
+    User::factory()->create();
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-tools');
+
+    $warehouse = Addrbook::factory()->warehouse()->create();
+    $itemMatch = Item::factory()->create(['code' => 'TOOLS-SKU-PREFIX-1']);
+    $itemOther = Item::factory()->create(['code' => 'TOOLS-SKU-OTHER-9']);
+
+    foreach ([$itemMatch, $itemOther] as $item) {
+        WarehouseItem::create([
+            'warehouse_id' => $warehouse->id,
+            'item_id' => $item->id,
+            'quantity' => 5,
+            'on_order' => 0,
+        ]);
+        MarketplaceOnOrderReservation::query()->create([
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            'order_ref' => 'TOOLS-SKU-'.$item->id,
+            'warehouse_id' => $warehouse->id,
+            'item_id' => $item->id,
+            'qty' => 1,
+        ]);
+    }
+
+    actingAs($user)
+        ->get(route('omnichannel.tools.index', [
+            'drift' => '1',
+            'warehouse_id' => $warehouse->id,
+            'sku' => 'TOOLS-SKU-PREFIX',
+            'limit' => 100,
+        ]))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-tools-drift-item-'.$itemMatch->id.'"', false)
+        ->assertDontSee('data-testid="omnichannel-tools-drift-item-'.$itemOther->id.'"', false);
 });

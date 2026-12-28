@@ -9,6 +9,7 @@ use App\Services\Marketplace\MarketplaceOnOrderLedgerSync;
 use App\Services\Marketplace\OmnichannelOnOrderJubelioAuditService;
 use App\Services\Marketplace\OmnichannelOnOrderReconcileDiagnostics;
 use App\Services\Marketplace\OmnichannelOnOrderReconcileService;
+use App\Services\Marketplace\MarketplaceOnOrderActiveReservationSum;
 use App\Services\Marketplace\OmnichannelOnOrderReservationBackfillService;
 use App\Services\Omnichannel\OmnichannelToolsPanduanPdfService;
 use Illuminate\Http\RedirectResponse;
@@ -32,6 +33,7 @@ class OmnichannelToolsController extends Controller
         Request $request,
         OmnichannelOnOrderReconcileService $reconcile,
         OmnichannelOnOrderReconcileDiagnostics $diagnostics,
+        MarketplaceOnOrderActiveReservationSum $activeReservationSum,
     ): View|RedirectResponse {
         abort_unless(Omnichannel::userCanTools($request->user()), 403);
 
@@ -39,6 +41,7 @@ class OmnichannelToolsController extends Controller
             return view('omnichannel.tools', [
                 'ready' => false,
                 'filters' => $this->filtersFromRequest($request),
+                'warehouseOptions' => [],
                 'diagnostics' => [],
                 'driftRows' => [],
                 'driftMeta' => [],
@@ -49,16 +52,13 @@ class OmnichannelToolsController extends Controller
 
         $filters = $this->filtersFromRequest($request);
         $wantsDriftPreview = $this->wantsDriftPreview($filters);
+        $warehouseOptions = $this->warehouseOptions($activeReservationSum);
 
         if ($wantsDriftPreview) {
             $driftLimit = $filters['limit'] ?? self::PREVIEW_DRIFT_DEFAULT_LIMIT;
             $includeOpenOrderCounts = $filters['warehouse_id'] !== null;
             $summary = $diagnostics->summarize($filters['warehouse_id'], $includeOpenOrderCounts);
-            $rows = $reconcile->buildDriftRows(
-                $filters['warehouse_id'],
-                $filters['item_id'],
-                $driftLimit,
-            );
+            $rows = $this->buildDriftRowsForFilters($reconcile, $filters, $driftLimit);
             $filters['limit'] = $driftLimit;
         } else {
             $summary = $diagnostics->summarize($filters['warehouse_id'], includeOpenOrderCounts: false);
@@ -68,6 +68,7 @@ class OmnichannelToolsController extends Controller
         return view('omnichannel.tools', [
             'ready' => true,
             'filters' => $filters,
+            'warehouseOptions' => $warehouseOptions,
             'diagnostics' => $summary,
             'driftRows' => $this->presentDriftRows($rows),
             'driftMeta' => [
@@ -75,6 +76,8 @@ class OmnichannelToolsController extends Controller
                 'requires_force_count' => $rows->filter(fn ($row) => $row->requires_force)->count(),
                 'empty_ledger_hint' => $wantsDriftPreview ? $this->emptyLedgerHint($summary) : null,
                 'drift_preview_deferred' => ! $wantsDriftPreview,
+                'sku_no_match' => $wantsDriftPreview && filled($filters['sku'] ?? null) && $rows->isEmpty()
+                    && $this->resolveItemIdsFromSku($filters['sku']) === [],
             ],
             'actionResult' => session('omnichannel_tools_action_result'),
             'flash' => $this->flashFromSession(),
@@ -88,14 +91,88 @@ class OmnichannelToolsController extends Controller
         $validated = $request->validate([
             'warehouse_id' => ['nullable', 'integer', 'min:1'],
             'item_id' => ['nullable', 'integer', 'min:1'],
+            'sku' => ['nullable', 'string', 'max:128'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:500'],
         ]);
 
+        $sku = isset($validated['sku']) ? trim((string) $validated['sku']) : '';
+        $limit = $validated['limit'] ?? self::PREVIEW_DRIFT_DEFAULT_LIMIT;
+
         return redirect()->route('omnichannel.tools.index', array_filter([
+            'drift' => '1',
             'warehouse_id' => $validated['warehouse_id'] ?? null,
             'item_id' => $validated['item_id'] ?? null,
-            'limit' => $validated['limit'] ?? null,
+            'sku' => $sku !== '' ? $sku : null,
+            'limit' => $limit,
         ], static fn ($v) => $v !== null && $v !== ''));
+    }
+
+    public function fixOnOrderDrift(
+        Request $request,
+        OmnichannelOnOrderReconcileService $reconcile,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanTools($request->user()), 403);
+
+        if (! $reconcile->ready()) {
+            return redirect()
+                ->route('omnichannel.tools.index')
+                ->with('error', 'Tabel warehouse_item.on_order atau marketplace_on_order_reservations belum tersedia.');
+        }
+
+        $validated = $request->validate([
+            'warehouse_id' => ['nullable', 'integer', 'min:1'],
+            'sku' => ['nullable', 'string', 'max:128'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:500'],
+            'pairs' => ['required', 'array', 'min:1'],
+            'pairs.*.pick' => ['sometimes'],
+            'pairs.*.warehouse_id' => ['required', 'integer', 'min:1'],
+            'pairs.*.item_id' => ['required', 'integer', 'min:1'],
+        ]);
+
+        $selectedPairs = collect($validated['pairs'])
+            ->filter(static fn (array $pair) => ! empty($pair['pick']))
+            ->values();
+
+        if ($selectedPairs->isEmpty()) {
+            return $this->redirectWithDriftFilters($validated)
+                ->with('error', 'Pilih minimal satu baris selisih untuk diperbaiki.');
+        }
+
+        $driftRows = collect();
+        foreach ($selectedPairs as $pair) {
+            $whId = (int) $pair['warehouse_id'];
+            $itemId = (int) $pair['item_id'];
+            $match = $reconcile->buildDriftRows($whId, $itemId, 1)->first();
+            if ($match !== null) {
+                $driftRows->push($match);
+            }
+        }
+
+        if ($driftRows->isEmpty()) {
+            return $this->redirectWithDriftFilters($validated)
+                ->with('error', 'Tidak ada selisih aktif pada baris terpilih (mungkin sudah diperbaiki).');
+        }
+
+        $stats = $reconcile->applyRows($driftRows, allowDecrease: true);
+        $fixed = $stats['updated'] + $stats['created'];
+
+        $message = sprintf(
+            'On order diperbaiki untuk %d baris (%d gudang×SKU). Melewati non-fisik: %d.',
+            $fixed,
+            $driftRows->count(),
+            $stats['skipped_non_physical'],
+        );
+
+        return $this->redirectWithDriftFilters($validated)->with([
+            'success' => $message,
+            'omnichannel_tools_action_result' => [
+                'action' => 'fix_drift',
+                'execute' => true,
+                'applied' => $stats,
+                'drift_count' => 0,
+                'message' => $message,
+            ],
+        ]);
     }
 
     public function backfillReservations(
@@ -175,6 +252,7 @@ class OmnichannelToolsController extends Controller
         $validated = $request->validate([
             'warehouse_id' => ['nullable', 'integer', 'min:1'],
             'item_id' => ['nullable', 'integer', 'min:1'],
+            'sku' => ['nullable', 'string', 'max:128'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:500'],
             'execute' => ['sometimes', 'boolean'],
             'force' => ['sometimes', 'boolean'],
@@ -185,10 +263,14 @@ class OmnichannelToolsController extends Controller
         $execute = (bool) ($validated['execute'] ?? false);
         $force = (bool) ($validated['force'] ?? false);
         $warehouseId = isset($validated['warehouse_id']) ? (int) $validated['warehouse_id'] : null;
-        $itemId = isset($validated['item_id']) ? (int) $validated['item_id'] : null;
         $limit = isset($validated['limit']) ? (int) $validated['limit'] : null;
+        $filterBag = [
+            'warehouse_id' => $warehouseId,
+            'item_id' => isset($validated['item_id']) ? (int) $validated['item_id'] : null,
+            'sku' => filled($validated['sku'] ?? null) ? trim((string) $validated['sku']) : null,
+        ];
 
-        $rows = $reconcile->buildDriftRows($warehouseId, $itemId, $limit);
+        $rows = $this->buildDriftRowsForFilters($reconcile, $filterBag, $limit);
         $summary = $diagnostics->summarize($warehouseId, $warehouseId !== null);
 
         if ($execute) {
@@ -273,6 +355,7 @@ class OmnichannelToolsController extends Controller
         $validated = $request->validate([
             'warehouse_id' => ['nullable', 'integer', 'min:1'],
             'item_id' => ['nullable', 'integer', 'min:1'],
+            'sku' => ['nullable', 'string', 'max:128'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:500'],
             'execute' => ['sometimes', 'boolean'],
             'execute_confirm' => ['nullable', 'string', 'max:32'],
@@ -281,8 +364,21 @@ class OmnichannelToolsController extends Controller
         $execute = (bool) ($validated['execute'] ?? false);
         $warehouseId = isset($validated['warehouse_id']) ? (int) $validated['warehouse_id'] : null;
         $itemId = isset($validated['item_id']) ? (int) $validated['item_id'] : null;
+        $sku = filled($validated['sku'] ?? null) ? trim((string) $validated['sku']) : null;
+        if ($sku !== null) {
+            $ids = $this->resolveItemIdsFromSku($sku);
+            if (count($ids) === 1) {
+                $itemId = $ids[0];
+            }
+        }
 
-        $driftRows = $reconcile->buildDriftRows($warehouseId, $itemId, null);
+        $driftRows = $sku !== null && count($this->resolveItemIdsFromSku($sku)) > 1
+            ? $this->buildDriftRowsForFilters($reconcile, [
+                'warehouse_id' => $warehouseId,
+                'item_id' => $itemId,
+                'sku' => $sku,
+            ], null)
+            : $reconcile->buildDriftRows($warehouseId, $itemId, null);
         $summary = $diagnostics->summarize($warehouseId, $warehouseId !== null);
 
         if ($execute && ($validated['execute_confirm'] ?? '') !== 'SYNC') {
@@ -362,8 +458,10 @@ class OmnichannelToolsController extends Controller
         }
 
         return redirect()->route('omnichannel.tools.index', array_filter([
+            'drift' => '1',
             'warehouse_id' => $warehouseId,
             'item_id' => $validated['item_id'] ?? null,
+            'sku' => filled($validated['sku'] ?? null) ? trim((string) $validated['sku']) : null,
             'limit' => $limit,
         ], static fn ($v) => $v !== null && $v !== ''));
     }
@@ -373,21 +471,132 @@ class OmnichannelToolsController extends Controller
      */
     private function wantsDriftPreview(array $filters): bool
     {
+        if (($filters['drift'] ?? false) === true) {
+            return true;
+        }
+
         return $filters['warehouse_id'] !== null
             || $filters['item_id'] !== null
+            || filled($filters['sku'] ?? null)
             || $filters['limit'] !== null;
     }
 
     /**
-     * @return array{warehouse_id: ?int, item_id: ?int, limit: ?int}
+     * @return array{drift: bool, warehouse_id: ?int, item_id: ?int, sku: ?string, limit: ?int}
      */
     private function filtersFromRequest(Request $request): array
     {
+        $sku = trim((string) $request->query('sku', ''));
+        $driftParam = $request->query('drift');
+
         return [
+            'drift' => $driftParam === '1' || $driftParam === 1 || $driftParam === true,
             'warehouse_id' => $this->parsePositiveInt($request->query('warehouse_id')),
             'item_id' => $this->parsePositiveInt($request->query('item_id')),
+            'sku' => $sku !== '' ? $sku : null,
             'limit' => $this->parsePositiveInt($request->query('limit')),
         ];
+    }
+
+    /**
+     * @param  array{warehouse_id: ?int, item_id: ?int, sku: ?string, limit: ?int}  $filters
+     * @return Collection<int, object>
+     */
+    private function buildDriftRowsForFilters(
+        OmnichannelOnOrderReconcileService $reconcile,
+        array $filters,
+        ?int $limit,
+    ): Collection {
+        $warehouseId = $filters['warehouse_id'];
+        $sku = $filters['sku'] ?? null;
+        $itemIdsFromSku = $sku !== null ? $this->resolveItemIdsFromSku($sku) : null;
+
+        if ($itemIdsFromSku !== null && $itemIdsFromSku === []) {
+            return collect();
+        }
+
+        if ($itemIdsFromSku !== null) {
+            if (count($itemIdsFromSku) === 1) {
+                return $reconcile->buildDriftRows($warehouseId, $itemIdsFromSku[0], $limit);
+            }
+
+            $rows = $reconcile->buildDriftRows($warehouseId, null, null)
+                ->filter(fn ($row) => in_array((int) $row->item_id, $itemIdsFromSku, true))
+                ->values();
+
+            if ($limit !== null && $limit > 0) {
+                $rows = $rows->take($limit)->values();
+            }
+
+            return $rows;
+        }
+
+        return $reconcile->buildDriftRows($warehouseId, $filters['item_id'], $limit);
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function resolveItemIdsFromSku(string $sku): array
+    {
+        $trimmed = trim($sku);
+        if ($trimmed === '') {
+            return [];
+        }
+
+        $prefix = str_replace(['%', '_'], ['\\%', '\\_'], $trimmed).'%';
+
+        return Item::query()
+            ->where('code', 'like', $prefix)
+            ->orderBy('code')
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    /**
+     * @return list<array{id: int, label: string}>
+     */
+    private function warehouseOptions(MarketplaceOnOrderActiveReservationSum $activeReservationSum): array
+    {
+        $ids = $activeReservationSum->physicalWarehouseIds();
+
+        if ($ids === []) {
+            return [];
+        }
+
+        $names = Addrbook::query()
+            ->whereIn('id', $ids)
+            ->orderBy('name')
+            ->pluck('name', 'id');
+
+        $options = [];
+        foreach ($ids as $id) {
+            $name = trim((string) ($names[$id] ?? ''));
+            $options[] = [
+                'id' => $id,
+                'label' => $name !== '' ? $name : 'Gudang #'.$id,
+            ];
+        }
+
+        usort($options, fn (array $a, array $b) => strcasecmp($a['label'], $b['label']));
+
+        return $options;
+    }
+
+    /**
+     * @param  array<string, mixed>  $validated
+     */
+    private function redirectWithDriftFilters(array $validated): RedirectResponse
+    {
+        $sku = isset($validated['sku']) ? trim((string) $validated['sku']) : '';
+
+        return redirect()->route('omnichannel.tools.index', array_filter([
+            'drift' => '1',
+            'warehouse_id' => $validated['warehouse_id'] ?? null,
+            'sku' => $sku !== '' ? $sku : null,
+            'limit' => $validated['limit'] ?? self::PREVIEW_DRIFT_DEFAULT_LIMIT,
+        ], static fn ($v) => $v !== null && $v !== ''));
     }
 
     /**
@@ -396,8 +605,10 @@ class OmnichannelToolsController extends Controller
     private function redirectWithFilters(array $validated): RedirectResponse
     {
         return redirect()->route('omnichannel.tools.index', array_filter([
+            'drift' => '1',
             'warehouse_id' => $validated['warehouse_id'] ?? null,
             'item_id' => $validated['item_id'] ?? null,
+            'sku' => filled($validated['sku'] ?? null) ? trim((string) $validated['sku']) : null,
             'limit' => $validated['limit'] ?? null,
         ], static fn ($v) => $v !== null && $v !== ''));
     }
@@ -462,9 +673,11 @@ class OmnichannelToolsController extends Controller
                 'warehouse_id' => $row->warehouse_id,
                 'warehouse_name' => $warehouse?->name,
                 'warehouse_url' => $warehouse?->transactionsUrl(),
+                'physical_qty' => $this->fmt($row->physical_qty ?? 0),
                 'current_on_order' => $this->fmt($row->current_on_order),
                 'target_on_order' => $this->fmt($row->target_on_order),
                 'delta' => $this->fmt($row->delta),
+                'delta_negative' => $row->delta < -OmnichannelOnOrderJubelioAuditService::QTY_EPSILON,
                 'requires_force' => $row->requires_force,
                 'stale_reservation_qty' => $row->stale_reservation_qty > OmnichannelOnOrderJubelioAuditService::QTY_EPSILON
                     ? $this->fmt($row->stale_reservation_qty)
