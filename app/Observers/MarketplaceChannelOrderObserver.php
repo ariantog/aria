@@ -53,10 +53,6 @@ class MarketplaceChannelOrderObserver
 
     private function releaseOnOrderWhenTerminalCancelled(MarketplaceChannelOrder $order): void
     {
-        if (! $order->wasChanged('order_status')) {
-            return;
-        }
-
         $channel = strtolower((string) $order->channel);
         $newStatus = strtoupper(trim((string) ($order->order_status ?? '')));
         if ($newStatus === ''
@@ -64,13 +60,21 @@ class MarketplaceChannelOrderObserver
             return;
         }
 
+        $orderRef = (string) $order->order_ref;
         $previousStatus = strtoupper(trim((string) ($order->getOriginal('order_status') ?? '')));
-        if ($previousStatus !== ''
-            && $this->statusPresenter->isTerminalCancelledStatus($channel, $previousStatus)) {
+        $previousWasTerminal = $previousStatus !== ''
+            && $this->statusPresenter->isTerminalCancelledStatus($channel, $previousStatus);
+
+        if ($order->wasChanged('order_status') && ! $previousWasTerminal) {
+            $this->onOrderCancelRelease->releaseForOrder($channel, $orderRef);
+
             return;
         }
 
-        $this->onOrderCancelRelease->releaseForOrder($channel, (string) $order->order_ref);
+        if ($order->wasRecentlyCreated
+            || $this->onOrderCancelRelease->hasActiveReservations($channel, $orderRef)) {
+            $this->onOrderCancelRelease->releaseForOrder($channel, $orderRef);
+        }
     }
 
     private function releaseOnOrderWhenTerminalCompleted(MarketplaceChannelOrder $order): void

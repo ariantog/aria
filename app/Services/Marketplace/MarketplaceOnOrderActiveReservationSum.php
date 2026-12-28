@@ -13,12 +13,12 @@ use Illuminate\Support\Facades\Schema;
  */
 class MarketplaceOnOrderActiveReservationSum
 {
+    /** Terminal marketplace cancel only — not Shopee {@see IN_CANCEL} / Request Batal. */
     /** @var list<string> */
-    private const CANCELLED_ORDER_STATUSES = [
+    private const TERMINAL_CANCELLED_ORDER_STATUSES = [
         'CANCEL',
         'CANCELED',
         'CANCELLED',
-        'IN_CANCEL',
     ];
 
     /** @var list<string> */
@@ -170,7 +170,10 @@ class MarketplaceOnOrderActiveReservationSum
                     $q->whereNull('o.posted_at');
                 }
             })
-            ->whereIn(DB::raw('UPPER(o.order_status)'), self::CANCELLED_ORDER_STATUSES)
+            ->whereIn(
+                DB::raw("UPPER(REPLACE(TRIM(o.order_status), ' ', '_'))"),
+                self::TERMINAL_CANCELLED_ORDER_STATUSES,
+            )
             ->select([
                 'r.warehouse_id',
                 'r.item_id',

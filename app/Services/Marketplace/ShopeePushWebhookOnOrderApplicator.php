@@ -26,6 +26,8 @@ class ShopeePushWebhookOnOrderApplicator
         private OmnichannelOnOrderPendingLineService $pendingLines,
         private OmnichannelOnOrderCrossChannelListingSync $crossChannelListingSync,
         private MarketplaceOnOrderLedgerSync $ledgerSync,
+        private MarketplaceOnOrderCancelRelease $cancelRelease,
+        private MarketplaceWebhookStatusPresenter $statusPresenter,
     ) {}
 
     public function enabled(): bool
@@ -55,6 +57,10 @@ class ShopeePushWebhookOnOrderApplicator
 
         if ($orderRef === ''
             || ShopeeTestPushDetector::isTestPush($orderRef, $pushData, $fullPayload)) {
+            return;
+        }
+
+        if ($this->maybeReleaseTerminalCancel(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef, $orderStatus)) {
             return;
         }
 
@@ -106,6 +112,10 @@ class ShopeePushWebhookOnOrderApplicator
 
         if ($orderRef === ''
             || ShopeeTestPushDetector::isTestPush($orderRef, $pushData, $pushData)) {
+            return;
+        }
+
+        if ($this->maybeReleaseTerminalCancel(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef, $orderStatus)) {
             return;
         }
 
@@ -275,6 +285,24 @@ class ShopeePushWebhookOnOrderApplicator
             'order_ref' => $orderRef,
             'order_status' => $fallbackStatus,
         ]);
+    }
+
+    private function maybeReleaseTerminalCancel(string $channel, string $orderRef, ?string $pushStatus): bool
+    {
+        $orderRef = trim($orderRef);
+        if ($orderRef === '' || $pushStatus === null || trim($pushStatus) === '') {
+            return false;
+        }
+
+        $channel = strtolower(trim($channel));
+        $statusKey = strtoupper(trim($pushStatus));
+        if (! $this->statusPresenter->isTerminalCancelledStatus($channel, $statusKey)) {
+            return false;
+        }
+
+        $this->cancelRelease->releaseForOrder($channel, $orderRef);
+
+        return true;
     }
 
     /**
