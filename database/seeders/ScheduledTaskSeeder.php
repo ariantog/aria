@@ -333,5 +333,15 @@ class ScheduledTaskSeeder extends Seeder
                 'description' => 'Deprecated — do not enable. RETURN stock posts only via Omnichannel → Returns → Verify. CLI: omnichannel:post-shipped-orders --returns --dry-run for shadow harness.',
             ]
         );
+
+        \App\Models\ScheduledTask::updateOrCreate(
+            ['command' => 'app:cleanup-omnichannel-awb-storage --days=7'],
+            [
+                'name' => 'Cleanup cached omnichannel AWB PDFs',
+                'frequency' => 'weekly',
+                'active' => true,
+                'description' => 'Deletes omnichannel AWB PDF cache files older than 7 days and clears awb_stored_* pointers on marketplace channel orders.',
+            ]
+        );
     }
 }
