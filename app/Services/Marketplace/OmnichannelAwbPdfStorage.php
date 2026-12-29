@@ -25,7 +25,7 @@ class OmnichannelAwbPdfStorage
         return self::DIRECTORY.'/'.$safeChannel.'/'.$safeRef.'.pdf';
     }
 
-    public function readFresh(string $channel, string $orderRef, ?int $maxAgeDays = null): ?string
+    public function readStoredIfPresent(string $channel, string $orderRef, ?int $maxAgeDays = null): ?string
     {
         $maxAgeDays ??= self::DEFAULT_MAX_AGE_DAYS;
 
