@@ -43,6 +43,7 @@ use App\Services\Marketplace\OmnichannelOrdersWorkflowBadgeCounts;
 use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
+use App\Services\Marketplace\OmnichannelBuyerCancelMarketplaceReconcile;
 use App\Services\Marketplace\OmnichannelBuyerCancellationResponseService;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
@@ -690,12 +691,16 @@ class OmnichannelOrdersController extends Controller
         $urlChannel = strtolower($channel);
 
         if (Schema::hasTable('marketplace_channel_orders')) {
-            $exists = MarketplaceChannelOrder::query()
+            $channelOrder = MarketplaceChannelOrder::query()
                 ->where('channel', $storageChannel)
                 ->where('order_ref', $orderRef)
-                ->exists();
-            if (! $exists && ! $allowMissingChannelOrder) {
+                ->first();
+            if ($channelOrder === null && ! $allowMissingChannelOrder) {
                 abort(404);
+            }
+
+            if ($channelOrder !== null) {
+                app(OmnichannelBuyerCancelMarketplaceReconcile::class)->reconcileOrder($channelOrder);
             }
         }
 

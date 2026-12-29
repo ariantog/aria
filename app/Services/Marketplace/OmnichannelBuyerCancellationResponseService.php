@@ -19,11 +19,9 @@ class OmnichannelBuyerCancellationResponseService
 
     public function __construct(
         private MarketplaceChannelOrderBuyerCancelEvaluator $buyerCancelEvaluator,
-        private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
-        private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
+        private OmnichannelBuyerCancelMarketplaceReconcile $buyerCancelReconcile,
         private ShopeeAdminOpenApiService $shopeeAdmin,
         private TikTokShopOpenApiService $tikTokShop,
-        private MarketplaceOnOrderCancelRelease $onOrderCancelRelease,
     ) {}
 
     public function qualifies(MarketplaceChannelOrder $order): bool
@@ -137,51 +135,12 @@ class OmnichannelBuyerCancellationResponseService
             return;
         }
 
-        $channel = strtolower((string) $fresh->channel);
-        $orderRef = trim((string) $fresh->order_ref);
-
-        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && $this->shopeeAdmin->isConfigured()) {
-            $shopId = (int) ($fresh->shop_ref ?? 0) ?: null;
-            $payload = $this->shopeeAdmin->getOrderDetail($orderRef, $shopId, 'order_status');
-            $list = is_array($payload)
-                ? ($payload['response']['order_list'] ?? $payload['order_list'] ?? null)
-                : null;
-            $status = is_array($list) && isset($list[0]) && is_array($list[0])
-                ? ($list[0]['order_status'] ?? null)
-                : null;
-            if (is_string($status) && trim($status) !== '') {
-                $fresh->order_status = trim($status);
-                $fresh->saveQuietly();
-            }
-        }
-
-        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            $detail = $this->tikTokShop->getOrderDetail(
-                $orderRef,
-                shopRef: $fresh->shop_ref,
-                ariaWarehouseId: (int) ($fresh->aria_warehouse_id ?? 0) ?: null,
-            );
-            $row = $detail !== null ? $this->tikTokShop->extractFirstOrder($detail) : null;
-            if (is_array($row) && filled($row['status'] ?? null)) {
-                $fresh->order_status = (string) $row['status'];
-                $fresh->saveQuietly();
-            }
-        }
-
-        $this->postSellFlagsRefresher->refreshOrder($fresh->fresh());
-        $this->workflowResolver->refreshOrder($fresh->fresh());
+        $this->buyerCancelReconcile->syncOrderFromMarketplace($fresh, logContext: 'buyer_cancellation_response');
 
         $after = $fresh->fresh();
-        if ($after !== null && app(MarketplaceWebhookStatusPresenter::class)->isTerminalCancelledStatus(
-            (string) $after->channel,
-            (string) $after->order_status,
-        )) {
-            $this->onOrderCancelRelease->releaseForOrder($channel, $orderRef);
-        }
-
         Log::info('Omnichannel buyer cancellation response applied', [
-            'channel' => $channel,
-            'order_ref' => $orderRef,
+            'channel' => strtolower((string) $fresh->channel),
+            'order_ref' => trim((string) $fresh->order_ref),
             'order_status' => $after?->order_status,
             'workflow_status' => $after?->workflow_status,
         ]);

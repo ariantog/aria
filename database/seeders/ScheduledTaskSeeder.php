@@ -315,6 +315,16 @@ class ScheduledTaskSeeder extends Seeder
         );
 
         \App\Models\ScheduledTask::updateOrCreate(
+            ['command' => 'app:reconcile-omnichannel-buyer-cancel --limit=40'],
+            [
+                'name' => 'Omnichannel reconcile buyer cancel vs marketplace',
+                'frequency' => 'everyThirtyMinutes',
+                'active' => true,
+                'description' => 'Polls Shopee/TikTok get_order_detail for Request Batal rows (IN_CANCEL / request_cancel workflow) and aligns Aria to Dibatalkan + releases on_order when marketplace is already terminal cancelled — no Terima pembatalan click required.',
+            ]
+        );
+
+        \App\Models\ScheduledTask::updateOrCreate(
             ['command' => 'omnichannel:post-shipped-orders'],
             [
                 'name' => 'Omnichannel post shipped marketplace sells',
