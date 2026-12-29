@@ -222,6 +222,12 @@ it('requests then downloads shopee awb pdf for selected orders', function () {
 
     $channelOrder = MarketplaceChannelOrder::query()->where('order_ref', $orderSn)->first();
     expect($channelOrder->awb_document_ready_at)->not->toBeNull();
+    if (Schema::hasColumn('marketplace_channel_orders', 'awb_stored_path')) {
+        $channelOrder->refresh();
+        expect($channelOrder->awb_stored_path)->not->toBeNull()
+            ->and($channelOrder->awb_stored_at)->not->toBeNull();
+        expect(\Illuminate\Support\Facades\Storage::disk('local')->exists((string) $channelOrder->awb_stored_path))->toBeTrue();
+    }
 
     $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
         'rows' => [

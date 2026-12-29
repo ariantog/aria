@@ -687,6 +687,7 @@ class OmnichannelOrdersController extends Controller
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
         $storageChannel = $this->resolveStorageChannel(strtolower($channel));
+        $urlChannel = strtolower($channel);
 
         if (Schema::hasTable('marketplace_channel_orders')) {
             $exists = MarketplaceChannelOrder::query()
@@ -705,10 +706,8 @@ class OmnichannelOrdersController extends Controller
         $stockPost = $this->stockPostPanelForDetail($storageChannel, $orderRef, $channel, $request->user());
 
         $awbScanSkip = $this->awbScanSkipViewState($storageChannel, $orderRef, $channel);
-        $detailAwb = $this->detailAwbViewState($storageChannel, $orderRef, $request->user());
-        $readyToShipClear = $this->readyToShipClearViewState($storageChannel, $orderRef, strtolower($channel));
-
-        $urlChannel = strtolower($channel);
+        $detailAwb = $this->detailAwbViewState($storageChannel, $orderRef, $request->user(), $urlChannel);
+        $readyToShipClear = $this->readyToShipClearViewState($storageChannel, $orderRef, $urlChannel);
 
         $shopeeShippingParameterSavedSnapshot = null;
         if (
@@ -2019,18 +2018,22 @@ class OmnichannelOrdersController extends Controller
      * @return array{
      *     show_request: bool,
      *     show_download: bool,
+     *     show_reload: bool,
      *     request_url: string,
      *     download_url: string,
+     *     reload_url: ?string,
      *     row: array{channel: string, order_ref: string, shop_ref: string}|null,
      * }
      */
-    private function detailAwbViewState(string $storageChannel, string $orderRef, mixed $user): array
+    private function detailAwbViewState(string $storageChannel, string $orderRef, mixed $user, ?string $urlChannel = null): array
     {
         $urls = [
             'show_request' => false,
             'show_download' => false,
+            'show_reload' => false,
             'request_url' => route('omnichannel.orders.shipping-documents.request'),
             'download_url' => route('omnichannel.orders.shipping-documents'),
+            'reload_url' => null,
             'row' => null,
         ];
 
@@ -2080,6 +2083,15 @@ class OmnichannelOrdersController extends Controller
 
         if ($downloadPartition['allowed'] !== []) {
             $urls['show_download'] = true;
+        }
+
+        if (filled($order->awb_document_ready_at ?? null)) {
+            $routeChannel = $urlChannel ?? $storageChannel;
+            $urls['show_reload'] = true;
+            $urls['reload_url'] = route('omnichannel.orders.reload-awb', [
+                'channel' => $routeChannel,
+                'orderRef' => $orderRef,
+            ]);
         }
 
         return $urls;
@@ -2448,6 +2460,39 @@ class OmnichannelOrdersController extends Controller
         return $out;
     }
 
+    public function reloadStoredAwb(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        ShopeeShippingDocumentService $shopeeAwb,
+        TikTokShopShippingDocumentService $tiktokAwb,
+        OmnichannelBulkAwbPdfDownloader $bulkAwbDownloader,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        $urlChannel = strtolower(trim($channel));
+        if (! in_array($urlChannel, ['shopee', 'tiktok', 'tokopedia'], true)) {
+            abort(404);
+        }
+
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        try {
+            $bulkAwbDownloader->refreshStoredAwbForOrder(
+                $storageChannel,
+                $orderRef,
+                $shopeeAwb,
+                $tiktokAwb,
+            );
+        } catch (\Throwable $e) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', $e->getMessage());
+        }
+
+        return $this->redirectToOrderShow($urlChannel, $orderRef)
+            ->with('success', 'AWB disimpan ulang dari marketplace. Gunakan Unduh AWB untuk membuka PDF.');
+    }
+
     public function requestShippingDocuments(
         Request $request,
         ShopeeShippingDocumentService $shopeeAwb,
@@ -2458,6 +2503,7 @@ class OmnichannelOrdersController extends Controller
         OmnichannelTikTokAwbStaleHeal $tikTokAwbStaleHeal,
         ShopeeFlexiAwbStagingMoveCoordinator $flexiAwbStagingMove,
         MarketplaceChannelOrderAwbCourierPartition $awbCourierPartition,
+        OmnichannelBulkAwbPdfDownloader $bulkAwbDownloader,
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -2524,6 +2570,15 @@ class OmnichannelOrdersController extends Controller
                         session()->flash('warning', 'FLEXI MOVE '.$preparedRef.': '.$flexiMoveError);
                     }
                 }
+
+                if ($outcome['prepared'] !== []) {
+                    $bulkAwbDownloader->prefetchShopeeStorageAfterPrepare(
+                        $shopeeAwb,
+                        (int) $shopId,
+                        $outcome['prepared'],
+                        $prepareWallClockDeadline,
+                    );
+                }
             }
         }
 
@@ -2565,6 +2620,15 @@ class OmnichannelOrdersController extends Controller
                     $lastError = $outcome['error'];
                 }
                 $this->recordAwbPrepareOutcomes($awbErrorState, $tiktokChannel, $outcome);
+
+                if ($outcome['prepared'] !== []) {
+                    $bulkAwbDownloader->prefetchTikTokStorageAfterPrepare(
+                        $tiktokAwb,
+                        (string) $shopCipher,
+                        $outcome['prepared'],
+                        $prepareWallClockDeadline,
+                    );
+                }
             }
         }
 

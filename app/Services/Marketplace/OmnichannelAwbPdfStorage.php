@@ -56,6 +56,29 @@ class OmnichannelAwbPdfStorage
         return $binary;
     }
 
+    public function forget(string $channel, string $orderRef): void
+    {
+        $order = $this->findOrder($channel, $orderRef);
+        if ($order !== null) {
+            $path = trim((string) ($order->awb_stored_path ?? ''));
+            if ($path !== '' && Storage::disk(self::DISK)->exists($path)) {
+                Storage::disk(self::DISK)->delete($path);
+            }
+            if ($this->supportsStoredColumns()) {
+                $order->awb_stored_path = null;
+                $order->awb_stored_at = null;
+                $order->save();
+            }
+
+            return;
+        }
+
+        $relative = $this->relativePath($channel, $orderRef);
+        if (Storage::disk(self::DISK)->exists($relative)) {
+            Storage::disk(self::DISK)->delete($relative);
+        }
+    }
+
     public function store(string $channel, string $orderRef, string $pdfBinary): void
     {
         if (! str_starts_with($pdfBinary, '%PDF')) {

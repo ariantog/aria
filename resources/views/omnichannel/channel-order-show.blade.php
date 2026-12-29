@@ -49,6 +49,16 @@ $breadcrumbs = [
                 </button>
             </form>
             @endif
+            @if(!empty($detailAwb['show_reload']) && !empty($detailAwb['reload_url']))
+            <form method="POST" action="{{ $detailAwb['reload_url'] }}">
+                @csrf
+                <button type="submit"
+                        class="inline-flex h-9 items-center rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-800 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                        data-testid="omnichannel-order-detail-awb-reload">
+                    Muat ulang AWB
+                </button>
+            </form>
+            @endif
             @endif
             @if(!empty($awbScanSkip['show']) && !empty($awbScanSkip['post_url']))
             <form method="POST" action="{{ $awbScanSkip['post_url'] }}"
