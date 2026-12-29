@@ -8,7 +8,7 @@ use App\Services\TikTokShop\TikTokShopShippingDocumentService;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Bulk AWB download with courier-aware batching and optional on-disk cache.
+ * Bulk AWB download with courier-aware batching and on-disk stored AWB PDFs.
  */
 class OmnichannelBulkAwbPdfDownloader
 {
@@ -78,9 +78,9 @@ class OmnichannelBulkAwbPdfDownloader
         foreach ($courierBatches as $courierBatch) {
             if ($multiCourier) {
                 foreach ($courierBatch as $orderRef) {
-                    $cached = $this->awbStorage->readFresh($channel, $orderRef);
-                    if ($cached !== null) {
-                        $output[] = $cached;
+                    $stored = $this->awbStorage->readStoredIfPresent($channel, $orderRef);
+                    if ($stored !== null) {
+                        $output[] = $stored;
 
                         continue;
                     }
@@ -98,7 +98,7 @@ class OmnichannelBulkAwbPdfDownloader
 
             $missing = [];
             foreach ($courierBatch as $orderRef) {
-                if ($this->awbStorage->readFresh($channel, $orderRef) === null) {
+                if ($this->awbStorage->readStoredIfPresent($channel, $orderRef) === null) {
                     $missing[] = $orderRef;
                 }
             }
@@ -116,9 +116,18 @@ class OmnichannelBulkAwbPdfDownloader
                 continue;
             }
 
-            $cached = $this->awbStorage->readFresh($channel, $courierBatch[0]);
-            if ($cached !== null) {
-                $output[] = $cached;
+            $seenFingerprints = [];
+            foreach ($courierBatch as $orderRef) {
+                $stored = $this->awbStorage->readStoredIfPresent($channel, $orderRef);
+                if ($stored === null) {
+                    throw new \RuntimeException('AWB tersimpan tidak ditemukan untuk '.$orderRef.'.');
+                }
+                $fingerprint = md5($stored);
+                if (isset($seenFingerprints[$fingerprint])) {
+                    continue;
+                }
+                $seenFingerprints[$fingerprint] = true;
+                $output[] = $stored;
             }
         }
 

@@ -7,9 +7,11 @@ use App\Models\Omnichannel;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\PermissionGenerator;
+use App\Services\Marketplace\OmnichannelAwbPdfStorage;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\Shopee\Support\ShopeeAwbPortraitPdf;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
 
@@ -1090,6 +1092,54 @@ it('calls ship_order before create for processed orders without tracking', funct
     Http::assertSent(function ($request) {
         return str_contains($request->url(), '/api/v2/logistics/ship_order');
     });
+});
+
+it('bulk unduh returns all same-courier orders when awb pdfs are already stored offline', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_stored_path')) {
+        $this->markTestSkipped('awb_stored_path column required');
+    }
+
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+
+    $user = User::factory()->create(['id' => 63]);
+    Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $orderSns = ['STORED-BULK-001', 'STORED-BULK-002'];
+    $storage = app(OmnichannelAwbPdfStorage::class);
+
+    foreach ($orderSns as $orderSn) {
+        MarketplaceChannelOrder::query()->create([
+            'channel' => 'shopee',
+            'order_ref' => $orderSn,
+            'shop_ref' => '100',
+            'order_status' => 'READY_TO_SHIP',
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+            'awb_document_ready_at' => now(),
+        ]);
+        $storage->store('shopee', $orderSn, bulkAwbTestPdf('AWB-'.$orderSn));
+    }
+
+    Http::fake();
+
+    $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => [
+            ['channel' => 'shopee', 'order_ref' => $orderSns[0], 'shop_ref' => '100'],
+            ['channel' => 'shopee', 'order_ref' => $orderSns[1], 'shop_ref' => '100'],
+        ],
+    ]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/pdf');
+    $pdf = $response->streamedContent();
+    expect($pdf)->toStartWith('%PDF')
+        ->and(str_contains($pdf, '/Count 2'))->toBeTrue();
+
+    Http::assertNothingSent();
+
+    foreach ($orderSns as $orderSn) {
+        expect(MarketplaceChannelOrder::query()->where('order_ref', $orderSn)->value('awb_printed_at'))->not->toBeNull();
+    }
 });
 
 it('downloads awb for two shopee orders selected in one post', function () {
