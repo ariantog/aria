@@ -11,10 +11,12 @@ use App\Models\Omnichannel;
 use App\Models\Transaction;
 use App\Models\WarehouseItem;
 use App\Services\Jubelio\JubelioSellInvoiceGuard;
+use App\Services\Marketplace\MarketplaceChannelOrderAwbCourierPartition;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbDocumentState;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbErrorState;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPrintGuard;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPromoter;
+use App\Services\Marketplace\OmnichannelBulkAwbPdfDownloader;
 use App\Services\Marketplace\MarketplaceChannelOrderDataCompleteness;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
@@ -685,6 +687,7 @@ class OmnichannelOrdersController extends Controller
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
         $storageChannel = $this->resolveStorageChannel(strtolower($channel));
+        $urlChannel = strtolower($channel);
 
         if (Schema::hasTable('marketplace_channel_orders')) {
             $exists = MarketplaceChannelOrder::query()
@@ -703,10 +706,8 @@ class OmnichannelOrdersController extends Controller
         $stockPost = $this->stockPostPanelForDetail($storageChannel, $orderRef, $channel, $request->user());
 
         $awbScanSkip = $this->awbScanSkipViewState($storageChannel, $orderRef, $channel);
-        $detailAwb = $this->detailAwbViewState($storageChannel, $orderRef, $request->user());
-        $readyToShipClear = $this->readyToShipClearViewState($storageChannel, $orderRef, strtolower($channel));
-
-        $urlChannel = strtolower($channel);
+        $detailAwb = $this->detailAwbViewState($storageChannel, $orderRef, $request->user(), $urlChannel);
+        $readyToShipClear = $this->readyToShipClearViewState($storageChannel, $orderRef, $urlChannel);
 
         $shopeeShippingParameterSavedSnapshot = null;
         if (
@@ -2017,18 +2018,22 @@ class OmnichannelOrdersController extends Controller
      * @return array{
      *     show_request: bool,
      *     show_download: bool,
+     *     show_reload: bool,
      *     request_url: string,
      *     download_url: string,
+     *     reload_url: ?string,
      *     row: array{channel: string, order_ref: string, shop_ref: string}|null,
      * }
      */
-    private function detailAwbViewState(string $storageChannel, string $orderRef, mixed $user): array
+    private function detailAwbViewState(string $storageChannel, string $orderRef, mixed $user, ?string $urlChannel = null): array
     {
         $urls = [
             'show_request' => false,
             'show_download' => false,
+            'show_reload' => false,
             'request_url' => route('omnichannel.orders.shipping-documents.request'),
             'download_url' => route('omnichannel.orders.shipping-documents'),
+            'reload_url' => null,
             'row' => null,
         ];
 
@@ -2078,6 +2083,15 @@ class OmnichannelOrdersController extends Controller
 
         if ($downloadPartition['allowed'] !== []) {
             $urls['show_download'] = true;
+        }
+
+        if (filled($order->awb_document_ready_at ?? null)) {
+            $routeChannel = $urlChannel ?? $storageChannel;
+            $urls['show_reload'] = true;
+            $urls['reload_url'] = route('omnichannel.orders.reload-awb', [
+                'channel' => $routeChannel,
+                'orderRef' => $orderRef,
+            ]);
         }
 
         return $urls;
@@ -2446,6 +2460,39 @@ class OmnichannelOrdersController extends Controller
         return $out;
     }
 
+    public function reloadStoredAwb(
+        Request $request,
+        string $channel,
+        string $orderRef,
+        ShopeeShippingDocumentService $shopeeAwb,
+        TikTokShopShippingDocumentService $tiktokAwb,
+        OmnichannelBulkAwbPdfDownloader $bulkAwbDownloader,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        $urlChannel = strtolower(trim($channel));
+        if (! in_array($urlChannel, ['shopee', 'tiktok', 'tokopedia'], true)) {
+            abort(404);
+        }
+
+        $storageChannel = $this->resolveStorageChannel($urlChannel);
+
+        try {
+            $bulkAwbDownloader->refreshStoredAwbForOrder(
+                $storageChannel,
+                $orderRef,
+                $shopeeAwb,
+                $tiktokAwb,
+            );
+        } catch (\Throwable $e) {
+            return $this->redirectToOrderShow($urlChannel, $orderRef)
+                ->with('error', $e->getMessage());
+        }
+
+        return $this->redirectToOrderShow($urlChannel, $orderRef)
+            ->with('success', 'AWB disimpan ulang dari marketplace. Gunakan Unduh AWB untuk membuka PDF.');
+    }
+
     public function requestShippingDocuments(
         Request $request,
         ShopeeShippingDocumentService $shopeeAwb,
@@ -2455,6 +2502,8 @@ class OmnichannelOrdersController extends Controller
         MarketplaceChannelOrderAwbErrorState $awbErrorState,
         OmnichannelTikTokAwbStaleHeal $tikTokAwbStaleHeal,
         ShopeeFlexiAwbStagingMoveCoordinator $flexiAwbStagingMove,
+        MarketplaceChannelOrderAwbCourierPartition $awbCourierPartition,
+        OmnichannelBulkAwbPdfDownloader $bulkAwbDownloader,
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -2490,69 +2539,97 @@ class OmnichannelOrdersController extends Controller
         $prepareWallClockDeadline = microtime(true) + (float) $maxRequestSeconds;
 
         foreach ($shopeeFiltered['by_shop'] as $shopId => $orderSns) {
-            $batchRefs = array_values(array_unique($orderSns));
-            if ($batchRefs === []) {
-                continue;
-            }
-            $outcome = $this->prepareAwbBatchWithPerOrderFallback(
+            $courierBatches = $awbCourierPartition->partitionOrderRefs(
                 $shopeeChannel,
-                $batchRefs,
-                function (array $refs) use ($awbDocumentState, $shopeeAwb, $shopId, $shopeeChannel, $prepareWallClockDeadline): void {
-                    $shopeeAwb->prepareShippingDocumentsForShop((int) $shopId, $refs, $prepareWallClockDeadline);
-                    $awbDocumentState->markDocumentReady($shopeeChannel, $refs);
-                },
-                function (array $refs) use ($awbDocumentState, $shopeeChannel): void {
-                    $awbDocumentState->clearDocumentRequested($shopeeChannel, $refs);
-                },
+                array_values(array_unique($orderSns)),
             );
-            array_push($shopeePrepared, ...$outcome['prepared']);
-            if ($outcome['error'] !== null) {
-                $lastError = $outcome['error'];
-            }
-            $this->recordAwbPrepareOutcomes($awbErrorState, $shopeeChannel, $outcome);
+            foreach ($courierBatches as $batchRefs) {
+                if ($batchRefs === []) {
+                    continue;
+                }
+                $outcome = $this->prepareAwbBatchWithPerOrderFallback(
+                    $shopeeChannel,
+                    $batchRefs,
+                    function (array $refs) use ($awbDocumentState, $shopeeAwb, $shopId, $shopeeChannel, $prepareWallClockDeadline): void {
+                        $shopeeAwb->prepareShippingDocumentsForShop((int) $shopId, $refs, $prepareWallClockDeadline);
+                        $awbDocumentState->markDocumentReady($shopeeChannel, $refs);
+                    },
+                    function (array $refs) use ($awbDocumentState, $shopeeChannel): void {
+                        $awbDocumentState->clearDocumentRequested($shopeeChannel, $refs);
+                    },
+                );
+                array_push($shopeePrepared, ...$outcome['prepared']);
+                if ($outcome['error'] !== null) {
+                    $lastError = $outcome['error'];
+                }
+                $this->recordAwbPrepareOutcomes($awbErrorState, $shopeeChannel, $outcome);
 
-            foreach ($outcome['prepared'] as $preparedRef) {
-                $flexiMoveError = $flexiAwbStagingMove->afterAwbPrepareSucceeded((int) $shopId, (string) $preparedRef);
-                if ($flexiMoveError !== null) {
-                    session()->flash('warning', 'FLEXI MOVE '.$preparedRef.': '.$flexiMoveError);
+                foreach ($outcome['prepared'] as $preparedRef) {
+                    $flexiMoveError = $flexiAwbStagingMove->afterAwbPrepareSucceeded((int) $shopId, (string) $preparedRef);
+                    if ($flexiMoveError !== null) {
+                        session()->flash('warning', 'FLEXI MOVE '.$preparedRef.': '.$flexiMoveError);
+                    }
+                }
+
+                if ($outcome['prepared'] !== []) {
+                    $bulkAwbDownloader->prefetchShopeeStorageAfterPrepare(
+                        $shopeeAwb,
+                        (int) $shopId,
+                        $outcome['prepared'],
+                        $prepareWallClockDeadline,
+                    );
                 }
             }
         }
 
         foreach ($tiktokFiltered['by_cipher'] as $shopCipher => $orderIds) {
-            $batchRefs = array_values(array_unique($orderIds));
-            if ($batchRefs === []) {
-                continue;
-            }
+            $courierBatches = $awbCourierPartition->partitionOrderRefs(
+                $tiktokChannel,
+                array_values(array_unique($orderIds)),
+            );
+            foreach ($courierBatches as $batchRefs) {
+                if ($batchRefs === []) {
+                    continue;
+                }
 
-            foreach ($batchRefs as $orderRef) {
-                $tikTokRow = MarketplaceChannelOrder::query()
-                    ->where('channel', $tiktokChannel)
-                    ->where('order_ref', $orderRef)
-                    ->first();
-                if ($tikTokRow !== null
-                    && filled($tikTokRow->awb_document_requested_at ?? null)
-                    && blank($tikTokRow->awb_document_ready_at ?? null)) {
-                    $tikTokAwbStaleHeal->healOrder($tikTokRow);
+                foreach ($batchRefs as $orderRef) {
+                    $tikTokRow = MarketplaceChannelOrder::query()
+                        ->where('channel', $tiktokChannel)
+                        ->where('order_ref', $orderRef)
+                        ->first();
+                    if ($tikTokRow !== null
+                        && filled($tikTokRow->awb_document_requested_at ?? null)
+                        && blank($tikTokRow->awb_document_ready_at ?? null)) {
+                        $tikTokAwbStaleHeal->healOrder($tikTokRow);
+                    }
+                }
+
+                $outcome = $this->prepareAwbBatchWithPerOrderFallback(
+                    $tiktokChannel,
+                    $batchRefs,
+                    function (array $refs) use ($awbDocumentState, $tiktokAwb, $shopCipher, $tiktokChannel, $prepareWallClockDeadline): void {
+                        $tiktokAwb->prepareShippingDocumentsForShop((string) $shopCipher, $refs, $prepareWallClockDeadline);
+                        $awbDocumentState->markDocumentReady($tiktokChannel, $refs);
+                    },
+                    function (array $refs) use ($awbDocumentState, $tiktokChannel): void {
+                        $awbDocumentState->clearDocumentRequested($tiktokChannel, $refs);
+                    },
+                );
+                array_push($tiktokPrepared, ...$outcome['prepared']);
+                if ($outcome['error'] !== null) {
+                    $lastError = $outcome['error'];
+                }
+                $this->recordAwbPrepareOutcomes($awbErrorState, $tiktokChannel, $outcome);
+
+                if ($outcome['prepared'] !== []) {
+                    $bulkAwbDownloader->prefetchTikTokStorageAfterPrepare(
+                        $tiktokAwb,
+                        (string) $shopCipher,
+                        $outcome['prepared'],
+                        $prepareWallClockDeadline,
+                    );
                 }
             }
-
-            $outcome = $this->prepareAwbBatchWithPerOrderFallback(
-                $tiktokChannel,
-                $batchRefs,
-                function (array $refs) use ($awbDocumentState, $tiktokAwb, $shopCipher, $tiktokChannel, $prepareWallClockDeadline): void {
-                    $tiktokAwb->prepareShippingDocumentsForShop((string) $shopCipher, $refs, $prepareWallClockDeadline);
-                    $awbDocumentState->markDocumentReady($tiktokChannel, $refs);
-                },
-                function (array $refs) use ($awbDocumentState, $tiktokChannel): void {
-                    $awbDocumentState->clearDocumentRequested($tiktokChannel, $refs);
-                },
-            );
-            array_push($tiktokPrepared, ...$outcome['prepared']);
-            if ($outcome['error'] !== null) {
-                $lastError = $outcome['error'];
-            }
-            $this->recordAwbPrepareOutcomes($awbErrorState, $tiktokChannel, $outcome);
         }
 
         $shopeePrepared = array_values(array_unique($shopeePrepared));
@@ -2598,6 +2675,7 @@ class OmnichannelOrdersController extends Controller
         MarketplaceChannelOrderAwbPrintGuard $awbPrintGuard,
         MarketplaceChannelOrderAwbDocumentState $awbDocumentState,
         MarketplaceChannelOrderAwbErrorState $awbErrorState,
+        OmnichannelBulkAwbPdfDownloader $bulkAwbDownloader,
     ): StreamedResponse|RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -2669,7 +2747,12 @@ class OmnichannelOrdersController extends Controller
         try {
             foreach ($allowedShopee['by_shop'] as $shopId => $orderSns) {
                 $orderSns = array_values(array_unique($orderSns));
-                $pdfs = $shopeeAwb->downloadPdfBatchesForShop((int) $shopId, $orderSns, assumeDocumentsPrepared: true);
+                $pdfs = $bulkAwbDownloader->downloadShopeePdfsForShop(
+                    $shopeeAwb,
+                    (int) $shopId,
+                    $orderSns,
+                    assumeDocumentsPrepared: true,
+                );
                 $batchIndex = 0;
                 foreach ($pdfs as $pdfBinary) {
                     $suffix = count($pdfs) > 1 ? '-batch-'.(++$batchIndex) : '';
@@ -2679,7 +2762,12 @@ class OmnichannelOrdersController extends Controller
 
             foreach ($allowedTiktok['by_cipher'] as $shopCipher => $orderIds) {
                 $orderIds = array_values(array_unique($orderIds));
-                $pdfs = $tiktokAwb->downloadPdfBatchesForShop((string) $shopCipher, $orderIds, assumeDocumentsPrepared: true);
+                $pdfs = $bulkAwbDownloader->downloadTikTokPdfsForShop(
+                    $tiktokAwb,
+                    (string) $shopCipher,
+                    $orderIds,
+                    assumeDocumentsPrepared: true,
+                );
                 $safeCipher = preg_replace('/[^a-zA-Z0-9_-]+/', '_', (string) $shopCipher) ?: 'shop';
                 $batchIndex = 0;
                 foreach ($pdfs as $pdfBinary) {

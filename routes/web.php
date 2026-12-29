@@ -219,6 +219,9 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/orders/{channel}/{orderRef}/release-stale-on-order-reservations', [App\Http\Controllers\OmnichannelOrdersController::class, 'releaseStaleOnOrderReservations'])
         ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
         ->name('omnichannel.orders.release-stale-on-order-reservations');
+    Route::post('omnichannel/orders/{channel}/{orderRef}/reload-awb', [App\Http\Controllers\OmnichannelOrdersController::class, 'reloadStoredAwb'])
+        ->where(['channel' => 'shopee|tiktok|tokopedia', 'orderRef' => '.+'])
+        ->name('omnichannel.orders.reload-awb');
     Route::post('omnichannel/orders/shipping-documents/request', [App\Http\Controllers\OmnichannelOrdersController::class, 'requestShippingDocuments'])
         ->name('omnichannel.orders.shipping-documents.request');
     Route::post('omnichannel/orders/shipping-documents', [App\Http\Controllers\OmnichannelOrdersController::class, 'downloadShippingDocuments'])

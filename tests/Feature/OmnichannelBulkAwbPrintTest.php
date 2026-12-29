@@ -222,6 +222,12 @@ it('requests then downloads shopee awb pdf for selected orders', function () {
 
     $channelOrder = MarketplaceChannelOrder::query()->where('order_ref', $orderSn)->first();
     expect($channelOrder->awb_document_ready_at)->not->toBeNull();
+    if (Schema::hasColumn('marketplace_channel_orders', 'awb_stored_path')) {
+        $channelOrder->refresh();
+        expect($channelOrder->awb_stored_path)->not->toBeNull()
+            ->and($channelOrder->awb_stored_at)->not->toBeNull();
+        expect(\Illuminate\Support\Facades\Storage::disk('local')->exists((string) $channelOrder->awb_stored_path))->toBeTrue();
+    }
 
     $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
         'rows' => [
@@ -1227,12 +1233,23 @@ it('downloads merged shopee awb pdf for mixed courier bulk selection when docume
     ]);
 
     $response->assertOk()->assertHeader('content-type', 'application/pdf');
-    expect($response->streamedContent())->toStartWith('%PDF');
+    $pdf = $response->streamedContent();
+    expect($pdf)->toStartWith('%PDF');
+    expect(str_contains($pdf, '/Count 2'))->toBeTrue();
+
+    $downloadRequests = collect(Http::recorded())->filter(
+        fn ($pair) => str_contains($pair[0]->url(), '/api/v2/logistics/download_shipping_document'),
+    );
+    expect($downloadRequests->count())->toBeGreaterThanOrEqual(2);
 
     foreach ($orderSns as $orderSn) {
         $channelOrder = MarketplaceChannelOrder::query()->where('order_ref', $orderSn)->first();
         expect($channelOrder)->not->toBeNull()
             ->and($channelOrder->awb_printed_at)->not->toBeNull();
+        if (Schema::hasColumn('marketplace_channel_orders', 'awb_stored_path')) {
+            expect($channelOrder->awb_stored_path)->not->toBeNull()
+                ->and($channelOrder->awb_stored_at)->not->toBeNull();
+        }
     }
 });
 
