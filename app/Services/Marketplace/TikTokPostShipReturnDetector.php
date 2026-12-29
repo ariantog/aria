@@ -81,6 +81,13 @@ class TikTokPostShipReturnDetector
             return true;
         }
 
+        foreach (['return_line_items', 'return_items'] as $returnListKey) {
+            $returnLines = $orderRow[$returnListKey] ?? null;
+            if (is_array($returnLines) && $returnLines !== []) {
+                return true;
+            }
+        }
+
         foreach ($this->lineSummary->collectRawLineRowsFromOrder($orderRow) as $line) {
             if (! is_array($line)) {
                 continue;
@@ -96,6 +103,10 @@ class TikTokPostShipReturnDetector
             }
 
             if ((int) ($line['cancel_time'] ?? 0) > 0) {
+                return true;
+            }
+
+            if ((float) ($line['return_quantity'] ?? 0) > 0) {
                 return true;
             }
         }
@@ -263,6 +274,11 @@ class TikTokPostShipReturnDetector
 
         $returnLines = $data['return_line_items'] ?? null;
         if (is_array($returnLines) && $returnLines !== []) {
+            return true;
+        }
+
+        $detailRow = $this->extractOrderDetailFromPayload($payload);
+        if ($this->detailRowIndicatesPostShipReturn($detailRow)) {
             return true;
         }
 
