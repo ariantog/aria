@@ -5,6 +5,13 @@
 @section('content')
 @php
 $baseUrl = '/' . $addrbook->type_slug . '/' . $addrbook->id . '/transactions';
+$exportRoute = route('addrbook.type.transactions.export', [
+    'type' => $addrbook->type_slug,
+    'addrbook' => $addrbook->id,
+]);
+$exportFilterQuery = http_build_query(array_merge($filters, ['format' => 'csv']));
+$exportCsvUrl = $exportRoute . ($exportFilterQuery !== '' ? '?'.$exportFilterQuery : '');
+$exportExcelUrl = $exportRoute . '?' . http_build_query(array_merge($filters, ['format' => 'xlsx']));
 $breadcrumbs = [
     ['title' => 'Address Book', 'href' => \App\Models\Addrbook::typeIndexRoute($addrbook->type_slug)],
     ['title' => $addrbook->name, 'href' => '/' . $addrbook->type_slug . '/' . $addrbook->id],
@@ -76,6 +83,8 @@ $breadcrumbs = [
         'rows' => $transactions,
         'can' => $can,
         'highlightId' => $addrbook->id,
+        'exportCsvUrl' => $exportCsvUrl,
+        'exportExcelUrl' => $exportExcelUrl,
     ])
 </div>
 @endsection
