@@ -46,6 +46,16 @@ class OmnichannelPostSellPlatformTotalResolver
         return round($platformTotal - $itemsTotal, 2);
     }
 
+    /**
+     * Buyer-paid order total from a marketplace order row ({@code total_amount} and aliases).
+     *
+     * @param  array<string, mixed>  $row
+     */
+    public function buyerTotalFromMarketplaceOrderRow(array $row): ?float
+    {
+        return $this->readBuyerTotalFromRow($row);
+    }
+
     private function totalForShopee(string $orderRef): ?float
     {
         if ($orderRef === '' || ! Schema::hasTable('marketplace_order_shadows')) {

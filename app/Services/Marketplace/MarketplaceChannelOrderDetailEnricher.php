@@ -31,6 +31,7 @@ class MarketplaceChannelOrderDetailEnricher
         protected OmnichannelTikTokAwbStaleHeal $tikTokAwbStaleHeal,
         protected OmnichannelShopeeAwbStaleHeal $shopeeAwbStaleHeal,
         protected OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
+        protected MarketplaceChannelOrderListTotalsPersist $listTotalsPersist,
     ) {}
 
     public function shouldAttemptEnrichment(string $channel): bool
@@ -111,6 +112,7 @@ class MarketplaceChannelOrderDetailEnricher
             $this->warehousePersist->persistFromDetail($order, $payload, $commercePlatform);
         }
         $this->warehousePersist->markDetailEnrichAttempt($order, success: true, error: null);
+        $this->persistListTotalsFromDetailCache($order, $channel);
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
             $this->tikTokAwbStaleHeal->syncOrderStatusFromApiDetail($order, $payload, $forceRefresh);
@@ -334,6 +336,23 @@ class MarketplaceChannelOrderDetailEnricher
     {
         $this->lastShopeeOrderDetailRow = null;
         $this->lastTikTokOrderDetailResponse = null;
+    }
+
+    private function persistListTotalsFromDetailCache(MarketplaceChannelOrder $order, string $channel): void
+    {
+        $orderForTotals = $order->fresh() ?? $order;
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
+            && is_array($this->lastShopeeOrderDetailRow)) {
+            $this->listTotalsPersist->persistFromShopeeOrderRow($orderForTotals, $this->lastShopeeOrderDetailRow);
+
+            return;
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK
+            && is_array($this->lastTikTokOrderDetailResponse)) {
+            $this->listTotalsPersist->persistFromTikTokApiResponse($orderForTotals, $this->lastTikTokOrderDetailResponse);
+        }
     }
 
 }

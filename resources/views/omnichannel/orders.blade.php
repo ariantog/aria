@@ -83,7 +83,11 @@ unset($postSellKpiQueryBase['sell_post'], $postSellKpiQueryBase['ops_bucket'], $
 $activeOpsBucket = $filters['ops_bucket'] ?? null;
 $opsBucketService = $opsBucketService ?? null;
 $showShopColumn = $showShopColumn ?? ($shopOptions->count() > 1 && blank($filters['shop_ref'] ?? ''));
-$ordersTableColspan = $showShopColumn ? 13 : 12;
+$showListQtyPaymentColumns = ! $isEventsView
+    && Schema::hasColumn('marketplace_channel_orders', 'order_line_qty_total')
+    && Schema::hasColumn('marketplace_channel_orders', 'order_payment_received');
+$listQtyPaymentExtraCols = $showListQtyPaymentColumns ? 2 : 0;
+$ordersTableColspan = ($showShopColumn ? 13 : 12) + $listQtyPaymentExtraCols;
 $showShippingAgentColumn = ! $isEventsView && Schema::hasColumn('marketplace_channel_orders', 'shipping_agent');
 $showAwbStateFilter = ! $isEventsView && \App\Services\Marketplace\OmnichannelAwbStateOrderFilter::columnsAvailable();
 $showTrackingNumberColumn = ! $isEventsView && Schema::hasColumn('marketplace_channel_orders', 'tracking_number');
@@ -900,6 +904,10 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                         <th class="{{ $th }} w-12"></th>
                         <th class="{{ $th }} w-24">channel</th>
                         <th class="{{ $th }}">order_ref</th>
+                        @if($showListQtyPaymentColumns)
+                        <th class="{{ $th }} w-16 text-right" data-testid="omnichannel-orders-qty-header">Qty barang</th>
+                        <th class="{{ $th }} w-28 text-right" data-testid="omnichannel-orders-payment-header">Bayar pembeli</th>
+                        @endif
                         <th class="{{ $th }} w-28">status</th>
                         <th class="{{ $th }} w-32">AWB</th>
                         @if($showShippingAgentColumn)
@@ -976,6 +984,20 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             {{ $row->order_ref }}
                             @endif
                         </td>
+                        @if($showListQtyPaymentColumns)
+                        <td class="{{ $td }} text-right tabular-nums text-gray-800"
+                            data-testid="omnichannel-order-line-qty-{{ $row->id }}">
+                            {{ isset($row->order_line_qty_total) && $row->order_line_qty_total !== null ? (int) $row->order_line_qty_total : '—' }}
+                        </td>
+                        <td class="{{ $td }} text-right tabular-nums text-gray-800"
+                            data-testid="omnichannel-order-payment-received-{{ $row->id }}">
+                            @if(isset($row->order_payment_received) && $row->order_payment_received !== null)
+                            {{ format_table_currency((float) $row->order_payment_received, 'Rp ', 0) }}
+                            @else
+                            —
+                            @endif
+                        </td>
+                        @endif
                         <td class="{{ $td }}">
                             @php
                                 $orderDisplayStatus = $statusPresenter->displayStatus($row->channel, $row->order_status);
