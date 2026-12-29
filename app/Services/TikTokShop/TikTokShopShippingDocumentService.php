@@ -207,23 +207,19 @@ class TikTokShopShippingDocumentService
             $doc = $this->fetchShippingDocument($shopCipher, $packageId);
             if ($doc === null) {
                 if ($assumePrepared) {
-                    try {
-                        $doc = $this->pollShippingDocument($shopCipher, $packageId, assumePreparedDownload: true);
-                    } catch (\RuntimeException $pollError) {
-                        if ($this->orderDetailSatisfiesTrackingOnlyAwb($orderDetail)) {
-                            $binaries[] = $this->finalizeTikTokAwbPdf(
-                                $this->buildIntegratedLabelOnlyPdf($shopCipher, $orderId, $orderDetail),
-                                $shopCipher,
-                                $orderId,
-                                $orderDetail,
-                                null,
-                            );
+                    if ($this->orderDetailSatisfiesTrackingOnlyAwb($orderDetail)) {
+                        $binaries[] = $this->finalizeTikTokAwbPdf(
+                            $this->buildIntegratedLabelOnlyPdf($shopCipher, $orderId, $orderDetail),
+                            $shopCipher,
+                            $orderId,
+                            $orderDetail,
+                            null,
+                        );
 
-                            continue;
-                        }
-
-                        throw $pollError;
+                        continue;
                     }
+
+                    $doc = $this->pollShippingDocument($shopCipher, $packageId, assumePreparedDownload: true);
                 } else {
                     $doc = $this->shipThenPollShippingDocument($shopCipher, $packageId, $orderDetail, $orderId);
                 }
