@@ -802,12 +802,24 @@ class ShopeeShippingDocumentService
             throw new \RuntimeException('Shopee download_shipping_document mengembalikan kosong.');
         }
 
-        $contentType = strtolower((string) $response->header('Content-Type'));
-        if (str_contains($contentType, 'json')) {
-            $json = $response->json();
-            if (is_array($json) && trim((string) ($json['error'] ?? '')) !== '') {
-                throw new \RuntimeException('Shopee download_shipping_document: '.($json['message'] ?? $json['error']));
+        if (! str_starts_with($body, '%PDF')) {
+            $trim = ltrim($body);
+            if ($trim !== '' && ($trim[0] === '{' || $trim[0] === '[')) {
+                $json = json_decode($body, true);
+                if (is_array($json) && trim((string) ($json['error'] ?? '')) !== '') {
+                    throw new \RuntimeException('Shopee download_shipping_document: '.($json['message'] ?? $json['error']));
+                }
             }
+
+            $contentType = strtolower((string) $response->header('Content-Type'));
+            if (str_contains($contentType, 'json')) {
+                $json = $response->json();
+                if (is_array($json) && trim((string) ($json['error'] ?? '')) !== '') {
+                    throw new \RuntimeException('Shopee download_shipping_document: '.($json['message'] ?? $json['error']));
+                }
+            }
+
+            throw new \RuntimeException('Shopee download_shipping_document: respons bukan PDF.');
         }
 
         return $body;
