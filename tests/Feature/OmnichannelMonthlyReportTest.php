@@ -2,8 +2,10 @@
 
 use App\Models\Addrbook;
 use App\Models\Item;
+use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\Shopeesync;
+use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Marketplace\OmnichannelOrderDataExport;
 use App\Services\PermissionGenerator;
@@ -741,4 +743,222 @@ it('excludes orders outside the selected date range', function () {
         ->assertOk()
         ->assertSee($inRangeRef)
         ->assertDontSee($outRangeRef);
+});
+
+it('shows order invoice total once on the first line row for multi sku orders', function () {
+    $this->admin->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
+    $skuA = 'MOR-INV-TOTAL-A-S';
+    $skuB = 'MOR-INV-TOTAL-B-M';
+    Item::factory()->create([
+        'code' => $skuA,
+        'shopee_item_id' => 8701,
+        'shopee_model_id' => 8702,
+    ]);
+    Item::factory()->create([
+        'code' => $skuB,
+        'shopee_item_id' => 8703,
+        'shopee_model_id' => 8704,
+    ]);
+
+    $orderRef = '261211INVTOTAL1';
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => '9701',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $warehouse->id,
+        'marketplace_ordered_at' => '2026-12-11 10:00:00',
+        'first_received_at' => now(),
+        'last_event_at' => now(),
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => $orderRef,
+        'shop_id' => 9701,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => $skuA,
+                    'qty' => 1,
+                    'amount' => 60000,
+                    'shopee_item_id' => 8701,
+                    'shopee_model_id' => 8702,
+                ],
+                [
+                    'sku' => $skuB,
+                    'qty' => 2,
+                    'amount' => 80000,
+                    'shopee_item_id' => 8703,
+                    'shopee_model_id' => 8704,
+                ],
+            ],
+            'line_count' => 2,
+            'total_amount' => 140000,
+        ],
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'order_status' => 'PROCESSED',
+                        'total_amount' => 140000,
+                        'item_list' => [
+                            [
+                                'model_sku' => $skuA,
+                                'model_quantity_purchased' => 1,
+                                'model_discounted_price' => 60000,
+                                'item_id' => 8701,
+                                'model_id' => 8702,
+                            ],
+                            [
+                                'model_sku' => $skuB,
+                                'model_quantity_purchased' => 2,
+                                'model_discounted_price' => 40000,
+                                'item_id' => 8703,
+                                'model_id' => 8704,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    $channelOrder = MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->first();
+    expect($channelOrder)->not->toBeNull();
+
+    $displayRows = app(OmnichannelOrderDataExport::class)->displayRowsForOrders([$channelOrder], $this->admin);
+    expect($displayRows)->toHaveCount(2)
+        ->and($displayRows[0]['sku'])->toBe($skuA)
+        ->and($displayRows[0]['invoice_final_paid'])->toEqual(140000.0)
+        ->and($displayRows[1]['sku'])->toBe($skuB)
+        ->and($displayRows[1]['invoice_final_paid'])->toBeNull();
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.monthly-report.index', [
+            'date_from' => '2026-12-01',
+            'date_to' => '2026-12-31',
+        ]))
+        ->assertOk()
+        ->assertSee('Total invoice (setelah diskon)', false);
+
+    $csv = $this->actingAs($this->admin)
+        ->get(route('omnichannel.monthly-report.download', [
+            'date_from' => '2026-12-01',
+            'date_to' => '2026-12-31',
+        ]))
+        ->assertOk()
+        ->streamedContent();
+
+    $header = null;
+    $rowsForOrder = [];
+    foreach (preg_split("/\r\n|\n|\r/", trim($csv)) as $line) {
+        if ($line === '') {
+            continue;
+        }
+        if ($header === null) {
+            $header = str_getcsv($line);
+
+            continue;
+        }
+        $parsed = str_getcsv($line);
+        if (($parsed[2] ?? '') === $orderRef) {
+            $rowsForOrder[] = $parsed;
+        }
+    }
+
+    expect($header)->toContain('Total invoice (setelah diskon)')
+        ->and($rowsForOrder)->toHaveCount(2)
+        ->and($rowsForOrder[0][10])->toBe('140000')
+        ->and($rowsForOrder[1][10])->toBe('');
+});
+
+it('uses posted native sell transaction total as invoice final paid on monthly report', function () {
+    $this->admin->givePermissionTo('omnichannel-orders');
+
+    $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'CITOS - Online']);
+    $customer = Addrbook::factory()->customer()->create();
+    $sku = 'MOR-INV-TXN-SKU-S';
+    Item::factory()->create([
+        'code' => $sku,
+        'shopee_item_id' => 8801,
+        'shopee_model_id' => 8802,
+    ]);
+
+    $orderRef = '261211INVPOST1';
+    $sellInvoice = 'SP-'.$orderRef;
+    $txn = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => $sellInvoice,
+        'total' => -128000,
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+        'receiver_id' => $customer->id,
+    ]);
+
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => $orderRef,
+        'shop_ref' => '9801',
+        'order_status' => 'PROCESSED',
+        'aria_warehouse_id' => $warehouse->id,
+        'posted_transaction_id' => $txn->id,
+        'marketplace_ordered_at' => '2026-12-11 11:00:00',
+        'first_received_at' => now(),
+        'last_event_at' => now(),
+    ]);
+
+    MarketplaceOrderShadow::query()->create([
+        'channel' => MarketplaceOrderShadow::CHANNEL_SHOPEE,
+        'external_order_sn' => $orderRef,
+        'shop_id' => 9801,
+        'channel_status' => 'PROCESSED',
+        'compare_status' => MarketplaceOrderShadow::COMPARE_PENDING,
+        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
+        'line_summary' => [
+            'lines' => [
+                [
+                    'sku' => $sku,
+                    'qty' => 1,
+                    'amount' => 140000,
+                    'shopee_item_id' => 8801,
+                    'shopee_model_id' => 8802,
+                ],
+            ],
+            'line_count' => 1,
+            'total_amount' => 140000,
+        ],
+        'channel_payload' => [
+            'response' => [
+                'order_list' => [
+                    [
+                        'order_sn' => $orderRef,
+                        'order_status' => 'PROCESSED',
+                        'total_amount' => 140000,
+                        'item_list' => [
+                            [
+                                'model_sku' => $sku,
+                                'model_quantity_purchased' => 1,
+                                'model_discounted_price' => 140000,
+                                'item_id' => 8801,
+                                'model_id' => 8802,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    $channelOrder = MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->first();
+    $displayRows = app(OmnichannelOrderDataExport::class)->displayRowsForOrders([$channelOrder], $this->admin);
+
+    expect($displayRows)->toHaveCount(1)
+        ->and($displayRows[0]['invoice_final_paid'])->toEqual(128000.0);
 });

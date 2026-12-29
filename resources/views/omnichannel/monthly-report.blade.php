@@ -188,7 +188,7 @@ $btnOutline = 'inline-flex h-9 shrink-0 items-center justify-center rounded-lg b
                     <th class="{{ $th }}">Status</th>
                     <th class="{{ $th }} text-right">Qty</th>
                     <th class="{{ $th }} text-right">Total baris</th>
-                    <th class="{{ $th }} text-right">Grand total</th>
+                    <th class="{{ $th }} text-right">Total invoice (setelah diskon)</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
@@ -238,7 +238,7 @@ $btnOutline = 'inline-flex h-9 shrink-0 items-center justify-center rounded-lg b
                     <td class="{{ $td }}">{{ $row['status'] }}</td>
                     <td class="{{ $td }} text-right tabular-nums">{{ number_format((float) $row['qty'], 0, ',', '.') }}</td>
                     <td class="{{ $td }} text-right tabular-nums">{{ is_numeric($row['line_total']) ? number_format((float) $row['line_total'], 0, ',', '.') : '—' }}</td>
-                    <td class="{{ $td }} text-right tabular-nums">{{ is_numeric($row['order_grand_total']) ? number_format((float) $row['order_grand_total'], 0, ',', '.') : '—' }}</td>
+                    <td class="{{ $td }} text-right tabular-nums">{{ is_numeric($row['invoice_final_paid'] ?? null) ? number_format((float) $row['invoice_final_paid'], 0, ',', '.') : '—' }}</td>
                 </tr>
                 @empty
                 <tr>
