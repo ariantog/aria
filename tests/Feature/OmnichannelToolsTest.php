@@ -57,9 +57,33 @@ it('loads tools page with permission', function () {
         ->assertOk()
         ->assertSee('data-testid="omnichannel-tools-page"', false)
         ->assertSee('Selisih on order')
-        ->assertSee('data-testid="omnichannel-tools-advanced-options"', false)
+        ->assertDontSee('data-testid="omnichannel-tools-advanced-options"', false)
+        ->assertDontSee('data-testid="omnichannel-tools-backfill-form"', false)
         ->assertSee('data-testid="omnichannel-tools-drift-deferred"', false)
         ->assertDontSee('data-testid="omnichannel-tools-drift-table-wrap"', false)
+        ->assertDontSee('data-testid="omnichannel-tools-diagnostics"', false);
+});
+
+it('shows advanced maintainer block only for superadmin', function () {
+    User::factory()->create();
+    $superadmin = User::query()->find(1);
+    expect($superadmin)->not->toBeNull()
+        ->and($superadmin->is_superadmin)->toBeTrue();
+
+    $ops = User::factory()->create();
+    $ops->givePermissionTo('omnichannel-tools');
+
+    actingAs($ops)
+        ->get(route('omnichannel.tools.index'))
+        ->assertOk()
+        ->assertDontSee('Opsi lanjutan (maintainer)', false)
+        ->assertDontSee('data-testid="omnichannel-tools-apply-form"', false);
+
+    actingAs($superadmin)
+        ->get(route('omnichannel.tools.index'))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-tools-advanced-options"', false)
+        ->assertSee('data-testid="omnichannel-tools-backfill-form"', false)
         ->assertSee('data-testid="omnichannel-tools-diagnostics"', false);
 });
 
@@ -91,7 +115,7 @@ it('bare tools index skips full drift scan and still shows ledger diagnostics', 
         ->assertOk()
         ->assertSee('data-testid="omnichannel-tools-drift-deferred"', false)
         ->assertDontSee('data-testid="omnichannel-tools-drift-item-'.$item->id.'"', false)
-        ->assertSee('Baris ledger reservasi:', false);
+        ->assertDontSee('Baris ledger reservasi:', false);
 });
 
 it('shows clickable item and warehouse links in drift preview table', function () {

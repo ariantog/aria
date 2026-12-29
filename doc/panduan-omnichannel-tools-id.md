@@ -8,13 +8,13 @@ Bahasa: Indonesia (ops). Izin: sama seperti halaman Tools (`Omnichannel::userCan
 
 **Tanggal:** 2026-12-10  
 **Halaman:** `Omnichannel → Tools` (`/omnichannel/tools`)  
-**Audience:** Maintainer / lead gudang omnichannel (bukan semua operator harian).
+**Audience:** Operator gudang (selisih + perbaiki); blok **Opsi lanjutan** hanya **superadmin**.
 
 ---
 
 ## 1. Untuk apa halaman ini?
 
-Tools adalah **UI pemeliharaan sementara** untuk menyesuaikan **`warehouse_item.on_order`** (per gudang, per SKU) agar selaras dengan **buku reservasi** `marketplace_on_order_reservations`.
+Tools menampilkan **selisih on order** — bandingkan kolom gudang dengan total reservasi marketplace aktif, lalu **Perbaiki** per SKU atau beberapa baris sekaligus. Form backfill / APPLY / SYNC bulk ada di **Opsi lanjutan (maintainer)** untuk superadmin saja; selain itu pakai artisan di bawah.
 
 Halaman ini **sama fungsinya** dengan perintah CLI:
 

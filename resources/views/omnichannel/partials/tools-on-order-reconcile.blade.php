@@ -211,6 +211,7 @@ $filterLimit = $filters['limit'] ?? 100;
         <p class="rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">{{ $meta['empty_ledger_hint'] }}</p>
         @endif
 
+        @if(auth()->user()?->is_superadmin)
         <details class="rounded-lg border border-gray-200 dark:border-gray-700" data-testid="omnichannel-tools-advanced-options">
             <summary class="cursor-pointer px-3 py-2.5 text-sm font-medium text-gray-800 dark:text-gray-200">Opsi lanjutan (maintainer)</summary>
             <div class="space-y-4 border-t border-gray-100 p-3 dark:border-gray-700">
@@ -363,5 +364,6 @@ $filterLimit = $filters['limit'] ?? 100;
                 </form>
             </div>
         </details>
+        @endif
     </div>
 </section>
