@@ -78,6 +78,8 @@ class MarketplaceChannelOrder extends Model
         'post_sell_kpi_eligible',
         'post_sell_kpi_error',
         'post_sell_block_reason',
+        'order_line_qty_total',
+        'order_payment_received',
     ];
 
     protected function casts(): array
@@ -119,6 +121,8 @@ class MarketplaceChannelOrder extends Model
             'native_marketplace_posted' => 'boolean',
             'post_sell_kpi_eligible' => 'boolean',
             'post_sell_kpi_error' => 'boolean',
+            'order_line_qty_total' => 'integer',
+            'order_payment_received' => 'decimal:2',
         ];
     }
 

@@ -2,6 +2,7 @@
 
 namespace App\Services\Marketplace;
 
+use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Support\ShopeeTestPushDetector;
@@ -15,6 +16,7 @@ class ShopeeOrderShadowRecorder
         private ShopeeAdminOpenApiService $shopeeApi,
         private ShopeeJubelioShadowComparer $comparer,
         private ShopeeOrderLineSummary $shopeeLineSummary,
+        private MarketplaceChannelOrderListTotalsPersist $listTotalsPersist,
     ) {}
 
     /**
@@ -156,6 +158,14 @@ class ShopeeOrderShadowRecorder
             ],
         );
         app(OmnichannelDashboardCacheBuster::class)->bustCompareStats();
+
+        $channelOrder = MarketplaceChannelOrder::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('order_ref', $orderSn)
+            ->first();
+        if ($channelOrder !== null) {
+            $this->listTotalsPersist->persistFromShopeeOrderRow($channelOrder, $orderRow);
+        }
 
         return $shadow;
     }
