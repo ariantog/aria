@@ -542,6 +542,78 @@ it('resolves secondary tiktok etalase link when primary item columns use another
         ->and($result['items'][0]['code'])->toBe('ANKLESTRAP-03-BLACK');
 });
 
+it('accepts shopee seller sku token order mismatch when model_id catalog link resolves', function () {
+    $shopeeItemId = 9_501_128_291;
+    $modelId = 376_369_576_600;
+
+    $item = Item::factory()->create([
+        'code' => 'FABRICBAND-03-BABYPINK-MEDIUM',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $modelId,
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => $shopeeItemId,
+        'shopee_model_id' => $modelId,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $item->id,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    $result = app(OmnichannelPostSellItemMatcher::class)->match(
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        [[
+            'sku' => 'FABRICBAND-03-MEDIUM-BABYPINK',
+            'shopee_item_id' => $shopeeItemId,
+            'shopee_model_id' => $modelId,
+            'qty' => 1,
+        ]],
+    );
+
+    expect($result['error'])->toBeNull()
+        ->and($result['items'][0]['itemId'])->toBe((int) $item->id)
+        ->and($result['items'][0]['code'])->toBe('FABRICBAND-03-BABYPINK-MEDIUM');
+});
+
+it('accepts tiktok seller sku token order mismatch when product sku catalog link resolves', function () {
+    $productId = '1731162595051210999';
+    $skuId = '1731317803947230999';
+
+    $item = Item::factory()->create([
+        'code' => 'FABRICBAND-03-BABYPINK-MEDIUM',
+        'tiktok_shop_product_id' => $productId,
+        'tiktok_shop_sku_id' => $skuId,
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'shop_ref' => '',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+        'tiktok_shop_product_id' => $productId,
+        'tiktok_shop_sku_id' => $skuId,
+        'item_id' => (int) $item->id,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    $result = app(OmnichannelPostSellItemMatcher::class)->match(
+        MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        [[
+            'sku' => 'FABRICBAND-03-MEDIUM-BABYPINK',
+            'tiktok_shop_product_id' => $productId,
+            'tiktok_shop_sku_id' => $skuId,
+            'qty' => 1,
+        ]],
+    );
+
+    expect($result['error'])->toBeNull()
+        ->and($result['items'][0]['itemId'])->toBe((int) $item->id)
+        ->and($result['items'][0]['code'])->toBe('FABRICBAND-03-BABYPINK-MEDIUM');
+});
+
 it('blocks duplicate tiktok pair on link table across different skus', function () {
     Item::factory()->create([
         'code' => 'TT-LINK-OWNER',

@@ -168,7 +168,6 @@ class OmnichannelPostSellItemMatcher
                 ],
                 $shopRef !== '' ? $shopRef : null,
             );
-
             if ($item === null && $sku !== '') {
                 $item = $this->marketplaceLinkResolver->resolveShopeeItemForSellerSku(
                     $shopeeItemId,
@@ -303,7 +302,6 @@ class OmnichannelPostSellItemMatcher
                 ],
                 $shopRef !== '' ? $shopRef : null,
             );
-
             if ($item === null) {
                 return ['error' => 'Item tidak ditemukan untuk tiktok_shop_sku_id '.$skuId.' (product_id '.$productId.').', 'item' => null];
             }
@@ -368,7 +366,36 @@ class OmnichannelPostSellItemMatcher
         $code = strtoupper(trim((string) $item->code));
         $legacy = strtoupper(trim((string) ($item->legacy_code ?? '')));
 
-        return $sku === $code || ($legacy !== '' && $sku === $legacy);
+        if ($sku === $code || ($legacy !== '' && $sku === $legacy)) {
+            return true;
+        }
+
+        if ($this->sellerSkuHyphenSegmentsMatch($sku, $code)) {
+            return true;
+        }
+
+        return $legacy !== '' && $this->sellerSkuHyphenSegmentsMatch($sku, $legacy);
+    }
+
+    /**
+     * Marketplace seller SKU text sometimes differs only by hyphen-segment order (size/color).
+     */
+    private function sellerSkuHyphenSegmentsMatch(string $sellerSku, string $itemCode): bool
+    {
+        if ($sellerSku === '' || $itemCode === '' || ! str_contains($sellerSku, '-') || ! str_contains($itemCode, '-')) {
+            return false;
+        }
+
+        $sellerSegments = explode('-', $sellerSku);
+        $codeSegments = explode('-', $itemCode);
+        if (count($sellerSegments) !== count($codeSegments) || count($sellerSegments) < 2) {
+            return false;
+        }
+
+        sort($sellerSegments);
+        sort($codeSegments);
+
+        return $sellerSegments === $codeSegments;
     }
 
     private function shopeeUnlinkedMessage(string $sku, int $modelId): string
