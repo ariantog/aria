@@ -24,6 +24,7 @@ use App\Services\TikTokShop\WarehouseTikTokShopService;
 use App\Services\WarehouseJubelioStockService;
 use App\Services\WarehouseStockExportService;
 use App\Services\Warehouse\WarehouseItemAgeService;
+use App\Services\TransactionListExportService;
 use App\Services\TransactionListFilterService;
 use App\Services\WarehouseStockQueryService;
 use App\Support\LikeSearch;
@@ -179,6 +180,11 @@ class AddrbookController extends Controller
         return app()->call([$this, 'transactions'], ['id' => $addrbook->id]);
     }
 
+    public function transactionsTypeExport(string $type, Addrbook $addrbook)
+    {
+        return app()->call([$this, 'transactionsExport'], ['id' => $addrbook->id]);
+    }
+
     public function itemsType(string $type, Addrbook $addrbook)
     {
         return app()->call([$this, 'items'], ['id' => $addrbook->id]);
@@ -280,22 +286,7 @@ class AddrbookController extends Controller
         Gate::authorize(Addrbook::getPermissions($this->addrbookTypeSlug($a))['view']);
         $this->authorizeAddrbookLocation($a);
 
-        $q = $listFilter->applyCommonFilters(
-            \App\Models\Transaction::query()
-                ->where(fn ($q) => $q
-                    ->where('sender_id', $a->id)
-                    ->orWhere('receiver_id', $a->id)
-                )
-                ->visibleToUser($request->user())
-                ->with(['sender', 'receiver', 'user']),
-            $request,
-        );
-
-        if ($request->input('order_date', 'date') === 'created_at') {
-            $q->orderBy('created_at', 'desc');
-        } else {
-            $q->orderBy('date', 'desc')->orderBy('id', 'desc');
-        }
+        $q = $this->addrbookTransactionsQuery($a, $request, $listFilter);
 
         if ($request->expectsJson() || $request->ajax()) {
             return response()->json($q->paginate((int) $request->input('size', 50))->withQueryString());
@@ -313,6 +304,56 @@ class AddrbookController extends Controller
             ],
             'flash' => ['success' => session('success'), 'error' => session('error')],
         ]);
+    }
+
+    public function transactionsExport($id, Request $request, TransactionListFilterService $listFilter, TransactionListExportService $exportService)
+    {
+        $a = Addrbook::withTrashed()->findOrFail($id);
+        Gate::authorize(Addrbook::getPermissions($this->addrbookTypeSlug($a))['view']);
+        $this->authorizeAddrbookLocation($a);
+
+        $user = $request->user();
+        $hideBank = ! ($user?->is_superadmin ?? false) && ($user?->can('addrbook-bank-account-hidden-balance') ?? false);
+
+        $slug = str($a->name)->slug()->limit(40, '');
+        $timestamp = now()->format('Y-m-d-His');
+        $rows = $this->addrbookTransactionsQuery($a, $request, $listFilter)->cursor();
+
+        if ($request->input('format') === 'csv') {
+            return $exportService->downloadCsv(
+                $rows,
+                sprintf('%s-transactions-%s.csv', $slug, $timestamp),
+                $hideBank,
+            );
+        }
+
+        return $exportService->downloadExcel(
+            $rows,
+            $hideBank,
+            sprintf('%s-transactions-%s.xlsx', $slug, $timestamp),
+        );
+    }
+
+    protected function addrbookTransactionsQuery(Addrbook $a, Request $request, TransactionListFilterService $listFilter): \Illuminate\Database\Eloquent\Builder
+    {
+        $q = $listFilter->applyCommonFilters(
+            \App\Models\Transaction::query()
+                ->where(fn ($q) => $q
+                    ->where('sender_id', $a->id)
+                    ->orWhere('receiver_id', $a->id)
+                )
+                ->visibleToUser($request->user())
+                ->with(['sender', 'receiver', 'user']),
+            $request,
+        );
+
+        if ($request->input('order_date', 'date') === 'created_at') {
+            $q->orderBy('created_at', 'desc');
+        } else {
+            $q->orderBy('date', 'desc')->orderBy('id', 'desc');
+        }
+
+        return $q;
     }
 
     public function items($id, Request $request, WarehouseStockQueryService $queryService, WarehouseJubelioStockService $jubelioStockService, WarehouseShopeeStockService $shopeeStockService, WarehouseTikTokShopService $tiktokShopService)

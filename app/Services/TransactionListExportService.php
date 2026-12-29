@@ -40,6 +40,17 @@ class TransactionListExportService
      */
     public function download(LengthAwarePaginator $rows, bool $hideBankBalances = false): StreamedResponse
     {
+        return $this->downloadExcel($rows, $hideBankBalances);
+    }
+
+    /**
+     * @param  Traversable<int, \App\Models\Transaction>|LazyCollection<int, \App\Models\Transaction>  $rows
+     */
+    public function downloadExcel(
+        Traversable|LazyCollection $rows,
+        bool $hideBankBalances = false,
+        ?string $filename = null,
+    ): StreamedResponse {
         $spreadsheet = new Spreadsheet;
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('Transactions');
@@ -58,7 +69,7 @@ class TransactionListExportService
             $sheet->getColumnDimension($col)->setAutoSize(true);
         }
 
-        $filename = 'transactions-'.now()->format('Y-m-d-His').'.xlsx';
+        $filename = $filename ?? 'transactions-'.now()->format('Y-m-d-His').'.xlsx';
 
         return new StreamedResponse(function () use ($spreadsheet) {
             (new Xlsx($spreadsheet))->save('php://output');

@@ -421,6 +421,7 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::get('addrbook', fn () => abort(404));
     Route::resource('addrbook', App\Http\Controllers\AddrbookController::class)->except(['index']);
     Route::get('addrbook/{addrbook}/transactions', [App\Http\Controllers\AddrbookController::class, 'transactions'])->name('addrbook.transactions');
+    Route::get('addrbook/{addrbook}/transactions/export', [App\Http\Controllers\AddrbookController::class, 'transactionsExport'])->name('addrbook.transactions.export');
     Route::get('addrbook/{addrbook}/items', [App\Http\Controllers\AddrbookController::class, 'items'])->name('addrbook.items');
     Route::post('addrbook/{addrbook}/items/marketplace-stock', [App\Http\Controllers\AddrbookController::class, 'itemsMarketplaceStock'])->name('addrbook.items.marketplace-stock');
     Route::get('addrbook/{addrbook}/items/export', [App\Http\Controllers\AddrbookController::class, 'itemsExport'])->name('addrbook.items.export');
@@ -515,6 +516,9 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::get('/{type}/{addrbook}/transactions', [App\Http\Controllers\AddrbookController::class, 'transactionsType'])
         ->where('type', $addrbookTypes)
         ->name('addrbook.type.transactions');
+    Route::get('/{type}/{addrbook}/transactions/export', [App\Http\Controllers\AddrbookController::class, 'transactionsTypeExport'])
+        ->where('type', $addrbookTypes)
+        ->name('addrbook.type.transactions.export');
 
     Route::get('/{type}/{addrbook}/items', [App\Http\Controllers\AddrbookController::class, 'itemsType'])
         ->where('type', $addrbookTypes)
