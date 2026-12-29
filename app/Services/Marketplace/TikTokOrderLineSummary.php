@@ -71,6 +71,22 @@ class TikTokOrderLineSummary
             );
         }
 
+        $orderDetail = $data['order_detail'] ?? null;
+        if (is_array($orderDetail)) {
+            foreach (['return_line_items', 'return_items'] as $returnKey) {
+                $nestedReturn = $orderDetail[$returnKey] ?? null;
+                if (is_array($nestedReturn) && $nestedReturn !== []) {
+                    return $this->aggregateOrderDetailLines(
+                        $this->normalizeRows(
+                            $this->flattenLineRowList($nestedReturn),
+                            applyUnitLineQtyDefault: true,
+                            preferReturnQuantity: true,
+                        ),
+                    );
+                }
+            }
+        }
+
         $order = $this->openApi->extractFirstOrder($payload);
         if (is_array($order) && isset($order['return_line_items']) && is_array($order['return_line_items']) && $order['return_line_items'] !== []) {
             return $this->aggregateOrderDetailLines(

@@ -18,6 +18,60 @@ beforeEach(function () {
     ]);
 });
 
+it('passes return gate when return_line_items live only under order_detail', function () {
+    $orderRef = '586686735397061921';
+
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'commerce_platform' => 'TIKTOK_SHOP',
+        'order_ref' => $orderRef,
+        'shop_ref' => '7495540735365777507',
+        'order_status' => 'COMPLETED',
+        'expected_sell_invoice' => 'TT-'.$orderRef.'-32327',
+        'posted_transaction_id' => 1,
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDays(2),
+        'marketplace_ordered_at' => now()->subDays(4),
+    ]);
+
+    MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'shop_ref' => '7495540735365777507',
+        'idempotency_key' => 'tt-return-lines-in-order-detail',
+        'order_status' => 'COMPLETED',
+        'received_at' => now(),
+        'payload' => [
+            'data' => [
+                'order_id' => $orderRef,
+                'order_status' => 'COMPLETED',
+                'order_detail' => [
+                    'id' => $orderRef,
+                    'order_status' => 'COMPLETED',
+                    'line_items' => [[
+                        'seller_sku' => 'SKU-LIVE',
+                        'display_status' => 'COMPLETED',
+                        'quantity' => 1,
+                    ]],
+                    'return_line_items' => [[
+                        'seller_sku' => 'SKU-LIVE',
+                        'return_quantity' => 1,
+                        'display_status' => 'RETURNED',
+                    ]],
+                ],
+            ],
+        ],
+    ]);
+
+    $workflow = app(OmnichannelMarketplaceReturnWorkflow::class);
+    $eligibility = app(OmnichannelPostReturnEligibility::class);
+
+    expect(app(TikTokPostShipReturnDetector::class)->orderHasPostShipReturnSignal($order))->toBeTrue()
+        ->and($eligibility->passesReturnGate($order))->toBeTrue()
+        ->and($workflow->passesReturnGateForVerify($order, false))->toBeTrue()
+        ->and($workflow->requiresCompletedReturnVerifyConfirm($order))->toBeFalse();
+});
+
 it('passes return gate for COMPLETED tiktok order when order_detail has cancel_reason', function () {
     $orderRef = '587576896772736800';
 
