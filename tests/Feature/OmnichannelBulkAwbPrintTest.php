@@ -386,14 +386,26 @@ it('shows awb toolbar on current orders view', function () {
         'awb_printed_at' => now(),
     ]);
 
-    $this->actingAs($admin)
-        ->get(route('omnichannel.orders.index', ['view' => 'orders']))
-        ->assertOk()
+    $response = $this->actingAs($admin)
+        ->get(route('omnichannel.orders.index', ['view' => 'orders']));
+
+    $response->assertOk()
         ->assertSee('data-testid="omnichannel-awb-toolbar"', false)
         ->assertSee('Minta AWB', false)
         ->assertSee('Unduh AWB', false)
         ->assertSee('data-testid="omnichannel-awb-row-', false)
-        ->assertSee($admin->username, false);
+        ->assertSee($admin->username, false)
+        ->assertSee('x-data="omnichannelOrdersPage(', false)
+        ->assertSee('omnichannelOrdersPage', false);
+
+    $html = $response->getContent();
+    $pageMarker = 'data-testid="omnichannel-orders-page"';
+    $markerPos = strpos($html, $pageMarker);
+    expect($markerPos)->not->toBeFalse();
+    $pageDivHead = substr($html, $markerPos, 400);
+    expect($pageDivHead)->not->toContain('revokeObjectURL')
+        ->and($pageDivHead)->not->toContain('submitAwbDownload')
+        ->and($pageDivHead)->not->toContain('redirect: \'manual\'');
 });
 
 it('does not overwrite jubelio scanner user when awb print touches queue row', function () {
