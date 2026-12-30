@@ -15,7 +15,7 @@ $jahitTags = ($tags[\App\Models\Tag::TYPE_JAHIT] ?? collect());
 $idr = fn ($v) => format_table_currency($v);
 $filtersStorageKey = $isAsset ? 'aria-assetlancar-index-filters-open' : 'aria-items-index-filters-open';
 $columnsStorageKey = $isAsset ? 'aria-assetlancar-index-columns' : 'aria-items-index-columns';
-$listColspan = 14 + (($showTikTokShopColumn ?? false) ? 1 : 0);
+$listColspan = 14 + ($isAsset ? 1 : 0) + (($showTikTokShopColumn ?? false) ? 1 : 0);
 @endphp
 
 <div class="flex flex-col gap-3 p-3 sm:p-4" x-data="itemsIndexPage(@js($filtersStorageKey), @js($columnsStorageKey), @js($isAsset), @js($can['view_cost'] ?? false))">
@@ -55,6 +55,10 @@ $listColspan = 14 + (($showTikTokShopColumn ?? false) ? 1 : 0);
                 </label>
                 @endif
                 @if($isAsset)
+                <label class="inline-flex items-center gap-1.5 text-sm text-gray-600">
+                    <input type="checkbox" x-model="showReseller" class="rounded border-gray-300" data-testid="items-index-toggle-reseller">
+                    Reseller
+                </label>
                 <label class="inline-flex items-center gap-1.5 text-sm text-gray-600">
                     <input type="checkbox" x-model="showNb" class="rounded border-gray-300">
                     NB
@@ -102,6 +106,7 @@ $listColspan = 14 + (($showTikTokShopColumn ?? false) ? 1 : 0);
                     <th class="px-3 py-2.5 text-right font-medium" x-show="showBaseCost">Base Cost</th>
                     @endif
                     @if($isAsset)
+                    <th class="px-3 py-2.5 text-right font-medium" x-show="showReseller">Reseller</th>
                     <th class="px-3 py-2.5 text-left font-medium" x-show="showNb">NB</th>
                     @else
                     <th class="px-3 py-2.5 text-left font-medium">NB</th>
@@ -164,6 +169,7 @@ $listColspan = 14 + (($showTikTokShopColumn ?? false) ? 1 : 0);
                         <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-gray-700" x-show="showBaseCost" data-testid="item-list-base-cost-{{ $item->id }}">{{ $idr($item->effectiveCost()) }}</td>
                         @endif
                         @if($isAsset)
+                        <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-gray-700" x-show="showReseller" data-testid="item-list-reseller-{{ $item->id }}">{{ $idr($item->catalogResellerPrice()) }}</td>
                         <td class="max-w-[200px] px-3 py-2.5 text-gray-500" x-show="showNb">
                             <div class="truncate" title="{{ $item->catalogDescription2() }}">{{ $item->catalogDescription2() ?: '--' }}</div>
                         </td>
@@ -228,6 +234,7 @@ function itemsIndexPage(filtersStorageKey, columnsStorageKey, isAsset, canViewCo
         showName: true,
         showDesc: true,
         showNb: true,
+        showReseller: true,
         showBaseCost: false,
         canViewCost: !!canViewCost,
         filtersOpen: true,
@@ -261,6 +268,9 @@ function itemsIndexPage(filtersStorageKey, columnsStorageKey, isAsset, canViewCo
                 if (this.isAsset && typeof columns.showNb === 'boolean') {
                     this.showNb = columns.showNb;
                 }
+                if (this.isAsset && typeof columns.showReseller === 'boolean') {
+                    this.showReseller = columns.showReseller;
+                }
                 if (this.canViewCost && typeof columns.showBaseCost === 'boolean') {
                     this.showBaseCost = columns.showBaseCost;
                 }
@@ -273,6 +283,7 @@ function itemsIndexPage(filtersStorageKey, columnsStorageKey, isAsset, canViewCo
             this.$watch('showDesc', () => this.persistColumns());
             if (this.isAsset) {
                 this.$watch('showNb', () => this.persistColumns());
+                this.$watch('showReseller', () => this.persistColumns());
             }
             if (this.canViewCost) {
                 this.$watch('showBaseCost', () => this.persistColumns());
@@ -288,6 +299,7 @@ function itemsIndexPage(filtersStorageKey, columnsStorageKey, isAsset, canViewCo
             };
             if (this.isAsset) {
                 payload.showNb = this.showNb;
+                payload.showReseller = this.showReseller;
             }
             if (this.canViewCost) {
                 payload.showBaseCost = this.showBaseCost;
