@@ -167,6 +167,31 @@ test('asset lancar index exposes nb column toggle with persisted storage keys', 
         ->assertSee('x-show="showNb"', false);
 });
 
+test('asset lancar index shows reseller price column', function () {
+    $item = Item::factory()->create([
+        'type' => ItemType::ASSET_LANCAR,
+        'code' => 'ASSET-RESELLER-COL',
+        'reseller_price' => 72_000,
+        'price' => 149_000,
+    ]);
+
+    $this->actingAs($this->user)
+        ->get(route('assetlancar.index', ['code' => $item->code]))
+        ->assertOk()
+        ->assertSee('data-testid="items-index-toggle-reseller"', false)
+        ->assertSee('x-show="showReseller"', false)
+        ->assertSee('data-testid="item-list-reseller-'.$item->id.'"', false)
+        ->assertSee('72', false);
+});
+
+test('manufactured items index does not expose reseller column toggle', function () {
+    $this->actingAs($this->user)
+        ->get(route('items.index'))
+        ->assertOk()
+        ->assertDontSee('data-testid="items-index-toggle-reseller"', false)
+        ->assertDontSee('x-show="showReseller"', false);
+});
+
 test('items and asset lancar index show jubelio and shopee link columns', function () {
     $linked = Item::factory()->create([
         'code' => 'SHOPEE-LIST-LINKED',
