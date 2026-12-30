@@ -245,7 +245,9 @@ test('colorway edit page renders with size matrix and preview', function () {
     expect($html)->toContain('id="colorway-pcode"')
         ->and($html)->toContain('value="CX90233-23"')
         ->and($html)->not->toContain("return confirm('Save this colorway")
-        ->and($html)->not->toContain('id="colorwayApplyPricingForm"');
+        ->and($html)->not->toContain('id="colorwayApplyPricingForm"')
+        ->and($html)->toContain('<textarea rows="2" x-model="mass.description"')
+        ->and($html)->toContain('<textarea rows="2" x-model="mass.description2"');
 });
 
 test('colorway matrix prefills description from group when item column is empty', function () {

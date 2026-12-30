@@ -71,10 +71,10 @@
                     <th class="px-2 py-2 text-left font-semibold">
                         <div class="flex flex-col gap-1 normal-case">
                             <span class="text-xs font-semibold uppercase tracking-wide text-gray-500">Description</span>
-                            <div class="flex items-center gap-1">
-                                <input type="text" x-model="mass.description" data-testid="colorway-mass-description"
-                                       placeholder="Fill blanks"
-                                       class="min-w-[8rem] flex-1 rounded-lg border border-gray-300 px-2 py-1 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500">
+                            <div class="flex items-start gap-1">
+                                <textarea rows="2" x-model="mass.description" data-testid="colorway-mass-description"
+                                          placeholder="Fill blanks"
+                                          class="min-w-[12rem] flex-1 resize-y rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500"></textarea>
                                 <button type="button" @click="applyMassFillBlank('description')" data-testid="colorway-mass-description-apply"
                                         class="shrink-0 rounded-md border border-gray-300 bg-gray-50 px-2 py-1 text-xs font-semibold uppercase text-gray-700 hover:bg-gray-100">
                                     Apply
@@ -85,10 +85,10 @@
                     <th class="px-2 py-2 text-left font-semibold">
                         <div class="flex flex-col gap-1 normal-case">
                             <span class="text-xs font-semibold uppercase tracking-wide text-gray-500">NB</span>
-                            <div class="flex items-center gap-1">
-                                <input type="text" x-model="mass.description2" data-testid="colorway-mass-description2"
-                                       placeholder="Fill blanks"
-                                       class="min-w-[6rem] flex-1 rounded-lg border border-gray-300 px-2 py-1 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500">
+                            <div class="flex items-start gap-1">
+                                <textarea rows="2" x-model="mass.description2" data-testid="colorway-mass-description2"
+                                          placeholder="Fill blanks"
+                                          class="min-w-[8rem] flex-1 resize-y rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500"></textarea>
                                 <button type="button" @click="applyMassFillBlank('description2')" data-testid="colorway-mass-description2-apply"
                                         class="shrink-0 rounded-md border border-gray-300 bg-gray-50 px-2 py-1 text-xs font-semibold uppercase text-gray-700 hover:bg-gray-100">
                                     Apply
