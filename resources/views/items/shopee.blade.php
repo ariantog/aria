@@ -54,6 +54,16 @@ $breadcrumbs = [
                     <span class="font-bold text-gray-500">Model ID</span>
                     <span class="font-mono">{{ $item->shopee_model_id ?: '—' }}</span>
                 </div>
+                @if((int) ($item->shopee_item_id ?? 0) > 0)
+                <div class="grid grid-cols-2 gap-2 py-2">
+                    <span class="font-bold text-gray-500">SKU marketplace</span>
+                    <span class="font-mono text-xs" data-testid="item-shopee-primary-listing-sku">{{ ($primaryShopeeListing['sku'] ?? null) ?: '—' }}</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2 py-2">
+                    <span class="font-bold text-gray-500">Nama produk</span>
+                    <span class="text-gray-900" data-testid="item-shopee-primary-listing-name">{{ ($primaryShopeeListing['name'] ?? null) ?: '—' }}</span>
+                </div>
+                @endif
             </div>
         </div>
 
@@ -88,6 +98,6 @@ $breadcrumbs = [
         </div>
     </div>
 
-    @include('items.partials.marketplace-links-extra', ['item' => $item, 'channel' => 'shopee'])
+    @include('items.partials.marketplace-links-extra', ['item' => $item, 'channel' => 'shopee', 'linkListingLabels' => $linkListingLabels ?? []])
 </div>
 @endsection

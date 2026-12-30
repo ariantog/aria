@@ -2,8 +2,11 @@
 
 use App\Enums\ItemType;
 use App\Models\Item;
+use App\Models\ItemMarketplaceLink;
 use App\Models\User;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\PermissionGenerator;
+use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
 
 beforeEach(function () {
@@ -98,6 +101,63 @@ it('hides shopee and tiktok marketplace rows without their permissions', functio
         ->assertDontSee('data-testid="item-marketplace-shopee-row"', false)
         ->assertDontSee('data-testid="item-marketplace-tiktok-row"', false)
         ->assertDontSee(route('items.shopee', $item), false);
+});
+
+it('shows stored marketplace sku and product name on link rows', function () {
+    if (! Schema::hasTable('item_marketplace_links')
+        || ! Schema::hasColumn('item_marketplace_links', 'marketplace_seller_sku')) {
+        test()->markTestSkipped('Listing label columns missing');
+    }
+
+    $user = User::factory()->create();
+    $user->givePermissionTo([
+        'items-list',
+        'shopee-stock-view',
+        'tiktok-shop-view',
+    ]);
+
+    $item = Item::factory()->create([
+        'shopee_item_id' => 9001001,
+        'shopee_model_id' => 8002002,
+        'tiktok_shop_product_id' => 'prod-list-1',
+        'tiktok_shop_sku_id' => 'sku-list-9',
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => 9001001,
+        'shopee_model_id' => 8002002,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $item->id,
+        'marketplace_seller_sku' => 'ANKLESTRAP-BLACK',
+        'marketplace_product_name' => 'Ankle Strap Pro Series',
+    ]);
+
+    ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'shop_ref' => '',
+        'shopee_item_id' => 0,
+        'shopee_model_id' => 0,
+        'tiktok_shop_product_id' => 'prod-list-1',
+        'tiktok_shop_sku_id' => 'sku-list-9',
+        'item_id' => (int) $item->id,
+        'marketplace_seller_sku' => 'ANKLESTRAP-BLACK-TTS',
+        'marketplace_product_name' => 'Ankle Strap Tokopedia Listing',
+    ]);
+
+    $this->actingAs($user)
+        ->get(route('items.show', $item))
+        ->assertOk()
+        ->assertSee('SKU marketplace', false)
+        ->assertSee('Nama produk', false)
+        ->assertSee('ANKLESTRAP-BLACK', false)
+        ->assertSee('Ankle Strap Pro Series', false)
+        ->assertSee('ANKLESTRAP-BLACK-TTS', false)
+        ->assertSee('Ankle Strap Tokopedia Listing', false)
+        ->assertSee('data-testid="item-marketplace-shopee-primary-listing"', false)
+        ->assertSee('data-testid="item-marketplace-tiktok-primary-listing"', false);
 });
 
 it('includes marketplace links card on asset lancar show', function () {

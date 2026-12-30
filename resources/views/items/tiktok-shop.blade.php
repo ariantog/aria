@@ -59,6 +59,16 @@ $tiktokPerms = \App\Models\TikTokShop::getPermissions();
                     <span class="font-bold text-gray-500">SKU ID</span>
                     <span class="font-mono break-all">{{ $item->tiktok_shop_sku_id ?: '—' }}</span>
                 </div>
+                @if(filled($item->tiktok_shop_product_id))
+                <div class="grid grid-cols-2 gap-2 py-2">
+                    <span class="font-bold text-gray-500">SKU marketplace</span>
+                    <span class="font-mono text-xs break-all" data-testid="item-tiktok-primary-listing-sku">{{ ($primaryTikTokListing['sku'] ?? null) ?: '—' }}</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2 py-2">
+                    <span class="font-bold text-gray-500">Nama produk</span>
+                    <span class="text-gray-900" data-testid="item-tiktok-primary-listing-name">{{ ($primaryTikTokListing['name'] ?? null) ?: '—' }}</span>
+                </div>
+                @endif
             </div>
         </div>
 
@@ -74,6 +84,6 @@ $tiktokPerms = \App\Models\TikTokShop::getPermissions();
         </div>
     </div>
 
-    @include('items.partials.marketplace-links-extra', ['item' => $item, 'channel' => 'tiktok'])
+    @include('items.partials.marketplace-links-extra', ['item' => $item, 'channel' => 'tiktok', 'linkListingLabels' => $linkListingLabels ?? []])
 </div>
 @endsection

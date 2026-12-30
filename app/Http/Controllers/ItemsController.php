@@ -219,8 +219,11 @@ class ItemsController extends Controller
         }
     }
 
-    public function show(Item $item, ItemJubelioStockService $jubelioStockService)
-    {
+    public function show(
+        Item $item,
+        ItemJubelioStockService $jubelioStockService,
+        \App\Services\Marketplace\ItemMarketplaceLinkListingEnricher $linkListingEnricher,
+    ) {
         $item->load([
             'group',
             'tags',
@@ -277,6 +280,7 @@ class ItemsController extends Controller
             ),
             'hasShopeeStock' => $hasShopeeStock,
             'shopeeWarehouseStockUrl' => $shopeeWarehouseStockUrl,
+            'linkListingLabels' => $linkListingEnricher->labelsForItem($item),
         ]);
     }
 
@@ -622,8 +626,11 @@ class ItemsController extends Controller
         return redirect()->to($redirectRoute)->with('error', $errorText);
     }
 
-    public function shopee(Item $item, \App\Services\Shopee\ShopeeStockApiService $stockApi)
-    {
+    public function shopee(
+        Item $item,
+        \App\Services\Shopee\ShopeeStockApiService $stockApi,
+        \App\Services\Marketplace\ItemMarketplaceLinkListingEnricher $linkListingEnricher,
+    ) {
         Gate::authorize(\App\Models\ShopeeStock::getPermissions()['view']);
         $item->load([
             'group',
@@ -634,6 +641,8 @@ class ItemsController extends Controller
 
         $openApi = $stockApi->openApiClient();
 
+        $linkListingLabels = $linkListingEnricher->labelsForItem($item, enrichShopeeFromApi: true);
+
         return view('items.shopee', [
             'item' => $item,
             'dataShopee' => $data,
@@ -642,6 +651,8 @@ class ItemsController extends Controller
             'connection' => $openApi->getConnectionStatus(),
             'oauthErrorHint' => $openApi->formatOAuthErrorForUser($openApi->getLastOAuthError()),
             'flash' => ['success' => session('success'), 'error' => session('error')],
+            'linkListingLabels' => $linkListingLabels,
+            'primaryShopeeListing' => $this->primaryShopeeListingLabels($item, $linkListingLabels, $stockApi),
         ]);
     }
 
@@ -698,6 +709,7 @@ class ItemsController extends Controller
     public function tiktokShop(
         Item $item,
         \App\Services\TikTokShop\TikTokShopItemSearchService $searchService,
+        \App\Services\Marketplace\ItemMarketplaceLinkListingEnricher $linkListingEnricher,
     ) {
         if (! Gate::any([
             TikTokShop::getPermissions()['item_link'],
@@ -712,11 +724,15 @@ class ItemsController extends Controller
             'marketplaceLinks' => fn ($q) => $q->orderBy('id'),
         ]);
 
+        $linkListingLabels = $linkListingEnricher->labelsForItem($item, enrichTikTokFromApi: true);
+
         return view('items.tiktok-shop', [
             'item' => $item,
             'connectionReady' => $searchService->isReady(),
             'shopCipher' => $searchService->resolveShopCipher(request()->query('shop_cipher')),
             'searchErrorHint' => $searchService->formatLastErrorForUser(),
+            'linkListingLabels' => $linkListingLabels,
+            'primaryTikTokListing' => $this->primaryTikTokListingLabels($item, $linkListingLabels),
             'flash' => ['success' => session('success'), 'error' => session('error')],
         ]);
     }
@@ -1981,5 +1997,59 @@ class ItemsController extends Controller
         } catch (\Exception $e) {
             return ['Error: '.$e->getMessage(), []];
         }
+    }
+
+    /**
+     * @param  array<int, array{sku: ?string, name: ?string}>  $linkListingLabels
+     * @return array{sku: ?string, name: ?string}
+     */
+    private function primaryShopeeListingLabels(
+        Item $item,
+        array $linkListingLabels,
+        \App\Services\Shopee\ShopeeStockApiService $stockApi,
+    ): array {
+        $primaryLink = \App\Support\ItemMarketplaceLinkUi::shopeeRows(
+            $item->relationLoaded('marketplaceLinks') ? $item->marketplaceLinks : collect(),
+        )->first();
+
+        if ($primaryLink !== null) {
+            return \App\Support\ItemMarketplaceLinkListingLabels::forLink($primaryLink, $linkListingLabels);
+        }
+
+        $itemId = (int) $item->shopee_item_id;
+        $modelId = (int) ($item->shopee_model_id ?? 0);
+        if ($itemId <= 0 || $modelId <= 0 || ! $stockApi->isReady()) {
+            return ['sku' => null, 'name' => null];
+        }
+
+        $row = $stockApi->listingLabelsForPairs([
+            ['item_id' => $itemId, 'model_id' => $modelId],
+        ])[$itemId.':'.$modelId] ?? null;
+
+        return [
+            'sku' => is_array($row) ? ($row['marketplace_sku'] ?? null) : null,
+            'name' => is_array($row) ? ($row['marketplace_name'] ?? null) : null,
+        ];
+    }
+
+    /**
+     * @param  array<int, array{sku: ?string, name: ?string}>  $linkListingLabels
+     * @return array{sku: ?string, name: ?string}
+     */
+    private function primaryTikTokListingLabels(Item $item, array $linkListingLabels): array
+    {
+        $primaryLink = \App\Support\ItemMarketplaceLinkUi::tiktokRows(
+            $item->relationLoaded('marketplaceLinks') ? $item->marketplaceLinks : collect(),
+        )->first();
+
+        if ($primaryLink !== null) {
+            return \App\Support\ItemMarketplaceLinkListingLabels::forLink($primaryLink, $linkListingLabels);
+        }
+
+        if (! filled($item->tiktok_shop_product_id) || ! filled($item->tiktok_shop_sku_id)) {
+            return ['sku' => null, 'name' => null];
+        }
+
+        return ['sku' => null, 'name' => null];
     }
 }

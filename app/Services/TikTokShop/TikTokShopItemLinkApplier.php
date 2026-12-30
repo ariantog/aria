@@ -72,7 +72,17 @@ class TikTokShopItemLinkApplier
             return ['ok' => false, 'message' => $collision];
         }
 
-        $this->persistLinkOnly($item, $productId, $skuId);
+        $listingSku = null;
+        $listingName = null;
+        if ($skus !== []) {
+            $matched = $this->findSkuRow($skus, $productId, $skuId);
+            if ($matched !== null) {
+                $listingSku = (string) ($matched['seller_sku'] ?? '');
+                $listingName = (string) ($matched['product_name'] ?? '');
+            }
+        }
+
+        $this->persistLinkOnly($item, $productId, $skuId, $listingSku, $listingName);
         $this->refreshPostSellFlags($item);
 
         return ['ok' => true, 'tiktok_shop_sku_id' => $skuId];
@@ -133,12 +143,25 @@ class TikTokShopItemLinkApplier
         ]);
     }
 
-    private function persistLinkOnly(Item $item, string $productId, string $skuId): void
-    {
+    private function persistLinkOnly(
+        Item $item,
+        string $productId,
+        string $skuId,
+        ?string $marketplaceSellerSku = null,
+        ?string $marketplaceProductName = null,
+    ): void {
         $item->tiktok_shop_product_id = $productId;
         $item->tiktok_shop_sku_id = $skuId;
         $item->save();
 
-        $this->marketplaceLinkResolver->upsertTikTokLink($item, $productId, $skuId);
+        $this->marketplaceLinkResolver->upsertTikTokLink(
+            $item,
+            $productId,
+            $skuId,
+            null,
+            null,
+            $marketplaceSellerSku,
+            $marketplaceProductName,
+        );
     }
 }

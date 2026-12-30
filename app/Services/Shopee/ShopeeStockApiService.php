@@ -753,6 +753,64 @@ class ShopeeStockApiService
     }
 
     /**
+     * @param  list<array{item_id: int, model_id: int}>  $pairs
+     * @return array<string, array{marketplace_sku: ?string, marketplace_name: ?string}>
+     */
+    public function listingLabelsForPairs(array $pairs): array
+    {
+        $itemIds = [];
+        foreach ($pairs as $pair) {
+            $itemId = (int) ($pair['item_id'] ?? 0);
+            if ($itemId > 0) {
+                $itemIds[] = $itemId;
+            }
+        }
+
+        if ($itemIds === [] || ! $this->isReady()) {
+            return [];
+        }
+
+        $nameByItemId = [];
+        foreach ($this->itemSummariesForIds($itemIds) as $summary) {
+            $id = (int) ($summary['item_id'] ?? 0);
+            if ($id > 0) {
+                $nameByItemId[$id] = (string) ($summary['item_name'] ?? '');
+            }
+        }
+
+        $modelsByItem = $this->modelsByItemIds($itemIds);
+        $out = [];
+
+        foreach ($pairs as $pair) {
+            $itemId = (int) ($pair['item_id'] ?? 0);
+            $modelId = (int) ($pair['model_id'] ?? 0);
+            if ($itemId <= 0 || $modelId <= 0) {
+                continue;
+            }
+            $key = $itemId.':'.$modelId;
+            if (isset($out[$key])) {
+                continue;
+            }
+
+            $modelSku = '';
+            foreach ($modelsByItem[$itemId] ?? [] as $model) {
+                if ((int) ($model['model_id'] ?? 0) === $modelId) {
+                    $modelSku = (string) ($model['model_sku'] ?? '');
+                    break;
+                }
+            }
+
+            $name = trim($nameByItemId[$itemId] ?? '');
+            $out[$key] = [
+                'marketplace_sku' => $modelSku !== '' ? $modelSku : null,
+                'marketplace_name' => $name !== '' ? $name : null,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
      * @param  list<int>  $itemIds
      * @return list<array<string, mixed>>
      */
