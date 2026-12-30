@@ -11,12 +11,18 @@ use setasign\Fpdi\PdfParser\StreamReader;
 
 /**
  * Bulk AWB download with courier-aware batching and on-disk stored AWB PDFs.
+ *
+ * Same-courier selections are merged into one multi-page PDF per courier batch before
+ * the HTTP response (print once). Mixed couriers may still yield one merged PDF per
+ * courier, then a single download or a ZIP with one file per courier when merge across
+ * couriers is not possible.
  */
 class OmnichannelBulkAwbPdfDownloader
 {
     public function __construct(
         private readonly OmnichannelAwbPdfStorage $awbStorage,
         private readonly MarketplaceChannelOrderAwbCourierPartition $courierPartition,
+        private readonly ShopeeShippingDocumentService $awbPdfMerger,
     ) {}
 
     /**
@@ -79,10 +85,11 @@ class OmnichannelBulkAwbPdfDownloader
         $output = [];
         foreach ($courierBatches as $courierBatch) {
             if ($multiCourier) {
+                $batchPdfs = [];
                 foreach ($courierBatch as $orderRef) {
                     $stored = $this->awbStorage->readStoredIfPresent($channel, $orderRef);
                     if ($stored !== null) {
-                        $output[] = $stored;
+                        $batchPdfs[] = $stored;
 
                         continue;
                     }
@@ -92,8 +99,9 @@ class OmnichannelBulkAwbPdfDownloader
                         throw new \RuntimeException('Gagal mengunduh AWB untuk '.$orderRef.'.');
                     }
                     $this->awbStorage->store($channel, $orderRef, $pdf);
-                    $output[] = $pdf;
+                    $batchPdfs[] = $pdf;
                 }
+                $output = array_merge($output, $this->mergeCourierBatchPdfs($batchPdfs));
 
                 continue;
             }
@@ -111,9 +119,7 @@ class OmnichannelBulkAwbPdfDownloader
                     throw new \RuntimeException('Gagal mengunduh dokumen pengiriman — tidak ada PDF.');
                 }
                 $this->storeBatchPdfs($channel, $courierBatch, $pdfs, $downloadBatch);
-                foreach ($pdfs as $pdf) {
-                    $output[] = $pdf;
-                }
+                $output = array_merge($output, $this->mergeCourierBatchPdfs($pdfs));
 
                 continue;
             }
@@ -132,14 +138,12 @@ class OmnichannelBulkAwbPdfDownloader
                     $this->awbStorage->forget($channel, $orderRef);
                 }
                 $pdfs = $this->downloadDistinctPdfsPerOrder($channel, $courierBatch, $downloadBatch);
-                foreach ($pdfs as $pdf) {
-                    $output[] = $pdf;
-                }
+                $output = array_merge($output, $this->mergeCourierBatchPdfs($pdfs));
 
                 continue;
             }
 
-            $output = array_merge($output, $this->outputPdfsFromStoredBatch($storedByRef));
+            $output = array_merge($output, $this->mergeCourierBatchPdfs($this->outputPdfsFromStoredBatch($storedByRef)));
         }
 
         if ($output === []) {
@@ -394,7 +398,28 @@ class OmnichannelBulkAwbPdfDownloader
             return [$stored[0]];
         }
 
-        return $stored;
+        return array_values($stored);
+    }
+
+    /**
+     * @param  list<string>  $pdfs
+     * @return list<string> One multi-page PDF when merge succeeds; unchanged when already single
+     */
+    private function mergeCourierBatchPdfs(array $pdfs): array
+    {
+        $pdfs = array_values(array_filter($pdfs, static fn (string $pdf) => $pdf !== ''));
+        if (count($pdfs) <= 1) {
+            return $pdfs;
+        }
+
+        $merged = $this->awbPdfMerger->mergePdfBatchList($pdfs);
+        if (count($merged) === 1) {
+            return $merged;
+        }
+
+        throw new \RuntimeException(
+            'Gagal menggabungkan beberapa label AWB menjadi satu PDF. Coba unduh lagi atau pilih order lebih sedikit.',
+        );
     }
 
     /**

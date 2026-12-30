@@ -11,6 +11,7 @@ use App\Services\Marketplace\OmnichannelAwbPdfStorage;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\Shopee\Support\ShopeeAwbPortraitPdf;
 use Illuminate\Support\Facades\Http;
+use setasign\Fpdi\PdfParser\StreamReader;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
@@ -72,6 +73,13 @@ function bulkAwbTestPdf(string $label): string
     $pdf->Cell(80, 8, $label);
 
     return $pdf->Output('S');
+}
+
+function bulkAwbPdfPageCount(string $pdfBinary): int
+{
+    $reader = new ShopeeAwbPortraitPdf;
+
+    return (int) $reader->setSourceFile(StreamReader::createByString($pdfBinary));
 }
 
 function awbOrderDetailResponse(string $orderSn, string $orderStatus = 'PROCESSED', string $tracking = 'SPXAWB123'): array
@@ -1492,4 +1500,64 @@ it('bulk unduh re-fetches per order when same-courier stored awbs are duplicated
         fn ($pair) => str_contains($pair[0]->url(), '/api/v2/logistics/download_shipping_document'),
     );
     expect($downloadRequests->count())->toBeGreaterThanOrEqual(4);
+});
+
+it('bulk unduh merges eight same-courier spx instant orders into one multi-page pdf', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_stored_path')
+        || ! Schema::hasColumn('marketplace_channel_orders', 'shipping_agent')) {
+        $this->markTestSkipped('awb_stored_path and shipping_agent columns required');
+    }
+
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+
+    $user = User::factory()->create(['id' => 66]);
+    Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $orderSns = [
+        'SPX8-ORDER-001',
+        'SPX8-ORDER-002',
+        'SPX8-ORDER-003',
+        'SPX8-ORDER-004',
+        'SPX8-ORDER-005',
+        'SPX8-ORDER-006',
+        'SPX8-ORDER-007',
+        'SPX8-ORDER-008',
+    ];
+
+    $storage = app(OmnichannelAwbPdfStorage::class);
+
+    foreach ($orderSns as $orderSn) {
+        MarketplaceChannelOrder::query()->create([
+            'channel' => 'shopee',
+            'order_ref' => $orderSn,
+            'shop_ref' => '100',
+            'order_status' => 'READY_TO_SHIP',
+            'shipping_agent' => 'SPX Instant',
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+            'awb_document_ready_at' => now(),
+        ]);
+        $storage->store('shopee', $orderSn, bulkAwbTestPdf('AWB-'.$orderSn));
+    }
+
+    Http::fake();
+
+    $rows = array_map(
+        fn (string $sn) => ['channel' => 'shopee', 'order_ref' => $sn, 'shop_ref' => '100'],
+        $orderSns,
+    );
+
+    $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => $rows,
+    ]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/pdf');
+    expect($response->headers->get('content-type'))->not->toContain('zip');
+
+    $pdf = $response->streamedContent();
+    expect($pdf)->toStartWith('%PDF')
+        ->and(bulkAwbPdfPageCount($pdf))->toBeGreaterThanOrEqual(8);
+
+    Http::assertNothingSent();
 });

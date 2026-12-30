@@ -2763,6 +2763,7 @@ class OmnichannelOrdersController extends Controller
                     (string) $shopId,
                     $orderSns,
                     $pdfs,
+                    $shopeeAwb,
                 ));
             }
 
@@ -2780,6 +2781,7 @@ class OmnichannelOrdersController extends Controller
                     '',
                     $orderIds,
                     $pdfs,
+                    $shopeeAwb,
                 ));
             }
         } catch (\Throwable $e) {
@@ -3118,10 +3120,25 @@ class OmnichannelOrdersController extends Controller
      * @param  list<string>  $pdfs
      * @return array<string, string>
      */
-    private function awbArchiveEntriesForShopBatch(string $prefix, string $shopKey, array $orderRefs, array $pdfs): array
-    {
+    private function awbArchiveEntriesForShopBatch(
+        string $prefix,
+        string $shopKey,
+        array $orderRefs,
+        array $pdfs,
+        ShopeeShippingDocumentService $shopeeAwb,
+    ): array {
         if ($pdfs === []) {
             return [];
+        }
+
+        if (count($pdfs) > 1) {
+            $allPdf = array_all($pdfs, static fn (string $binary) => str_starts_with($binary, '%PDF'));
+            if ($allPdf) {
+                $merged = $shopeeAwb->mergePdfBatchList($pdfs);
+                if (count($merged) === 1) {
+                    $pdfs = $merged;
+                }
+            }
         }
 
         if (count($pdfs) === 1) {
