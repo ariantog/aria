@@ -281,6 +281,7 @@ class ItemsController extends Controller
             'hasShopeeStock' => $hasShopeeStock,
             'shopeeWarehouseStockUrl' => $shopeeWarehouseStockUrl,
             'linkListingLabels' => $linkListingEnricher->labelsForItem($item),
+            'canViewCost' => Gate::check(ReadonlyExport::getPermissions()['cost-view']),
         ]);
     }
 
