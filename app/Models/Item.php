@@ -104,6 +104,7 @@ class Item extends Model
             'create' => 'items-create',
             'edit' => 'items-edit',
             'delete' => 'items-delete',
+            'cost-view' => 'cost-view',
             'convert-legacy' => 'items-convert-legacy',
 
             // Asset Lancar

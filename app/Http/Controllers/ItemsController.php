@@ -8,7 +8,6 @@ use App\Http\Requests\StoreItemRequest;
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\ItemGroup;
-use App\Models\ReadonlyExport;
 use App\Models\Report;
 use App\Models\ShopeeStock;
 use App\Models\TikTokShop;
@@ -281,7 +280,7 @@ class ItemsController extends Controller
             'hasShopeeStock' => $hasShopeeStock,
             'shopeeWarehouseStockUrl' => $shopeeWarehouseStockUrl,
             'linkListingLabels' => $linkListingEnricher->labelsForItem($item),
-            'canViewCost' => Gate::check(ReadonlyExport::getPermissions()['cost-view']),
+            'canViewCost' => Gate::check(Item::getPermissions()['cost-view']),
         ]);
     }
 
@@ -1793,7 +1792,7 @@ class ItemsController extends Controller
             'edit_asset' => $u->can($p['asset-lancar-edit']),
             'delete' => $u->can($p['delete']),
             'delete_asset' => $u->can($p['asset-lancar-delete']),
-            'view_cost' => $u->can(ReadonlyExport::getPermissions()['cost-view']),
+            'view_cost' => $u->can($p['cost-view']),
         ];
     }
 
