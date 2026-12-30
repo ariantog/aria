@@ -13,7 +13,7 @@
         <h3 class="text-lg font-semibold text-gray-900">SKU matrix</h3>
         <p class="mt-1 text-sm text-gray-500">
             One row per size (including <span class="font-mono">AS</span> all-size). Parent description/NB are reference only —
-            each SKU stores its own text. Numeric <strong>Apply</strong> overwrites; Description/NB <strong>Apply</strong> fills blank cells only.
+            each SKU stores its own text. Matrix header <strong>Apply</strong> overwrites every size row (saved SKUs and new draft rows).
         </p>
         @if(($parentDescription ?? '') !== '' || ($parentDescription2 ?? '') !== '')
         <p class="mt-2 text-xs text-gray-600">
@@ -73,7 +73,7 @@
                             <span class="text-xs font-semibold uppercase tracking-wide text-gray-500">Description</span>
                             <div class="flex items-start gap-1">
                                 <textarea rows="2" x-model="mass.description" data-testid="colorway-mass-description"
-                                          placeholder="Fill blanks"
+                                          placeholder="Apply to all sizes"
                                           class="min-w-[12rem] flex-1 resize-y rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500"></textarea>
                                 <button type="button" @click="applyMassFillBlank('description')" data-testid="colorway-mass-description-apply"
                                         class="shrink-0 rounded-md border border-gray-300 bg-gray-50 px-2 py-1 text-xs font-semibold uppercase text-gray-700 hover:bg-gray-100">
@@ -87,7 +87,7 @@
                             <span class="text-xs font-semibold uppercase tracking-wide text-gray-500">NB</span>
                             <div class="flex items-start gap-1">
                                 <textarea rows="2" x-model="mass.description2" data-testid="colorway-mass-description2"
-                                          placeholder="Fill blanks"
+                                          placeholder="Apply to all sizes"
                                           class="min-w-[8rem] flex-1 resize-y rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500"></textarea>
                                 <button type="button" @click="applyMassFillBlank('description2')" data-testid="colorway-mass-description2-apply"
                                         class="shrink-0 rounded-md border border-gray-300 bg-gray-50 px-2 py-1 text-xs font-semibold uppercase text-gray-700 hover:bg-gray-100">

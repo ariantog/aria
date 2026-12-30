@@ -247,7 +247,8 @@ test('colorway edit page renders with size matrix and preview', function () {
         ->and($html)->not->toContain("return confirm('Save this colorway")
         ->and($html)->not->toContain('id="colorwayApplyPricingForm"')
         ->and($html)->toContain('<textarea rows="2" x-model="mass.description"')
-        ->and($html)->toContain('<textarea rows="2" x-model="mass.description2"');
+        ->and($html)->toContain('<textarea rows="2" x-model="mass.description2"')
+        ->and($html)->toContain("el.dispatchEvent(new Event('input', { bubbles: true }))", false);
 });
 
 test('colorway matrix prefills description from group when item column is empty', function () {

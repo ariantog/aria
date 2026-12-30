@@ -280,15 +280,14 @@ function colorwayForm(config) {
         },
 
         applyMassFillBlank(field) {
-            const raw = String(this.mass[field] ?? '').trim();
-            if (raw === '') {
+            const raw = String(this.mass[field] ?? '');
+            if (raw.trim() === '') {
                 return;
             }
 
-            this.$root.querySelectorAll('[data-mass-text="' + field + '"]').forEach((el) => {
-                if (String(el.value ?? '').trim() === '') {
-                    el.value = raw;
-                }
+            this.$el.querySelectorAll('[data-mass-text="' + field + '"]').forEach((el) => {
+                el.value = raw;
+                el.dispatchEvent(new Event('input', { bubbles: true }));
             });
         },
 
