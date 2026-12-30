@@ -1,4 +1,5 @@
 @php
+    use App\Support\ItemMarketplaceLinkListingLabels;
     use App\Support\ItemMarketplaceLinkUi;
 
     $channel = strtolower((string) ($channel ?? ''));
@@ -22,6 +23,7 @@
     $allLinks = $item->relationLoaded('marketplaceLinks')
         ? $item->marketplaceLinks
         : collect();
+    $linkListingLabels = $linkListingLabels ?? [];
 
     require resource_path('views/partials/form-control-class-vars.php');
 @endphp
@@ -49,6 +51,8 @@
                         <thead class="border-b border-gray-100 text-[10px] uppercase tracking-wide text-gray-500">
                             <tr>
                                 <th class="py-2 pr-3 font-medium">IDs</th>
+                                <th class="py-2 pr-3 font-medium">SKU marketplace</th>
+                                <th class="py-2 pr-3 font-medium">Nama produk</th>
                                 <th class="py-2 pr-3 font-medium">Label</th>
                                 <th class="py-2 pr-3 font-medium"></th>
                             </tr>
@@ -62,6 +66,7 @@
                                             <span class="ml-1 rounded bg-orange-50 px-1.5 py-0.5 text-[10px] text-orange-800">utama</span>
                                         @endif
                                     </td>
+                                    @include('items.partials.marketplace-link-listing-cells', ['link' => $link, 'linkListingLabels' => $linkListingLabels])
                                     <td class="py-2 pr-3">{{ $link->label ?: '—' }}</td>
                                     <td class="py-2 pr-3 text-right">
                                         @if($canManageMultiLinks)
@@ -143,7 +148,9 @@
                     <table class="min-w-full text-left text-xs text-gray-700">
                         <thead class="border-b border-gray-100 text-[10px] uppercase tracking-wide text-gray-500">
                             <tr>
-                                <th class="py-2 pr-3 font-medium">Product / SKU</th>
+                                <th class="py-2 pr-3 font-medium">Product / SKU ID</th>
+                                <th class="py-2 pr-3 font-medium">SKU marketplace</th>
+                                <th class="py-2 pr-3 font-medium">Nama produk</th>
                                 <th class="py-2 pr-3 font-medium">Label</th>
                                 <th class="py-2 pr-3 font-medium"></th>
                             </tr>
@@ -157,6 +164,7 @@
                                             <span class="ml-1 rounded bg-violet-50 px-1.5 py-0.5 text-[10px] text-violet-800">utama</span>
                                         @endif
                                     </td>
+                                    @include('items.partials.marketplace-link-listing-cells', ['link' => $link, 'linkListingLabels' => $linkListingLabels])
                                     <td class="py-2 pr-3">{{ $link->label ?: '—' }}</td>
                                     <td class="py-2 pr-3 text-right">
                                         @if($canManageMultiLinks)

@@ -75,7 +75,21 @@ class ShopeeItemLinkApplier
             return ['ok' => false, 'message' => $collision];
         }
 
-        $this->persistLinkOnly($item, $shopeeItemId, $storedModelId);
+        $listingSku = null;
+        $listingName = null;
+        $resolvedModelId = (int) ($storedModelId ?? 0);
+        if ($resolvedModelId > 0 && $this->stockApi->isReady()) {
+            $labelRow = $this->stockApi->listingLabelsForPairs([
+                ['item_id' => $shopeeItemId, 'model_id' => $resolvedModelId],
+            ]);
+            $merged = $labelRow[$shopeeItemId.':'.$resolvedModelId] ?? null;
+            if (is_array($merged)) {
+                $listingSku = $merged['marketplace_sku'] ?? null;
+                $listingName = $merged['marketplace_name'] ?? null;
+            }
+        }
+
+        $this->persistLinkOnly($item, $shopeeItemId, $storedModelId, $listingSku, $listingName);
         $this->refreshPostSellFlags($item);
 
         return ['ok' => true, 'shopee_model_id' => $storedModelId];
@@ -89,15 +103,28 @@ class ShopeeItemLinkApplier
         ]);
     }
 
-    private function persistLinkOnly(Item $item, int $shopeeItemId, ?int $shopeeModelId): void
-    {
+    private function persistLinkOnly(
+        Item $item,
+        int $shopeeItemId,
+        ?int $shopeeModelId,
+        ?string $marketplaceSellerSku = null,
+        ?string $marketplaceProductName = null,
+    ): void {
         $item->shopee_item_id = $shopeeItemId;
         $item->shopee_model_id = $shopeeModelId;
         $item->save();
 
         $modelId = (int) ($shopeeModelId ?? 0);
         if ($modelId > 0) {
-            $this->marketplaceLinkResolver->upsertShopeeLink($item, $shopeeItemId, $modelId);
+            $this->marketplaceLinkResolver->upsertShopeeLink(
+                $item,
+                $shopeeItemId,
+                $modelId,
+                null,
+                null,
+                $marketplaceSellerSku,
+                $marketplaceProductName,
+            );
         }
     }
 }

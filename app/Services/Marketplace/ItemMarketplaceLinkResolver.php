@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\Item;
 use App\Models\ItemMarketplaceLink;
+use App\Support\ItemMarketplaceLinkListingLabels;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -143,6 +144,8 @@ class ItemMarketplaceLinkResolver
         int $shopeeModelId,
         ?string $shopRef = null,
         ?string $label = null,
+        ?string $marketplaceSellerSku = null,
+        ?string $marketplaceProductName = null,
     ): void {
         if (! $this->tableReady() || $shopeeItemId <= 0 || $shopeeModelId <= 0) {
             return;
@@ -158,6 +161,7 @@ class ItemMarketplaceLinkResolver
             $trimmed = trim($label);
             $values['label'] = $trimmed === '' ? null : mb_substr($trimmed, 0, 128);
         }
+        $this->applyListingLabelsToValues($values, $marketplaceSellerSku, $marketplaceProductName);
 
         $existing = ItemMarketplaceLink::query()
             ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
@@ -192,6 +196,8 @@ class ItemMarketplaceLinkResolver
         string $skuId,
         ?string $shopRef = null,
         ?string $label = null,
+        ?string $marketplaceSellerSku = null,
+        ?string $marketplaceProductName = null,
     ): void {
         $productId = trim($productId);
         $skuId = trim($skuId);
@@ -209,6 +215,7 @@ class ItemMarketplaceLinkResolver
             $trimmed = trim($label);
             $values['label'] = $trimmed === '' ? null : mb_substr($trimmed, 0, 128);
         }
+        $this->applyListingLabelsToValues($values, $marketplaceSellerSku, $marketplaceProductName);
 
         $existing = ItemMarketplaceLink::query()
             ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
@@ -235,6 +242,27 @@ class ItemMarketplaceLinkResolver
         $values['tiktok_shop_sku_id'] = $skuId;
 
         ItemMarketplaceLink::query()->create($values);
+    }
+
+    /**
+     * @param  array<string, mixed>  $values
+     */
+    private function applyListingLabelsToValues(array &$values, ?string $marketplaceSellerSku, ?string $marketplaceProductName): void
+    {
+        if (! Schema::hasTable('item_marketplace_links')
+            || ! Schema::hasColumn('item_marketplace_links', 'marketplace_seller_sku')) {
+            return;
+        }
+
+        $sku = ItemMarketplaceLinkListingLabels::normalizeSku($marketplaceSellerSku);
+        $name = ItemMarketplaceLinkListingLabels::normalizeName($marketplaceProductName);
+
+        if ($sku !== null) {
+            $values['marketplace_seller_sku'] = mb_substr($sku, 0, 128);
+        }
+        if ($name !== null) {
+            $values['marketplace_product_name'] = $name;
+        }
     }
 
     public function shopeePairOwnedByOtherItemId(int $excludeItemId, int $shopeeItemId, int $shopeeModelId, ?string $shopRef = null): ?int

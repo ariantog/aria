@@ -1,4 +1,5 @@
 @php
+    use App\Support\ItemMarketplaceLinkListingLabels;
     use App\Support\ItemMarketplaceLinkUi;
 
     $shopeePerms = \App\Models\ShopeeStock::getPermissions();
@@ -45,6 +46,14 @@
 
     $primaryShopeeLinkId = $shopeeLinks->first()?->id;
     $primaryTiktokLinkId = $tiktokLinks->first()?->id;
+    $linkListingLabels = $linkListingLabels ?? [];
+
+    $primaryShopeeListing = $shopeeLinks->isNotEmpty()
+        ? ItemMarketplaceLinkListingLabels::forLink($shopeeLinks->first(), $linkListingLabels)
+        : ['sku' => null, 'name' => null];
+    $primaryTiktokListing = $tiktokLinks->isNotEmpty()
+        ? ItemMarketplaceLinkListingLabels::forLink($tiktokLinks->first(), $linkListingLabels)
+        : ['sku' => null, 'name' => null];
 
     require resource_path('views/partials/form-control-class-vars.php');
 @endphp
@@ -96,6 +105,13 @@
                                 {{ $item->shopee_item_id }}@if((int) ($item->shopee_model_id ?? 0) > 0)/{{ $item->shopee_model_id }}@endif
                             </span>
                             <span class="ml-1 text-[10px] uppercase text-gray-500">utama</span>
+                            <span class="mt-1 block text-xs text-gray-700" data-testid="item-marketplace-shopee-primary-listing">
+                                <span class="text-gray-500">SKU marketplace:</span>
+                                <span class="font-mono">{{ $primaryShopeeListing['sku'] ?: '—' }}</span>
+                                <span class="mx-1 text-gray-300">·</span>
+                                <span class="text-gray-500">Nama:</span>
+                                {{ $primaryShopeeListing['name'] ?: '—' }}
+                            </span>
                         @else
                             <span class="text-gray-500" data-testid="item-marketplace-shopee-unlinked">Not linked</span>
                         @endif
@@ -123,6 +139,8 @@
                         <thead class="border-b border-gray-100 text-[10px] uppercase tracking-wide text-gray-500">
                             <tr>
                                 <th class="py-2 pr-3 font-medium">IDs</th>
+                                <th class="py-2 pr-3 font-medium">SKU marketplace</th>
+                                <th class="py-2 pr-3 font-medium">Nama produk</th>
                                 <th class="py-2 pr-3 font-medium">Label</th>
                                 <th class="py-2 pr-3 font-medium"></th>
                             </tr>
@@ -136,6 +154,7 @@
                                             <span class="ml-1 rounded bg-orange-50 px-1.5 py-0.5 text-[10px] text-orange-800">utama</span>
                                         @endif
                                     </td>
+                                    @include('items.partials.marketplace-link-listing-cells', ['link' => $link, 'linkListingLabels' => $linkListingLabels])
                                     <td class="py-2 pr-3">{{ $link->label ?: '—' }}</td>
                                     <td class="py-2 pr-3 text-right">
                                         @if($canManageMultiLinks)
@@ -200,6 +219,13 @@
                                 {{ $item->tiktok_shop_product_id }}@if(filled($item->tiktok_shop_sku_id))<span class="text-gray-500"> / </span>{{ $item->tiktok_shop_sku_id }}@endif
                             </span>
                             <span class="ml-1 text-[10px] uppercase text-gray-500">utama</span>
+                            <span class="mt-1 block text-xs text-gray-700" data-testid="item-marketplace-tiktok-primary-listing">
+                                <span class="text-gray-500">SKU marketplace:</span>
+                                <span class="font-mono">{{ $primaryTiktokListing['sku'] ?: '—' }}</span>
+                                <span class="mx-1 text-gray-300">·</span>
+                                <span class="text-gray-500">Nama:</span>
+                                {{ $primaryTiktokListing['name'] ?: '—' }}
+                            </span>
                         @else
                             <span class="text-gray-500" data-testid="item-marketplace-tiktok-unlinked">Not linked</span>
                         @endif
@@ -226,7 +252,9 @@
                     <table class="min-w-full text-left text-xs text-gray-700">
                         <thead class="border-b border-gray-100 text-[10px] uppercase tracking-wide text-gray-500">
                             <tr>
-                                <th class="py-2 pr-3 font-medium">Product / SKU</th>
+                                <th class="py-2 pr-3 font-medium">Product / SKU ID</th>
+                                <th class="py-2 pr-3 font-medium">SKU marketplace</th>
+                                <th class="py-2 pr-3 font-medium">Nama produk</th>
                                 <th class="py-2 pr-3 font-medium">Label</th>
                                 <th class="py-2 pr-3 font-medium"></th>
                             </tr>
@@ -240,6 +268,7 @@
                                             <span class="ml-1 rounded bg-violet-50 px-1.5 py-0.5 text-[10px] text-violet-800">utama</span>
                                         @endif
                                     </td>
+                                    @include('items.partials.marketplace-link-listing-cells', ['link' => $link, 'linkListingLabels' => $linkListingLabels])
                                     <td class="py-2 pr-3">{{ $link->label ?: '—' }}</td>
                                     <td class="py-2 pr-3 text-right">
                                         @if($canManageMultiLinks)

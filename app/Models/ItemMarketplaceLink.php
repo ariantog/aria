@@ -20,6 +20,8 @@ class ItemMarketplaceLink extends Model
         'tiktok_shop_sku_id',
         'item_id',
         'label',
+        'marketplace_seller_sku',
+        'marketplace_product_name',
         'link_type',
     ];
 
