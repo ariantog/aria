@@ -285,7 +285,7 @@ function colorwayForm(config) {
                 return;
             }
 
-            this.$el.querySelectorAll('[data-mass-text="' + field + '"]').forEach((el) => {
+            this.$root.querySelectorAll('[data-mass-text="' + field + '"]').forEach((el) => {
                 el.value = raw;
                 el.dispatchEvent(new Event('input', { bubbles: true }));
             });
