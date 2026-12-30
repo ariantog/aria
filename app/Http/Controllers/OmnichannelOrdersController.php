@@ -2758,11 +2758,12 @@ class OmnichannelOrdersController extends Controller
                     $orderSns,
                     assumeDocumentsPrepared: true,
                 );
-                $batchIndex = 0;
-                foreach ($pdfs as $pdfBinary) {
-                    $suffix = count($pdfs) > 1 ? '-batch-'.(++$batchIndex) : '';
-                    $files['shopee-shop-'.$shopId.$suffix.'.pdf'] = $pdfBinary;
-                }
+                $files = array_merge($files, $this->awbArchiveEntriesForShopBatch(
+                    'shopee',
+                    (string) $shopId,
+                    $orderSns,
+                    $pdfs,
+                ));
             }
 
             foreach ($allowedTiktok['by_cipher'] as $shopCipher => $orderIds) {
@@ -2774,13 +2775,12 @@ class OmnichannelOrdersController extends Controller
                     assumeDocumentsPrepared: true,
                 );
                 $safeCipher = preg_replace('/[^a-zA-Z0-9_-]+/', '_', (string) $shopCipher) ?: 'shop';
-                $batchIndex = 0;
-                foreach ($pdfs as $pdfBinary) {
-                    $orderId = $orderIds[$batchIndex] ?? ($batchIndex + 1);
-                    $suffix = count($pdfs) > 1 ? '-'.$orderId : '';
-                    $files['tiktok-'.$safeCipher.$suffix.'.pdf'] = $pdfBinary;
-                    $batchIndex++;
-                }
+                $files = array_merge($files, $this->awbArchiveEntriesForShopBatch(
+                    'tiktok-'.$safeCipher,
+                    '',
+                    $orderIds,
+                    $pdfs,
+                ));
             }
         } catch (\Throwable $e) {
             $message = $e->getMessage();
@@ -3111,6 +3111,42 @@ class OmnichannelOrdersController extends Controller
             'by_shop' => $byShop,
             'order_refs' => array_values(array_unique($remainingRefs)),
         ];
+    }
+
+    /**
+     * @param  list<string>  $orderRefs
+     * @param  list<string>  $pdfs
+     * @return array<string, string>
+     */
+    private function awbArchiveEntriesForShopBatch(string $prefix, string $shopKey, array $orderRefs, array $pdfs): array
+    {
+        if ($pdfs === []) {
+            return [];
+        }
+
+        if (count($pdfs) === 1) {
+            $filename = $shopKey !== ''
+                ? $prefix.'-shop-'.$shopKey.'.pdf'
+                : $prefix.'.pdf';
+
+            return [$filename => $pdfs[0]];
+        }
+
+        $entries = [];
+        foreach ($pdfs as $index => $pdfBinary) {
+            $orderRef = $orderRefs[$index] ?? null;
+            if (is_string($orderRef) && $orderRef !== '') {
+                $safeRef = preg_replace('/[^a-zA-Z0-9_-]+/', '_', $orderRef) ?: 'order';
+                $filename = $prefix.'-'.$safeRef.'.pdf';
+            } else {
+                $filename = $shopKey !== ''
+                    ? $prefix.'-shop-'.$shopKey.'-batch-'.($index + 1).'.pdf'
+                    : $prefix.'-batch-'.($index + 1).'.pdf';
+            }
+            $entries[$filename] = $pdfBinary;
+        }
+
+        return $entries;
     }
 
     /**

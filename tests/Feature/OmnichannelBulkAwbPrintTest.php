@@ -1094,6 +1094,50 @@ it('calls ship_order before create for processed orders without tracking', funct
     });
 });
 
+it('bulk unduh xhr returns one application pdf for multi-select stored offline', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_stored_path')) {
+        $this->markTestSkipped('awb_stored_path column required');
+    }
+
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+
+    $user = User::factory()->create(['id' => 65]);
+    Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $orderSns = ['XHR-BULK-001', 'XHR-BULK-002'];
+    $storage = app(OmnichannelAwbPdfStorage::class);
+
+    foreach ($orderSns as $orderSn) {
+        MarketplaceChannelOrder::query()->create([
+            'channel' => 'shopee',
+            'order_ref' => $orderSn,
+            'shop_ref' => '100',
+            'order_status' => 'READY_TO_SHIP',
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+            'awb_document_ready_at' => now(),
+        ]);
+        $storage->store('shopee', $orderSn, bulkAwbTestPdf('AWB-'.$orderSn));
+    }
+
+    Http::fake();
+
+    $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => [
+            ['channel' => 'shopee', 'order_ref' => $orderSns[0], 'shop_ref' => '100'],
+            ['channel' => 'shopee', 'order_ref' => $orderSns[1], 'shop_ref' => '100'],
+        ],
+    ], [
+        'X-Requested-With' => 'XMLHttpRequest',
+        'Accept' => 'application/pdf, application/zip',
+    ]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/pdf');
+    expect($response->streamedContent())->toStartWith('%PDF');
+    expect($response->headers->get('content-disposition'))->toContain('.pdf');
+});
+
 it('bulk unduh returns all same-courier orders when awb pdfs are already stored offline', function () {
     if (! Schema::hasColumn('marketplace_channel_orders', 'awb_stored_path')) {
         $this->markTestSkipped('awb_stored_path column required');

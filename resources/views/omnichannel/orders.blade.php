@@ -266,7 +266,33 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
              }, 120000);
              form.submit();
          },
-         submitAwbDownload(e) {
+         parseContentDispositionFilename(disposition) {
+             if (!disposition) {
+                 return null;
+             }
+             const utfMatch = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+             if (utfMatch && utfMatch[1]) {
+                 try {
+                     return decodeURIComponent(utfMatch[1].trim());
+                 } catch (e) {
+                     return utfMatch[1].trim();
+                 }
+             }
+             const plainMatch = /filename="?([^";\n]+)"?/i.exec(disposition);
+             return plainMatch && plainMatch[1] ? plainMatch[1].trim() : null;
+         },
+         triggerBlobDownload(blob, filename) {
+             const url = URL.createObjectURL(blob);
+             const link = document.createElement('a');
+             link.href = url;
+             link.download = filename;
+             link.rel = 'noopener';
+             document.body.appendChild(link);
+             link.click();
+             link.remove();
+             window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+         },
+         async submitAwbDownload(e) {
              e.preventDefault();
              const form = this.$refs.awbDownloadForm;
              const downloadable = (row) => this.rowAwbDownloadable(row);
@@ -283,8 +309,48 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                  }
              }
              this.awbPrinting = true;
-             form.submit();
-             window.setTimeout(() => { this.awbPrinting = false; }, 15000);
+             try {
+                 const res = await fetch(form.action, {
+                     method: 'POST',
+                     body: new FormData(form),
+                     headers: {
+                         'X-Requested-With': 'XMLHttpRequest',
+                         'Accept': 'application/pdf, application/zip, application/octet-stream',
+                     },
+                     credentials: 'same-origin',
+                     redirect: 'manual',
+                 });
+                 if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+                     const location = res.headers.get('Location');
+                     window.location.href = location || window.location.href;
+                     return;
+                 }
+                 const contentType = (res.headers.get('content-type') || '').toLowerCase();
+                 const isFile = res.ok && (
+                     contentType.includes('application/pdf')
+                     || contentType.includes('application/zip')
+                     || contentType.includes('application/octet-stream')
+                 );
+                 if (isFile) {
+                     const blob = await res.blob();
+                     let filename = this.parseContentDispositionFilename(res.headers.get('content-disposition'));
+                     if (!filename) {
+                         filename = contentType.includes('zip') ? 'omnichannel-awb.zip' : 'omnichannel-awb.pdf';
+                     }
+                     this.triggerBlobDownload(blob, filename);
+                     window.location.reload();
+                     return;
+                 }
+                 if (!res.ok) {
+                     alert('Gagal mengunduh AWB. Coba lagi atau pilih lebih sedikit order.');
+                     this.awbPrinting = false;
+                     return;
+                 }
+                 window.location.reload();
+             } catch (err) {
+                 alert('Gagal mengunduh AWB. Coba lagi atau pilih lebih sedikit order.');
+                 this.awbPrinting = false;
+             }
          },
          submitMarkAwbReady(e) {
              e.preventDefault();
