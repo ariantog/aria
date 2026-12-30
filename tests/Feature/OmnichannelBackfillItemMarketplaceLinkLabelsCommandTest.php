@@ -79,6 +79,64 @@ it('backfills missing shopee labels from api', function () {
         ->and($link->marketplace_product_name)->toBe('Shopee Product Title');
 });
 
+it('respects start-from-id and skips lower eligible link ids', function () {
+    $itemLow = Item::factory()->create(['code' => 'START-LOW']);
+    $itemHigh = Item::factory()->create(['code' => 'START-HIGH']);
+
+    $linkLow = ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => 81001,
+        'shopee_model_id' => 82001,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $itemLow->id,
+        'marketplace_seller_sku' => null,
+        'marketplace_product_name' => null,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    $linkHigh = ItemMarketplaceLink::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'shop_ref' => '',
+        'shopee_item_id' => 81002,
+        'shopee_model_id' => 82002,
+        'tiktok_shop_product_id' => '',
+        'tiktok_shop_sku_id' => '',
+        'item_id' => (int) $itemHigh->id,
+        'marketplace_seller_sku' => null,
+        'marketplace_product_name' => null,
+        'link_type' => ItemMarketplaceLink::LINK_TYPE_SIMPLE,
+    ]);
+
+    expect((int) $linkHigh->id)->toBeGreaterThan((int) $linkLow->id);
+
+    $this->mock(ShopeeStockApiService::class, function (MockInterface $mock) {
+        $mock->shouldReceive('isReady')->andReturn(true);
+        $mock->shouldReceive('listingLabelsForPairs')
+            ->once()
+            ->with([['item_id' => 81002, 'model_id' => 82002]])
+            ->andReturn([
+                '81002:82002' => [
+                    'marketplace_sku' => 'HIGH-SKU',
+                    'marketplace_name' => 'High Link Title',
+                ],
+            ]);
+    });
+
+    $this->artisan('omnichannel:backfill-item-marketplace-link-labels', [
+        '--start-from-id' => (string) $linkHigh->id,
+    ])->assertSuccessful();
+
+    $linkLow->refresh();
+    $linkHigh->refresh();
+
+    expect($linkLow->marketplace_seller_sku)->toBeNull()
+        ->and($linkLow->marketplace_product_name)->toBeNull()
+        ->and($linkHigh->marketplace_seller_sku)->toBe('HIGH-SKU')
+        ->and($linkHigh->marketplace_product_name)->toBe('High Link Title');
+});
+
 it('fills only missing tiktok field and respects dry-run', function () {
     $item = Item::factory()->create(['code' => 'TT-BF-1']);
 
