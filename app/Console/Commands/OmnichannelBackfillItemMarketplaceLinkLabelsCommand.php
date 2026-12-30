@@ -14,6 +14,7 @@ class OmnichannelBackfillItemMarketplaceLinkLabelsCommand extends Command
 {
     protected $signature = 'omnichannel:backfill-item-marketplace-link-labels
                             {--item-id= : Hanya baris link untuk item Aria ini}
+                            {--start-from-id= : Mulai dari link id ini ke atas (lanjutkan backfill, lewati id lebih rendah)}
                             {--limit=0 : Batas jumlah baris diproses (0 = tanpa batas)}
                             {--chunk=100 : Baris per batch query}
                             {--dry-run : Tampilkan rencana tanpa menulis DB}';
@@ -30,6 +31,8 @@ class OmnichannelBackfillItemMarketplaceLinkLabelsCommand extends Command
 
         $itemId = $this->option('item-id');
         $itemId = $itemId !== null && $itemId !== '' ? (int) $itemId : null;
+        $startFromId = $this->option('start-from-id');
+        $startFromId = $startFromId !== null && $startFromId !== '' ? max(1, (int) $startFromId) : null;
         $limit = max(0, (int) $this->option('limit'));
         $chunk = max(1, (int) $this->option('chunk'));
         $dryRun = (bool) $this->option('dry-run');
@@ -42,7 +45,11 @@ class OmnichannelBackfillItemMarketplaceLinkLabelsCommand extends Command
         $this->line('Baris channel lain / Jubelio ID-only: dilewati (tidak ada enrich API).');
         $this->line('Lewati baris yang sudah punya SKU dan nama marketplace terisi.');
 
-        $query = $backfill->eligibleQuery($itemId);
+        if ($startFromId !== null) {
+            $this->line(sprintf('Hanya link dengan id >= %d.', $startFromId));
+        }
+
+        $query = $backfill->eligibleQuery($itemId, $startFromId);
 
         $processed = 0;
         $totals = ['updated' => 0, 'api_miss' => 0, 'skipped_channel' => 0];

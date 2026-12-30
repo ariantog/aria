@@ -40,7 +40,7 @@ class ItemMarketplaceLinkLabelBackfillService
     /**
      * Linked rows missing seller SKU and/or product title (skip when both stored).
      */
-    public function eligibleQuery(?int $itemId = null): Builder
+    public function eligibleQuery(?int $itemId = null, ?int $startFromId = null): Builder
     {
         $query = ItemMarketplaceLink::query()
             ->where('item_id', '>', 0)
@@ -54,6 +54,10 @@ class ItemMarketplaceLinkLabelBackfillService
 
         if ($itemId !== null && $itemId > 0) {
             $query->where('item_id', $itemId);
+        }
+
+        if ($startFromId !== null && $startFromId > 0) {
+            $query->where('id', '>=', $startFromId);
         }
 
         return $query;
