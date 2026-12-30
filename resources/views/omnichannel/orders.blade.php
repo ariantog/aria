@@ -318,7 +318,13 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                          'Accept': 'application/pdf, application/zip, application/octet-stream',
                      },
                      credentials: 'same-origin',
+                     redirect: 'manual',
                  });
+                 if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+                     const location = res.headers.get('Location');
+                     window.location.href = location || window.location.href;
+                     return;
+                 }
                  const contentType = (res.headers.get('content-type') || '').toLowerCase();
                  const isFile = res.ok && (
                      contentType.includes('application/pdf')
@@ -333,6 +339,11 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
                      }
                      this.triggerBlobDownload(blob, filename);
                      window.location.reload();
+                     return;
+                 }
+                 if (!res.ok) {
+                     alert('Gagal mengunduh AWB. Coba lagi atau pilih lebih sedikit order.');
+                     this.awbPrinting = false;
                      return;
                  }
                  window.location.reload();
