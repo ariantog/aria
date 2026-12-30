@@ -10,143 +10,51 @@ use Illuminate\Support\Facades\Log;
 use setasign\Fpdi\PdfParser\StreamReader;
 
 /**
- * Bulk AWB download with courier-aware batching and on-disk stored AWB PDFs.
+ * Offline AWB storage (Minta prefetch) and Unduh merge — Unduh does not call marketplace batch download APIs.
  */
 class OmnichannelBulkAwbPdfDownloader
 {
     public function __construct(
         private readonly OmnichannelAwbPdfStorage $awbStorage,
         private readonly MarketplaceChannelOrderAwbCourierPartition $courierPartition,
+        private readonly ShopeeShippingDocumentService $awbPdfMerger,
     ) {}
 
     /**
-     * @param  list<string>  $orderSns
-     * @return list<string> PDF binaries to stream (one per courier batch or per-order when couriers differ)
+     * Unduh AWB: load stored PDFs for the selected rows (selection order) and merge into one file.
+     *
+     * @param  list<array{channel: string, order_ref: string}>  $orderedRows
      */
-    public function downloadShopeePdfsForShop(
-        ShopeeShippingDocumentService $shopeeAwb,
-        int $shopId,
-        array $orderSns,
-        bool $assumeDocumentsPrepared = true,
-    ): array {
-        return $this->downloadChannelPdfsForShop(
-            $this->courierPartition->shopeeChannel(),
-            $orderSns,
-            function (array $refs) use ($shopeeAwb, $shopId, $assumeDocumentsPrepared): array {
-                return $shopeeAwb->downloadPdfBatchesForShop($shopId, $refs, $assumeDocumentsPrepared);
-            },
-        );
-    }
-
-    /**
-     * @param  list<string>  $orderIds
-     * @return list<string>
-     */
-    public function downloadTikTokPdfsForShop(
-        TikTokShopShippingDocumentService $tiktokAwb,
-        string $shopCipher,
-        array $orderIds,
-        bool $assumeDocumentsPrepared = true,
-    ): array {
-        return $this->downloadChannelPdfsForShop(
-            $this->courierPartition->tiktokChannel(),
-            $orderIds,
-            function (array $refs) use ($tiktokAwb, $shopCipher, $assumeDocumentsPrepared): array {
-                return $tiktokAwb->downloadPdfBatchesForShop($shopCipher, $refs, $assumeDocumentsPrepared);
-            },
-        );
-    }
-
-    /**
-     * @param  list<string>  $orderRefs
-     * @param  callable(list<string>): list<string>  $downloadBatch
-     * @return list<string>
-     */
-    private function downloadChannelPdfsForShop(string $channel, array $orderRefs, callable $downloadBatch): array
+    public function mergedStoredPdfsForUnduh(array $orderedRows): string
     {
-        $orderRefs = array_values(array_unique(array_map(
-            static fn ($ref) => trim((string) $ref),
-            $orderRefs,
-        )));
-        $orderRefs = array_values(array_filter($orderRefs, static fn ($ref) => $ref !== ''));
-        if ($orderRefs === []) {
-            return [];
-        }
-
-        $courierBatches = $this->courierPartition->partitionOrderRefs($channel, $orderRefs);
-        $multiCourier = count($courierBatches) > 1;
-
-        $output = [];
-        foreach ($courierBatches as $courierBatch) {
-            if ($multiCourier) {
-                foreach ($courierBatch as $orderRef) {
-                    $stored = $this->awbStorage->readStoredIfPresent($channel, $orderRef);
-                    if ($stored !== null) {
-                        $output[] = $stored;
-
-                        continue;
-                    }
-                    $pdfs = $downloadBatch([$orderRef]);
-                    $pdf = $pdfs[0] ?? null;
-                    if ($pdf === null || $pdf === '') {
-                        throw new \RuntimeException('Gagal mengunduh AWB untuk '.$orderRef.'.');
-                    }
-                    $this->awbStorage->store($channel, $orderRef, $pdf);
-                    $output[] = $pdf;
-                }
-
+        $pdfs = [];
+        foreach ($orderedRows as $row) {
+            $channel = strtolower(trim((string) ($row['channel'] ?? '')));
+            $orderRef = trim((string) ($row['order_ref'] ?? ''));
+            if ($channel === '' || $orderRef === '') {
                 continue;
             }
 
-            $missing = [];
-            foreach ($courierBatch as $orderRef) {
-                if ($this->awbStorage->readStoredIfPresent($channel, $orderRef) === null) {
-                    $missing[] = $orderRef;
-                }
+            $stored = $this->awbStorage->readStoredIfPresent($channel, $orderRef);
+            if ($stored === null || $stored === '') {
+                throw new \RuntimeException(
+                    'AWB belum tersimpan untuk '.$orderRef.' — gunakan Minta AWB terlebih dahulu.',
+                );
             }
-
-            if ($missing !== []) {
-                $pdfs = $downloadBatch($courierBatch);
-                if ($pdfs === []) {
-                    throw new \RuntimeException('Gagal mengunduh dokumen pengiriman — tidak ada PDF.');
-                }
-                $this->storeBatchPdfs($channel, $courierBatch, $pdfs, $downloadBatch);
-                foreach ($pdfs as $pdf) {
-                    $output[] = $pdf;
-                }
-
-                continue;
-            }
-
-            $storedByRef = [];
-            foreach ($courierBatch as $orderRef) {
-                $stored = $this->awbStorage->readStoredIfPresent($channel, $orderRef);
-                if ($stored === null) {
-                    throw new \RuntimeException('AWB tersimpan tidak ditemukan untuk '.$orderRef.'.');
-                }
-                $storedByRef[$orderRef] = $stored;
-            }
-
-            if ($this->storedBatchLooksCorrupt($storedByRef)) {
-                foreach ($courierBatch as $orderRef) {
-                    $this->awbStorage->forget($channel, $orderRef);
-                }
-                $pdfs = $this->downloadDistinctPdfsPerOrder($channel, $courierBatch, $downloadBatch);
-                foreach ($pdfs as $pdf) {
-                    $output[] = $pdf;
-                }
-
-                continue;
-            }
-
-            $output = array_merge($output, $this->outputPdfsFromStoredBatch($storedByRef));
+            $pdfs[] = $stored;
         }
 
-        if ($output === []) {
-            throw new \RuntimeException('Gagal mengunduh dokumen pengiriman — tidak ada PDF.');
+        if ($pdfs === []) {
+            throw new \RuntimeException('Tidak ada AWB tersimpan untuk diunduh.');
         }
 
-        return $output;
+        if (count($pdfs) === 1) {
+            return $pdfs[0];
+        }
+
+        $merged = $this->mergePdfListForUnduh($pdfs);
+
+        return $merged[0];
     }
 
     /**
@@ -351,68 +259,24 @@ class OmnichannelBulkAwbPdfDownloader
     }
 
     /**
-     * @param  list<string>  $orderRefs
-     * @param  callable(list<string>): list<string>  $downloadBatch
+     * @param  list<string>  $pdfs
      * @return list<string>
      */
-    private function downloadDistinctPdfsPerOrder(string $channel, array $orderRefs, callable $downloadBatch): array
+    private function mergePdfListForUnduh(array $pdfs): array
     {
-        $this->storePdfsPerOrderRef($channel, $orderRefs, $downloadBatch);
-
-        $pdfs = [];
-        foreach ($orderRefs as $orderRef) {
-            $stored = $this->awbStorage->readStoredIfPresent($channel, $orderRef);
-            if ($stored === null) {
-                throw new \RuntimeException('AWB tersimpan tidak ditemukan untuk '.$orderRef.'.');
-            }
-            $pdfs[] = $stored;
+        $pdfs = array_values(array_filter($pdfs, static fn (string $pdf) => $pdf !== ''));
+        if (count($pdfs) <= 1) {
+            return $pdfs;
         }
 
-        return $pdfs;
-    }
-
-    /**
-     * @param  array<string, string>  $storedByRef order_ref => pdf binary
-     * @return list<string>
-     */
-    private function outputPdfsFromStoredBatch(array $storedByRef): array
-    {
-        $stored = array_values($storedByRef);
-        if ($stored === []) {
-            return [];
+        $merged = $this->awbPdfMerger->mergePdfBatchList($pdfs);
+        if (count($merged) === 1) {
+            return $merged;
         }
 
-        $unique = [];
-        foreach ($stored as $pdf) {
-            $fingerprint = md5($pdf);
-            if (! isset($unique[$fingerprint])) {
-                $unique[$fingerprint] = $pdf;
-            }
-        }
-
-        if (count($unique) === 1 && $this->pdfPageCount($stored[0]) >= count($stored)) {
-            return [$stored[0]];
-        }
-
-        return $stored;
-    }
-
-    /**
-     * @param  array<string, string>  $storedByRef
-     */
-    private function storedBatchLooksCorrupt(array $storedByRef): bool
-    {
-        if (count($storedByRef) <= 1) {
-            return false;
-        }
-
-        $pdfs = array_values($storedByRef);
-        $uniqueCount = count(array_unique(array_map(static fn (string $pdf) => md5($pdf), $pdfs)));
-        if ($uniqueCount > 1) {
-            return false;
-        }
-
-        return $this->pdfPageCount($pdfs[0]) < count($pdfs);
+        throw new \RuntimeException(
+            'Gagal menggabungkan beberapa label AWB menjadi satu PDF. Coba unduh lagi atau pilih order lebih sedikit.',
+        );
     }
 
     private function pdfPageCount(string $pdfBinary): int
