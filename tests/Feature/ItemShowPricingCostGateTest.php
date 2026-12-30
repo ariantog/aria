@@ -1,7 +1,6 @@
 <?php
 
 use App\Models\Item;
-use App\Models\ReadonlyExport;
 use App\Models\User;
 use Spatie\Permission\Models\Permission;
 
@@ -50,10 +49,10 @@ test('item show shows costs for superadmin user id 1', function () {
 
 test('item show shows costs when user has cost-view permission', function () {
     Permission::findOrCreate(Item::getPermissions()['view'], 'web');
-    Permission::findOrCreate(ReadonlyExport::getPermissions()['cost-view'], 'web');
+    Permission::findOrCreate(Item::getPermissions()['cost-view'], 'web');
 
     $analyst = User::factory()->create(['id' => 51]);
-    $analyst->givePermissionTo([Item::getPermissions()['view'], ReadonlyExport::getPermissions()['cost-view']]);
+    $analyst->givePermissionTo([Item::getPermissions()['view'], Item::getPermissions()['cost-view']]);
 
     $item = Item::factory()->create([
         'cost' => 42_000,

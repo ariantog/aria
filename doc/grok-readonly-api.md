@@ -11,7 +11,7 @@ See also **`doc/grok-aria-ops.md`** (browser rules) and **`doc/item-catalog-hier
 | Permission | Purpose |
 |------------|---------|
 | `export-readonly` | Call `/api/readonly/*` and `GET /exports/items.csv` |
-| `cost-view` | Optional **Base Cost** column on `/items` and `/assetlancar` lists |
+| `cost-view` | Item permission — **Base Cost** on `/items` and `/assetlancar` lists plus IDR/CNY cost on item detail (`Item::getPermissions()`) |
 
 Generate permissions after deploy:
 
