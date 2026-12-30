@@ -1344,3 +1344,96 @@ it('forbids awb download without omnichannel orders permission', function () {
         ])
         ->assertForbidden();
 });
+
+it('bulk unduh re-fetches per order when same-courier stored awbs are duplicated single-page copies', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_stored_path')
+        || ! Schema::hasColumn('marketplace_channel_orders', 'shipping_agent')) {
+        $this->markTestSkipped('awb_stored_path and shipping_agent columns required');
+    }
+
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+
+    $user = User::factory()->create(['id' => 64]);
+    Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $orderSns = [
+        '26123089TCMAYD',
+        '2612307SNSNYR9',
+        '2612307S9863DY',
+        '2612297FCEJYAQ',
+    ];
+
+    $storage = app(OmnichannelAwbPdfStorage::class);
+    $wrongDuplicate = bulkAwbTestPdf('AWB-2612297F3VVW96');
+
+    foreach ($orderSns as $orderSn) {
+        MarketplaceChannelOrder::query()->create([
+            'channel' => 'shopee',
+            'order_ref' => $orderSn,
+            'shop_ref' => '100',
+            'order_status' => 'READY_TO_SHIP',
+            'shipping_agent' => 'SPX Instant',
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+            'awb_document_ready_at' => now(),
+        ]);
+        $storage->store('shopee', $orderSn, $wrongDuplicate);
+    }
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
+            'error' => '',
+            'response' => ['result_list' => []],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
+            'error' => '',
+            'response' => [
+                'result_list' => array_map(
+                    fn (string $sn) => ['order_sn' => $sn, 'status' => 'READY'],
+                    $orderSns,
+                ),
+            ],
+        ]),
+        'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => function ($request) {
+            $list = $request->data()['order_list'] ?? [];
+            $sn = trim((string) ($list[0]['order_sn'] ?? ''));
+
+            return Http::response(
+                bulkAwbTestPdf('AWB-'.$sn),
+                200,
+                ['Content-Type' => 'application/pdf'],
+            );
+        },
+    ]);
+
+    $rows = array_map(
+        fn (string $sn) => ['channel' => 'shopee', 'order_ref' => $sn, 'shop_ref' => '100'],
+        $orderSns,
+    );
+
+    $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => $rows,
+    ]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/pdf');
+    $pdf = $response->streamedContent();
+    expect($pdf)->toStartWith('%PDF')
+        ->and(str_contains($pdf, '/Count 4'))->toBeTrue();
+
+    $wrongFingerprint = md5($wrongDuplicate);
+    $storedHashes = [];
+    foreach ($orderSns as $orderSn) {
+        $path = (string) MarketplaceChannelOrder::query()->where('order_ref', $orderSn)->value('awb_stored_path');
+        $binary = Storage::disk('local')->get($path);
+        $fingerprint = md5($binary);
+        expect($fingerprint)->not->toBe($wrongFingerprint);
+        $storedHashes[] = $fingerprint;
+    }
+    expect(count(array_unique($storedHashes)))->toBe(4);
+
+    $downloadRequests = collect(Http::recorded())->filter(
+        fn ($pair) => str_contains($pair[0]->url(), '/api/v2/logistics/download_shipping_document'),
+    );
+    expect($downloadRequests->count())->toBeGreaterThanOrEqual(4);
+});
