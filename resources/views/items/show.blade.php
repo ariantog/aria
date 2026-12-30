@@ -289,13 +289,17 @@ $showDualChannelStockMismatch = $hasShopeeStock && ! empty($jubelioByWarehouse);
                         <div>
                             <p class="mb-2 text-[10px] font-bold uppercase tracking-widest text-gray-500">Pricing</p>
                             <p class="text-2xl font-black tracking-tight text-gray-900">Rp {{ format_amount($item->effectivePrice(), 0) }}</p>
-                            <p class="mt-1 text-[10px] text-gray-500">Base Cost: <span class="text-gray-700">Rp {{ format_amount($item->effectiveCost(), 0) }}</span></p>
+                            <div class="mt-2 space-y-1 text-sm text-gray-600">
+                            @if($canViewCost ?? false)
+                            <p data-testid="item-show-base-cost">Base Cost: <span class="font-medium text-gray-800">Rp {{ format_amount($item->effectiveCost(), 0) }}</span></p>
                             @if($item->isAssetLancar() && (float) $item->effectiveCostCnh() > 0)
-                            <p class="mt-0.5 text-[10px] text-gray-500">Cost (CNY): <span class="text-gray-700">{{ format_amount($item->effectiveCostCnh(), 2) }}</span></p>
+                            <p data-testid="item-show-cost-cny">Cost (CNY): <span class="font-medium text-gray-800">{{ format_amount($item->effectiveCostCnh(), 2) }}</span></p>
+                            @endif
                             @endif
                             @if((float) $item->catalogResellerPrice() > 0)
-                            <p class="mt-0.5 text-[10px] text-gray-500">Reseller: <span class="text-gray-700">Rp {{ format_amount($item->catalogResellerPrice(), 0) }}</span></p>
+                            <p data-testid="item-show-reseller-price">Reseller: <span class="font-medium text-gray-800">Rp {{ format_amount($item->catalogResellerPrice(), 0) }}</span></p>
                             @endif
+                            </div>
                         </div>
                         <div>
                             <p class="mb-2 text-[10px] font-bold uppercase tracking-widest text-gray-500">Group &amp; Tags</p>
