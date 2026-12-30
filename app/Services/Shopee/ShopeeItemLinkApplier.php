@@ -41,6 +41,8 @@ class ShopeeItemLinkApplier
 
         $modelId = (int) ($explicitModelId ?? 0);
 
+        $pickedModel = null;
+
         if ($modelId <= 0 && $models !== []) {
             $picked = ShopeeModelStock::pickModelBySku($models, (string) $item->code);
             if ($picked === null && count($models) > 1) {
@@ -53,8 +55,8 @@ class ShopeeItemLinkApplier
         }
 
         if ($models !== [] && $modelId > 0) {
-            $picked = ShopeeModelStock::pickModel($models, $modelId, (string) $item->code);
-            if ($picked === null) {
+            $pickedModel = ShopeeModelStock::pickModel($models, $modelId, (string) $item->code);
+            if ($pickedModel === null) {
                 return ['ok' => false, 'message' => 'shopee_model_id tidak valid untuk item Shopee ini.'];
             }
         }
@@ -77,16 +79,11 @@ class ShopeeItemLinkApplier
 
         $listingSku = null;
         $listingName = null;
-        $resolvedModelId = (int) ($storedModelId ?? 0);
-        if ($resolvedModelId > 0 && $this->stockApi->isReady()) {
-            $labelRow = $this->stockApi->listingLabelsForPairs([
-                ['item_id' => $shopeeItemId, 'model_id' => $resolvedModelId],
-            ]);
-            $merged = $labelRow[$shopeeItemId.':'.$resolvedModelId] ?? null;
-            if (is_array($merged)) {
-                $listingSku = $merged['marketplace_sku'] ?? null;
-                $listingName = $merged['marketplace_name'] ?? null;
-            }
+        if ($pickedModel !== null) {
+            $modelSku = trim((string) ($pickedModel['model_sku'] ?? ''));
+            $listingSku = $modelSku !== '' ? $modelSku : null;
+            $itemName = trim((string) ($pickedModel['item_name'] ?? ''));
+            $listingName = $itemName !== '' ? $itemName : null;
         }
 
         $this->persistLinkOnly($item, $shopeeItemId, $storedModelId, $listingSku, $listingName);
