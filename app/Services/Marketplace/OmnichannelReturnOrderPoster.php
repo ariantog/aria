@@ -221,6 +221,7 @@ class OmnichannelReturnOrderPoster
                         'itemId' => (int) $detail->item_id,
                         'quantity' => (float) $detail->quantity,
                         'price' => (float) $detail->price,
+                        'discount' => (float) $detail->discount,
                         'subtotal' => (float) $detail->total,
                     ])
                     ->all();
@@ -236,6 +237,7 @@ class OmnichannelReturnOrderPoster
                     now()->toDateString(),
                     $items,
                     (float) $sell->adjustment,
+                    $sell,
                 );
                 $locked->forceFill([
                     'posted_return_transaction_id' => $returnId,
@@ -295,6 +297,7 @@ class OmnichannelReturnOrderPoster
 
     /**
      * @param  list<array<string, mixed>>  $items
+     * @param  Transaction|null  $reversedSell  Undo this whole SELL: the total, percentage discount and PPN are its own
      */
     private function createReturnTransaction(
         int $warehouseId,
@@ -304,8 +307,9 @@ class OmnichannelReturnOrderPoster
         string $date,
         array $items,
         float $adjustment,
+        ?Transaction $reversedSell = null,
     ): int {
-        return (int) DB::transaction(function () use ($warehouseId, $customerId, $sellInvoice, $returnInvoice, $date, $items, $adjustment) {
+        return (int) DB::transaction(function () use ($warehouseId, $customerId, $sellInvoice, $returnInvoice, $date, $items, $adjustment, $reversedSell) {
             if ($this->returnPostGuard->sellReturnAlreadyPosted($sellInvoice)
                 || $this->returnPostGuard->returnInvoiceTaken($returnInvoice)) {
                 throw new \RuntimeException('Transaksi retur sudah ada.');
@@ -345,7 +349,7 @@ class OmnichannelReturnOrderPoster
                     'item_id' => $item['itemId'],
                     'quantity' => $item['quantity'],
                     'price' => $item['price'],
-                    'discount' => 0,
+                    'discount' => $item['discount'] ?? 0,
                     'total' => $item['subtotal'],
                 ]);
                 $totalQty += $item['quantity'];
@@ -353,6 +357,12 @@ class OmnichannelReturnOrderPoster
             }
 
             $grandTotal = $subTotal + $adjustment;
+            if ($reversedSell !== null) {
+                // A SELL typed in by hand can have both on the whole transaction; the cron never sets them.
+                $transaction->discount = $reversedSell->discount;
+                $transaction->ppn = $reversedSell->ppn;
+                $grandTotal = abs((float) $reversedSell->total);
+            }
             $transaction->total = Transaction::signedAmount(Transaction::TYPE_RETURN, $grandTotal);
             $transaction->total_items = $totalQty;
             $transaction->save();
