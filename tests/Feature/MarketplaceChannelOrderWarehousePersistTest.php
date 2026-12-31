@@ -394,7 +394,7 @@ it('realigns on_order reservations when shopee pickup moves from wtc to citos on
         ->where('warehouse_id', $citos->id)
         ->where('item_id', $item->id)
         ->first();
-    expect((float) $citosStock->quantity)->toBe(10.0)
+    expect((float) $citosStock->quantity)->toBe(8.0)
         ->and((float) $citosStock->on_order)->toBe(2.0);
 });
 

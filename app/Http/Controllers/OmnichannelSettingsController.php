@@ -169,8 +169,6 @@ class OmnichannelSettingsController extends Controller
             'tokopediaStoreId' => $tokopediaStoreId ?? '',
             'tokopediaNotes' => $tokopediaNotes ?? '',
             'flexiStagingWarehouseId' => $flexiStagingWarehouseId,
-            'onOrderMovesQty' => app(\App\Services\Marketplace\OmnichannelOnOrderQtyMoveSettings::class)->enabled(),
-            'onOrderMovesQtyColumnReady' => app(\App\Services\Marketplace\MarketplaceOnOrderQtyMover::class)->columnReady(),
             'onOrderCrossChannelListingSync' => $onOrderCrossChannelListingSync,
             'onOrderPickupRealignCrossChannelListingSync' => $onOrderPickupRealignCrossChannelListingSync,
             'flexiStagingMoveSyncJubelio' => $flexiStagingMoveSyncJubelio,
@@ -326,35 +324,6 @@ class OmnichannelSettingsController extends Controller
         return redirect()
             ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
             ->with('success', 'FLEXI staging move post-sync disimpan.');
-    }
-
-    /**
-     * Switch: a new marketplace reservation also takes its units out of warehouse_item.quantity.
-     * Turning it off only stops new takes — units already taken are still given back on release.
-     */
-    public function updateOnOrderMovesQty(Request $request, OmnichannelSettingStore $settings): RedirectResponse
-    {
-        abort_unless(Omnichannel::userCanSettingsEdit($request->user()), 403);
-        abort_unless($settings->tableExists(), 503, 'Migrasi omnichannel_settings belum dijalankan.');
-
-        $validated = $request->validate([
-            'on_order_moves_qty' => ['required', 'in:0,1'],
-        ]);
-
-        $enable = $validated['on_order_moves_qty'] === '1';
-        if ($enable && ! app(\App\Services\Marketplace\MarketplaceOnOrderQtyMover::class)->columnReady()) {
-            return redirect()
-                ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
-                ->with('error', 'Kolom qty_moved belum ada — jalankan php artisan migrate dulu.');
-        }
-
-        $settings->set(OmnichannelSettingStore::KEY_ON_ORDER_MOVES_QTY, $enable ? '1' : '0');
-
-        return redirect()
-            ->route('omnichannel.settings.index', ['tab' => 'fulfillment'])
-            ->with('success', $enable
-                ? 'Aktif: order baru mengurangi qty gudang saat masuk.'
-                : 'Nonaktif: order baru hanya menambah on_order (qty tidak berubah).');
     }
 
     public function updateOnOrderListingSync(Request $request, OmnichannelSettingStore $settings): RedirectResponse

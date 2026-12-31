@@ -298,7 +298,7 @@ class TikTokShopWebhookOnOrderApplicator
             }
 
             // Partial cancel before handoff (bought 2, item list now says 1): lower the ledger row;
-            // the released unit returns to quantity. No-op unless "reserve moves quantity" is on.
+            // the released unit returns to quantity.
             foreach (app(MarketplaceOnOrderPartialCancelReducer::class)->reduceToIncoming(
                 $channel,
                 $orderRef,

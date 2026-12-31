@@ -80,7 +80,7 @@ it('increases on_order without jubelio placeholder when push includes item_list'
         ->first();
 
     expect($row)->not->toBeNull()
-        ->and((float) $row->quantity)->toBe(50.0)
+        ->and((float) $row->quantity)->toBe(47.0)
         ->and((float) $row->on_order)->toBe(3.0)
         ->and(MarketplaceOnOrderReservation::count())->toBe(1);
 });

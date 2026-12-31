@@ -31,13 +31,13 @@ it('dry-run performs zero database writes', function () {
         'on_order' => 1,
     ]);
 
-    MarketplaceOnOrderReservation::query()->create([
+    MarketplaceOnOrderReservation::withoutEvents(fn () => MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'RECON-ORD-1',
         'warehouse_id' => $warehouse->id,
         'item_id' => $item->id,
         'qty' => 4,
-    ]);
+    ]));
 
     DB::flushQueryLog();
     DB::enableQueryLog();
@@ -72,13 +72,13 @@ it('execute increases on_order without force', function () {
         'on_order' => 0,
     ]);
 
-    MarketplaceOnOrderReservation::query()->create([
+    MarketplaceOnOrderReservation::withoutEvents(fn () => MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => 'RECON-TT-1',
         'warehouse_id' => $warehouse->id,
         'item_id' => $item->id,
         'qty' => 3,
-    ]);
+    ]));
 
     $this->artisan('omnichannel:reconcile-on-order', [
         '--execute' => true,
@@ -153,21 +153,21 @@ it('force allows decrease toward active ledger after excluding stale posted orde
         'first_received_at' => now(),
     ]);
 
-    MarketplaceOnOrderReservation::query()->create([
+    MarketplaceOnOrderReservation::withoutEvents(fn () => MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => $orderRef,
         'warehouse_id' => $warehouse->id,
         'item_id' => $item->id,
         'qty' => 2,
-    ]);
+    ]));
 
-    MarketplaceOnOrderReservation::query()->create([
+    MarketplaceOnOrderReservation::withoutEvents(fn () => MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'RECON-OPEN',
         'warehouse_id' => $warehouse->id,
         'item_id' => $item->id,
         'qty' => 1,
-    ]);
+    ]));
 
     Artisan::call('omnichannel:reconcile-on-order', ['--execute' => true, '--force' => true]);
 
@@ -381,13 +381,13 @@ it('does not double-subtract posted cancelled orders from active target', functi
         'first_received_at' => now(),
     ]);
 
-    MarketplaceOnOrderReservation::query()->create([
+    MarketplaceOnOrderReservation::withoutEvents(fn () => MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'POST-CANCEL',
         'warehouse_id' => $warehouse->id,
         'item_id' => $item->id,
         'qty' => 3,
-    ]);
+    ]));
 
     $active = app(\App\Services\Marketplace\OmnichannelOnOrderReconcileService::class)
         ->activeReservationQtyTotal($warehouse->id);
@@ -646,21 +646,21 @@ it('excludes cancelled channel order reservations from active target', function 
         'first_received_at' => now(),
     ]);
 
-    MarketplaceOnOrderReservation::query()->create([
+    MarketplaceOnOrderReservation::withoutEvents(fn () => MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'CAN-1',
         'warehouse_id' => $warehouse->id,
         'item_id' => $item->id,
         'qty' => 3,
-    ]);
+    ]));
 
-    MarketplaceOnOrderReservation::query()->create([
+    MarketplaceOnOrderReservation::withoutEvents(fn () => MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'OPEN-CAN',
         'warehouse_id' => $warehouse->id,
         'item_id' => $item->id,
         'qty' => 1,
-    ]);
+    ]));
 
     Artisan::call('omnichannel:reconcile-on-order', ['--execute' => true, '--force' => true]);
 

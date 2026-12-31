@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Storage;
  * - plan / convert: reservations made under the old rule (qty_moved < qty) take their units out of
  *   warehouse_item.quantity, one row at a time under the stock row lock. A row that is already
  *   converted has nothing left to take, so running it twice changes nothing.
- * - revert: every moved unit goes back to quantity (exact undo, driven by qty_moved).
+ * - there is no revert: the rule is permanent (the switch and omnichannel:on-order-qty-revert were removed).
  * - check: invariants that stay true while staff keep working — never a comparison of totals
  *   against an earlier snapshot, because sales, cancels and transfers move stock in between.
  *
@@ -40,7 +40,6 @@ class OmnichannelOnOrderQtyConversionService
 
     public function __construct(
         private MarketplaceOnOrderQtyMover $mover,
-        private OmnichannelOnOrderQtyMoveSettings $settings,
         private MarketplaceSellPostGuard $sellPostGuard,
         private OmnichannelPostSellEligibility $sellEligibility,
         private MarketplaceOnOrderCancelRelease $cancelRelease,
@@ -51,11 +50,6 @@ class OmnichannelOnOrderQtyConversionService
     public function ready(): bool
     {
         return $this->mover->columnReady();
-    }
-
-    public function switchEnabled(): bool
-    {
-        return $this->settings->enabled();
     }
 
     /**
@@ -212,93 +206,6 @@ class OmnichannelOnOrderQtyConversionService
     }
 
     /**
-     * What a revert would give back (rows with qty_moved > 0).
-     *
-     * @return Collection<int, array<string, mixed>>
-     */
-    public function revertPlan(?int $warehouseId = null, ?int $itemId = null, ?int $limit = null): Collection
-    {
-        $rows = collect();
-        if (! $this->ready()) {
-            return $rows;
-        }
-
-        $query = $this->reservationQuery($warehouseId, $itemId)
-            ->where('qty_moved', '>', MarketplaceOnOrderQtyMover::EPSILON);
-
-        foreach ($query->cursor() as $reservation) {
-            if ($limit !== null && $rows->count() >= $limit) {
-                break;
-            }
-
-            $rows->push([
-                'reservation_id' => (int) $reservation->id,
-                'channel' => (string) $reservation->channel,
-                'order_ref' => (string) $reservation->order_ref,
-                'order_status' => null,
-                'warehouse_id' => (int) $reservation->warehouse_id,
-                'item_id' => (int) $reservation->item_id,
-                'sku' => Item::query()->whereKey((int) $reservation->item_id)->value('code'),
-                'qty' => (float) $reservation->qty,
-                'qty_moved' => (float) $reservation->qty_moved,
-                'action' => 'revert',
-                'would_give_back' => (float) $reservation->qty_moved,
-            ]);
-        }
-
-        return $rows;
-    }
-
-    /**
-     * Give every moved unit back to quantity. Only sensible with the switch off (otherwise new
-     * orders keep moving); the command enforces that.
-     *
-     * @return array{reverted: int, units_given_back: float, log_path: ?string, lines: list<array<string, mixed>>}
-     */
-    public function revert(?int $warehouseId = null, ?int $itemId = null, ?int $limit = null): array
-    {
-        $stats = ['reverted' => 0, 'units_given_back' => 0.0, 'log_path' => null, 'lines' => []];
-
-        foreach ($this->revertPlan($warehouseId, $itemId, $limit) as $planned) {
-            $reservation = MarketplaceOnOrderReservation::query()->find($planned['reservation_id']);
-            if ($reservation === null) {
-                continue;
-            }
-
-            $detail = DB::transaction(function () use ($reservation): array {
-                $stock = WarehouseItem::query()
-                    ->where('warehouse_id', (int) $reservation->warehouse_id)
-                    ->where('item_id', (int) $reservation->item_id)
-                    ->lockForUpdate()
-                    ->first();
-                $before = $stock !== null ? (float) $stock->quantity : null;
-                $movedBefore = (float) DB::table('marketplace_on_order_reservations')
-                    ->where('id', $reservation->getKey())
-                    ->value('qty_moved');
-                $given = $this->mover->giveBack($reservation, $movedBefore);
-
-                return [
-                    'taken' => -$given,
-                    'quantity_before' => $before,
-                    'quantity_after' => $before !== null ? $before + $given : $given,
-                    'moved_before' => $movedBefore,
-                    'moved_after' => round($movedBefore - $given, 2),
-                ];
-            });
-
-            if (-$detail['taken'] > MarketplaceOnOrderQtyMover::EPSILON) {
-                $stats['reverted']++;
-                $stats['units_given_back'] += -$detail['taken'];
-                $stats['lines'][] = $this->logLine($planned, 'revert', $detail);
-            }
-        }
-
-        $stats['log_path'] = $this->writeLog('revert', $stats['lines']);
-
-        return $stats;
-    }
-
-    /**
      * Invariants that hold at any moment, whatever staff are doing meanwhile.
      *
      * @return array{ok: bool, rows_checked: int, units_moved: float, problems: list<array<string, mixed>>, notes: list<array<string, mixed>>}
@@ -342,7 +249,7 @@ class OmnichannelOnOrderQtyConversionService
                     'type' => $row['would_take'] > MarketplaceOnOrderQtyMover::EPSILON ? 'not_converted' : 'short_stock',
                 ] + $row;
                 // A short reservation is a real-world shortage, not a conversion fault.
-                if ($entry['type'] === 'not_converted' && $this->switchEnabled()) {
+                if ($entry['type'] === 'not_converted') {
                     $problems[] = $entry;
                 } else {
                     $notes[] = $entry;

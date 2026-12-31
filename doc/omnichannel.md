@@ -199,9 +199,9 @@ Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_
 | Release (cancel) | Terminal cancel on `marketplace_channel_orders` (Shopee `CANCELLED`/`CANCELED`, TikTok `CANCEL`/`CANCELLED`; not `IN_CANCEL`) **pre–courier handoff** decrements `on_order` and removes `marketplace_on_order_reservations` for that order ref (`MarketplaceOnOrderCancelRelease`, idempotent). **Skip release** when native SELL already posted (stock left warehouse — use RETURN for post-ship cancel/return) or when handoff already happened (`ready_to_ship_cleared_at`, `awb_scanned_at`, Siap kirim / in-transit `workflow_status`) but verified native SELL is still missing — `on_order` stays until ops fixes the error and SELL posts (SELL deduct consumes on_order). Shopee FLEXI export never reserves `on_order`; domestic rules only. |
 | UI | Gudang **Items**, global **/items** & **/assetlancar** index, item show warehouse grid, and warehouse stock export show **Aria on order** when `warehouse_item.on_order` exists (distinct from Jubelio on order) |
 
-#### Reserve moves quantity (`on_order_moves_qty`, default off)
+#### Reserve moves quantity (permanent)
 
-**Omnichannel → Settings → Fulfillment → "Order masuk mengurangi qty gudang".** When on, a new reservation also takes its units out of `warehouse_item.quantity` (qty 10, order of 2 → qty 8, on_order 2). `MarketplaceOnOrderQtyMover` is the only writer; it runs from the `MarketplaceOnOrderReservation` model events and records each row's moved units in `marketplace_on_order_reservations.qty_moved` (migration `2026_12_31_120000_add_qty_moved_to_marketplace_on_order_reservations.php`).
+**Always on.** The former switch (Omnichannel → Settings → Fulfillment → "Order masuk mengurangi qty gudang", setting key `on_order_moves_qty`) was removed after the production switchover on 2026-12-31; a stored `'0'` or a missing value is ignored, and `omnichannel:on-order-qty-revert` no longer exists — there is no way back to the old rule. A new reservation also takes its units out of `warehouse_item.quantity` (qty 10, order of 2 → qty 8, on_order 2). `MarketplaceOnOrderQtyMover` is the only writer; it runs from the `MarketplaceOnOrderReservation` model events and records each row's moved units in `marketplace_on_order_reservations.qty_moved` (migration `2026_12_31_120000_add_qty_moved_to_marketplace_on_order_reservations.php`).
 
 | Event | quantity | on_order | Notes |
 |-------|----------|----------|-------|
@@ -214,22 +214,19 @@ Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_
 | Shelf has 1, order of 2 | 0 | 2 | `qty_moved = 1` (short); quantity never goes negative. Order list shows error **Stok kurang** (`error_status = stock_shortage`, message `Stok kurang: SKU (pesan 2, tersedia 1)`); it clears on the next refresh of the order after stock arrives. SELL needs the missing unit on the shelf |
 | Unknown SKU line | — | — | Waits in `marketplace_on_order_pending_lines`; reserves (and moves) when the SKU is linked |
 
-- Rows created while the switch was off keep `qty_moved = 0` and behave exactly as before (SELL deducts quantity) until converted.
+- Rows created before the rule existed keep `qty_moved = 0` until converted; their SELL still posts correctly (nothing to give back, quantity deducted once). `omnichannel:on-order-qty-check` reports them as `not_converted`.
 - Stock checks before SELL (`validateWarehouseStock` in native poster, KPI block evaluator, Jubelio poster) count `quantity + this order's qty_moved`.
 - Listing sellable = `quantity − (on_order − Σ qty_moved) − buffer`.
 - Partial cancel detection only acts when the marketplace item list shows a **lower quantity** for a SKU. TikTok keeps a cancelled unit in `line_items` with cancel markers instead (per third-party schema docs; the official pages could not be read when this was written), and Shopee's item-level cancel fields are unconfirmed — in those cases the full quantity stays reserved, the SELL posts the full quantity, and the cancelled unit comes back through Returns (existing partial-return flow).
-- Turning the switch off stops new takes only; moved units are still given back on release.
 - `on_order` keeps counting units that an inactive row (order posted / cancelled / completed) already took out of quantity, until that row is released — so `quantity + on_order` never loses them.
 
-**Switchover on live data** (staff keep working; every step is per row under the stock row lock):
+**Install that still has old-rule reservations** (deployed before the rule, or the old switch was off): after deploy + `php artisan migrate`, run once — every step is per row under the stock row lock, staff can keep working:
 
-1. Deploy + `php artisan migrate`. Switch off → behaviour unchanged.
-2. Clean up: `php artisan omnichannel:reconcile-on-order` (drift, dry run) and `php artisan omnichannel:on-order-qty-convert` (dry run — lists what would be taken, short stock, and leftover rows of posted / cancelled orders).
-3. Turn the switch on in Settings → Fulfillment. New orders now reduce quantity; old reservations still post the old way.
-4. `php artisan omnichannel:on-order-qty-convert --execute [--clean-stale]`. Takes `qty − qty_moved` per row (never below zero), so a second run changes nothing. Writes a before/after CSV per run to `storage/app/omnichannel/on-order-qty/`.
-5. `php artisan omnichannel:on-order-qty-check` (read-only, exit code 1 on problems): `0 ≤ qty_moved ≤ qty` per row, no unconverted or leftover rows, `on_order` = ledger, `Σ qty_moved ≤ on_order`, no negative quantity. It checks rules that hold at any moment — not totals against an earlier snapshot — so sales and cancels during the conversion do not cause false alarms.
+1. `php artisan omnichannel:on-order-qty-convert` (dry run — lists what would be taken, short stock, and leftover rows of posted / cancelled orders).
+2. `php artisan omnichannel:on-order-qty-convert --execute [--clean-stale]`. Takes `qty − qty_moved` per row (never below zero), so a second run changes nothing. Writes a before/after CSV per run to `storage/app/omnichannel/on-order-qty/`.
+3. `php artisan omnichannel:reconcile-on-order --execute --force`, then `php artisan omnichannel:on-order-qty-check` (read-only, exit code 1 on problems): `0 ≤ qty_moved ≤ qty` per row, no unconverted or leftover rows, reservation in its order's gudang, `on_order` = ledger, `Σ qty_moved ≤ on_order`, no negative quantity. It checks rules that hold at any moment — not totals against an earlier snapshot — so sales and cancels during the conversion do not cause false alarms.
 
-**Going back:** turn the switch off, then `php artisan omnichannel:on-order-qty-revert --execute` (dry run without the flag) returns every row's `qty_moved` to quantity. Keep cross-channel listing sync off until step 5 is clean.
+Production was converted on 2026-12-31 (253 reservations, 260 units, check clean).
 
 **Shopee push HTTP path:** `POST /shopee/push` verifies signature, returns **200** immediately, then `PersistShopeePushInboxJob` (queue worker required) runs shadow stub, optional inbox/unified storage, warehouse snapshot on channel orders, status ingest, and on_order. Disable on_order: `MARKETPLACE_ON_ORDER_ENABLED=false`.
 

@@ -213,13 +213,13 @@ it('apply reconcile execute via web increases on_order', function () {
         'on_order' => 0,
     ]);
 
-    MarketplaceOnOrderReservation::query()->create([
+    MarketplaceOnOrderReservation::withoutEvents(fn () => MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => 'TOOLS-WEB-TT-1',
         'warehouse_id' => $warehouse->id,
         'item_id' => $item->id,
         'qty' => 3,
-    ]);
+    ]));
 
     actingAs($user)
         ->post(route('omnichannel.tools.apply-reconcile'), [
@@ -385,20 +385,20 @@ it('fix on order drift bulk fixes two drift rows via web', function () {
         'on_order' => 10,
     ]);
 
-    MarketplaceOnOrderReservation::query()->create([
+    MarketplaceOnOrderReservation::withoutEvents(fn () => MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'TOOLS-FIX-ORD-A',
         'warehouse_id' => $warehouse->id,
         'item_id' => $itemA->id,
         'qty' => 2,
-    ]);
-    MarketplaceOnOrderReservation::query()->create([
+    ]));
+    MarketplaceOnOrderReservation::withoutEvents(fn () => MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'TOOLS-FIX-ORD-B',
         'warehouse_id' => $warehouse->id,
         'item_id' => $itemB->id,
         'qty' => 1,
-    ]);
+    ]));
 
     actingAs($user)
         ->post(route('omnichannel.tools.fix-on-order-drift'), [

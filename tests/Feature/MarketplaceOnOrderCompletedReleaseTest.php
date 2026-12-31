@@ -217,13 +217,13 @@ it('reconcile active target excludes unposted completed reservations', function 
         'first_received_at' => now(),
     ]);
 
-    MarketplaceOnOrderReservation::query()->create([
+    MarketplaceOnOrderReservation::withoutEvents(fn () => MarketplaceOnOrderReservation::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'COMPLETE-HIST',
         'warehouse_id' => $warehouse->id,
         'item_id' => $item->id,
         'qty' => 3,
-    ]);
+    ]));
 
     $active = app(OmnichannelOnOrderReconcileService::class)
         ->activeReservationQtyTotal($warehouse->id);

@@ -1047,5 +1047,5 @@ it('reconciles scoped on_order from order detail POST', function () {
         ->first();
 
     expect((float) $row->on_order)->toBe(2.0)
-        ->and((float) $row->quantity)->toBe(8.0);
+        ->and((float) $row->quantity)->toBe(6.0);
 });

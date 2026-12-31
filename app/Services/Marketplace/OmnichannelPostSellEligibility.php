@@ -195,7 +195,7 @@ class OmnichannelPostSellEligibility
      * stay in on_order forever: cancel release skips post-handoff orders and the poster rejected
      * every cancelled order.
      *
-     * Only while "reserve moves quantity" is on ({@see OmnichannelOnOrderQtyMoveSettings}).
+     * "Reserve moves quantity" is permanent ({@see MarketplaceOnOrderQtyMover}).
      */
     public function cancelledAfterLeavingStillNeedsSell(MarketplaceChannelOrder $order): bool
     {

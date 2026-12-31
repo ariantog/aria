@@ -9,7 +9,7 @@ use App\Services\InventoryService;
 use App\Services\Marketplace\ShopeeJubelioQueuePrecreator;
 use App\Services\Shopee\ShopeePushSignatureVerifier;
 
-it('increases on_order not physical qty on shopee push when item_list present without jubelio precreate', function () {
+it('increases on_order and takes the units out of physical qty on shopee push when item_list present without jubelio precreate', function () {
     config([
         'services.shopee_push.partner_key' => 'test-partner-key',
         'services.shopee_push.verify_signature' => true,
@@ -78,7 +78,7 @@ it('increases on_order not physical qty on shopee push when item_list present wi
         ->first();
 
     expect($row)->not->toBeNull()
-        ->and((float) $row->quantity)->toBe(50.0)
+        ->and((float) $row->quantity)->toBe(47.0)
         ->and((float) $row->on_order)->toBe(3.0);
 });
 

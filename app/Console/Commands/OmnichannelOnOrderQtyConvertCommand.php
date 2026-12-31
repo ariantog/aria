@@ -31,12 +31,6 @@ class OmnichannelOnOrderQtyConvertCommand extends Command
         $execute = (bool) $this->option('execute');
         $cleanStale = (bool) $this->option('clean-stale');
 
-        if ($execute && ! $conversion->switchEnabled()) {
-            $this->error('Switch "Order masuk mengurangi qty gudang" masih OFF. Aktifkan dulu di Omnichannel → Settings → Fulfillment, baru jalankan --execute (dry run boleh kapan saja).');
-
-            return self::FAILURE;
-        }
-
         $plan = $conversion->plan($warehouseId, $itemId, $limit);
         $toConvert = $plan->where('action', OmnichannelOnOrderQtyConversionService::ACTION_CONVERT);
         $stale = $plan->whereIn('action', [
@@ -46,7 +40,6 @@ class OmnichannelOnOrderQtyConvertCommand extends Command
 
         $summary = [
             'dry_run' => ! $execute,
-            'switch_enabled' => $conversion->switchEnabled(),
             'rows_seen' => $plan->count(),
             'rows_to_convert' => $toConvert->count(),
             'units_to_take' => round((float) $toConvert->sum('would_take'), 2),

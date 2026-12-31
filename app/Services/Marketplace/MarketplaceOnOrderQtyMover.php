@@ -32,10 +32,6 @@ class MarketplaceOnOrderQtyMover
 
     private static ?bool $columnReady = null;
 
-    public function __construct(
-        private OmnichannelOnOrderQtyMoveSettings $settings,
-    ) {}
-
     public static function flushColumnCache(): void
     {
         self::$columnReady = null;
@@ -54,14 +50,14 @@ class MarketplaceOnOrderQtyMover
 
     public function enabled(): bool
     {
-        return $this->columnReady() && $this->settings->enabled();
+        return $this->columnReady();
     }
 
     /**
      * Ledger row was created or its qty changed.
      *
      * Qty lowered below qty_moved (partial cancel, partial SELL consume) always gives the excess back.
-     * Qty above qty_moved takes the difference only while the switch is on.
+     * Qty above qty_moved takes the difference (the rule is permanent; there is no switch).
      */
     public function afterReservationSaved(MarketplaceOnOrderReservation $reservation): void
     {
@@ -86,7 +82,7 @@ class MarketplaceOnOrderQtyMover
             return;
         }
 
-        if ($qty > $moved + self::EPSILON && $this->settings->enabled()) {
+        if ($qty > $moved + self::EPSILON) {
             $this->topUp($reservation);
             $this->refreshOrderShortFlag($reservation);
         }
@@ -128,7 +124,7 @@ class MarketplaceOnOrderQtyMover
 
     /**
      * Take the not-yet-moved part of this reservation out of quantity (as much as the shelf has).
-     * Does not look at the switch — callers decide (model event when on, conversion command).
+     * Called by the model events and by the conversion command.
      *
      * @return float Units taken now.
      */
@@ -285,7 +281,7 @@ class MarketplaceOnOrderQtyMover
 
     /**
      * Lines of one order that the shelf cannot cover: the reservation still needs units
-     * (qty − qty_moved) and warehouse_item.quantity has fewer than that. Empty while the switch is off.
+     * (qty − qty_moved) and warehouse_item.quantity has fewer than that.
      *
      * @return list<array{item_id: int, warehouse_id: int, sku: string, reserved: float, moved: float, available: float, short: float}>
      */

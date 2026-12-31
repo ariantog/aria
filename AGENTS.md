@@ -192,9 +192,9 @@ posting** — manual entry in Aria (`TransactionService::handleTransaction` / `e
 by replaying history: not `app:recalculate-running-balances`, not reporting rebuilds, not crons except
 the Jubelio order poster above.
 
-**One exception — marketplace reservation moves (`MarketplaceOnOrderQtyMover`).** When
-**Omnichannel → Settings → Fulfillment → "Order masuk mengurangi qty gudang"** is on (setting key
-`on_order_moves_qty`, default off), a new marketplace order moves its units from
+**One exception — marketplace reservation moves (`MarketplaceOnOrderQtyMover`).** This rule is
+**permanent** (the former switch "Order masuk mengurangi qty gudang" / `on_order_moves_qty` was removed;
+a stored value is ignored and there is no revert command). A new marketplace order moves its units from
 `warehouse_item.quantity` to `on_order` on arrival (qty 10, order 2 → qty 8, on_order 2) and gives
 them back on cancel before courier handoff. Rules that MUST hold:
 
@@ -203,7 +203,8 @@ them back on cancel before courier handoff. Rules that MUST hold:
   `MarketplaceOnOrderReservation` model events — create / update / delete ledger rows through
   Eloquent model instances only, **never** with a mass query-builder `update()` / `delete()`.
 - Every move is recorded per ledger row in **`marketplace_on_order_reservations.qty_moved`**
-  (`0 <= qty_moved <= qty`). Rows with `qty_moved = 0` follow the old rule (quantity untouched).
+  (`0 <= qty_moved <= qty`). A row with `qty_moved < qty` is either short on stock or a leftover from
+  before the rule (convert once with `omnichannel:on-order-qty-convert --execute`).
 - Shelf count before handoff = `quantity + Σ qty_moved`. Physical quantity never goes below zero:
   a short reservation moves only what exists.
 - The SELL post releases the order's reservation first (units go back to `quantity`), then deducts
@@ -212,7 +213,7 @@ them back on cancel before courier handoff. Rules that MUST hold:
   (`MarketplaceOnOrderLedgerSync`), never by the mover.
 - Listing sellable = `quantity − (on_order − Σ qty_moved) − buffer`
   (`MarketplaceListingSellableCalculator`) — do not subtract plain `on_order` again.
-- Turning the switch off only stops new takes; units already moved are still given back.
+- Do not reintroduce a switch or an "old rule" code path; tests assume quantity drops on reserve.
 
 **`items.qty`** is a cached total (physical warehouses only) — sync it by **reading** existing
 `warehouse_item` rows; do **not** delete, truncate, insert, or rebuild `warehouse_item` from transaction
