@@ -43,8 +43,8 @@ class MarketplaceOnOrderPartialCancelReducer
             ->where('channel', $channel)
             ->where('order_ref', $orderRef)
             ->first();
-        // After handoff / SELL the stock has left the warehouse: only Returns brings it back.
-        if ($order !== null && $this->cancelRelease->shouldSkipCancelRelease($order)) {
+        // After the scan the cron sells the whole order, after handoff / SELL the stock has left: leave the row alone.
+        if ($order !== null && ($order->awb_scanned_at !== null || $this->cancelRelease->shouldSkipCancelRelease($order))) {
             return [];
         }
 

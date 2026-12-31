@@ -188,6 +188,76 @@ class OmnichannelReturnOrderPoster
     }
 
     /**
+     * RETURN that undoes the order's whole SELL: same items, amounts and gudang, read from the SELL itself.
+     * Nothing is asked from the marketplace, so it also works for orders without stored item lines (TikTok).
+     *
+     * @return array{posted: bool, error: ?string, return_id: ?int, warehouse_id: int, item_ids: list<int>}
+     */
+    public function reverseSale(MarketplaceChannelOrder $order, string $note): array
+    {
+        $result = ['posted' => false, 'error' => null, 'return_id' => null, 'warehouse_id' => 0, 'item_ids' => []];
+
+        try {
+            return DB::transaction(function () use ($order, $note, $result): array {
+                $locked = MarketplaceChannelOrder::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+                $sellInvoice = $this->eligibility->resolveLinkedSellInvoice($locked);
+                $returnInvoice = $this->returnPostGuard->resolveReturnInvoice($sellInvoice);
+                $sell = Transaction::query()
+                    ->where('type', Transaction::TYPE_SELL)
+                    ->where('invoice', $sellInvoice)
+                    ->orderByDesc('id')
+                    ->first();
+                if ($sell === null) {
+                    return ['error' => 'Invoice jual tidak ditemukan.'] + $result;
+                }
+                if ($this->returnPostGuard->shouldSkipNativeReturnPost($locked, $sellInvoice, $returnInvoice)) {
+                    return ['error' => 'Transaksi retur sudah ada.'] + $result;
+                }
+
+                $items = TransactionDetail::query()
+                    ->where('transaction_id', $sell->id)
+                    ->get()
+                    ->map(static fn (TransactionDetail $detail): array => [
+                        'itemId' => (int) $detail->item_id,
+                        'quantity' => (float) $detail->quantity,
+                        'price' => (float) $detail->price,
+                        'subtotal' => (float) $detail->total,
+                    ])
+                    ->all();
+                if ($items === []) {
+                    return ['error' => 'Transaksi jual tidak punya baris item.'] + $result;
+                }
+
+                $returnId = $this->createReturnTransaction(
+                    (int) $sell->sender_id,
+                    (int) $sell->receiver_id,
+                    $sellInvoice,
+                    $returnInvoice,
+                    now()->toDateString(),
+                    $items,
+                    (float) $sell->adjustment,
+                );
+                $locked->forceFill([
+                    'posted_return_transaction_id' => $returnId,
+                    'posted_return_at' => now(),
+                    'return_verified_at' => $locked->return_verified_at ?? now(),
+                    'return_verify_note' => $locked->return_verify_note ?? $note,
+                ])->save();
+
+                return [
+                    'posted' => true,
+                    'error' => null,
+                    'return_id' => $returnId,
+                    'warehouse_id' => (int) $sell->sender_id,
+                    'item_ids' => array_values(array_unique(array_column($items, 'itemId'))),
+                ];
+            });
+        } catch (\Throwable $e) {
+            return ['error' => $e->getMessage()] + $result;
+        }
+    }
+
+    /**
      * @return Builder<MarketplaceChannelOrder>
      */
     private function candidateQuery(?string $channelFilter, int $limit): Builder

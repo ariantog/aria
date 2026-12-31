@@ -37,7 +37,6 @@ class OmnichannelPostSellEligibility
         private MarketplaceShippingAgentResolver $shippingAgentResolver,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
         private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
-        private MarketplaceOrderShippedEvidence $shippedEvidence,
     ) {}
 
     public function masterEnabled(): bool
@@ -242,8 +241,8 @@ class OmnichannelPostSellEligibility
     }
 
     /**
-     * Order cancelled AFTER it left the warehouse (AWB scan, Sudah diserahkan kurir, or the marketplace
-     * reported it shipped) while its reservation is still open and no SELL exists yet.
+     * Order cancelled AFTER it left the warehouse ({@see MarketplaceOnOrderCancelRelease::parcelLeft()})
+     * while its reservation is still open and no SELL exists yet.
      *
      * The parcel is physically gone, so the SELL must still be posted (it consumes the reservation);
      * the stock then comes back only through Returns → Verify. Without this the reservation would
@@ -277,10 +276,7 @@ class OmnichannelPostSellEligibility
             return false;
         }
 
-        return $this->manualCourierHandoffSetsSellPostEligible($order)
-            || (Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')
-                && $order->awb_scanned_at !== null)
-            || $this->shippedEvidence->reportedShipped($order);
+        return app(MarketplaceOnOrderCancelRelease::class)->parcelLeft($order);
     }
 
     public function orderIsCancelled(MarketplaceChannelOrder $order): bool

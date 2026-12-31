@@ -180,6 +180,7 @@ class OmnichannelShippedOrderPoster
         bool $allowInstantPreShipManualOverride = false,
     ): array {
         $dryRun = $dryRunOverride ?? $this->eligibility->configDryRun();
+        $checkedStatus = $order->order_status;
 
         $reject = $this->eligibility->rejectReason($order);
         if ($returnVerifySellBackfill && $reject === OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE) {
@@ -279,7 +280,7 @@ class OmnichannelShippedOrderPoster
         $transactionDate = $order->marketplace_ordered_at ?? $order->last_event_at ?? now();
 
         try {
-            return DB::transaction(function () use ($order, $invoice, $warehouseId, $customerId, $transactionDate, $matched, $headerAdjustment) {
+            return DB::transaction(function () use ($order, $checkedStatus, $invoice, $warehouseId, $customerId, $transactionDate, $matched, $headerAdjustment) {
                 $locked = MarketplaceChannelOrder::query()
                     ->whereKey($order->id)
                     ->lockForUpdate()
@@ -287,6 +288,11 @@ class OmnichannelShippedOrderPoster
 
                 if ($locked === null) {
                     return ['posted' => false, 'skipped' => true, 'dry_run' => false, 'error' => 'Order tidak ditemukan.'];
+                }
+
+                if ($locked->order_status !== $checkedStatus) {
+                    // E.g. cancelled while this run was busy: its units may be back in stock already.
+                    return ['posted' => false, 'skipped' => true, 'dry_run' => false, 'error' => 'Status order baru saja berubah, dicek lagi di run berikutnya.'];
                 }
 
                 if ($this->sellPostGuard->shouldSkipNativePost($locked, $invoice)) {

@@ -11,6 +11,8 @@ use InvalidArgumentException;
 
 class OmnichannelAwbScanService
 {
+    public const REASON_CANCELLED = 'Pesanan sudah DIBATALKAN. Jangan dikirim, kembalikan barang ke rak.';
+
     public function __construct(
         private MarketplaceUnlinkedItemsService $unlinkedItems,
         private LocationAccessService $locationAccess,
@@ -243,12 +245,22 @@ class OmnichannelAwbScanService
             ->first();
     }
 
-  /**
+    /**
      * @return array{status: 'created'|'updated'|'skipped', reason?: string}
      */
     private function scanSingleOrder(User $user, MarketplaceChannelOrder $order, string $rawBarcode): array
     {
         $channel = strtolower((string) $order->channel);
+        if (app(MarketplaceWebhookStatusPresenter::class)->isTerminalCancelledStatus(
+            $channel,
+            MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($order->order_status),
+        )) {
+            return [
+                'status' => 'skipped',
+                'reason' => self::REASON_CANCELLED,
+            ];
+        }
+
         $requiresAwbPrint = $channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE;
 
         if ($requiresAwbPrint && ! $this->opsBucket->awbMintaDoneForOrder($order)) {

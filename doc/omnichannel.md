@@ -216,7 +216,7 @@ Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_
 | Schema | `warehouse_item.on_order` decimal, default `0` — migrate `2026_11_22_150000_add_on_order_to_warehouse_item.php` |
 | Reserve (Shopee + TikTok) | `MARKETPLACE_ON_ORDER_ENABLED` (default **true**) — reserve when `MarketplaceOnOrderReserveEligibility` says ops must pack/print AWB (`MarketplaceChannelOrderOpsBucket` Siap proses / Perlu cetak AWB; Shopee COD `UNPAID` via `resolveSummaryStatusForChannelOrder`; not unpaid waiting payment). SKU match: Shopee ids then `code`/`legacy_code`; no Jubelio |
 | Release (sell) | Physical deduct path in `InventoryService` (native + Jubelio SELL post) — paired with reservation ledger consume |
-| Release (cancel) | Terminal cancel on `marketplace_channel_orders` (Shopee `CANCELLED`/`CANCELED`, TikTok `CANCEL`/`CANCELLED`; not `IN_CANCEL`) **pre–courier handoff** decrements `on_order` and removes `marketplace_on_order_reservations` for that order ref (`MarketplaceOnOrderCancelRelease`, idempotent). **Skip release** when native SELL already posted (stock left warehouse — use RETURN for post-ship cancel/return) or when handoff already happened (`ready_to_ship_cleared_at`, `awb_scanned_at`, Siap kirim / in-transit `workflow_status`) but verified native SELL is still missing — `on_order` stays until ops fixes the error and SELL posts (SELL deduct consumes on_order). Shopee FLEXI export never reserves `on_order`; domestic rules only. |
+| Release (cancel) | Terminal cancel on `marketplace_channel_orders` (Shopee `CANCELLED`/`CANCELED`, TikTok `CANCEL`/`CANCELLED`; not `IN_CANCEL`) **pre–courier handoff** decrements `on_order` and removes `marketplace_on_order_reservations` for that order ref (`MarketplaceOnOrderCancelRelease`, idempotent). **Skip release** when the native SELL is already posted (see [Cancelled before pickup](#cancelled-before-pickup)) or when the parcel left (`parcelLeft()`: **Sudah diserahkan kurir**, or the marketplace ever reported it shipped) and the SELL is still missing — `on_order` stays until SELL posts (SELL deduct consumes on_order). An AWB scan alone does not count as left. Shopee FLEXI export never reserves `on_order`; domestic rules only. |
 | UI | Gudang **Items**, global **/items** & **/assetlancar** index, item show warehouse grid, and warehouse stock export show **Aria on order** when `warehouse_item.on_order` exists (distinct from Jubelio on order) |
 
 #### Reserve moves quantity (permanent)
@@ -227,10 +227,11 @@ Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_
 |-------|----------|----------|-------|
 | Order of 2 arrives (qty 10) | 8 | 2 | `qty_moved = 2` |
 | 1 of 2 cancelled before handoff | 9 | 1 | Item list shows a lower qty for a SKU still present (`MarketplaceOnOrderPartialCancelReducer`) |
-| Whole order cancelled before handoff | 10 | 0 | `MarketplaceOnOrderCancelRelease` deletes the row → units given back |
+| Whole order cancelled before pickup, also after an AWB scan | 10 | 0 | `MarketplaceOnOrderCancelRelease` deletes the row → units given back |
+| Same, but the scan already led to a SELL | 10 | 0 | `MarketplaceCancelBeforePickup` posts a RETURN for that SELL |
 | Marketplace says shipped / **completed**, SELL not posted | 8 | 2 | Reservation kept (`MarketplaceOnOrderCompletedRelease` only deletes rows once a SELL exists). The parcel is gone, so nothing returns to quantity until Returns → Verify |
 | SELL posts | 8 | 0 | Reservation released first, then normal deduct — never deducted twice. Same for the cron, the order page button, and a SELL typed in by hand with the order's invoice number |
-| Cancelled after handoff or AWB scan, SELL not posted | 8 | 2 | Reservation kept. The post-shipped cron posts its SELL once it was in Siap Kirim (workflow tab stays Dibatalkan); **Buat Transaksi Manual** on the order works too. **Returns → Verify** answers "posting SELL dulu" until the SELL exists |
+| Cancelled after **Sudah diserahkan kurir**, SELL not posted | 8 | 2 | Reservation kept. The post-shipped cron posts its SELL once it was in Siap Kirim (workflow tab stays Dibatalkan); **Buat Transaksi Manual** on the order works too. **Returns → Verify** answers "posting SELL dulu" until the SELL exists |
 | Cancelled after the marketplace reported it shipped, no scan / handoff in Aria | 8 | 2 | Reservation kept too (`MarketplaceOrderShippedEvidence`: status before the cancel, or a stored webhook event — kept 90 days). The cron does **not** post it (it never entered Siap Kirim): use **Buat Transaksi Manual** on the order, then Verify |
 | Return verified | 10 | 0 | RETURN transaction as before |
 | Shelf has 1, order of 2 | 0 | 2 | `qty_moved = 1` (short); quantity never goes negative. Order list shows error **Stok kurang** (`error_status = stock_shortage`, message `Stok kurang: SKU (pesan 2, tersedia 1)`); it clears on the next refresh of the order after stock arrives. SELL needs the missing unit on the shelf |
@@ -241,6 +242,18 @@ Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_
 - Listing sellable = `quantity − (on_order − Σ qty_moved) − buffer`.
 - Partial cancel detection only acts when the marketplace item list shows a **lower quantity** for a SKU. TikTok keeps a cancelled unit in `line_items` with cancel markers instead (per third-party schema docs; the official pages could not be read when this was written), and Shopee's item-level cancel fields are unconfirmed — in those cases the full quantity stays reserved, the SELL posts the full quantity, and the cancelled unit comes back through Returns (existing partial-return flow).
 - `on_order` keeps counting units that an inactive row (order posted / cancelled / completed) already took out of quantity, until that row is released — so `quantity + on_order` never loses them.
+
+#### Cancelled before pickup
+
+ari's rule (2026-12-31): when the marketplace cancels an order that never left, its units go back by themselves. Ops scan the AWB while packing, so a scan does not prove that the courier has the parcel; TikTok cancelled 588043222046246805 44 minutes after its SELL was posted, with the parcel still on the shelf.
+
+- **Left the gudang** (`MarketplaceOnOrderCancelRelease::parcelLeft()`): somebody clicked **Sudah diserahkan kurir**, or the marketplace ever reported it shipped (`MarketplaceOrderShippedEvidence`: Shopee `SHIPPED` / `TO_CONFIRM_RECEIVE` / `TO_RETURN` / `COMPLETED`, TikTok `PARTIALLY_SHIPPING` / `IN_TRANSIT` / `DELIVERED` / `COMPLETED`). Nothing changes for these: **Returns → Verify** once the parcel is back.
+- **Never left, no SELL yet:** the reservation is freed and the cron posts no SELL.
+- **Never left, SELL posted:** the SELL stays and a RETURN undoes it (`RT-` invoice, dated today, same items, amounts and gudang, read from the SELL itself; note "Otomatis: dibatalkan sebelum dijemput kurir."). It does not depend on `OMNICHANNEL_POST_RETURNS`. An existing RETURN, also one typed in by hand, or a dismissed return stops it. If posting fails, the order stays open on the Returns page and a warning is logged.
+- **Known risk:** a courier who took the parcel but has not scanned it yet. Quantity is then too high until the parcel is back; Aria refuses a second RETURN for it.
+- **Scan on a cancelled order** is refused on Aria Mobile: "Pesanan sudah DIBATALKAN. Jangan dikirim, kembalikan barang ke rak."
+- **Orders cancelled before this rule was deployed:** `omnichannel:return-cancelled-before-pickup` lists them (last 90 days, as long as pushes are kept) and changes nothing; `--execute` gives the units back, `--order=` limits it. Check the shelf first: if a stock count already corrected the quantity, leave that order out.
+- FLEXI orders keep their own rule, where a scan does count as left (see `ShopeeFlexiStagingMoveBack`).
 
 **Install that still has old-rule reservations** (deployed before the rule, or the old switch was off): after deploy + `php artisan migrate`, run once — every step is per row under the stock row lock, staff can keep working:
 
