@@ -17,7 +17,7 @@ class ExportSellRowGrouping
      */
     public static function blankedOnRepeatColumnKeys(): array
     {
-        return ['date', 'adjustment', 'discount', 'total', 'description'];
+        return ['date', 'adjustment', 'discount', 'total'];
     }
 
     public function isFirstLineForTransaction(int $transactionId): bool
@@ -41,10 +41,13 @@ class ExportSellRowGrouping
 
     public function transactionColumnValue(string $columnKey, ?Transaction $transaction, bool $isFirstLine): string|float|int
     {
+        if ($columnKey === 'description') {
+            return (string) ($transaction?->description ?: ($transaction?->notes ?? ''));
+        }
+
         if (! $isFirstLine) {
             return match ($columnKey) {
                 'adjustment', 'discount', 'total' => '',
-                'description' => '',
                 default => '',
             };
         }
@@ -53,7 +56,6 @@ class ExportSellRowGrouping
             'adjustment' => (float) ($transaction?->adjustment ?? 0),
             'discount' => (float) ($transaction?->discount ?? 0),
             'total' => (float) ($transaction?->total ?? 0),
-            'description' => (string) ($transaction?->description ?: ($transaction?->notes ?? '')),
             default => '',
         };
     }

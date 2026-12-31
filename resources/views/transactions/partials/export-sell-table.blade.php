@@ -132,12 +132,8 @@
                                     <span class="text-gray-400">—</span>
                                 @endif
                             </td>
-                            <td class="max-w-[220px] px-3 py-2 text-gray-700" data-copy-col="description" x-show="showTxDescription" @if($isFirstLineForTransaction && $txDescription !== '') title="{{ $txDescription }}" @endif>
-                                @if($isFirstLineForTransaction)
-                                    <span class="line-clamp-2">{{ $txDescription !== '' ? $txDescription : '—' }}</span>
-                                @else
-                                    <span class="text-gray-400">—</span>
-                                @endif
+                            <td class="max-w-[220px] px-3 py-2 text-gray-700" data-copy-col="description" data-copy-value="{{ $txDescription }}" x-show="showTxDescription" @if($txDescription !== '') title="{{ $txDescription }}" @endif>
+                                <span class="line-clamp-2">{{ $txDescription !== '' ? $txDescription : '—' }}</span>
                             </td>
                             <td class="px-3 py-2" data-copy-col="sender">
                                 @if($senderUrl && $sender)
