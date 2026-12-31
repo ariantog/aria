@@ -57,7 +57,7 @@ class ShopeeFlexiStagingMovePoster
             return $result;
         }
 
-        $invoice = $this->moveInvoice($orderRef);
+        $invoice = self::moveInvoice($orderRef);
         if ($this->moveExists($invoice)) {
             return $result;
         }
@@ -93,7 +93,7 @@ class ShopeeFlexiStagingMovePoster
                 $fromWarehouseId,
                 $stagingId,
                 $invoice,
-                $orderRef,
+                'Shopee FLEXI staging move ('.$orderRef.')',
                 $matched['items'],
             );
             $result['posted'] = true;
@@ -113,11 +113,16 @@ class ShopeeFlexiStagingMovePoster
         return $result;
     }
 
-    private function moveInvoice(string $orderRef): string
+    public static function moveInvoice(string $orderRef): string
+    {
+        return 'FLEXI-STG-'.self::orderSlug($orderRef);
+    }
+
+    public static function orderSlug(string $orderRef): string
     {
         $slug = preg_replace('/[^A-Za-z0-9_-]+/', '-', trim($orderRef)) ?: 'order';
 
-        return 'FLEXI-STG-'.strtoupper(substr($slug, 0, 64));
+        return strtoupper(substr($slug, 0, 64));
     }
 
     private function moveExists(string $invoice): bool
@@ -214,16 +219,18 @@ class ShopeeFlexiStagingMovePoster
     }
 
     /**
-     * @param  list<array{itemId: int, code: string, name: string, quantity: float, price: float, subtotal: float}>  $items
+     * Also posts the way back ({@see ShopeeFlexiStagingMoveBack}).
+     *
+     * @param  list<array{itemId: int, quantity: float, price: float, subtotal: float}>  $items
      */
-    private function createMoveTransaction(
+    public function createMoveTransaction(
         int $fromId,
         int $toId,
         string $invoice,
-        string $orderRef,
+        string $note,
         array $items,
     ): int {
-        return (int) DB::transaction(function () use ($fromId, $toId, $invoice, $orderRef, $items) {
+        return (int) DB::transaction(function () use ($fromId, $toId, $invoice, $note, $items) {
             if ($this->moveExists($invoice)) {
                 throw new \RuntimeException('Move staging sudah ada.');
             }
@@ -231,7 +238,6 @@ class ShopeeFlexiStagingMovePoster
             $from = Addrbook::findOrFail($fromId);
             $to = Addrbook::findOrFail($toId);
             $date = Carbon::today();
-            $note = 'Shopee FLEXI staging move ('.$orderRef.')';
 
             $transaction = Transaction::create([
                 'date' => $date,

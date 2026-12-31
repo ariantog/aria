@@ -32,6 +32,9 @@ class MarketplaceListingStockPusher
 
     public const TRIGGER_FLEXI_STAGING_MOVE = 'flexi_staging_move';
 
+    /** Own trigger: the way back may carry a number the way in already sent (idempotency key). */
+    public const TRIGGER_FLEXI_STAGING_MOVE_BACK = 'flexi_staging_move_back';
+
     public const TRIGGER_ON_ORDER_CROSS_CHANNEL_RESERVE = 'on_order_cross_channel_reserve';
 
     /** Automatic retry of a failed on_order cross-channel push ({@see OmnichannelOnOrderListingPushRetry}). */

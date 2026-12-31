@@ -26,8 +26,11 @@ class ShopeeFlexiStagingMovePostSync
         private MarketplaceListingStockPusher $listingPusher,
     ) {}
 
-    public function afterSuccessfulMove(int $moveId, ?string $orderRef = null): void
-    {
+    public function afterSuccessfulMove(
+        int $moveId,
+        ?string $orderRef = null,
+        string $trigger = MarketplaceListingStockPusher::TRIGGER_FLEXI_STAGING_MOVE,
+    ): void {
         if ($moveId <= 0) {
             return;
         }
@@ -58,7 +61,12 @@ class ShopeeFlexiStagingMovePostSync
 
         if ($this->settings->tiktokEnabled()) {
             try {
-                $this->pushTikTokListingsAfterMove($transaction, $orderRef);
+                $this->pushTikTokListings(
+                    $transaction,
+                    [(int) $transaction->sender_id, (int) $transaction->receiver_id],
+                    $orderRef,
+                    $trigger,
+                );
             } catch (Throwable $e) {
                 Log::warning('FLEXI staging move TikTok listing post-sync failed', [
                     'move_id' => $moveId,
@@ -67,6 +75,19 @@ class ShopeeFlexiStagingMovePostSync
                 ]);
             }
         }
+    }
+
+    /**
+     * TikTok / Tokopedia only, at the gudang that received the units.
+     */
+    public function pushTikTokListingsAtReceiver(int $moveId, ?string $orderRef, string $trigger): void
+    {
+        $transaction = Transaction::query()->with('details')->find($moveId);
+        if ($transaction === null) {
+            return;
+        }
+
+        $this->pushTikTokListings($transaction, [(int) $transaction->receiver_id], $orderRef, $trigger);
     }
 
     private function pushJubelioBothSides(Transaction $transaction): void
@@ -165,11 +186,16 @@ class ShopeeFlexiStagingMovePostSync
         }
     }
 
-    private function pushTikTokListingsAfterMove(Transaction $transaction, ?string $orderRef): void
-    {
-        $pickupId = (int) $transaction->sender_id;
-        $stagingId = (int) $transaction->receiver_id;
-        if ($pickupId <= 0 || $stagingId <= 0) {
+    /**
+     * @param  list<int>  $warehouseIds
+     */
+    private function pushTikTokListings(
+        Transaction $transaction,
+        array $warehouseIds,
+        ?string $orderRef,
+        string $trigger,
+    ): void {
+        if (min($warehouseIds) <= 0) {
             return;
         }
 
@@ -185,7 +211,6 @@ class ShopeeFlexiStagingMovePostSync
             return;
         }
 
-        $trigger = MarketplaceListingStockPusher::TRIGGER_FLEXI_STAGING_MOVE;
         $channel = MarketplaceWarehouseSync::CHANNEL_TIKTOK;
 
         foreach ($itemIds as $itemId) {
@@ -194,7 +219,7 @@ class ShopeeFlexiStagingMovePostSync
                 continue;
             }
 
-            foreach ([$pickupId, $stagingId] as $warehouseId) {
+            foreach ($warehouseIds as $warehouseId) {
                 $this->listingPusher->pushAllChannelsForItemAtWarehouse(
                     $item,
                     $warehouseId,

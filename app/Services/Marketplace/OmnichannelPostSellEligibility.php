@@ -14,6 +14,8 @@ class OmnichannelPostSellEligibility
 {
     public const REJECT_SHIPPED_GATE = 'Order belum memenuhi gate shipped.';
 
+    public const REJECT_FLEXI_MOVED_BACK = 'Unit FLEXI sudah dikembalikan ke gudang asal — tidak ada yang dijual.';
+
     public const REJECT_JUBELIO_QUEUE = 'Jubelio queue SELL pending untuk invoice ini.';
 
     public function __construct(
@@ -104,6 +106,10 @@ class OmnichannelPostSellEligibility
         }
         if ($this->sellPostGuard->nativeAlreadyPosted($order)) {
             return 'Transaction sudah ada.';
+        }
+        if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)
+            && ShopeeFlexiStagingMoveBack::movedBack((string) $order->order_ref)) {
+            return self::REJECT_FLEXI_MOVED_BACK;
         }
         $invoice = $this->resolveInvoice($order);
         if ($this->sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref)) {
