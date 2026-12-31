@@ -22,15 +22,13 @@ class MarketplaceOnOrderCancelRelease
         private OmnichannelOnOrderReserveCrossChannelHook $crossChannelHook,
         private MarketplaceSellPostGuard $sellPostGuard,
         private MarketplaceChannelOrderOpsBucket $opsBucket,
-        private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
         private MarketplaceOrderShippedEvidence $shippedEvidence,
     ) {}
 
     /**
      * Terminal cancel must not release on_order when stock already left via native SELL (RETURN owns
-     * reversal), or when the parcel left (handoff, AWB scan, or the marketplace reported it shipped) but
-     * SELL is still missing — the reservation stays until SELL posts.
+     * reversal), or when the parcel left but SELL is still missing: the reservation stays until SELL posts.
      *
      * @param  string|null  $previousStatus  order_status before the cancel, when the caller knows it
      */
@@ -48,37 +46,19 @@ class MarketplaceOnOrderCancelRelease
             return true;
         }
 
-        return $this->orderPastCourierHandoffWithoutNativeSell($order)
-            || ($this->shippedEvidence->reportedShipped($order, $previousStatus)
-                && $this->flexiSellWarehouseResolver->flexiShopIdForOrder($order) === 0);
+        return $this->parcelLeft($order, $previousStatus);
     }
 
-    private function orderPastCourierHandoffWithoutNativeSell(MarketplaceChannelOrder $order): bool
+    /**
+     * Did a cancelled order's parcel leave with the courier? Yes when somebody clicked "Sudah diserahkan
+     * kurir", or when the marketplace ever reported it shipped. An AWB scan is not enough: ops scan while
+     * packing, and the marketplace may cancel before the courier comes (ari, 2026-12-31).
+     */
+    public function parcelLeft(MarketplaceChannelOrder $order, ?string $previousStatus = null): bool
     {
-        if ($this->opsBucket->orderReadyToShipCleared($order)) {
-            return true;
-        }
-
-        if (Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')
-            && $order->awb_scanned_at !== null) {
-            return true;
-        }
-
-        if ($this->workflowResolver->orderEnteredSiapKirim($order)) {
-            return true;
-        }
-
-        if (! Schema::hasColumn('marketplace_channel_orders', 'workflow_status')) {
-            return false;
-        }
-
-        $workflow = (string) ($order->workflow_status ?? '');
-
-        return in_array($workflow, [
-            MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP,
-            MarketplaceChannelOrderWorkflowStatus::IN_TRANSIT,
-            MarketplaceChannelOrderWorkflowStatus::COMPLETED,
-        ], true);
+        return $this->opsBucket->orderReadyToShipCleared($order)
+            || ($this->shippedEvidence->reportedShipped($order, $previousStatus)
+                && $this->flexiSellWarehouseResolver->flexiShopIdForOrder($order) === 0);
     }
 
     public function hasActiveReservations(string $channel, string $orderRef): bool

@@ -207,9 +207,11 @@ the Jubelio order poster above.
 **permanent** (the former switch "Order masuk mengurangi qty gudang" / `on_order_moves_qty` was removed;
 a stored value is ignored and there is no revert command). A new marketplace order moves its units from
 `warehouse_item.quantity` to `on_order` on arrival (qty 10, order 2 → qty 8, on_order 2) and gives
-them back on cancel before courier handoff. An order that left the warehouse (handoff, AWB scan, or the
-marketplace reported shipped / completed) **keeps** its reservation until its SELL posts; after that its
-units come back only through Returns → Verify. Rules that MUST hold:
+them back on cancel before courier pickup. An order that left the warehouse ("Sudah diserahkan kurir", or
+the marketplace reported shipped / completed) **keeps** its reservation until its SELL posts; after that its
+units come back only through Returns → Verify. An AWB scan alone does not count as left on a cancel: the
+reservation is freed, or an automatic RETURN undoes the posted SELL (`MarketplaceCancelBeforePickup`).
+Rules that MUST hold:
 
 - **`App\Services\Marketplace\MarketplaceOnOrderQtyMover` is the only code** that may change
   `warehouse_item.quantity` outside transaction posting. It is driven by the

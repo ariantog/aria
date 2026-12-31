@@ -3,6 +3,7 @@
 namespace App\Observers;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Services\Marketplace\MarketplaceCancelBeforePickup;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceChannelOrderPostSellFlags;
 use App\Services\Marketplace\MarketplaceOnOrderCancelRelease;
@@ -69,6 +70,7 @@ class MarketplaceChannelOrderObserver
         if ($order->wasChanged('order_status') && ! $previousWasTerminal) {
             $this->onOrderCancelRelease->releaseForOrder($channel, $orderRef, $previousStatus);
             app(ShopeeFlexiStagingMoveBack::class)->afterCancel($order, $previousStatus);
+            app(MarketplaceCancelBeforePickup::class)->afterCancel($order, $previousStatus);
 
             return;
         }
