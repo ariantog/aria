@@ -21,6 +21,7 @@ class MarketplaceOrderErrorSweep
         private OmnichannelPostSellOrderFlagsRefresher $flagsRefresher,
         private OmnichannelPostSellEligibility $eligibility,
         private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
+        private MarketplaceChannelOrderOpsBucket $opsBucket,
     ) {}
 
     /**
@@ -103,6 +104,14 @@ class MarketplaceOrderErrorSweep
                         ->where('native_marketplace_posted', false)
                         ->where(fn (Builder $q) => $q->whereNull('posted_transaction_id')->orWhere('posted_transaction_id', '<=', 0))
                         ->where(fn (Builder $q) => $this->constrainLeftWarehouse($q));
+                })
+                // Shopee returns with a posted SELL that still carry the Siap Proses tab from before they
+                // were listed under Selesai. Once re-checked they no longer match.
+                ->orWhere(function (Builder $staleReturn): void {
+                    $staleReturn->whereRaw($this->opsBucket->shopeeReturnWithPostedSellPredicateSql())
+                        ->whereNull('ops_manually_finished_at')
+                        ->where(fn (Builder $q) => $q->whereNull('ops_bucket_code')
+                            ->orWhere('ops_bucket_code', '!=', MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED));
                 });
         });
     }

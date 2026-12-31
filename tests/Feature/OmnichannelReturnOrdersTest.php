@@ -167,3 +167,52 @@ it('lists a cancelled FLEXI order on Returns once Minta AWB moved its units', fu
 
     expect(returnOrdersPendingRefs())->toBe(['RET-FLEXI-MINTA']);
 });
+
+it('moves a Shopee return with a posted SELL from Siap Proses to Selesai', function () {
+    $order = returnOrdersPostedSell('shopee', '261231RETURNSOLD', 'TO_RETURN', [
+        'awb_printed_at' => now()->subDays(3),
+        'awb_scanned_at' => now()->subDays(3),
+    ]);
+
+    expect($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED)
+        ->and($order->workflow_status)->toBe(MarketplaceChannelOrderWorkflowStatus::COMPLETED)
+        ->and(app(OmnichannelMarkOrderFinishedService::class)->qualifiesForMarkFinished($order))->toBeFalse();
+
+    $siapProses = returnOrdersTab('unprocessed')->assertDontSee('261231RETURNSOLD', false);
+    expect($siapProses->viewData('workflowBadgeCounts')[MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS])->toBe(0);
+
+    returnOrdersTab('completed')
+        ->assertSee('261231RETURNSOLD', false)
+        ->assertSee('data-testid="omnichannel-order-return-chip-'.$order->id.'"', false);
+
+    // The parcel is still handled on the Returns page.
+    expect(returnOrdersPendingRefs())->toBe(['261231RETURNSOLD']);
+});
+
+it('keeps a Shopee return without a SELL in Siap Proses for "Tandai selesai"', function () {
+    $order = returnOrdersOrder('shopee', '261231RETURNNOSELL', 'TO_RETURN');
+
+    expect($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED)
+        ->and(app(OmnichannelMarkOrderFinishedService::class)->qualifiesForMarkFinished($order))->toBeTrue();
+
+    returnOrdersTab('unprocessed')
+        ->assertSee('261231RETURNNOSELL', false)
+        ->assertDontSee('data-testid="omnichannel-order-return-chip-'.$order->id.'"', false);
+    returnOrdersTab('completed')->assertDontSee('261231RETURNNOSELL', false);
+});
+
+it('repairs returns that were stored in Siap Proses before, with the refresh command', function () {
+    $order = returnOrdersPostedSell('shopee', '261231RETURNOLD', 'TO_RETURN');
+    // As stored before this rule.
+    MarketplaceChannelOrder::query()->whereKey($order->id)->update([
+        'ops_bucket_code' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
+        'workflow_status' => MarketplaceChannelOrderWorkflowStatus::IN_TRANSIT,
+    ]);
+    returnOrdersTab('unprocessed')->assertSee('261231RETURNOLD', false);
+
+    $this->artisan('omnichannel:refresh-order-errors')->assertSuccessful();
+
+    $order->refresh();
+    expect($order->ops_bucket_code)->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_COMPLETED)
+        ->and($order->workflow_status)->toBe(MarketplaceChannelOrderWorkflowStatus::COMPLETED);
+});

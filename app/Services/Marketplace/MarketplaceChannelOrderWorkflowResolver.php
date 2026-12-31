@@ -428,6 +428,11 @@ class MarketplaceChannelOrderWorkflowResolver
 
     private function workflowAfterNativeSellPosted(MarketplaceChannelOrder $order): string
     {
+        // A Shopee return with a posted SELL is done on Current orders: the parcel is handled on Returns.
+        if ($this->opsBucket->shopeeReturnWithPostedSell($order)) {
+            return MarketplaceChannelOrderWorkflowStatus::COMPLETED;
+        }
+
         $upper = MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($order->order_status);
         $statusKey = match (strtolower((string) $order->channel)) {
             MarketplaceWebhookRecorder::CHANNEL_SHOPEE => 'shopee',

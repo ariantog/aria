@@ -327,6 +327,10 @@ class MarketplaceChannelOrderOpsBucket
             $clause .= $this->readyToShipClearSqlSuffix();
         }
 
+        if ($opsBucket === self::BUCKET_COMPLETED && $channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $clause = '('.$clause.') OR '.$this->shopeeReturnWithPostedSellPredicateSql();
+        }
+
         if ($opsBucket === self::BUCKET_COMPLETED && $this->opsManualFinishColumnAvailable()) {
             return '('.$clause.') OR ('.$this->opsManualFinishIncludedPredicateSql().')';
         }
@@ -394,6 +398,10 @@ class MarketplaceChannelOrderOpsBucket
             if ($opsBucket === self::BUCKET_COMPLETED && $this->opsManualFinishColumnAvailable()) {
                 $outer->orWhereNotNull('ops_manually_finished_at');
             }
+
+            if ($opsBucket === self::BUCKET_COMPLETED && $this->channelFilterIncludesShopee($channelFilter)) {
+                $outer->orWhereRaw($this->shopeeReturnWithPostedSellPredicateSql());
+            }
         });
 
         if ($opsBucket !== self::BUCKET_COMPLETED
@@ -401,6 +409,17 @@ class MarketplaceChannelOrderOpsBucket
             && $this->opsManualFinishColumnAvailable()) {
             $query->whereNull('ops_manually_finished_at');
         }
+    }
+
+    private function channelFilterIncludesShopee(string $channelFilter): bool
+    {
+        foreach ($this->scopesForChannelFilter($channelFilter) as $scope) {
+            if ($scope['channel'] === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -511,6 +530,10 @@ class MarketplaceChannelOrderOpsBucket
     public function resolveOpsBucketCodeForOrder(MarketplaceChannelOrder $order): ?string
     {
         if ($this->orderOpsManuallyFinished($order)) {
+            return self::BUCKET_COMPLETED;
+        }
+
+        if ($this->shopeeReturnWithPostedSell($order)) {
             return self::BUCKET_COMPLETED;
         }
 
@@ -665,6 +688,46 @@ class MarketplaceChannelOrderOpsBucket
 
         // Sudah diserahkan kurir: stay on Siap kirim until native SELL posts.
         return self::BUCKET_READY_TO_SHIP;
+    }
+
+    /**
+     * A Shopee return (TO_RETURN) whose SELL is posted. Nothing is left to do on Current orders: "Tandai
+     * selesai" is refused for it and the parcel is handled on the Returns page, so it is listed under Selesai
+     * and not in Siap Proses. Without a SELL the order stays in Siap Proses, for "Tandai selesai".
+     */
+    public function shopeeReturnWithPostedSell(MarketplaceChannelOrder $order): bool
+    {
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE
+            || ! $this->shopeeManualFinishQueueStatus(self::normalizeOrderStatusKey($order->order_status))) {
+            return false;
+        }
+
+        if ((int) ($order->posted_transaction_id ?? 0) > 0) {
+            return true;
+        }
+
+        return Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')
+            && (bool) ($order->native_marketplace_posted ?? false);
+    }
+
+    /** SQL twin of {@see shopeeReturnWithPostedSell()}. */
+    public function shopeeReturnWithPostedSellPredicateSql(): string
+    {
+        $statuses = array_values(array_filter(array_map(
+            static fn (string $s) => strtoupper(trim($s)),
+            (array) config('marketplace.ops_manual_finish.shopee_statuses', ['TO_RETURN']),
+        )));
+        if ($statuses === [] || ! Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
+            return '0 = 1';
+        }
+
+        $list = implode(',', array_map(static fn (string $s) => "'".addslashes($s)."'", $statuses));
+        $posted = Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')
+            ? '(posted_transaction_id > 0 OR native_marketplace_posted = 1)'
+            : 'posted_transaction_id > 0';
+
+        return "(channel = '".MarketplaceWebhookRecorder::CHANNEL_SHOPEE."' AND "
+            .$this->orderStatusKeySql()." IN ({$list}) AND {$posted})";
     }
 
     private function shopeeManualFinishQueueStatus(string $upperStatus): bool
