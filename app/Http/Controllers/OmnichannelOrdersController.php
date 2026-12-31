@@ -16,7 +16,6 @@ use App\Services\Marketplace\MarketplaceChannelOrderAwbDocumentState;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbErrorState;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPrintGuard;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbPromoter;
-use App\Services\Marketplace\OmnichannelBulkAwbPdfDownloader;
 use App\Services\Marketplace\MarketplaceChannelOrderDataCompleteness;
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
@@ -29,6 +28,9 @@ use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\OmnichannelAwbScanService;
+use App\Services\Marketplace\OmnichannelBulkAwbPdfDownloader;
+use App\Services\Marketplace\OmnichannelBuyerCancellationResponseService;
+use App\Services\Marketplace\OmnichannelBuyerCancelMarketplaceReconcile;
 use App\Services\Marketplace\OmnichannelChannelOrderManualSellPrefillService;
 use App\Services\Marketplace\OmnichannelJubelioCutoverGate;
 use App\Services\Marketplace\OmnichannelMarketplaceApiJsonService;
@@ -43,8 +45,6 @@ use App\Services\Marketplace\OmnichannelOrdersWorkflowBadgeCounts;
 use App\Services\Marketplace\OmnichannelPostSellDashboardStats;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
-use App\Services\Marketplace\OmnichannelBuyerCancelMarketplaceReconcile;
-use App\Services\Marketplace\OmnichannelBuyerCancellationResponseService;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use App\Services\Marketplace\OmnichannelSiapProsesOrdersExport;
@@ -57,6 +57,7 @@ use App\Services\Marketplace\ShopeeMissedPushReconcileService;
 use App\Services\Marketplace\ShopeeOrderShadowRecorder;
 use App\Services\Marketplace\ShopeeShippingParameterSnapshot;
 use App\Services\Marketplace\ShopeeSyncInvoicePrefix;
+use App\Services\Marketplace\Support\OmnichannelAwbUnduhException;
 use App\Services\Omnichannel\OmnichannelOrderErrorsGuidePdfService;
 use App\Services\Omnichannel\OmnichannelStockPostPanelGuidePdfService;
 use App\Services\Shopee\ShopeeShippingDocumentService;
@@ -2718,6 +2719,26 @@ class OmnichannelOrdersController extends Controller
             return $allowedTiktok;
         }
 
+        $warnings = [...$allowedShopee['warnings'], ...$allowedTiktok['warnings']];
+        if ($parsed['skipped_unmapped_shop'] !== []) {
+            $warnings[] = count($parsed['skipped_unmapped_shop']).' order dilewati karena shop tidak dikenali: '
+                .implode(', ', $parsed['skipped_unmapped_shop']);
+        }
+        if ($skippedUnsupported > 0) {
+            $warnings[] = "{$skippedUnsupported} baris channel lain dilewati.";
+        }
+        if ($warnings !== []) {
+            session()->flash('warning', implode(' ', $warnings));
+        }
+
+        $notReady = [...$allowedShopee['not_ready'], ...$allowedTiktok['not_ready']];
+        if ($notReady !== []) {
+            return redirect()->back()->with(
+                'error',
+                'AWB belum tersimpan untuk '.implode(', ', $notReady).' — gunakan Minta AWB terlebih dahulu.',
+            );
+        }
+
         if ($allowedShopee['order_refs'] === [] && $allowedTiktok['order_refs'] === []) {
             $shopeePrintPartition = $awbPrintGuard->partitionOrdersForAwbPrint(
                 $shopeeChannel,
@@ -2748,8 +2769,6 @@ class OmnichannelOrdersController extends Controller
             return redirect()->back()->with('error', 'Tidak ada order yang valid untuk diunduh AWB-nya.');
         }
 
-        $orderedUnduhRows = [];
-        $mergedPdf = '';
         try {
             $orderedUnduhRows = $this->buildOrderedUnduhRows(
                 $request,
@@ -2758,17 +2777,11 @@ class OmnichannelOrdersController extends Controller
                 $allowedShopee['order_refs'],
                 $allowedTiktok['order_refs'],
             );
-            if ($orderedUnduhRows === []) {
-                throw new \RuntimeException('Tidak ada AWB tersimpan untuk diunduh.');
-            }
-            $mergedPdf = $bulkAwbDownloader->mergedStoredPdfsForUnduh($orderedUnduhRows);
-        } catch (\Throwable $e) {
+            $unduh = $bulkAwbDownloader->mergedStoredPdfsForUnduh($orderedUnduhRows);
+        } catch (OmnichannelAwbUnduhException $e) {
             $message = $e->getMessage();
-            if ($allowedShopee['order_refs'] !== []) {
-                $awbErrorState->persistFailures($shopeeChannel, $allowedShopee['order_refs'], $message);
-            }
-            if ($allowedTiktok['order_refs'] !== []) {
-                $awbErrorState->persistFailures($tiktokChannel, $allowedTiktok['order_refs'], $message);
+            foreach ($e->rows as $row) {
+                $awbErrorState->persistFailure($row['storage_channel'], $row['order_ref'], $message);
             }
 
             return redirect()->back()->with('error', $message);
@@ -2793,21 +2806,29 @@ class OmnichannelOrdersController extends Controller
             $printerUserId,
         );
 
-        if ($skippedUnsupported > 0) {
-            session()->flash('warning', "{$skippedUnsupported} baris channel lain dilewati.");
-        }
-
         if (count($orderedUnduhRows) === 1) {
-            $singleRef = preg_replace(
-                '/[^a-zA-Z0-9_-]+/',
-                '_',
-                trim((string) ($orderedUnduhRows[0]['order_ref'] ?? 'awb')),
-            ) ?: 'awb';
-
-            return $this->streamSingleAwbPdfDownload($mergedPdf, 'omnichannel-awb-'.$singleRef.'.pdf');
+            return $this->streamSingleAwbPdfDownload(
+                (string) $unduh['merged'],
+                'omnichannel-awb-'.$this->safeAwbFilename($orderedUnduhRows[0]['order_ref']).'.pdf',
+            );
         }
 
-        return $this->streamBulkUnduhZipWithSinglePdf($mergedPdf);
+        $files = [];
+        if ($unduh['merged'] !== null) {
+            $files['omnichannel-awb-'.now()->format('Y-m-d-His').'.pdf'] = $unduh['merged'];
+        }
+        if ($unduh['separate'] !== []) {
+            foreach ($unduh['separate'] as $label) {
+                $files['terpisah-'.$this->safeAwbFilename(implode('_', array_slice($label['order_refs'], 0, 5))).'.pdf'] = $label['pdf'];
+            }
+            $separateRefs = implode(', ', array_merge(...array_column($unduh['separate'], 'order_refs')));
+            $warnings[] = $unduh['library_missing']
+                ? 'Label belum bisa digabung karena library PDF (setasign/fpdi) belum terpasang di server — minta admin menjalankan composer install. PDF terpisah ada di dalam ZIP: '.$separateRefs.'.'
+                : 'Label berikut tidak bisa digabung dan ada sebagai PDF terpisah di dalam ZIP: '.$separateRefs.'.';
+            session()->flash('warning', implode(' ', $warnings));
+        }
+
+        return $this->streamAwbZip($files);
     }
 
     /**
@@ -2884,7 +2905,7 @@ class OmnichannelOrdersController extends Controller
 
     /**
      * @param  array{by_shop?: array<int, list<string>>, by_cipher?: array<string, list<string>>, order_refs: list<string>}  $channelSelection
-     * @return array{by_shop: array<int, list<string>>, by_cipher: array<string, list<string>>, order_refs: list<string>}|RedirectResponse
+     * @return array{by_shop: array<int, list<string>>, by_cipher: array<string, list<string>>, order_refs: list<string>, not_ready: list<string>, warnings: list<string>}|RedirectResponse
      */
     private function filterAwbDownloadChannel(
         string $channel,
@@ -2899,31 +2920,22 @@ class OmnichannelOrdersController extends Controller
                 'by_shop' => [],
                 'by_cipher' => [],
                 'order_refs' => [],
+                'not_ready' => [],
+                'warnings' => [],
             ];
         }
 
         $partition = $awbPrintGuard->partitionOrdersForAwbPrint($channel, $orderRefs, $request->user());
 
+        $warnings = [];
         if ($partition['blocked'] !== []) {
             $label = $channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE ? 'Shopee' : 'TikTok/Tokopedia';
-            session()->flash(
-                'warning',
-                count($partition['blocked'])." order {$label} dilewati karena AWB sudah pernah dicetak: ".implode(', ', $partition['blocked']),
-            );
+            $warnings[] = count($partition['blocked'])." order {$label} dilewati karena AWB sudah pernah dicetak: "
+                .implode(', ', $partition['blocked']).'.';
         }
 
         $readyPartition = $awbDocumentState->partitionOrdersForAwbDownload($channel, $partition['allowed']);
 
-        if ($readyPartition['blocked'] !== []) {
-            session()->flash(
-                'warning',
-                count($readyPartition['blocked']).' order dilewati karena belum siap AWB: '
-                .implode(', ', $readyPartition['blocked']),
-            );
-        }
-
-        $byShop = [];
-        $byCipher = [];
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
             $filtered = $this->filterByShopOrderRefs($channelSelection['by_shop'] ?? [], $readyPartition['allowed']);
 
@@ -2931,6 +2943,8 @@ class OmnichannelOrdersController extends Controller
                 'by_shop' => $filtered['by_shop'],
                 'by_cipher' => [],
                 'order_refs' => $filtered['order_refs'],
+                'not_ready' => $readyPartition['blocked'],
+                'warnings' => $warnings,
             ];
         }
 
@@ -2940,6 +2954,8 @@ class OmnichannelOrdersController extends Controller
             'by_shop' => [],
             'by_cipher' => $filtered['by_cipher'],
             'order_refs' => $filtered['order_refs'],
+            'not_ready' => $readyPartition['blocked'],
+            'warnings' => $warnings,
         ];
     }
 
@@ -3131,7 +3147,7 @@ class OmnichannelOrdersController extends Controller
             }
 
             if ($channel === $shopeeChannel && isset($shopeeAllowed[$orderRef])) {
-                $ordered[] = [
+                $ordered[$channel.':'.$orderRef] = [
                     'storage_channel' => $shopeeChannel,
                     'order_ref' => $orderRef,
                 ];
@@ -3144,14 +3160,14 @@ class OmnichannelOrdersController extends Controller
             }
 
             if ($channel === $tiktokChannel && isset($tiktokAllowed[$orderRef])) {
-                $ordered[] = [
+                $ordered[$channel.':'.$orderRef] = [
                     'storage_channel' => $tiktokChannel,
                     'order_ref' => $orderRef,
                 ];
             }
         }
 
-        return $ordered;
+        return array_values($ordered);
     }
 
     private function streamSingleAwbPdfDownload(string $pdfBinary, string $filename): StreamedResponse
@@ -3165,101 +3181,16 @@ class OmnichannelOrdersController extends Controller
         );
     }
 
-    private function streamBulkUnduhZipWithSinglePdf(string $pdfBinary): StreamedResponse
+    private function safeAwbFilename(string $orderRef): string
     {
-        $pdfFilename = 'omnichannel-awb-'.now()->format('Y-m-d-His').'.pdf';
-        $zipFilename = 'omnichannel-awb-'.now()->format('Y-m-d-His').'.zip';
-
-        return response()->streamDownload(
-            function () use ($pdfBinary, $pdfFilename) {
-                $tmp = tempnam(sys_get_temp_dir(), 'awb-zip-');
-                if ($tmp === false) {
-                    throw new \RuntimeException('Gagal membuat file sementara.');
-                }
-
-                $zip = new ZipArchive;
-                if ($zip->open($tmp, ZipArchive::OVERWRITE) !== true) {
-                    @unlink($tmp);
-
-                    throw new \RuntimeException('Gagal membuka arsip ZIP.');
-                }
-
-                $zip->addFromString($pdfFilename, $pdfBinary);
-                $zip->close();
-
-                readfile($tmp);
-                @unlink($tmp);
-            },
-            $zipFilename,
-            ['Content-Type' => 'application/zip'],
-        );
-    }
-
-    /**
-     * @param  list<string>  $orderRefs
-     * @param  list<string>  $pdfs
-     * @return array<string, string>
-     */
-    private function awbArchiveEntriesForShopBatch(string $prefix, string $shopKey, array $orderRefs, array $pdfs): array
-    {
-        if ($pdfs === []) {
-            return [];
-        }
-
-        if (count($pdfs) === 1) {
-            $filename = $shopKey !== ''
-                ? $prefix.'-shop-'.$shopKey.'.pdf'
-                : $prefix.'.pdf';
-
-            return [$filename => $pdfs[0]];
-        }
-
-        $entries = [];
-        foreach ($pdfs as $index => $pdfBinary) {
-            $orderRef = $orderRefs[$index] ?? null;
-            if (is_string($orderRef) && $orderRef !== '') {
-                $safeRef = preg_replace('/[^a-zA-Z0-9_-]+/', '_', $orderRef) ?: 'order';
-                $filename = $prefix.'-'.$safeRef.'.pdf';
-            } else {
-                $filename = $shopKey !== ''
-                    ? $prefix.'-shop-'.$shopKey.'-batch-'.($index + 1).'.pdf'
-                    : $prefix.'-batch-'.($index + 1).'.pdf';
-            }
-            $entries[$filename] = $pdfBinary;
-        }
-
-        return $entries;
+        return preg_replace('/[^a-zA-Z0-9_-]+/', '_', $orderRef) ?: 'awb';
     }
 
     /**
      * @param  array<string, string>  $files
      */
-    private function streamAwbFiles(array $files, ShopeeShippingDocumentService $shopeeAwb): StreamedResponse
+    private function streamAwbZip(array $files): StreamedResponse
     {
-        if (count($files) > 1) {
-            $binaries = array_values($files);
-            $allPdf = $binaries !== [] && array_all($binaries, static fn (string $binary) => str_starts_with($binary, '%PDF'));
-            if ($allPdf) {
-                $merged = $shopeeAwb->mergePdfBatchList($binaries);
-                if (count($merged) === 1) {
-                    $files = ['omnichannel-awb-'.now()->format('Y-m-d-His').'.pdf' => $merged[0]];
-                }
-            }
-        }
-
-        if (count($files) === 1) {
-            $filename = array_key_first($files);
-            $binary = $files[$filename];
-
-            return response()->streamDownload(
-                static function () use ($binary) {
-                    echo $binary;
-                },
-                $filename,
-                ['Content-Type' => 'application/pdf'],
-            );
-        }
-
         return response()->streamDownload(
             function () use ($files) {
                 $tmp = tempnam(sys_get_temp_dir(), 'awb-zip-');

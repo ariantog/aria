@@ -126,18 +126,20 @@ document.addEventListener('alpine:init', () => {
                 selectable.forEach((row) => { this.selected[this.selectionKey(row)] = row; });
             }
         },
-        appendAwbRowsToForm(form, rowFilter) {
+        appendAwbRowsToForm(form, rowFilter, keepSelectionOrder = false) {
             form.querySelectorAll('[data-awb-dynamic]').forEach((el) => el.remove());
             let rows = Object.values(this.selected);
             if (typeof rowFilter === 'function') {
                 rows = rows.filter((row) => rowFilter(row));
             }
-            rows = rows.sort((a, b) => {
-                const left = (a.channel ?? '') + ':' + (a.order_ref ?? '');
-                const right = (b.channel ?? '') + ':' + (b.order_ref ?? '');
+            if (!keepSelectionOrder) {
+                rows = rows.sort((a, b) => {
+                    const left = (a.channel ?? '') + ':' + (a.order_ref ?? '');
+                    const right = (b.channel ?? '') + ':' + (b.order_ref ?? '');
 
-                return left.localeCompare(right);
-            });
+                    return left.localeCompare(right);
+                });
+            }
             if (rows.length === 0) {
                 alert('Pilih minimal satu baris order.');
                 return false;
@@ -201,7 +203,7 @@ document.addEventListener('alpine:init', () => {
             e.preventDefault();
             const form = this.$refs.awbDownloadForm;
             const downloadable = (row) => this.rowAwbDownloadable(row);
-            if (!form || !this.appendAwbRowsToForm(form, downloadable)) {
+            if (!form || !this.appendAwbRowsToForm(form, downloadable, true)) {
                 return;
             }
             const skipped = Object.values(this.selected).length - this.awbDownloadableSelectedCount();

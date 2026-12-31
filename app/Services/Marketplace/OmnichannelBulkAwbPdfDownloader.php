@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Services\Marketplace\Support\OmnichannelAwbUnduhException;
 use App\Services\Shopee\ShopeeShippingDocumentService;
 use App\Services\Shopee\Support\ShopeeAwbPortraitPdf;
 use App\Services\TikTokShop\TikTokShopShippingDocumentService;
@@ -24,35 +25,35 @@ class OmnichannelBulkAwbPdfDownloader
      * Unduh AWB: load stored PDF bytes in selection order and merge (no marketplace download API).
      *
      * @param  list<array{storage_channel: string, order_ref: string}>  $orderedRows
+     * @return array{merged: string|null, separate: list<array{order_refs: list<string>, pdf: string}>, library_missing: bool}
      */
-    public function mergedStoredPdfsForUnduh(array $orderedRows): string
+    public function mergedStoredPdfsForUnduh(array $orderedRows): array
     {
-        $pdfs = [];
+        $labels = [];
+        $missing = [];
         foreach ($orderedRows as $row) {
-            $storageChannel = strtolower(trim((string) ($row['storage_channel'] ?? '')));
-            $orderRef = trim((string) ($row['order_ref'] ?? ''));
-            if ($storageChannel === '' || $orderRef === '') {
+            $stored = $this->awbStorage->readStoredIfPresent($row['storage_channel'], $row['order_ref']);
+            if ($stored === null) {
+                $missing[] = $row;
+
                 continue;
             }
-
-            $stored = $this->awbStorage->readStoredIfPresent($storageChannel, $orderRef);
-            if ($stored === null || $stored === '') {
-                throw new \RuntimeException(
-                    'AWB belum tersimpan untuk '.$orderRef.' — gunakan Minta AWB terlebih dahulu.',
-                );
-            }
-            $pdfs[] = $stored;
+            $labels[] = [...$row, 'pdf' => $stored];
         }
 
-        if ($pdfs === []) {
-            throw new \RuntimeException('Tidak ada AWB tersimpan untuk diunduh.');
+        if ($missing !== []) {
+            throw new OmnichannelAwbUnduhException(
+                'AWB belum tersimpan untuk '.implode(', ', array_column($missing, 'order_ref'))
+                .' — gunakan Minta AWB terlebih dahulu.',
+                $missing,
+            );
         }
 
-        if (count($pdfs) === 1) {
-            return $pdfs[0];
+        if (count($labels) === 1) {
+            return ['merged' => $labels[0]['pdf'], 'separate' => [], 'library_missing' => false];
         }
 
-        return $this->pdfMerger->merge($pdfs);
+        return $this->pdfMerger->merge($labels);
     }
 
     /**
@@ -408,7 +409,7 @@ class OmnichannelBulkAwbPdfDownloader
     }
 
     /**
-     * @param  array<string, string>  $storedByRef order_ref => pdf binary
+     * @param  array<string, string>  $storedByRef  order_ref => pdf binary
      * @return list<string>
      */
     private function outputPdfsFromStoredBatch(array $storedByRef): array

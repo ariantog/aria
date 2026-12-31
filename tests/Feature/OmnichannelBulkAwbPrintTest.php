@@ -6,13 +6,14 @@ use App\Models\MarketplaceChannelOrderAwbPrint;
 use App\Models\Omnichannel;
 use App\Models\Setting;
 use App\Models\User;
-use App\Services\PermissionGenerator;
+use App\Services\Marketplace\OmnichannelAwbPdfMerger;
 use App\Services\Marketplace\OmnichannelAwbPdfStorage;
+use App\Services\PermissionGenerator;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\Shopee\Support\ShopeeAwbPortraitPdf;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Permission;
 
 beforeEach(function () {
@@ -82,7 +83,8 @@ function unduhResponsePdfBinary(\Illuminate\Testing\TestResponse $response): str
         $tmp = tempnam(sys_get_temp_dir(), 'pest-awb-zip');
         file_put_contents($tmp, $zipBinary);
         $zip = new ZipArchive;
-        expect($zip->open($tmp))->toBeTrue();
+        expect($zip->open($tmp))->toBeTrue()
+            ->and($zip->numFiles)->toBe(1);
         $pdf = (string) $zip->getFromIndex(0);
         $zip->close();
         @unlink($tmp);
@@ -1497,5 +1499,164 @@ it('bulk unduh redirects when stored awb missing for an order', function () {
     ]);
 
     $response->assertRedirect()->assertSessionHas('error');
-    expect(session('error'))->toContain($missingSn)->toContain('Minta AWB');
+    expect(session('error'))->toContain($missingSn)->toContain('Minta AWB')->not->toContain($readySn);
+
+    $ready = MarketplaceChannelOrder::query()->where('order_ref', $readySn)->first();
+    $missing = MarketplaceChannelOrder::query()->where('order_ref', $missingSn)->first();
+    expect($ready->error_status)->toBeNull()
+        ->and($ready->awb_printed_at)->toBeNull()
+        ->and($missing->error_status)->toBe('awb_failed')
+        ->and($missing->awb_printed_at)->toBeNull();
+});
+
+/**
+ * @param  list<array{0: string, 1: string, 2?: bool}>  $orders  channel, order_ref, awb ready
+ * @return list<array{channel: string, order_ref: string, shop_ref: string}>
+ */
+function unduhOrders(array $orders): array
+{
+    config(['tiktok_shop.driver' => 'mock', 'tiktok_shop.shop_cipher' => 'MOCK_TTS_SHOP_CIPHER']);
+
+    $rows = [];
+    foreach ($orders as $order) {
+        [$channel, $orderRef] = $order;
+        $shopRef = $channel === 'shopee' ? '100' : 'MOCK_TTS_SHOP_CIPHER';
+        MarketplaceChannelOrder::query()->create([
+            'channel' => $channel,
+            'order_ref' => $orderRef,
+            'shop_ref' => $shopRef,
+            'order_status' => $channel === 'shopee' ? 'READY_TO_SHIP' : 'AWAITING_COLLECTION',
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+            'awb_document_ready_at' => ($order[2] ?? true) ? now() : null,
+        ]);
+        $rows[] = ['channel' => $channel, 'order_ref' => $orderRef, 'shop_ref' => $shopRef];
+    }
+
+    return $rows;
+}
+
+function unduhUser(): User
+{
+    $user = User::factory()->create();
+    Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    return $user;
+}
+
+/**
+ * @return list<string>
+ */
+function unduhPageTexts(string $pdf): array
+{
+    return array_map(
+        static fn ($page) => trim($page->getText()),
+        (new Smalot\PdfParser\Parser)->parseContent($pdf)->getPages(),
+    );
+}
+
+it('bulk unduh gives eight shopee orders as eight distinct pages in selection order', function () {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    Http::fake();
+
+    $refs = ['SHP-5', 'SHP-2', 'SHP-8', 'SHP-1', 'SHP-7', 'SHP-3', 'SHP-6', 'SHP-4'];
+    $rows = unduhOrders(array_map(fn (string $ref) => ['shopee', $ref], $refs));
+    foreach ($refs as $ref) {
+        seedStoredAwbPdf('shopee', $ref);
+    }
+
+    $response = $this->actingAs(unduhUser())->post(route('omnichannel.orders.shipping-documents'), ['rows' => $rows]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/zip');
+    expect(unduhPageTexts(unduhResponsePdfBinary($response)))
+        ->toBe(array_map(fn (string $ref) => 'AWB-'.$ref, $refs));
+    Http::assertNothingSent();
+});
+
+it('bulk unduh interleaves tiktok and shopee labels in selection order', function () {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    Http::fake();
+
+    $rows = unduhOrders([['tiktok', '580001'], ['shopee', 'SHP-A'], ['tiktok', '580002']]);
+    seedStoredAwbPdf('tiktok', '580001', file_get_contents(base_path('tests/Fixtures/awb/compressed-xref.pdf')));
+    seedStoredAwbPdf('shopee', 'SHP-A');
+    seedStoredAwbPdf('tiktok', '580002');
+
+    $response = $this->actingAs(unduhUser())->post(route('omnichannel.orders.shipping-documents'), ['rows' => $rows]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/zip');
+    expect(unduhPageTexts(unduhResponsePdfBinary($response)))->toBe(['TT-SAMPLE', 'AWB-SHP-A', 'TT-580002']);
+    Http::assertNothingSent();
+});
+
+it('bulk unduh stops and names a selected order that never had minta awb', function () {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    Http::fake();
+
+    $rows = unduhOrders([['shopee', 'SHP-OK'], ['tiktok', '580009', false]]);
+    seedStoredAwbPdf('shopee', 'SHP-OK');
+
+    $this->actingAs(unduhUser())->post(route('omnichannel.orders.shipping-documents'), ['rows' => $rows])
+        ->assertRedirect()->assertSessionHas('error');
+
+    expect(session('error'))->toContain('580009')->not->toContain('SHP-OK')
+        ->and(MarketplaceChannelOrder::query()->whereNotNull('awb_printed_at')->count())->toBe(0);
+});
+
+it('bulk unduh keeps an unmergeable label as a separate pdf in the same zip', function () {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    Http::fake();
+
+    $rows = unduhOrders([['shopee', 'SHP-1'], ['tiktok', '580010'], ['shopee', 'SHP-2']]);
+    $encrypted = file_get_contents(base_path('tests/Fixtures/awb/encrypted.pdf'));
+    seedStoredAwbPdf('shopee', 'SHP-1');
+    seedStoredAwbPdf('tiktok', '580010', $encrypted);
+    seedStoredAwbPdf('shopee', 'SHP-2');
+
+    $response = $this->actingAs(unduhUser())->post(route('omnichannel.orders.shipping-documents'), ['rows' => $rows]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/zip')->assertSessionHas('warning');
+    expect(session('warning'))->toContain('580010');
+
+    $tmp = tempnam(sys_get_temp_dir(), 'pest-awb-zip');
+    file_put_contents($tmp, $response->streamedContent());
+    $zip = new ZipArchive;
+    $zip->open($tmp);
+    expect($zip->numFiles)->toBe(2)
+        ->and(unduhPageTexts((string) $zip->getFromIndex(0)))->toBe(['AWB-SHP-1', 'AWB-SHP-2'])
+        ->and($zip->getFromName('terpisah-580010.pdf'))->toBe($encrypted);
+    $zip->close();
+    @unlink($tmp);
+});
+
+it('bulk unduh still delivers every label when the pdf library is missing on the server', function () {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    Http::fake();
+    app()->bind(OmnichannelAwbPdfMerger::class, fn () => new class extends OmnichannelAwbPdfMerger
+    {
+        protected function pdfLibraryInstalled(): bool
+        {
+            return false;
+        }
+    });
+
+    $rows = unduhOrders([['shopee', 'SHP-1'], ['tiktok', '580011']]);
+    seedStoredAwbPdf('shopee', 'SHP-1');
+    seedStoredAwbPdf('tiktok', '580011');
+
+    $response = $this->actingAs(unduhUser())->post(route('omnichannel.orders.shipping-documents'), ['rows' => $rows]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/zip');
+    expect(session('warning'))->toContain('composer install')->toContain('SHP-1, 580011');
+
+    $tmp = tempnam(sys_get_temp_dir(), 'pest-awb-zip');
+    file_put_contents($tmp, $response->streamedContent());
+    $zip = new ZipArchive;
+    $zip->open($tmp);
+    expect($zip->numFiles)->toBe(2)
+        ->and(unduhPageTexts((string) $zip->getFromName('terpisah-SHP-1.pdf')))->toBe(['AWB-SHP-1'])
+        ->and(unduhPageTexts((string) $zip->getFromName('terpisah-580011.pdf')))->toBe(['TT-580011']);
+    $zip->close();
+    @unlink($tmp);
 });
