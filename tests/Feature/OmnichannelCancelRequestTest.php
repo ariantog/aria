@@ -14,6 +14,7 @@ use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceChannelOrderWorkflowResolver;
 use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus;
 use App\Services\Marketplace\MarketplaceOnOrderLedgerSync;
+use App\Services\Marketplace\OmnichannelAwbScanService;
 use App\Services\Marketplace\OmnichannelBuyerCancellationResponseService;
 use App\Services\PermissionGenerator;
 use App\Services\TikTokShop\TikTokShopOAuthService;
@@ -330,6 +331,38 @@ it('keeps the SELL and the parcel in the flow when the request is rejected', fun
         ->and(cancelReqStock())->toBe([9.0, 0.0, 1, 0]);
 });
 
+it('refuses the scan while a TikTok request is open and accepts it once the request is gone', function () {
+    cancelReqPrintedOrder();
+    cancelReqBuyerAsks();
+
+    cancelReqScan()
+        ->assertJsonCount(0, 'created')
+        ->assertJsonPath('skipped.0.reason', OmnichannelAwbScanService::REASON_CANCEL_REQUESTED);
+    expect(cancelReqOrder()->awb_scanned_at)->toBeNull();
+
+    // TikTok cannot be asked: the parcel stays.
+    cancelReqTikTok()->unreachable = true;
+    cancelReqScan()->assertJsonPath('skipped.0.reason', OmnichannelAwbScanService::REASON_CANCEL_REQUESTED);
+
+    // The request was closed at TikTok and no webhook told Aria: the scan asks TikTok itself.
+    cancelReqTikTok()->unreachable = false;
+    cancelReqTikTok()->requested = false;
+    cancelReqScan()->assertJsonCount(1, 'created');
+    expect(cancelReqOrder()->awb_scanned_at)->not->toBeNull();
+});
+
+it('tells the packer the order is cancelled when TikTok accepted the request meanwhile', function () {
+    cancelReqPrintedOrder();
+    cancelReqBuyerAsks();
+
+    cancelReqTikTok()->status = 'CANCELLED';
+    cancelReqScan()
+        ->assertJsonCount(0, 'created')
+        ->assertJsonPath('skipped.0.reason', OmnichannelAwbScanService::REASON_CANCELLED);
+    expect(cancelReqOrder()->awb_scanned_at)->toBeNull()
+        ->and(cancelReqStock())->toBe([10.0, 0.0, 0, 0]);
+});
+
 it('ignores an old request flag once the TikTok parcel is on its way with a posted SELL', function () {
     cancelReqPrintedOrder();
     cancelReqScan();
@@ -341,6 +374,29 @@ it('ignores an old request flag once the TikTok parcel is on its way with a post
     expect($order->workflow_status)->not->toBe(MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL)
         ->and(app(OmnichannelBuyerCancellationResponseService::class)->qualifies($order))->toBeFalse();
     cancelReqTab('request_cancel')->assertDontSee('CANCELREQREF', false);
+});
+
+it('refuses the scan and "Lewati scan" on a Shopee order in IN_CANCEL', function () {
+    $order = createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => '261231CANCELREQ',
+        'shop_ref' => '90001',
+        'order_status' => 'IN_CANCEL',
+        'aria_warehouse_id' => $this->warehouse->id,
+        'awb_document_requested_at' => now()->subHours(2),
+        'awb_printed_at' => now()->subHour(),
+        'tracking_number' => 'SPX-CANCELREQ-1',
+        'last_event_at' => now(),
+        'first_received_at' => now()->subDay(),
+    ]);
+
+    cancelReqScan('SPX-CANCELREQ-1')
+        ->assertJsonCount(0, 'created')
+        ->assertJsonPath('skipped.0.reason', OmnichannelAwbScanService::REASON_CANCEL_REQUESTED);
+
+    expect(fn () => app(OmnichannelAwbScanService::class)->markScannedWithoutBarcode($this->admin, $order->fresh()))
+        ->toThrow(InvalidArgumentException::class, OmnichannelAwbScanService::REASON_CANCEL_REQUESTED);
+    expect($order->fresh()->awb_scanned_at)->toBeNull();
 });
 
 it('shows a Shopee request in Request Batal with Terima and Tolak after the SELL is posted', function () {
