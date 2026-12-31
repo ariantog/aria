@@ -177,7 +177,9 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
         ->name('omnichannel.returns.push-jubelio-stock');
     Route::get('omnichannel/orders/panduan-stock-post.pdf', [App\Http\Controllers\OmnichannelOrdersController::class, 'stockPostPanelPanduanPdf'])->name('omnichannel.orders.stock-post-panduan-pdf');
     Route::get('omnichannel/orders/panduan-errors.pdf', [App\Http\Controllers\OmnichannelOrdersController::class, 'orderErrorsPanduanPdf'])->name('omnichannel.orders.errors-panduan-pdf');
-    Route::get('omnichannel/orders', [App\Http\Controllers\OmnichannelOrdersController::class, 'index'])->name('omnichannel.orders.index');
+    Route::get('omnichannel/orders', [App\Http\Controllers\OmnichannelOrdersController::class, 'index'])
+        ->middleware(App\Http\Middleware\MemoizeSchemaLookups::class)
+        ->name('omnichannel.orders.index');
     Route::get('omnichannel/orders/export-siap-proses', [App\Http\Controllers\OmnichannelOrdersController::class, 'exportSiapProses'])
         ->name('omnichannel.orders.export-siap-proses');
     Route::get('omnichannel/orders/{channel}/{orderRef}', [App\Http\Controllers\OmnichannelOrdersController::class, 'show'])
