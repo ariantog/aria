@@ -11,6 +11,7 @@ use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\OmnichannelDashboardCacheBuster;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
+use App\Services\Marketplace\ShopeeFlexiStagingMoveBack;
 use Illuminate\Support\Facades\Schema;
 
 class MarketplaceChannelOrderObserver
@@ -67,6 +68,7 @@ class MarketplaceChannelOrderObserver
 
         if ($order->wasChanged('order_status') && ! $previousWasTerminal) {
             $this->onOrderCancelRelease->releaseForOrder($channel, $orderRef);
+            app(ShopeeFlexiStagingMoveBack::class)->afterCancel($order, $previousStatus);
 
             return;
         }

@@ -17,6 +17,7 @@ class ShopeeFlexiAwbStagingMoveCoordinator
         private ShopeeFlexiStagingMovePoster $stagingMove,
         private ShopeeFlexiOnOrderFollowUp $flexiFollowUp,
         private OmnichannelPostSellLineResolver $lineResolver,
+        private ShopeeFlexiStagingMoveBack $moveBack,
     ) {}
 
     /**
@@ -50,6 +51,10 @@ class ShopeeFlexiAwbStagingMoveCoordinator
             return 'FLEXI MOVE ditahan — order tidak ditemukan di omnichannel.';
         }
 
+        if ($this->moveBack->isCancelled($order)) {
+            return 'FLEXI MOVE dilewati — order sudah dibatalkan.';
+        }
+
         $lines = $this->lineResolver->persistedLinesForOrder($order);
         if ($lines === []) {
             $lines = $this->linesFromShadow($shopId, $orderRef);
@@ -61,6 +66,14 @@ class ShopeeFlexiAwbStagingMoveCoordinator
         $result = $this->stagingMove->postIfNeeded($shopId, $orderRef, $warehouseId, $lines);
         if ($result['error'] !== null && ! $result['posted']) {
             return $result['error'];
+        }
+
+        // The cancel push can land while Minta AWB is running, before the MOVE existed.
+        $order->refresh();
+        if ($result['posted'] && $this->moveBack->isCancelled($order)) {
+            $this->moveBack->afterCancel($order);
+
+            return 'FLEXI MOVE dibatalkan — order sudah dibatalkan.';
         }
 
         try {

@@ -48,6 +48,10 @@ class ShopeeFlexiSellPrefillService
             return ['success' => false, 'message' => 'Invoice sudah ada di Transaksi.'];
         }
 
+        if (ShopeeFlexiStagingMoveBack::movedBack($orderSn)) {
+            return ['success' => false, 'message' => OmnichannelPostSellEligibility::REJECT_FLEXI_MOVED_BACK];
+        }
+
         if (! $this->shopeeApi->hasShopAuthorizationFor($shopId)) {
             return ['success' => false, 'message' => "Shop {$shopId} belum diotorisasi OAuth."];
         }

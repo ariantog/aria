@@ -53,6 +53,7 @@ class OmnichannelOnOrderListingPushRetry
         $triggers = [
             MarketplaceListingStockPusher::TRIGGER_ON_ORDER_CROSS_CHANNEL_RESERVE,
             MarketplaceListingStockPusher::TRIGGER_ON_ORDER_CROSS_CHANNEL_RETRY,
+            MarketplaceListingStockPusher::TRIGGER_FLEXI_STAGING_MOVE_BACK,
         ];
 
         $failedTargets = MarketplaceListingStockPush::query()

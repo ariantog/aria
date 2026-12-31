@@ -22,6 +22,7 @@ class OmnichannelBuyerCancelMarketplaceReconcile
         private TikTokShopOpenApiService $tikTokShop,
         private MarketplaceOnOrderCancelRelease $onOrderCancelRelease,
         private MarketplaceWebhookStatusPresenter $statusPresenter,
+        private ShopeeFlexiStagingMoveBack $flexiMoveBack,
     ) {}
 
     public function qualifiesForReconcile(MarketplaceChannelOrder $order): bool
@@ -155,6 +156,7 @@ class OmnichannelBuyerCancelMarketplaceReconcile
 
         if ($terminal) {
             $this->onOrderCancelRelease->releaseForOrder($channel, $orderRef);
+            $this->flexiMoveBack->afterCancel($fresh->fresh() ?? $fresh, $statusBefore);
 
             Log::info('Omnichannel buyer cancel marketplace '.$logContext.' applied', [
                 'channel' => $channel,
