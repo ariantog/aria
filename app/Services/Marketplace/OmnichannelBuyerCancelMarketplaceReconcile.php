@@ -8,6 +8,7 @@ use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 /**
  * Poll marketplace order detail when Aria still shows Request Batal but MP may already be terminal cancelled.
@@ -133,7 +134,19 @@ class OmnichannelBuyerCancelMarketplaceReconcile
 
         $statusBefore = MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($order->order_status);
 
-        $remoteStatus = $this->fetchRemoteOrderStatus($order);
+        try {
+            $remoteStatus = $this->fetchRemoteOrderStatus($order);
+        } catch (Throwable $e) {
+            // Marketplace unreachable: keep the order as it is, the next click or cron run tries again.
+            Log::warning('Omnichannel buyer cancel marketplace status not readable', [
+                'channel' => $channel,
+                'order_ref' => $orderRef,
+                'message' => $e->getMessage(),
+            ]);
+
+            return false;
+        }
+
         if ($remoteStatus === null || $remoteStatus === '') {
             return false;
         }

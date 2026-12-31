@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 /**
  * Approve or reject active marketplace buyer cancellation requests (Request Batal).
@@ -33,17 +34,23 @@ class OmnichannelBuyerCancellationResponseService
         return $this->buyerCancelEvaluator->cancelInProgressNonTerminal($order);
     }
 
-    public function accept(User $actor, MarketplaceChannelOrder $order): void
+    /**
+     * @return string|null Notice when the marketplace had already closed the request, so nothing was sent.
+     */
+    public function accept(User $actor, MarketplaceChannelOrder $order): ?string
     {
-        $this->respond($actor, $order, self::OPERATION_ACCEPT);
+        return $this->respond($actor, $order, self::OPERATION_ACCEPT);
     }
 
-    public function reject(User $actor, MarketplaceChannelOrder $order): void
+    /**
+     * @return string|null Notice when the marketplace had already closed the request, so nothing was sent.
+     */
+    public function reject(User $actor, MarketplaceChannelOrder $order): ?string
     {
-        $this->respond($actor, $order, self::OPERATION_REJECT);
+        return $this->respond($actor, $order, self::OPERATION_REJECT);
     }
 
-    private function respond(User $actor, MarketplaceChannelOrder $order, string $operation): void
+    private function respond(User $actor, MarketplaceChannelOrder $order, string $operation): ?string
     {
         unset($actor);
 
@@ -57,19 +64,44 @@ class OmnichannelBuyerCancellationResponseService
             throw new \InvalidArgumentException('Order ref kosong.');
         }
 
+        $notice = $this->alreadyClosedNotice($order);
+        if ($notice !== null) {
+            return $notice;
+        }
+
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
             $this->respondShopee($orderRef, $operation, $order);
 
-            return;
+            return null;
         }
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
             $this->respondTikTok($order, $operation);
 
-            return;
+            return null;
         }
 
         throw new \InvalidArgumentException('Kanal ini belum mendukung approve/tolak pembatalan dari Aria.');
+    }
+
+    /**
+     * The marketplace refuses ACCEPT / REJECT once a request is closed (answered in Seller Center, or cancelled
+     * by the marketplace while the push never reached Aria). Read its status first, so the order leaves
+     * Request Batal instead of staying there with an error on every click.
+     */
+    private function alreadyClosedNotice(MarketplaceChannelOrder $order): ?string
+    {
+        if ($this->buyerCancelReconcile->syncOrderFromMarketplace($order, logContext: 'buyer_cancellation_precheck')) {
+            return 'Order ini sudah dibatalkan di marketplace. Status di Aria sudah diperbarui ke Dibatalkan — jangan kirim paketnya.';
+        }
+
+        $current = $order->fresh() ?? $order;
+        if ($this->qualifies($current)) {
+            return null;
+        }
+
+        return 'Permintaan batal sudah tidak aktif di marketplace (status sekarang: '
+            .trim((string) $current->order_status).'). Status order di Aria sudah diperbarui.';
     }
 
     private function respondShopee(string $orderSn, string $operation, MarketplaceChannelOrder $order): void
@@ -85,10 +117,23 @@ class OmnichannelBuyerCancellationResponseService
 
         $result = $this->shopeeAdmin->handleBuyerCancellation($orderSn, $operation, $shopId);
         if ($result === null) {
-            throw new \InvalidArgumentException('Shopee menolak permintaan pembatalan — cek log atau Seller Center.');
+            throw new \InvalidArgumentException($this->shopeeRefusalMessage());
         }
 
         $this->refreshAfterMarketplaceResponse($order);
+    }
+
+    private function shopeeRefusalMessage(): string
+    {
+        $context = 'handle_buyer_cancellation';
+        $error = trim((string) $this->shopeeAdmin->getLastOAuthError());
+        if (! str_starts_with($error, $context)) {
+            return 'Shopee menolak permintaan pembatalan — cek log atau Seller Center.';
+        }
+
+        $reason = trim(str_replace('Shopee API error:', '', substr($error, strlen($context))));
+
+        return 'Shopee menolak permintaan pembatalan — cek Seller Center. Jawaban Shopee: '.Str::limit($reason, 250);
     }
 
     private function respondTikTok(MarketplaceChannelOrder $order, string $operation): void
