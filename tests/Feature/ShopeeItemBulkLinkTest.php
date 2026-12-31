@@ -120,6 +120,7 @@ it('starts apply in batches and completes small files in one batch', function ()
 
     $this->mock(ShopeeStockApiService::class, function ($mock) {
         $mock->shouldReceive('isReady')->andReturn(true);
+        $mock->shouldReceive('listingLabelsForPairs')->andReturn([]);
         $mock->shouldReceive('modelsByItemIds')->never();
     });
 
@@ -147,6 +148,7 @@ it('rate limits bulk link to one batch per minute', function () {
 
     $this->mock(ShopeeStockApiService::class, function ($mock) {
         $mock->shouldReceive('isReady')->andReturn(true);
+        $mock->shouldReceive('listingLabelsForPairs')->andReturn([]);
         $mock->shouldReceive('modelsByItemIds')->never();
     });
 
@@ -267,6 +269,7 @@ it('skips already linked rows on re-apply and only stores errors from the run', 
 
     $this->mock(ShopeeStockApiService::class, function ($mock) {
         $mock->shouldReceive('isReady')->andReturn(true);
+        $mock->shouldReceive('listingLabelsForPairs')->andReturn([]);
         $mock->shouldReceive('modelsByItemIds')->never();
     });
 
@@ -293,6 +296,7 @@ it('stores and displays failed link rows after cron batches finish', function ()
 
     $this->mock(ShopeeStockApiService::class, function ($mock) {
         $mock->shouldReceive('isReady')->andReturn(true);
+        $mock->shouldReceive('listingLabelsForPairs')->andReturn([]);
         $mock->shouldReceive('modelsByItemIds')->never();
     });
 

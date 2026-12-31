@@ -105,7 +105,7 @@ it('decrements leftover when tahunan cuti is recorded and restores on delete', f
 
     $this->actingAs($this->hr)
         ->patch(route('karyawan.cuti-sisa.update', $karyawan), [
-            'tahun' => now()->year,
+            'tahun' => 2026,
             'sisa_tahunan' => 5,
             'sisa_sakit' => 20,
             'catatan' => 'Opening August',
@@ -114,12 +114,12 @@ it('decrements leftover when tahunan cuti is recorded and restores on delete', f
     $this->actingAs($this->hr)
         ->post(route('karyawan.cuti.store', $karyawan), [
             'tipe' => Cuti::TYPE_TAHUNAN,
-            'tgl_mulai' => now()->toDateString(),
-            'tgl_akhir' => now()->addDays(1)->toDateString(),
+            'tgl_mulai' => '2026-06-10',
+            'tgl_akhir' => '2026-06-11',
         ])
         ->assertRedirect();
 
-    $row = KaryawanCutiSisa::query()->where('karyawan_id', $karyawan->id)->first();
+    $row = KaryawanCutiSisa::query()->where('karyawan_id', $karyawan->id)->where('tahun', 2026)->first();
     expect($row->sisa_tahunan)->toBe(3)
         ->and($row->sisa_sakit)->toBe(20);
 
@@ -128,7 +128,7 @@ it('decrements leftover when tahunan cuti is recorded and restores on delete', f
         ->delete(route('cuti.destroy', $cuti))
         ->assertRedirect();
 
-    expect(KaryawanCutiSisa::query()->where('karyawan_id', $karyawan->id)->value('sisa_tahunan'))->toBe(5);
+    expect(KaryawanCutiSisa::query()->where('karyawan_id', $karyawan->id)->where('tahun', 2026)->value('sisa_tahunan'))->toBe(5);
 
     $cutiLogs = KaryawanCutiSisaLog::query()->where('sumber', KaryawanCutiSisaLog::SOURCE_CUTI)->get();
     expect($cutiLogs)->toHaveCount(2)

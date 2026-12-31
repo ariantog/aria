@@ -63,6 +63,7 @@ it('auto-links when model_sku matches exactly once', function () {
 
     $this->mock(ShopeeStockApiService::class, function (MockInterface $mock) {
         $mock->shouldReceive('isReady')->andReturn(true);
+        $mock->shouldReceive('listingLabelsForPairs')->andReturn([]);
         $mock->shouldReceive('itemNameSearchQueries')->andReturn(['AJD-CX90324-05-S']);
         $mock->shouldReceive('findExactModelSkuOnCatalogPage')->andReturn([
             'matches' => [],
@@ -142,6 +143,7 @@ it('does not link parent sku when aria sku is a specific variation', function ()
 
     $this->mock(ShopeeStockApiService::class, function (MockInterface $mock) {
         $mock->shouldReceive('isReady')->andReturn(true);
+        $mock->shouldReceive('listingLabelsForPairs')->andReturn([]);
         $mock->shouldReceive('itemNameSearchQueries')->andReturn(['KNEESUPPORT-21-NAVY-S']);
         $mock->shouldReceive('findExactModelSkuOnCatalogPage')->andReturn([
             'matches' => [],
@@ -235,6 +237,7 @@ it('does not pick already-linked skus in processBatch when another sku is unlink
 
     $this->mock(ShopeeStockApiService::class, function (MockInterface $mock) {
         $mock->shouldReceive('isReady')->andReturn(true);
+        $mock->shouldReceive('listingLabelsForPairs')->andReturn([]);
         $mock->shouldReceive('itemNameSearchQueries')->andReturn(['BATCH-UNLINKED-S']);
         $mock->shouldReceive('findExactModelSkuOnCatalogPage')->andReturn([
             'matches' => [],
