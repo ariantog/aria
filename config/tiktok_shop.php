@@ -87,13 +87,16 @@ return [
     /** Short poll on Unduh AWB when label was prepared via Minta AWB (no ship retry). */
     'awb_download_poll_seconds' => max(1, min(60, (int) env('TIKTOK_SHOP_AWB_DOWNLOAD_POLL_SECONDS', 20))),
 
-    /** Seller name on generated integrated AWB (fallback when API PDF is minimal). */
+    /**
+     * Seller name on the page Aria draws for instant / same-day couriers, which never publish a label.
+     * Every other order prints TikTok's own label: Aria never replaces it, and no setting turns that off.
+     */
     'awb_sender_name' => env('TIKTOK_SHOP_AWB_SENDER_NAME', 'CoreNation Active'),
 
-    /** Build Seller Center–style integrated PDF when downloaded label lacks item table. */
-    'awb_fallback_integrated_label' => filter_var(env('TIKTOK_SHOP_AWB_FALLBACK_INTEGRATED_LABEL', true), FILTER_VALIDATE_BOOLEAN),
-
-    /** Legacy: append separate DAFTAR BARANG page (prefer awb_fallback_integrated_label). */
+    /**
+     * Append a DAFTAR BARANG page after every TikTok label. When false (default) the page is added only
+     * if the label does not already list the order's items.
+     */
     'awb_append_pick_list' => filter_var(env('TIKTOK_SHOP_AWB_APPEND_PICK_LIST', false), FILTER_VALIDATE_BOOLEAN),
 
     /**

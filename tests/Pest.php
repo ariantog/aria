@@ -394,3 +394,90 @@ function createPostSellKpiEligibleOrder(array $orderAttributes = []): \App\Model
 
     return $order->fresh();
 }
+
+/**
+ * Stand-in for the PDF TikTok sends: compressed page content (as real labels are), barcode bars and,
+ * when asked, the Seller Center item table.
+ */
+function tiktokOfficialLabelPdf(bool $withItemTable): string
+{
+    $pdf = new \FPDF('P', 'mm', [105, 148]);
+    $pdf->SetCompression(true);
+    $pdf->AddPage();
+    $pdf->SetFont('Helvetica', 'B', 10);
+    $pdf->Cell(0, 6, 'TIKTOK-OWN-LABEL JNE', 0, 1);
+    for ($i = 0; $i < 40; $i++) {
+        $pdf->Rect(10 + $i * 1.2, 20, ($i % 3) ? 0.4 : 0.8, 18, 'F');
+    }
+    $pdf->SetY(42);
+    $pdf->SetFont('Helvetica', '', 7);
+    if ($withItemTable) {
+        $pdf->Cell(40, 5, 'Product Name', 1, 0);
+        $pdf->Cell(20, 5, 'SKU', 1, 0);
+        $pdf->Cell(25, 5, 'Seller SKU', 1, 0);
+        $pdf->Cell(10, 5, 'Qty', 1, 1);
+        $pdf->Cell(40, 5, 'CoreNation Elbow Support', 1, 0);
+        $pdf->Cell(20, 5, 'GREEN ARMY', 1, 0);
+        $pdf->Cell(25, 5, 'ELBOW-02-GREEN', 1, 0);
+        $pdf->Cell(10, 5, '2', 1, 1);
+        $pdf->Cell(0, 5, 'Qty Total: 2', 0, 1, 'R');
+    } else {
+        $pdf->Cell(80, 5, 'Jumlah / Barang : GREEN ARMY', 0, 1);
+    }
+
+    return $pdf->Output('S');
+}
+
+function tiktokAwbPdfText(string $binary): string
+{
+    return (string) preg_replace('/\s+/', ' ', (new \Smalot\PdfParser\Parser)->parseContent($binary)->getText());
+}
+
+/**
+ * @param  array<string, mixed>  $orderFields
+ * @param  list<string>|\ArrayObject<int, string>  $documentTypesWithLabel  document_type values TikTok answers
+ *                                                                          with a doc_url; pass an ArrayObject to change them later
+ */
+function fakeTikTokLabelApi(string $orderId, string $packageId, array $orderFields, array|\ArrayObject $documentTypesWithLabel, string $labelBinary = ''): void
+{
+    \Illuminate\Support\Facades\Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderId, $packageId, $orderFields, $documentTypesWithLabel, $labelBinary) {
+        $url = (string) $request->url();
+
+        if (str_contains($url, '/order/202507/orders')) {
+            return \Illuminate\Support\Facades\Http::response([
+                'code' => 0,
+                'data' => ['orders' => [array_merge([
+                    'id' => $orderId,
+                    'packages' => [['id' => $packageId]],
+                    'line_items' => [[
+                        'seller_sku' => 'ELBOW-02-GREEN',
+                        'quantity' => 2,
+                        'product_name' => 'CoreNation Elbow Support',
+                        'sku_name' => 'GREEN ARMY',
+                    ]],
+                ], $orderFields)]],
+            ]);
+        }
+
+        if (str_contains($url, '/packages/'.$packageId.'/shipping_documents')) {
+            parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+            $types = $documentTypesWithLabel instanceof \ArrayObject ? $documentTypesWithLabel->getArrayCopy() : $documentTypesWithLabel;
+            $hasLabel = in_array((string) ($query['document_type'] ?? ''), $types, true);
+
+            return \Illuminate\Support\Facades\Http::response([
+                'code' => 0,
+                'data' => ['doc_url' => $hasLabel ? 'https://label.tiktok.test/'.$packageId.'.pdf' : ''],
+            ]);
+        }
+
+        if (str_contains($url, '/packages/'.$packageId.'/ship')) {
+            return \Illuminate\Support\Facades\Http::response(['code' => 0, 'data' => []]);
+        }
+
+        if (str_contains($url, 'label.tiktok.test')) {
+            return \Illuminate\Support\Facades\Http::response($labelBinary, 200, ['Content-Type' => 'application/pdf']);
+        }
+
+        return \Illuminate\Support\Facades\Http::response(['code' => 999, 'message' => 'unexpected '.$url], 400);
+    });
+}

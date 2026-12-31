@@ -183,6 +183,17 @@ way round: no reserve / webhook path may move or duplicate a reservation into an
 `MarketplaceChannelOrderWarehousePersistTest`, `MarketplaceOnOrderMovesQtyWarehouseChangeTest`,
 `ShopeeShippingDocumentServiceTest`. Details: `doc/omnichannel.md` ("Freeze fulfilment gudang").
 
+### Do NOT replace the TikTok / Tokopedia shipping label
+
+The AWB Aria stores and prints for TikTok Shop and Tokopedia is **always TikTok's own PDF**: only that
+document has the courier barcode and sort code. Aria may **append** a DAFTAR BARANG page when the label
+does not list the items; it must never rebuild, redraw or swap the label, and no `.env` setting may
+allow that. When TikTok has no label yet, Minta AWB waits and then reports the order by number, it does
+not store a page of its own. The only exception is an instant / same-day courier (GoSend, GrabExpress),
+which never publishes a label: `TikTokIntegratedAwbPdfBuilder` draws a handover sheet for those only.
+Regression tests: `TikTokShopShippingDocumentServiceTest`, `OmnichannelMintaAwbStuckProcessingTest`.
+Details: `doc/omnichannel.md` ("TikTok label is never replaced").
+
 ### Do NOT delete or rebuild `warehouse_item` stock
 
 Per-warehouse quantities live in **`warehouse_item`** and change **only through completed transaction

@@ -51,6 +51,22 @@ it('does not treat empty pick lines as present in label bytes', function () {
     expect($inspector->labelContainsPickLineContent($integratedShell, []))->toBeFalse();
 });
 
+it('reads the item table out of a compressed label', function () {
+    $inspector = app(TikTokAwbPdfInspector::class);
+    $lines = [['product_name' => 'CoreNation Elbow Support', 'seller_sku' => 'ELBOW-02-GREEN', 'qty' => 2]];
+    $withTable = tiktokOfficialLabelPdf(withItemTable: true);
+    $withoutTable = tiktokOfficialLabelPdf(withItemTable: false);
+
+    // Compressed, as real labels are: the words are not in the raw bytes.
+    expect(str_contains($withTable, 'Seller SKU'))->toBeFalse()
+        ->and($inspector->looksLikeIntegratedSellerCenterLabel($withTable))->toBeFalse()
+        ->and($inspector->labelListsOrderItems($withTable, $lines))->toBeTrue()
+        ->and($inspector->labelListsOrderItems($withoutTable, $lines))->toBeFalse()
+        ->and($inspector->labelListsOrderItems($withTable, [['seller_sku' => 'SOME-OTHER-SKU']]))->toBeFalse()
+        ->and($inspector->labelListsOrderItems($withTable, []))->toBeFalse()
+        ->and($inspector->labelListsOrderItems('%PDF-1.4 not a real pdf', $lines))->toBeFalse();
+});
+
 it('builds integrated awb pdf with item table columns', function () {
     $pdf = app(TikTokIntegratedAwbPdfBuilder::class)->build(
         [

@@ -5,11 +5,25 @@ namespace App\Services\Marketplace;
 use App\Services\Shopee\Support\ShopeeAwbPortraitPdf;
 
 /**
- * Single-page TikTok / Tokopedia integrated AWB (Seller Center layout) for warehouse thermal printers.
+ * Single-page TikTok / Tokopedia handover sheet (Seller Center layout) for warehouse thermal printers.
+ *
+ * It has no barcode and is NOT a courier label. It is only for instant / same-day couriers, which never
+ * publish a printable label. It must never stand in for a label TikTok issues or will issue.
  */
 class TikTokIntegratedAwbPdfBuilder
 {
     private const PAGE_WIDTH_MM = 105.0;
+
+    /**
+     * True for a page this builder drew. The page is written uncompressed, so its own wording is readable
+     * in the bytes; TikTok's labels compress their content.
+     */
+    public static function isAriaDrawnPage(string $pdfBinary): bool
+    {
+        return str_starts_with($pdfBinary, '%PDF')
+            && str_contains($pdfBinary, 'Kode Pengambilan')
+            && str_contains($pdfBinary, 'In transit by: ');
+    }
 
     /**
      * @param  array<string, mixed>  $context  From TikTokAwbLabelContextResolver

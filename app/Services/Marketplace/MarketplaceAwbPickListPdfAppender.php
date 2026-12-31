@@ -7,6 +7,9 @@ use setasign\Fpdi\PdfParser\StreamReader;
 
 /**
  * Append A6 portrait pick-list page(s) after marketplace shipping label PDFs.
+ *
+ * The label pages are copied as they are. If they cannot be copied the appender throws instead of
+ * returning a PDF without the label.
  */
 class MarketplaceAwbPickListPdfAppender
 {
@@ -34,8 +37,10 @@ class MarketplaceAwbPickListPdfAppender
                 $out->AddPage($orientation, [$width, $height]);
                 $out->useImportedPage($tpl, 0, 0, $width, $height);
             }
-        } catch (\Throwable) {
-            $out->AddPage('P', [105, 148]);
+        } catch (\Throwable $e) {
+            // The label cannot be re-read (e.g. a PDF feature FPDI does not parse). Appending would put a blank
+            // page where the label was, so refuse: the caller keeps the marketplace label on its own.
+            throw new \RuntimeException('Label PDF tidak bisa dibaca untuk menambah halaman daftar barang.', 0, $e);
         }
 
         $this->writePickListPages($out, $orderRefLabel, $lines);
