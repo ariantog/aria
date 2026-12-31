@@ -330,7 +330,9 @@ it('lets the sale post for an order cancelled after it left, then requires it be
 
     // Cancel after handoff keeps the reservation: quantity 8, reservation 2.
     app(MarketplaceOnOrderCancelRelease::class)->releaseForOrder(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, 'MQCANCELAFTER');
+    app(\App\Services\Marketplace\MarketplaceOnOrderLedgerSync::class)->syncPair($warehouse->id, $item->id);
     expect(movesQtyShelf($warehouse, $item))->toBe(8.0)
+        ->and(movesQtyOnOrder($warehouse, $item))->toBe(2.0)
         ->and(MarketplaceOnOrderReservation::count())->toBe(1)
         ->and($eligibility->cancelledAfterLeavingStillNeedsSell($order->fresh()))->toBeTrue()
         ->and($eligibility->rejectReason($order->fresh()))->toBeNull()
@@ -346,6 +348,7 @@ it('lets the sale post for an order cancelled after it left, then requires it be
     expect($result['error'])->toBeNull()
         ->and($result['posted'])->toBeTrue()
         ->and(movesQtyShelf($warehouse, $item))->toBe(8.0)
+        ->and(movesQtyOnOrder($warehouse, $item))->toBe(0.0)
         ->and(MarketplaceOnOrderReservation::count())->toBe(0)
         ->and($eligibility->cancelledAfterLeavingStillNeedsSell($order->fresh()))->toBeFalse();
 });

@@ -116,44 +116,74 @@ class MarketplaceOnOrderQtyMover
      */
     public function topUp(MarketplaceOnOrderReservation $reservation): float
     {
+        return $this->topUpDetailed($reservation)['taken'];
+    }
+
+    /**
+     * Same as {@see topUp()} with the before / after numbers read under the row lock (conversion log).
+     *
+     * @return array{taken: float, quantity_before: ?float, quantity_after: ?float, moved_before: float, moved_after: float}
+     */
+    public function topUpDetailed(MarketplaceOnOrderReservation $reservation): array
+    {
+        $nothing = [
+            'taken' => 0.0,
+            'quantity_before' => null,
+            'quantity_after' => null,
+            'moved_before' => max(0.0, (float) ($reservation->qty_moved ?? 0)),
+            'moved_after' => max(0.0, (float) ($reservation->qty_moved ?? 0)),
+        ];
+
         if (! $this->columnReady() || ! $reservation->exists) {
-            return 0.0;
+            return $nothing;
         }
 
         $warehouseId = (int) $reservation->warehouse_id;
         $itemId = (int) $reservation->item_id;
         if (! $this->pairMovesQty($warehouseId, $itemId)) {
-            return 0.0;
+            return $nothing;
         }
 
-        return (float) DB::transaction(function () use ($reservation, $warehouseId, $itemId): float {
+        return DB::transaction(function () use ($reservation, $warehouseId, $itemId, $nothing): array {
             $row = WarehouseItem::query()
                 ->where('warehouse_id', $warehouseId)
                 ->where('item_id', $itemId)
                 ->lockForUpdate()
                 ->first();
             if ($row === null) {
-                return 0.0;
+                return $nothing;
             }
 
             $current = $this->freshMovedAndQty($reservation);
             if ($current === null) {
-                return 0.0;
+                return $nothing;
             }
+
+            $quantityBefore = (float) $row->quantity;
+            $result = [
+                'taken' => 0.0,
+                'quantity_before' => $quantityBefore,
+                'quantity_after' => $quantityBefore,
+                'moved_before' => $current['moved'],
+                'moved_after' => $current['moved'],
+            ];
 
             $want = round($current['qty'] - $current['moved'], 2);
-            $available = max(0.0, (float) $row->quantity);
-            $take = round(min($want, $available), 2);
+            $take = round(min($want, max(0.0, $quantityBefore)), 2);
             if ($take <= self::EPSILON) {
-                return 0.0;
+                return $result;
             }
 
-            $row->quantity = (float) $row->quantity - $take;
+            $row->quantity = $quantityBefore - $take;
             $row->save();
             $this->adjustItemCachedQty($itemId, -$take);
             $this->writeMoved($reservation, $current['moved'] + $take);
 
-            return $take;
+            $result['taken'] = $take;
+            $result['quantity_after'] = $quantityBefore - $take;
+            $result['moved_after'] = round($current['moved'] + $take, 2);
+
+            return $result;
         });
     }
 

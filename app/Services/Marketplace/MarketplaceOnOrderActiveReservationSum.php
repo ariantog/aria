@@ -51,7 +51,7 @@ class MarketplaceOnOrderActiveReservationSum
 
     /**
      * @param  list<int>  $physicalWarehouseIds
-     * @return array<string, float>  Keys item_id:warehouse_id
+     * @return array<string, float> Keys item_id:warehouse_id
      */
     public function activeReservationSumByPair(array $physicalWarehouseIds, ?int $itemId = null): array
     {
@@ -63,13 +63,18 @@ class MarketplaceOnOrderActiveReservationSum
         $stale = $this->staleReservationSumByPair($physicalWarehouseIds, $itemId);
         $cancelled = $this->cancelledReservationSumByPair($physicalWarehouseIds, $itemId);
         $completed = $this->completedReservationSumByPair($physicalWarehouseIds, $itemId);
+        // Units an inactive row (posted / cancelled / completed order) already took out of
+        // warehouse_item.quantity are still out of quantity until that row is released, so they
+        // stay visible in on_order. Always 0 for rows reserved under the old rule (qty_moved = 0).
+        $movedInactive = $this->inactiveMovedSumByPair($physicalWarehouseIds, $itemId);
 
         $out = [];
         foreach (array_keys($totals) as $key) {
             $active = (float) ($totals[$key] ?? 0)
                 - (float) ($stale[$key] ?? 0)
                 - (float) ($cancelled[$key] ?? 0)
-                - (float) ($completed[$key] ?? 0);
+                - (float) ($completed[$key] ?? 0)
+                + (float) ($movedInactive[$key] ?? 0);
             $active = $this->normalizeQty($active);
             if ($active > OmnichannelOnOrderJubelioAuditService::QTY_EPSILON) {
                 $out[$key] = $active;
@@ -224,6 +229,51 @@ class MarketplaceOnOrderActiveReservationSum
         }
 
         return $this->sumRowsToPairMap($query->get(), 'completed_qty');
+    }
+
+    /**
+     * Σ qty_moved of reservation rows that {@see activeReservationSumByPair()} treats as inactive
+     * (order posted, terminal cancelled, or completed). Mirrors the three exclusion queries above.
+     *
+     * @param  list<int>  $physicalWarehouseIds
+     * @return array<string, float>
+     */
+    public function inactiveMovedSumByPair(array $physicalWarehouseIds, ?int $itemId): array
+    {
+        if (! Schema::hasTable('marketplace_channel_orders')
+            || ! Schema::hasColumn('marketplace_on_order_reservations', 'qty_moved')) {
+            return [];
+        }
+
+        $query = DB::table('marketplace_on_order_reservations as r')
+            ->join('marketplace_channel_orders as o', function ($join) {
+                $join->on('o.channel', '=', 'r.channel')
+                    ->on('o.order_ref', '=', 'r.order_ref');
+            })
+            ->whereIn('r.warehouse_id', $physicalWarehouseIds)
+            ->where('r.qty_moved', '>', 0)
+            ->where(function ($q) {
+                $q->where('o.posted_transaction_id', '>', 0);
+                if (Schema::hasColumn('marketplace_channel_orders', 'posted_at')) {
+                    $q->orWhereNotNull('o.posted_at');
+                }
+                $q->orWhereIn(
+                    DB::raw("UPPER(REPLACE(TRIM(o.order_status), ' ', '_'))"),
+                    self::TERMINAL_CANCELLED_ORDER_STATUSES,
+                )->orWhereIn(DB::raw('UPPER(o.order_status)'), self::COMPLETED_ORDER_STATUSES);
+            })
+            ->select([
+                'r.warehouse_id',
+                'r.item_id',
+                DB::raw('SUM(r.qty_moved) as moved_inactive_qty'),
+            ])
+            ->groupBy('r.warehouse_id', 'r.item_id');
+
+        if ($itemId !== null && $itemId > 0) {
+            $query->where('r.item_id', $itemId);
+        }
+
+        return $this->sumRowsToPairMap($query->get(), 'moved_inactive_qty');
     }
 
     /**

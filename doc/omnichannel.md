@@ -217,6 +217,17 @@ Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_
 - Listing sellable = `quantity − (on_order − Σ qty_moved) − buffer`.
 - The post-shipped **cron** does not pick up cancelled orders (workflow tab Dibatalkan); a user posts the SELL from the order detail.
 - Turning the switch off stops new takes only; moved units are still given back on release.
+- `on_order` keeps counting units that an inactive row (order posted / cancelled / completed) already took out of quantity, until that row is released — so `quantity + on_order` never loses them.
+
+**Switchover on live data** (staff keep working; every step is per row under the stock row lock):
+
+1. Deploy + `php artisan migrate`. Switch off → behaviour unchanged.
+2. Clean up: `php artisan omnichannel:reconcile-on-order` (drift, dry run) and `php artisan omnichannel:on-order-qty-convert` (dry run — lists what would be taken, short stock, and leftover rows of posted / cancelled orders).
+3. Turn the switch on in Settings → Fulfillment. New orders now reduce quantity; old reservations still post the old way.
+4. `php artisan omnichannel:on-order-qty-convert --execute [--clean-stale]`. Takes `qty − qty_moved` per row (never below zero), so a second run changes nothing. Writes a before/after CSV per run to `storage/app/omnichannel/on-order-qty/`.
+5. `php artisan omnichannel:on-order-qty-check` (read-only, exit code 1 on problems): `0 ≤ qty_moved ≤ qty` per row, no unconverted or leftover rows, `on_order` = ledger, `Σ qty_moved ≤ on_order`, no negative quantity. It checks rules that hold at any moment — not totals against an earlier snapshot — so sales and cancels during the conversion do not cause false alarms.
+
+**Going back:** turn the switch off, then `php artisan omnichannel:on-order-qty-revert --execute` (dry run without the flag) returns every row's `qty_moved` to quantity. Keep cross-channel listing sync off until step 5 is clean.
 
 **Shopee push HTTP path:** `POST /shopee/push` verifies signature, returns **200** immediately, then `PersistShopeePushInboxJob` (queue worker required) runs shadow stub, optional inbox/unified storage, warehouse snapshot on channel orders, status ingest, and on_order. Disable on_order: `MARKETPLACE_ON_ORDER_ENABLED=false`.
 
