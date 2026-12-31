@@ -54,7 +54,7 @@ it('syncs on_order from ledger when Shopee applicator creates a reservation', fu
 
     $row = WarehouseItem::query()->where('warehouse_id', $warehouse->id)->where('item_id', $item->id)->first();
 
-    expect((float) $row->quantity)->toBe(50.0)
+    expect((float) $row->quantity)->toBe(47.0)
         ->and((float) $row->on_order)->toBe(3.0);
 
     expect(app(OmnichannelOnOrderReconcileService::class)->buildDriftRows($warehouse->id, $item->id)->isEmpty())->toBeTrue();

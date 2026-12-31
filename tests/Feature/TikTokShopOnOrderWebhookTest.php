@@ -25,7 +25,7 @@ beforeEach(function () {
     ]);
 });
 
-it('increases on_order not physical qty on tiktok awaiting shipment webhook', function () {
+it('increases on_order and takes the units out of physical qty on tiktok awaiting shipment webhook', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     TiktokShopSync::create([
         'shop_ref' => '7495540735365777507',
@@ -91,7 +91,7 @@ it('increases on_order not physical qty on tiktok awaiting shipment webhook', fu
         ->first();
 
     expect($row)->not->toBeNull()
-        ->and((float) $row->quantity)->toBe(40.0)
+        ->and((float) $row->quantity)->toBe(38.0)
         ->and((float) $row->on_order)->toBe(2.0);
 
     expect(MarketplaceOnOrderReservation::count())->toBe(1);

@@ -14,7 +14,7 @@ use App\Models\MarketplaceOnOrderReservation;
  * Deliberately narrow: only SKUs that are still present in the payload with a LOWER positive total
  * are touched. A SKU missing from the payload is left alone (payloads can be partial); a whole-order
  * cancel is handled by {@see MarketplaceOnOrderCancelRelease}. Runs only while the
- * "reserve moves quantity" switch is on, and never after courier handoff.
+ * never after courier handoff ("reserve moves quantity" is permanent).
  */
 class MarketplaceOnOrderPartialCancelReducer
 {

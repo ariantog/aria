@@ -22,14 +22,13 @@ class OmnichannelOnOrderQtyCheckCommand extends Command
         $result = $conversion->check($warehouseId, $itemId);
 
         if ($this->option('json')) {
-            $this->line(json_encode($result + ['switch_enabled' => $conversion->switchEnabled()], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+            $this->line(json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
 
             return $result['ok'] ? self::SUCCESS : self::FAILURE;
         }
 
         $this->line(sprintf(
-            'Switch: %s · reservasi diperiksa: %d · unit yang sudah keluar dari qty: %s',
-            $conversion->switchEnabled() ? 'ON' : 'OFF',
+            'Reservasi diperiksa: %d · unit yang sudah keluar dari qty: %s',
             $result['rows_checked'],
             $result['units_moved'],
         ));
@@ -43,7 +42,7 @@ class OmnichannelOnOrderQtyCheckCommand extends Command
                     $n['qty'] ?? '', $n['qty_moved'] ?? '',
                 ])->all(),
             );
-            $this->line('short_stock = stok di rak kurang dari reservasi. not_converted (switch OFF) = reservasi aturan lama.');
+            $this->line('short_stock = stok di rak kurang dari reservasi. not_converted = reservasi aturan lama, jalankan omnichannel:on-order-qty-convert --execute.');
         }
 
         if ($result['ok']) {

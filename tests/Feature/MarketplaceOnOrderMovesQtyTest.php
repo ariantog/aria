@@ -33,9 +33,10 @@ beforeEach(function () {
     ]);
 });
 
-function movesQtySwitch(bool $on): void
+/** Reservation made before the rule existed: ledger row with qty_moved 0 and quantity untouched. */
+function movesQtyOldRuleReserve(Addrbook $warehouse, Item $item, string $orderRef, float $qty): MarketplaceOnOrderReservation
 {
-    app(OmnichannelSettingStore::class)->set(OmnichannelSettingStore::KEY_ON_ORDER_MOVES_QTY, $on ? '1' : '0');
+    return MarketplaceOnOrderReservation::withoutEvents(fn () => movesQtyReserve($warehouse, $item, $orderRef, $qty));
 }
 
 /**
@@ -120,18 +121,7 @@ function movesQtySellableOrder(Addrbook $warehouse, Addrbook $customer, string $
     ], $overrides)));
 }
 
-it('leaves quantity alone while the switch is off (old rule)', function () {
-    ['warehouse' => $warehouse, 'item' => $item] = movesQtyStock(10);
-
-    $row = movesQtyReserve($warehouse, $item, 'OFF-1', 2);
-
-    expect(movesQtyShelf($warehouse, $item))->toBe(10.0)
-        ->and((float) $row->fresh()->qty_moved)->toBe(0.0)
-        ->and((float) $item->fresh()->qty)->toBe(10.0);
-});
-
-it('takes the reserved units out of quantity when the switch is on', function () {
-    movesQtySwitch(true);
+it('takes the reserved units out of quantity', function () {
     ['warehouse' => $warehouse, 'item' => $item] = movesQtyStock(10);
 
     $row = movesQtyReserve($warehouse, $item, 'ON-1', 2);
@@ -142,7 +132,6 @@ it('takes the reserved units out of quantity when the switch is on', function ()
 });
 
 it('reserves only what the shelf has and never goes below zero', function () {
-    movesQtySwitch(true);
     ['warehouse' => $warehouse, 'item' => $item] = movesQtyStock(1);
 
     $row = movesQtyReserve($warehouse, $item, 'SHORT-1', 2);
@@ -153,7 +142,6 @@ it('reserves only what the shelf has and never goes below zero', function () {
 });
 
 it('does not move quantity for a virtual warehouse', function () {
-    movesQtySwitch(true);
     $warehouse = Addrbook::factory()->create(['type' => Addrbook::TYPE_V_WAREHOUSE]);
     $item = Item::factory()->create(['qty' => 0]);
     WarehouseItem::create(['warehouse_id' => $warehouse->id, 'item_id' => $item->id, 'quantity' => 10, 'on_order' => 0]);
@@ -165,7 +153,6 @@ it('does not move quantity for a virtual warehouse', function () {
 });
 
 it('gives the units back when the order is cancelled before leaving the warehouse', function () {
-    movesQtySwitch(true);
     ['warehouse' => $warehouse, 'item' => $item] = movesQtyStock(10);
     movesQtyReserve($warehouse, $item, 'CANCEL-BEFORE-1', 2);
     expect(movesQtyShelf($warehouse, $item))->toBe(8.0);
@@ -181,19 +168,7 @@ it('gives the units back when the order is cancelled before leaving the warehous
         ->and((float) $item->fresh()->qty)->toBe(10.0);
 });
 
-it('still gives units back after the switch is turned off again', function () {
-    movesQtySwitch(true);
-    ['warehouse' => $warehouse, 'item' => $item] = movesQtyStock(10);
-    $row = movesQtyReserve($warehouse, $item, 'OFF-AGAIN-1', 3);
-    movesQtySwitch(false);
-
-    $row->delete();
-
-    expect(movesQtyShelf($warehouse, $item))->toBe(10.0);
-});
-
 it('returns one unit when 1 of 2 is cancelled before leaving the warehouse', function () {
-    movesQtySwitch(true);
     ['warehouse' => $warehouse, 'item' => $item] = movesQtyStock(10);
     createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -223,23 +198,7 @@ it('returns one unit when 1 of 2 is cancelled before leaving the warehouse', fun
         ->and(movesQtyOnOrder($warehouse, $item))->toBe(1.0);
 });
 
-it('does not lower a reservation from the item list while the switch is off', function () {
-    ['warehouse' => $warehouse, 'item' => $item] = movesQtyStock(10);
-
-    $applicator = app(TikTokShopWebhookOnOrderApplicator::class);
-    $applicator->applyLines(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, 'PARTIAL-OFF', $warehouse->id, [
-        ['item_id' => $item->id, 'sku' => $item->code, 'qty' => 2],
-    ]);
-    $applicator->applyLines(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, 'PARTIAL-OFF', $warehouse->id, [
-        ['item_id' => $item->id, 'sku' => $item->code, 'qty' => 1],
-    ]);
-
-    expect((float) MarketplaceOnOrderReservation::query()->where('order_ref', 'PARTIAL-OFF')->value('qty'))->toBe(2.0)
-        ->and(movesQtyShelf($warehouse, $item))->toBe(10.0);
-});
-
 it('posts the sale from the order reservation without deducting quantity twice', function () {
-    movesQtySwitch(true);
     ['warehouse' => $warehouse, 'customer' => $customer, 'item' => $item] = movesQtyStock(10);
     $order = movesQtySellableOrder($warehouse, $customer, 'MQSELLON');
     movesQtyReserve($warehouse, $item, 'MQSELLON', 2);
@@ -255,7 +214,6 @@ it('posts the sale from the order reservation without deducting quantity twice',
 });
 
 it('posts the sale when the whole shelf is reserved by that order', function () {
-    movesQtySwitch(true);
     ['warehouse' => $warehouse, 'customer' => $customer, 'item' => $item] = movesQtyStock(2);
     $order = movesQtySellableOrder($warehouse, $customer, 'MQSELLFULL');
     movesQtyReserve($warehouse, $item, 'MQSELLFULL', 2);
@@ -269,7 +227,6 @@ it('posts the sale when the whole shelf is reserved by that order', function () 
 });
 
 it('does not let another order sell units that are reserved', function () {
-    movesQtySwitch(true);
     ['warehouse' => $warehouse, 'customer' => $customer, 'item' => $item] = movesQtyStock(2);
     movesQtyReserve($warehouse, $item, 'MQHOLDER', 2);
     $other = movesQtySellableOrder($warehouse, $customer, 'MQTAKER');
@@ -285,12 +242,11 @@ it('does not let another order sell units that are reserved', function () {
         ->and((float) MarketplaceOnOrderReservation::query()->where('order_ref', 'MQHOLDER')->value('qty_moved'))->toBe(2.0);
 });
 
-it('posts an old-rule reservation the old way after the switch is turned on', function () {
+it('posts an old-rule reservation that was never converted without deducting twice', function () {
     ['warehouse' => $warehouse, 'customer' => $customer, 'item' => $item] = movesQtyStock(10);
     $order = movesQtySellableOrder($warehouse, $customer, 'MQSELLOLD');
-    movesQtyReserve($warehouse, $item, 'MQSELLOLD', 2);
+    movesQtyOldRuleReserve($warehouse, $item, 'MQSELLOLD', 2);
     expect(movesQtyShelf($warehouse, $item))->toBe(10.0);
-    movesQtySwitch(true);
 
     $result = app(OmnichannelShippedOrderPoster::class)->postOrder($order->fresh(), false);
 
@@ -304,12 +260,11 @@ it('does not subtract a moved reservation twice in the marketplace listing qty',
     $calculator = app(MarketplaceListingSellableCalculator::class);
 
     // Old rule: quantity 10, on_order 2 → 8.
-    $old = movesQtyReserve($warehouse, $item, 'LIST-OLD', 2);
+    $old = movesQtyOldRuleReserve($warehouse, $item, 'LIST-OLD', 2);
     WarehouseItem::applyOnOrderDelta($warehouse->id, $item->id, 2);
     expect($calculator->listingQtyForWarehouseItem($item->id, $warehouse->id))->toBe(8);
 
     // New rule on top: quantity 7, on_order 5, of which 3 already left quantity → 7 − 2 = 5.
-    movesQtySwitch(true);
     movesQtyReserve($warehouse, $item, 'LIST-NEW', 3);
     WarehouseItem::applyOnOrderDelta($warehouse->id, $item->id, 3);
     expect(movesQtyShelf($warehouse, $item))->toBe(7.0)
@@ -322,7 +277,6 @@ it('does not subtract a moved reservation twice in the marketplace listing qty',
 });
 
 it('lets the sale post for an order cancelled after it left, then requires it before Verify', function () {
-    movesQtySwitch(true);
     ['warehouse' => $warehouse, 'customer' => $customer, 'item' => $item] = movesQtyStock(10);
     $order = movesQtySellableOrder($warehouse, $customer, 'MQCANCELAFTER', ['order_status' => 'CANCELLED']);
     movesQtyReserve($warehouse, $item, 'MQCANCELAFTER', 2);
@@ -353,16 +307,7 @@ it('lets the sale post for an order cancelled after it left, then requires it be
         ->and($eligibility->cancelledAfterLeavingStillNeedsSell($order->fresh()))->toBeFalse();
 });
 
-it('keeps rejecting cancelled orders while the switch is off', function () {
-    ['warehouse' => $warehouse, 'customer' => $customer, 'item' => $item] = movesQtyStock(10);
-    $order = movesQtySellableOrder($warehouse, $customer, 'MQCANCELAFTEROFF', ['order_status' => 'CANCELLED']);
-    movesQtyReserve($warehouse, $item, 'MQCANCELAFTEROFF', 2);
-
-    expect(app(OmnichannelPostSellEligibility::class)->rejectReason($order->fresh()))->toBe('Order dibatalkan.');
-});
-
 it('still rejects an order cancelled before it left the warehouse', function () {
-    movesQtySwitch(true);
     ['warehouse' => $warehouse, 'customer' => $customer, 'item' => $item] = movesQtyStock(10);
     $order = movesQtySellableOrder($warehouse, $customer, 'MQCANCELPRE', [
         'order_status' => 'CANCELLED',
@@ -373,25 +318,7 @@ it('still rejects an order cancelled before it left the warehouse', function () 
     expect(app(OmnichannelPostSellEligibility::class)->rejectReason($order->fresh()))->toBe('Order dibatalkan.');
 });
 
-it('saves the switch from omnichannel settings', function () {
-    Permission::findOrCreate('omnichannel-settings-edit', 'web');
-    $user = User::factory()->create();
-    $user->givePermissionTo('omnichannel-settings-edit');
-
-    $this->actingAs($user)
-        ->post(route('omnichannel.settings.on-order-moves-qty.update'), ['on_order_moves_qty' => '1'])
-        ->assertRedirect()
-        ->assertSessionHas('success');
-    expect(app(MarketplaceOnOrderQtyMover::class)->enabled())->toBeTrue();
-
-    $this->actingAs($user)
-        ->post(route('omnichannel.settings.on-order-moves-qty.update'), ['on_order_moves_qty' => '0'])
-        ->assertRedirect();
-    expect(app(MarketplaceOnOrderQtyMover::class)->enabled())->toBeFalse();
-});
-
 it('offers and runs the manual sale post for an order cancelled after it left the warehouse', function () {
-    movesQtySwitch(true);
     ['warehouse' => $warehouse, 'customer' => $customer, 'item' => $item] = movesQtyStock(10);
     movesQtyReserve($warehouse, $item, 'MQMANUALCANCEL', 2);
     movesQtySellableOrder($warehouse, $customer, 'MQMANUALCANCEL', ['order_status' => 'CANCELLED']);
@@ -415,7 +342,6 @@ it('offers and runs the manual sale post for an order cancelled after it left th
 });
 
 it('cron batch posts the sale for an order cancelled after it left the warehouse', function () {
-    movesQtySwitch(true);
     ['warehouse' => $warehouse, 'customer' => $customer, 'item' => $item] = movesQtyStock(10);
     movesQtyReserve($warehouse, $item, 'MQCRONCANCEL', 2);
     $order = movesQtySellableOrder($warehouse, $customer, 'MQCRONCANCEL', ['order_status' => 'CANCELLED']);
@@ -434,17 +360,7 @@ it('cron batch posts the sale for an order cancelled after it left the warehouse
     expect(app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false)['posted'])->toBe(0);
 });
 
-it('cron batch leaves cancelled orders alone while the switch is off', function () {
-    ['warehouse' => $warehouse, 'customer' => $customer, 'item' => $item] = movesQtyStock(10);
-    movesQtyReserve($warehouse, $item, 'MQCRONCANCELOFF', 2);
-    movesQtySellableOrder($warehouse, $customer, 'MQCRONCANCELOFF', ['order_status' => 'CANCELLED']);
-
-    expect(app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false)['posted'])->toBe(0)
-        ->and(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(0);
-});
-
 it('marks the order for the cron when the cancel arrives after handoff', function () {
-    movesQtySwitch(true);
     ['warehouse' => $warehouse, 'customer' => $customer, 'item' => $item] = movesQtyStock(10);
     movesQtyReserve($warehouse, $item, 'MQLATECANCEL', 2);
     $order = movesQtySellableOrder($warehouse, $customer, 'MQLATECANCEL', ['order_status' => 'AWAITING_COLLECTION']);
@@ -459,7 +375,6 @@ it('marks the order for the cron when the cancel arrives after handoff', functio
 });
 
 it('flags an order as Stok kurang on the order list when the shelf cannot cover it', function () {
-    movesQtySwitch(true);
     ['warehouse' => $warehouse, 'item' => $item] = movesQtyStock(1);
     $order = createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -494,7 +409,7 @@ it('flags an order as Stok kurang on the order list when the shelf cannot cover 
     expect($order->fresh()->error_status)->toBeNull();
 });
 
-it('does not flag old-rule or fully covered orders as short', function () {
+it('does not flag a fully covered order as short', function () {
     ['warehouse' => $warehouse, 'item' => $item] = movesQtyStock(10);
     $order = createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
@@ -506,16 +421,14 @@ it('does not flag old-rule or fully covered orders as short', function () {
         'first_received_at' => now(),
     ]);
     movesQtyReserve($warehouse, $item, 'MQNOTSHORT', 2);
-    movesQtySwitch(true);
 
     app(\App\Services\Marketplace\MarketplaceChannelOrderWorkflowResolver::class)->refreshOrder($order->fresh());
 
     expect($order->fresh()->error_status)->toBeNull();
 });
 
-it('moves the reservation instead of adding a second one when the order changed warehouse', function (bool $switchOn) {
-    movesQtySwitch($switchOn);
-    ['warehouse' => $warehouseA, 'item' => $item] = movesQtyStock(10, 'MOVE-WH-'.($switchOn ? 'ON' : 'OFF'));
+it('moves the reservation instead of adding a second one when the order changed warehouse', function () {
+    ['warehouse' => $warehouseA, 'item' => $item] = movesQtyStock(10, 'MOVE-WH-1');
     $warehouseB = Addrbook::factory()->warehouse()->create();
     WarehouseItem::create([
         'warehouse_id' => $warehouseB->id,
@@ -523,7 +436,7 @@ it('moves the reservation instead of adding a second one when the order changed 
         'quantity' => 5,
         'on_order' => 0,
     ]);
-    $orderRef = 'WHMOVE'.($switchOn ? 'ON' : 'OFF');
+    $orderRef = 'WHMOVEONE';
     createMarketplaceChannelOrder([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         'order_ref' => $orderRef,
@@ -548,6 +461,17 @@ it('moves the reservation instead of adding a second one when the order changed 
         ->and(movesQtyOnOrder($warehouseA, $item))->toBe(0.0)
         ->and(movesQtyOnOrder($warehouseB, $item))->toBe(2.0)
         ->and(movesQtyShelf($warehouseA, $item))->toBe(10.0)
-        ->and(movesQtyShelf($warehouseB, $item))->toBe($switchOn ? 3.0 : 5.0)
-        ->and((float) $rows->first()->qty_moved)->toBe($switchOn ? 2.0 : 0.0);
-})->with([true, false]);
+        ->and(movesQtyShelf($warehouseB, $item))->toBe(3.0)
+        ->and((float) $rows->first()->qty_moved)->toBe(2.0);
+});
+
+it('ignores a legacy on_order_moves_qty setting that is off: the rule is permanent', function () {
+    app(OmnichannelSettingStore::class)->set(OmnichannelSettingStore::KEY_ON_ORDER_MOVES_QTY, '0');
+    ['warehouse' => $warehouse, 'item' => $item] = movesQtyStock(10, 'MOVE-LEGACY-OFF');
+
+    movesQtyReserve($warehouse, $item, 'MQLEGACYOFF', 2);
+
+    expect(app(MarketplaceOnOrderQtyMover::class)->enabled())->toBeTrue()
+        ->and(movesQtyShelf($warehouse, $item))->toBe(8.0)
+        ->and(Illuminate\Support\Facades\Route::has('omnichannel.settings.on-order-moves-qty.update'))->toBeFalse();
+});

@@ -289,7 +289,7 @@ it('releases on_order when native tiktok marketplace sell posts with tt invoice'
 
     $reservation = MarketplaceOnOrderReservation::query()->first();
 
-    expect((float) $row->quantity)->toBe(9.0)
+    expect((float) $row->quantity)->toBe(8.0)
         ->and((float) $row->on_order)->toBe(1.0)
         ->and($reservation)->not->toBeNull()
         ->and((float) $reservation->qty)->toBe(1.0);

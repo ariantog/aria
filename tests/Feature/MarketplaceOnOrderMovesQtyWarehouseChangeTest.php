@@ -11,7 +11,6 @@ use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelOnOrderQtyConversionService;
-use App\Services\Marketplace\OmnichannelSettingStore;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use App\Services\Marketplace\ShopeePushWebhookOnOrderApplicator;
 
@@ -32,9 +31,17 @@ beforeEach(function () {
     ]);
 });
 
-function whChangeSwitch(bool $on): void
+/** Reservation in gudang A made before the rule existed (qty_moved 0, quantity untouched, on_order 2). */
+function whChangeOldRuleReserveInA(array $f): void
 {
-    app(OmnichannelSettingStore::class)->set(OmnichannelSettingStore::KEY_ON_ORDER_MOVES_QTY, $on ? '1' : '0');
+    MarketplaceOnOrderReservation::withoutEvents(fn () => MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $f['ref'],
+        'warehouse_id' => $f['a']->id,
+        'item_id' => $f['item']->id,
+        'qty' => 2,
+    ]));
+    app(App\Services\Marketplace\MarketplaceOnOrderLedgerSync::class)->syncPair($f['a']->id, $f['item']->id);
 }
 
 /**
@@ -144,7 +151,6 @@ function whChangePickupShowsB(array $f): void
 }
 
 it('moves order, reservation and sale to gudang B, returning A once and deducting B once', function () {
-    whChangeSwitch(true);
     $f = whChangeFixture('261231WHCHGFULL');
 
     whChangeReserveInA($f);
@@ -178,7 +184,6 @@ it('moves order, reservation and sale to gudang B, returning A once and deductin
 });
 
 it('moves the reservation at sale time when the order is still mapped to gudang A', function () {
-    whChangeSwitch(true);
     $f = whChangeFixture('261231WHCHGPOST');
     whChangeReserveInA($f);
     expect(whChangeStock($f['a'], $f['item']))->toBe([8.0, 2.0]);
@@ -195,7 +200,6 @@ it('moves the reservation at sale time when the order is still mapped to gudang 
 });
 
 it('gives gudang A everything back and holds only what gudang B has when B is short', function () {
-    whChangeSwitch(true);
     $f = whChangeFixture('261231WHCHGSHORT', 10, 1);
     whChangeReserveInA($f);
     whChangePickupShowsB($f);
@@ -214,13 +218,11 @@ it('gives gudang A everything back and holds only what gudang B has when B is sh
         ->and(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(0);
 });
 
-it('handles an order reserved before the switch and converted since', function () {
-    whChangeSwitch(false);
+it('handles an order reserved under the old rule and converted since', function () {
     $f = whChangeFixture('261231WHCHGCONV');
-    whChangeReserveInA($f);
+    whChangeOldRuleReserveInA($f);
     expect(whChangeStock($f['a'], $f['item']))->toBe([10.0, 2.0]);
 
-    whChangeSwitch(true);
     app(OmnichannelOnOrderQtyConversionService::class)->convert();
     expect(whChangeStock($f['a'], $f['item']))->toBe([8.0, 2.0]);
 
@@ -236,10 +238,8 @@ it('handles an order reserved before the switch and converted since', function (
 });
 
 it('handles an old-rule reservation that was never converted', function () {
-    whChangeSwitch(false);
     $f = whChangeFixture('261231WHCHGOLD');
-    whChangeReserveInA($f);
-    whChangeSwitch(true);
+    whChangeOldRuleReserveInA($f);
 
     $result = app(OmnichannelShippedOrderPoster::class)->postOrder($f['order']->fresh(), false);
     expect($result['error'])->toBeNull()->and($result['posted'])->toBeTrue()
@@ -274,7 +274,6 @@ function whChangeExpectStillInA(array $f): void
 }
 
 it('changes nothing for a frozen order when AWB enrich and webhooks name another gudang', function () {
-    whChangeSwitch(true);
     $f = whChangeFrozenFixture('261231WHFROZEN1');
     whChangeExpectStillInA($f);
 
@@ -319,24 +318,7 @@ it('changes nothing for a frozen order when AWB enrich and webhooks name another
         ->and(MarketplaceOnOrderReservation::query()->where('order_ref', $f['ref'])->count())->toBe(0);
 });
 
-it('changes nothing for a frozen order while the switch is off', function () {
-    whChangeSwitch(false);
-    $f = whChangeFrozenFixture('261231WHFROZEN2');
-
-    whChangePickupShowsB($f);
-    app(ShopeePushWebhookOnOrderApplicator::class)
-        ->applyLines(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $f['ref'], $f['b']->id, $f['lines']);
-
-    $rows = MarketplaceOnOrderReservation::query()->where('order_ref', $f['ref'])->get();
-    expect((int) $f['order']->fresh()->aria_warehouse_id)->toBe((int) $f['a']->id)
-        ->and($rows)->toHaveCount(1)
-        ->and((int) $rows->first()->warehouse_id)->toBe((int) $f['a']->id)
-        ->and(whChangeStock($f['a'], $f['item']))->toBe([10.0, 2.0])
-        ->and(whChangeStock($f['b'], $f['item']))->toBe([5.0, 0.0]);
-});
-
 it('makes the first reservation in the frozen gudang even when the payload names another', function () {
-    whChangeSwitch(true);
     $f = whChangeFixture('261231WHFROZEN3');
     $f['order']->forceFill(['fulfilment_warehouse_frozen_at' => now()->subHour()])->save();
 
@@ -348,7 +330,6 @@ it('makes the first reservation in the frozen gudang even when the payload names
 });
 
 it('reports and repairs an old reservation that sits outside the order gudang', function () {
-    whChangeSwitch(true);
     $f = whChangeFixture('261231WHMISPLACED');
     // Leftover from before the fix: reserved in B while the order is (and stays) in A.
     MarketplaceOnOrderReservation::query()->create([

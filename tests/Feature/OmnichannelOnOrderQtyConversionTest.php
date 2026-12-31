@@ -8,18 +8,12 @@ use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceOnOrderLedgerSync;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelOnOrderQtyConversionService;
-use App\Services\Marketplace\OmnichannelSettingStore;
 use Illuminate\Support\Facades\Storage;
 
 beforeEach(function () {
     config(['marketplace.on_order.enabled' => true]);
     Storage::fake('local');
 });
-
-function convSwitch(bool $on): void
-{
-    app(OmnichannelSettingStore::class)->set(OmnichannelSettingStore::KEY_ON_ORDER_MOVES_QTY, $on ? '1' : '0');
-}
 
 /**
  * Old-rule state: quantity untouched, on_order = ledger, qty_moved 0.
@@ -48,13 +42,13 @@ function convOldRuleStock(float $quantity, array $ordersQty, string $code = 'CON
             'last_event_at' => now(),
             'first_received_at' => now(),
         ]);
-        MarketplaceOnOrderReservation::query()->create([
+        MarketplaceOnOrderReservation::withoutEvents(fn () => MarketplaceOnOrderReservation::query()->create([
             'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
             'order_ref' => $orderRef,
             'warehouse_id' => $warehouse->id,
             'item_id' => $item->id,
             'qty' => $qty,
-        ]);
+        ]));
     }
     app(MarketplaceOnOrderLedgerSync::class)->syncPair($warehouse->id, $item->id);
 
@@ -79,17 +73,8 @@ it('dry run changes nothing and reports what it would take', function () {
         ->and((float) MarketplaceOnOrderReservation::query()->sum('qty_moved'))->toBe(0.0);
 });
 
-it('refuses to execute while the switch is off', function () {
-    ['warehouse' => $warehouse, 'item' => $item] = convOldRuleStock(10, ['CONVOFF' => 2]);
-
-    $this->artisan('omnichannel:on-order-qty-convert', ['--execute' => true])->assertFailed();
-
-    expect(convStock($warehouse, $item))->toBe([10.0, 2.0]);
-});
-
 it('converts open reservations once and is safe to run twice', function () {
     ['warehouse' => $warehouse, 'item' => $item] = convOldRuleStock(10, ['CONVA' => 2, 'CONVB' => 3]);
-    convSwitch(true);
 
     $this->artisan('omnichannel:on-order-qty-convert', ['--execute' => true])->assertSuccessful();
 
@@ -108,7 +93,6 @@ it('converts open reservations once and is safe to run twice', function () {
 
 it('never takes quantity below zero and reports the shortfall', function () {
     ['warehouse' => $warehouse, 'item' => $item] = convOldRuleStock(3, ['CONVS1' => 2, 'CONVS2' => 2]);
-    convSwitch(true);
 
     $stats = app(OmnichannelOnOrderQtyConversionService::class)->convert();
 
@@ -153,7 +137,6 @@ it('does not convert leftovers of posted or cancelled orders and cleans them on 
         'item_id' => $item->id,
         'qty' => 4,
     ]);
-    convSwitch(true);
 
     $service = app(OmnichannelOnOrderQtyConversionService::class);
     $plan = $service->plan()->keyBy('order_ref');
@@ -169,14 +152,10 @@ it('does not convert leftovers of posted or cancelled orders and cleans them on 
         ->and($service->check()['ok'])->toBeTrue();
 });
 
-it('check flags unconverted rows while the switch is on, and on_order drift', function () {
+it('check flags unconverted rows and on_order drift', function () {
     ['warehouse' => $warehouse, 'item' => $item] = convOldRuleStock(10, ['CONVCHK' => 2]);
     $service = app(OmnichannelOnOrderQtyConversionService::class);
 
-    // Switch off: old-rule rows are only a note.
-    expect($service->check()['ok'])->toBeTrue();
-
-    convSwitch(true);
     expect(collect($service->check()['problems'])->pluck('type')->all())->toBe(['not_converted']);
 
     $service->convert();
@@ -185,27 +164,4 @@ it('check flags unconverted rows while the switch is on, and on_order drift', fu
     WarehouseItem::applyOnOrderDelta($warehouse->id, $item->id, 3);
     expect(collect($service->check()['problems'])->pluck('type')->all())->toContain('on_order_differs_from_ledger');
     $this->artisan('omnichannel:on-order-qty-check')->assertFailed();
-});
-
-it('reverts exactly what was moved, only with the switch off', function () {
-    ['warehouse' => $warehouse, 'item' => $item] = convOldRuleStock(10, ['CONVR1' => 2, 'CONVR2' => 3]);
-    convSwitch(true);
-    app(OmnichannelOnOrderQtyConversionService::class)->convert();
-    expect(convStock($warehouse, $item))->toBe([5.0, 5.0]);
-
-    // Staff sold 1 unit in between: revert must not depend on totals.
-    WarehouseItem::applyDelta($warehouse->id, $item->id, -1);
-
-    $this->artisan('omnichannel:on-order-qty-revert', ['--execute' => true])->assertFailed();
-    expect(convStock($warehouse, $item))->toBe([4.0, 5.0]);
-
-    convSwitch(false);
-    $this->artisan('omnichannel:on-order-qty-revert')->expectsOutputToContain('DRY RUN')->assertSuccessful();
-    expect(convStock($warehouse, $item))->toBe([4.0, 5.0]);
-
-    $this->artisan('omnichannel:on-order-qty-revert', ['--execute' => true])->assertSuccessful();
-
-    expect(convStock($warehouse, $item))->toBe([9.0, 5.0])
-        ->and((float) MarketplaceOnOrderReservation::query()->sum('qty_moved'))->toBe(0.0)
-        ->and((float) $item->fresh()->qty)->toBe(10.0);
 });
