@@ -2652,6 +2652,20 @@ class OmnichannelOrdersController extends Controller
             session()->flash('warning', $lastError->getMessage());
         }
 
+        $notStored = [
+            ...$bulkAwbDownloader->refsWithoutStoredAwb($shopeeChannel, $shopeePrepared),
+            ...$bulkAwbDownloader->refsWithoutStoredAwb($tiktokChannel, $tiktokPrepared),
+        ];
+        if ($notStored !== []) {
+            session()->flash(
+                'error',
+                'AWB sudah siap di marketplace tetapi belum tersimpan untuk '.implode(', ', $notStored)
+                .' — klik Minta AWB lagi untuk order tersebut.',
+            );
+            $shopeePrepared = array_values(array_diff($shopeePrepared, $notStored));
+            $tiktokPrepared = array_values(array_diff($tiktokPrepared, $notStored));
+        }
+
         $parts = [];
         if ($shopeePrepared !== []) {
             $parts[] = count($shopeePrepared).' order Shopee';
@@ -2668,6 +2682,10 @@ class OmnichannelOrdersController extends Controller
         }
         if ($skippedUnsupported > 0) {
             session()->flash('warning', "{$skippedUnsupported} baris channel lain dilewati.");
+        }
+
+        if ($parts === []) {
+            return redirect()->back();
         }
 
         return redirect()->back()->with('success', implode(', ', $parts).': AWB siap diunduh.');

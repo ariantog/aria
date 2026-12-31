@@ -94,6 +94,18 @@ class OmnichannelBulkAwbPdfDownloader
         );
     }
 
+    /**
+     * @param  list<string>  $orderRefs
+     * @return list<string> refs without a usable stored label
+     */
+    public function refsWithoutStoredAwb(string $channel, array $orderRefs): array
+    {
+        return array_values(array_filter(
+            $orderRefs,
+            fn (string $orderRef): bool => $this->awbStorage->readStoredIfPresent($channel, $orderRef) === null,
+        ));
+    }
+
     public function refreshStoredAwbForOrder(
         string $storageChannel,
         string $orderRef,
