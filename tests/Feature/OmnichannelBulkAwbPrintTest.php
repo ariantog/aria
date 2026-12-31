@@ -897,12 +897,18 @@ it('completes awb when create returns tracking_number_invalid but label task bec
                         ['order_sn' => $orderSn, 'status' => 'READY'],
                     ],
                 ],
-            ]),
+            ])
+            ->whenEmpty(Http::response([
+                'error' => '',
+                'response' => ['result_list' => [['order_sn' => $orderSn, 'status' => 'READY']]],
+            ])),
         'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => Http::response(
             '%PDF-1.4 batch-invalid-fallback',
             200,
             ['Content-Type' => 'application/pdf'],
         ),
+        // Never reach the real host from a test.
+        'partner.shopeemobile.com/*' => Http::response(['error' => 'error_auth', 'message' => 'Invalid access_token'], 403),
     ]));
 
     $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents.request'), [
@@ -1015,7 +1021,11 @@ it('continues awb flow when probe returns should_print_first as top-level error'
                         ['order_sn' => $orderSn, 'status' => 'READY'],
                     ],
                 ],
-            ]),
+            ])
+            ->whenEmpty(Http::response([
+                'error' => '',
+                'response' => ['result_list' => [['order_sn' => $orderSn, 'status' => 'READY']]],
+            ])),
         'partner.shopeemobile.com/api/v2/logistics/create_shipping_document*' => Http::response([
             'error' => '',
             'response' => [
@@ -1029,6 +1039,8 @@ it('continues awb flow when probe returns should_print_first as top-level error'
             200,
             ['Content-Type' => 'application/pdf'],
         ),
+        // Never reach the real host from a test.
+        'partner.shopeemobile.com/*' => Http::response(['error' => 'error_auth', 'message' => 'Invalid access_token'], 403),
     ]);
 
     $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents.request'), [
@@ -1102,7 +1114,11 @@ it('calls ship_order before create for processed orders without tracking', funct
                         ['order_sn' => $orderSn, 'status' => 'READY'],
                     ],
                 ],
-            ]),
+            ])
+            ->whenEmpty(Http::response([
+                'error' => '',
+                'response' => ['result_list' => [['order_sn' => $orderSn, 'status' => 'READY']]],
+            ])),
         'partner.shopeemobile.com/api/v2/logistics/create_shipping_document*' => Http::response([
             'error' => '',
             'response' => [
@@ -1719,4 +1735,88 @@ it('minta awb keeps storing the other labels when one order fails', function () 
     expect($storage->readStoredIfPresent('tiktok', '70011'))->not->toBeNull()
         ->and($storage->readStoredIfPresent('tiktok', '70012'))->toBeNull()
         ->and($storage->readStoredIfPresent('tiktok', '70013'))->not->toBeNull();
+});
+
+/**
+ * Marketplace doubles for Minta: every shop resolves to itself and each order has its own label.
+ *
+ * @param  list<string>  $failingRefs
+ */
+function fakeMintaMarketplaces(array $failingRefs = []): void
+{
+    $download = fn ($shop, array $refs) => in_array($refs[0], $failingRefs, true)
+        ? throw new RuntimeException('label not ready')
+        : [bulkAwbTestPdf('LABEL-'.implode('+', $refs))];
+
+    $shopee = Mockery::mock(ShopeeShippingDocumentService::class);
+    $shopee->shouldReceive('resolveShopId')->andReturnUsing(fn ($ref) => (int) $ref);
+    $shopee->shouldReceive('prepareShippingDocumentsForShop');
+    $shopee->shouldReceive('downloadPdfBatchesForShop')->andReturnUsing($download);
+    app()->instance(ShopeeShippingDocumentService::class, $shopee);
+
+    $tiktok = Mockery::mock(TikTokShopShippingDocumentService::class);
+    $tiktok->shouldReceive('resolveShopCipher')->andReturnUsing(fn ($ref) => $ref);
+    $tiktok->shouldReceive('prepareShippingDocumentsForShop');
+    $tiktok->shouldReceive('downloadPdfBatchesForShop')->andReturnUsing($download);
+    app()->instance(TikTokShopShippingDocumentService::class, $tiktok);
+}
+
+/**
+ * @return list<array{channel: string, order_ref: string, shop_ref: string}>
+ */
+function mixedMarketplaceRows(): array
+{
+    $rows = [];
+    foreach ([
+        ['tiktok', '90001', 'CIPHER-TOKO', 'TOKOPEDIA'],
+        ['shopee', 'SHP-90', '100', null],
+        ['tiktok', '90002', 'CIPHER-TTS', 'TIKTOK_SHOP'],
+        ['shopee', 'SHP-91', '200', null],
+        ['tiktok', '90003', 'CIPHER-TOKO', 'TOKOPEDIA'],
+    ] as [$channel, $ref, $shop, $platform]) {
+        MarketplaceChannelOrder::query()->create([
+            'channel' => $channel,
+            'order_ref' => $ref,
+            'shop_ref' => $shop,
+            'commerce_platform' => $platform,
+            'order_status' => $channel === 'shopee' ? 'READY_TO_SHIP' : 'AWAITING_COLLECTION',
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+        ]);
+        $rows[] = ['channel' => $channel, 'order_ref' => $ref, 'shop_ref' => $shop];
+    }
+
+    return $rows;
+}
+
+it('minta then unduh works for shopee, tiktok shop and tokopedia orders from several shops', function (string $tokopediaChannel) {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    Http::fake();
+    fakeMintaMarketplaces();
+    $user = unduhUser();
+    $rows = mixedMarketplaceRows();
+    $rows[0]['channel'] = $rows[4]['channel'] = $tokopediaChannel;
+
+    $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents.request'), ['rows' => $rows])
+        ->assertRedirect()->assertSessionHas('success')->assertSessionMissing('error');
+    expect(MarketplaceChannelOrder::query()->whereNotNull('awb_stored_path')->count())->toBe(5);
+
+    $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), ['rows' => $rows]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/zip');
+    expect(unduhPageTexts(unduhResponsePdfBinary($response)))
+        ->toBe(['LABEL-90001', 'LABEL-SHP-90', 'LABEL-90002', 'LABEL-SHP-91', 'LABEL-90003']);
+})->with(['tiktok', 'tokopedia']);
+
+it('minta names the orders whose label could not be stored', function () {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    Http::fake();
+    fakeMintaMarketplaces(['90003']);
+
+    $this->actingAs(unduhUser())
+        ->post(route('omnichannel.orders.shipping-documents.request'), ['rows' => mixedMarketplaceRows()])
+        ->assertRedirect()->assertSessionHas('success')->assertSessionHas('error');
+
+    expect(session('error'))->toContain('90003')->not->toContain('90001')
+        ->and(session('success'))->toContain('2 order Shopee')->toContain('2 order TikTok/Tokopedia');
 });
