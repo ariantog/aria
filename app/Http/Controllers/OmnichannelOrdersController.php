@@ -959,7 +959,7 @@ class OmnichannelOrdersController extends Controller
                 $flexiMoveError = $clearService->clear($request->user(), $order);
                 $successRefs[] = $orderRef;
                 if ($flexiMoveError !== null) {
-                    session()->flash('warning', 'FLEXI MOVE '.$orderRef.': '.$flexiMoveError);
+                    $this->addWarningFlash('FLEXI MOVE '.$orderRef.': '.$flexiMoveError);
                 }
             } catch (\InvalidArgumentException $e) {
                 $skippedLines[] = "{$orderRef}: {$e->getMessage()}";
@@ -980,14 +980,23 @@ class OmnichannelOrdersController extends Controller
         }
 
         if ($skippedLines !== []) {
-            $response->with('warning', implode(' · ', $skippedLines));
+            $this->addWarningFlash(implode(' · ', $skippedLines));
         }
 
         if ($notFoundRefs !== []) {
-            $response->with('warning', 'Tidak ditemukan: '.implode(', ', $notFoundRefs));
+            $this->addWarningFlash('Tidak ditemukan: '.implode(', ', $notFoundRefs));
         }
 
         return $response;
+    }
+
+    /**
+     * One bulk click can give several warnings, and a plain flash keeps only the last one.
+     */
+    private function addWarningFlash(string $message): void
+    {
+        $previous = trim((string) session('warning', ''));
+        session()->flash('warning', $previous === '' ? $message : $previous.' · '.$message);
     }
 
     public function markOrderFinished(
@@ -2573,7 +2582,7 @@ class OmnichannelOrdersController extends Controller
                 foreach ($outcome['prepared'] as $preparedRef) {
                     $flexiMoveError = $flexiAwbStagingMove->afterAwbPrepareSucceeded((int) $shopId, (string) $preparedRef);
                     if ($flexiMoveError !== null) {
-                        session()->flash('warning', 'FLEXI MOVE '.$preparedRef.': '.$flexiMoveError);
+                        $this->addWarningFlash('FLEXI MOVE '.$preparedRef.': '.$flexiMoveError);
                     }
                 }
 
@@ -2649,7 +2658,7 @@ class OmnichannelOrdersController extends Controller
         }
 
         if ($lastError !== null) {
-            session()->flash('warning', $lastError->getMessage());
+            $this->addWarningFlash($lastError->getMessage());
         }
 
         $notStored = [
@@ -2675,13 +2684,13 @@ class OmnichannelOrdersController extends Controller
         }
 
         if ($shopeePartition['blocked'] !== []) {
-            session()->flash('warning', count($shopeePartition['blocked']).' order Shopee dilewati (sudah dicetak).');
+            $this->addWarningFlash(count($shopeePartition['blocked']).' order Shopee dilewati (sudah dicetak).');
         }
         if ($tiktokPartition['blocked'] !== []) {
-            session()->flash('warning', count($tiktokPartition['blocked']).' order TikTok/Tokopedia dilewati (sudah dicetak).');
+            $this->addWarningFlash(count($tiktokPartition['blocked']).' order TikTok/Tokopedia dilewati (sudah dicetak).');
         }
         if ($skippedUnsupported > 0) {
-            session()->flash('warning', "{$skippedUnsupported} baris channel lain dilewati.");
+            $this->addWarningFlash("{$skippedUnsupported} baris channel lain dilewati.");
         }
 
         if ($parts === []) {

@@ -18,6 +18,7 @@ class ShopeeFlexiAwbStagingMoveCoordinator
         private ShopeeFlexiOnOrderFollowUp $flexiFollowUp,
         private OmnichannelPostSellLineResolver $lineResolver,
         private ShopeeFlexiStagingMoveBack $moveBack,
+        private OmnichannelPostSellOrderFlagsRefresher $flagsRefresher,
     ) {}
 
     /**
@@ -37,6 +38,22 @@ class ShopeeFlexiAwbStagingMoveCoordinator
             return null;
         }
 
+        try {
+            return $this->moveToStaging($shopId, $orderRef);
+        } finally {
+            // The MOVE does not touch the order row, so its stored warning would stay (or never appear).
+            $order = MarketplaceChannelOrder::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                ->where('order_ref', $orderRef)
+                ->first();
+            if ($order !== null) {
+                $this->flagsRefresher->refreshOrder($order);
+            }
+        }
+    }
+
+    private function moveToStaging(int $shopId, string $orderRef): ?string
+    {
         $order = MarketplaceChannelOrder::query()
             ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
             ->where('order_ref', $orderRef)

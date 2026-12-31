@@ -54,6 +54,33 @@ class OmnichannelMarketplaceCustomerResolver
     }
 
     /**
+     * Same customer as an ordinary order of that FLEXI shop, else the jubeliosyncs customer of the original gudang.
+     */
+    public function customerIdForFlexiOrder(MarketplaceChannelOrder $order, int $flexiShopId, int $warehouseId): int
+    {
+        $flexiOrder = clone $order;
+        $flexiOrder->shop_ref = (string) $flexiShopId;
+        $flexiOrder->aria_warehouse_id = $warehouseId;
+        $customerId = $this->customerIdForOrder($flexiOrder);
+
+        return $customerId > 0 ? $customerId : $this->flexiJubelioCustomerId($warehouseId);
+    }
+
+    public function flexiJubelioCustomerId(int $warehouseId): int
+    {
+        if ($warehouseId <= 0 || ! Schema::hasTable('jubeliosyncs')) {
+            return 0;
+        }
+
+        $syncs = static fn () => Jubeliosync::query()
+            ->where('warehouse_id', $warehouseId)
+            ->where('customer_id', '>', 0)
+            ->orderBy('id');
+
+        return (int) ($syncs()->whereMappedJubelioLocation()->value('customer_id') ?? $syncs()->value('customer_id'));
+    }
+
+    /**
      * Channel customer for marketplace shop_ref (native marketplace_warehouse_syncs).
      */
     public function nativeCustomerIdForShop(MarketplaceChannelOrder $order): int

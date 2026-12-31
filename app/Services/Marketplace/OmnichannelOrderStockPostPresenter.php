@@ -34,6 +34,7 @@ class OmnichannelOrderStockPostPresenter
      * @return array{
      *     show: bool,
      *     post_sell_block_reason: ?string,
+     *     post_sell_waiting: bool,
      *     warehouse: array{id: int, name: ?string},
      *     lines: list<array<string, mixed>>,
      *     listing_buffer: int,
@@ -54,6 +55,7 @@ class OmnichannelOrderStockPostPresenter
         $empty = [
             'show' => false,
             'post_sell_block_reason' => null,
+            'post_sell_waiting' => false,
             'warehouse' => ['id' => 0, 'name' => null],
             'lines' => [],
             'listing_buffer' => 0,
@@ -122,6 +124,7 @@ class OmnichannelOrderStockPostPresenter
         return [
             'show' => true,
             'post_sell_block_reason' => $blockReason,
+            'post_sell_waiting' => OmnichannelPostSellEligibility::flexiSaleIsWaiting($blockReason),
             'warehouse' => [
                 'id' => $warehouseId,
                 'name' => $warehouseName !== null ? (string) $warehouseName : null,

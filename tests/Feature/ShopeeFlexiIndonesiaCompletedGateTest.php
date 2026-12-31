@@ -123,7 +123,7 @@ it('posts flexi staging move on minta awb without indonesia domestic completed',
 });
 
 it('skips escrow auto sell when indonesia domestic is not completed', function () {
-    config(['marketplace.flexi.auto_post_escrow_sell' => true]);
+    config(['marketplace.post_sell.enabled' => true]);
     flexiGateDomesticOrder('GATE-ESCROW-01', 'SHIPPED');
 
     $poster = app(ShopeeFlexiEscrowSellPoster::class);
@@ -136,7 +136,7 @@ it('skips escrow auto sell when indonesia domestic is not completed', function (
 
 it('logs skip reason when export completes before indonesia domestic', function () {
     flexiGateDomesticOrder('GATE-EARLY-MY', 'SHIPPED');
-    config(['marketplace.flexi.auto_post_escrow_sell' => true]);
+    config(['marketplace.post_sell.enabled' => true]);
 
     $result = app(ShopeeFlexiEscrowSellPoster::class)->postIfEligible(9999, 'GATE-EARLY-MY');
 

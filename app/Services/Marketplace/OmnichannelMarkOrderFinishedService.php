@@ -106,6 +106,9 @@ class OmnichannelMarkOrderFinishedService
         $blockReason = Schema::hasColumn('marketplace_channel_orders', 'post_sell_block_reason')
             ? trim((string) ($order->post_sell_block_reason ?? ''))
             : '';
+        if (OmnichannelPostSellEligibility::flexiSaleIsWaiting($blockReason)) {
+            $blockReason = '';
+        }
 
         return $hasKpiError || $blockReason !== '';
     }

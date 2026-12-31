@@ -10,7 +10,8 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * FLEXI escrow SELL transaction date = when Indonesia domestic reached COMPLETED (not marketplace order date).
+ * FLEXI escrow SELL transaction date = when Indonesia domestic reached COMPLETED (not marketplace order date,
+ * and not the day the rupiah escrow finally arrived). Without any domestic trace: the export shop's own push.
  */
 class ShopeeFlexiIndonesiaDomesticCompletedAt
 {
@@ -31,9 +32,10 @@ class ShopeeFlexiIndonesiaDomesticCompletedAt
         }
 
         $candidates = [
-            $this->firstDomesticCompletedWebhookAt($orderSn),
+            $this->firstCompletedWebhookAt($orderSn, fromFlexiShop: false),
             $this->primaryShopCompletedUpdateTime($orderSn),
             $this->domesticChannelOrderLastEventAt($orderSn),
+            $this->firstCompletedWebhookAt($orderSn, fromFlexiShop: true),
         ];
 
         foreach ($candidates as $moment) {
@@ -50,7 +52,7 @@ class ShopeeFlexiIndonesiaDomesticCompletedAt
         return $this->resolveSellTransactionDate($orderSn)->toDateString();
     }
 
-    private function firstDomesticCompletedWebhookAt(string $orderSn): ?Carbon
+    private function firstCompletedWebhookAt(string $orderSn, bool $fromFlexiShop): ?Carbon
     {
         if (! Schema::hasTable('marketplace_webhook_events')) {
             return null;
@@ -65,7 +67,9 @@ class ShopeeFlexiIndonesiaDomesticCompletedAt
             ->whereRaw('UPPER(order_status) = ?', ['COMPLETED'])
             ->orderBy('received_at');
 
-        if ($flexiShopRefs !== []) {
+        if ($fromFlexiShop) {
+            $query->whereIn('shop_ref', $flexiShopRefs);
+        } elseif ($flexiShopRefs !== []) {
             $query->whereNotIn('shop_ref', $flexiShopRefs);
         }
 

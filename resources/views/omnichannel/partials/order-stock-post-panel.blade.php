@@ -26,7 +26,12 @@ $canMarkFinished = $canMarkFinished ?? false;
         Sellable marketplace ≈ fisik − on_order − buffer listing (buffer dari Omnichannel → Settings).
     </p>
 
-    @if(!empty($stockPost['post_sell_block_reason']))
+    @if(!empty($stockPost['post_sell_waiting']))
+    <div class="mt-2 rounded border border-sky-200 bg-sky-50 px-2 py-1.5 text-[11px] text-sky-900"
+         data-testid="omnichannel-order-post-sell-waiting">
+        {{ $stockPost['post_sell_block_reason'] }}
+    </div>
+    @elseif(!empty($stockPost['post_sell_block_reason']))
     <div class="mt-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900"
          data-testid="omnichannel-order-post-sell-block-reason">
         <p>

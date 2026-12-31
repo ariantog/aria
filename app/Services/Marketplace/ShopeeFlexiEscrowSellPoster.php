@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\Addrbook;
+use App\Models\MarketplaceChannelOrder;
 use App\Models\Transaction;
 use App\Models\TransactionDetail;
 use App\Models\WarehouseItem;
@@ -10,11 +11,14 @@ use App\Services\Jubelio\JubelioSellInvoiceGuard;
 use App\Services\LocationAccessService;
 use App\Services\TransactionService;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
- * Cron / poll path: post FLEXI SELL from staging gudang after COMPLETED + usable escrow (cash-out settled).
+ * The only automatic route to a FLEXI SELL: from the staging gudang, after COMPLETED and only with Shopee's
+ * rupiah escrow amount. Called by push, poll, both crons and {@see OmnichannelShippedOrderPoster}.
  */
 class ShopeeFlexiEscrowSellPoster
 {
@@ -26,20 +30,38 @@ class ShopeeFlexiEscrowSellPoster
         private LocationAccessService $locationAccessService,
         private ShopeeFlexiIndonesiaCompletedGate $indonesiaCompletedGate,
         private ShopeeFlexiEscrowAutoPostBlock $escrowAutoPostBlock,
+        private MarketplaceSellPostGuard $sellPostGuard,
+        private OmnichannelPostSellEligibility $eligibility,
     ) {}
 
     public function enabled(): bool
     {
-        return (bool) config('marketplace.flexi.auto_post_escrow_sell', false);
+        return $this->eligibility->masterEnabled();
     }
 
     /**
-     * @return array{posted: bool, skipped: bool, transaction_id: int|null, error: ?string}
+     * waiting = Shopee is not ready yet (order not completed, no rupiah escrow): try again later.
+     *
+     * @return array{posted: bool, skipped: bool, waiting: bool, transaction_id: int|null, error: ?string, skip_reason: ?string}
      */
     public function postIfEligible(int $shopId, string $orderSn): array
     {
-        $result = ['posted' => false, 'skipped' => true, 'transaction_id' => null, 'error' => null, 'skip_reason' => null];
-        $orderSn = trim($orderSn);
+        try {
+            return $this->attempt($shopId, trim($orderSn));
+        } catch (\Throwable $e) {
+            // Shopee unreachable: must not stop the cron or the poll for the other orders.
+            Log::warning('FLEXI escrow auto sell failed', ['shop_id' => $shopId, 'order_sn' => $orderSn, 'message' => $e->getMessage()]);
+
+            return ['posted' => false, 'skipped' => true, 'waiting' => false, 'transaction_id' => null, 'error' => $e->getMessage(), 'skip_reason' => null];
+        }
+    }
+
+    /**
+     * @return array{posted: bool, skipped: bool, waiting: bool, transaction_id: int|null, error: ?string, skip_reason: ?string}
+     */
+    private function attempt(int $shopId, string $orderSn): array
+    {
+        $result = ['posted' => false, 'skipped' => true, 'waiting' => false, 'transaction_id' => null, 'error' => null, 'skip_reason' => null];
 
         if (! $this->enabled() || $shopId <= 0 || $orderSn === '') {
             return $result;
@@ -56,8 +78,31 @@ class ShopeeFlexiEscrowSellPoster
             return $result;
         }
 
+        $order = $this->channelOrder($orderSn)->first();
+        if ($order !== null) {
+            if ($this->sellPostGuard->nativeAlreadyPosted($order)) {
+                $result['skip_reason'] = 'Transaction sudah ada.';
+
+                return $result;
+            }
+
+            if (filled($order->ops_manually_finished_at ?? null)) {
+                $result['skip_reason'] = 'Order sudah ditandai selesai manual.';
+
+                return $result;
+            }
+
+            $reason = $this->eligibility->flexiSaleReason($order);
+            if (! OmnichannelPostSellEligibility::flexiSaleIsWaiting($reason)) {
+                $result['skip_reason'] = $reason;
+
+                return $result;
+            }
+        }
+
         $skipReason = $this->indonesiaCompletedGate->skipReason($orderSn);
         if ($skipReason !== null) {
+            $result['waiting'] = true;
             $result['error'] = $skipReason;
             Log::info('FLEXI escrow auto sell skipped — Indonesia domestic not COMPLETED', [
                 'order_sn' => $orderSn,
@@ -70,6 +115,7 @@ class ShopeeFlexiEscrowSellPoster
 
         $prefill = $this->prefill->build($shopId, $orderSn);
         if (! ($prefill['success'] ?? false) || empty($prefill['prefill'])) {
+            $result['waiting'] = (bool) ($prefill['waiting'] ?? false);
             $result['error'] = $prefill['message'] ?? 'Prefill gagal.';
 
             return $result;
@@ -104,21 +150,21 @@ class ShopeeFlexiEscrowSellPoster
             return $result;
         }
 
-        try {
-            $transactionId = $this->createSell($data);
-            $result['posted'] = true;
-            $result['skipped'] = false;
-            $result['transaction_id'] = $transactionId;
-        } catch (\Throwable $e) {
-            $result['error'] = $e->getMessage();
-            Log::warning('FLEXI escrow auto sell failed', [
-                'shop_id' => $shopId,
-                'order_sn' => $orderSn,
-                'message' => $e->getMessage(),
-            ]);
-        }
+        $result['transaction_id'] = $this->createSell($orderSn, $data);
+        $result['posted'] = true;
+        $result['skipped'] = false;
 
         return $result;
+    }
+
+    /**
+     * @return Builder<MarketplaceChannelOrder>
+     */
+    private function channelOrder(string $orderSn): Builder
+    {
+        return MarketplaceChannelOrder::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('order_ref', $orderSn);
     }
 
     /**
@@ -153,9 +199,15 @@ class ShopeeFlexiEscrowSellPoster
     /**
      * @param  array<string, mixed>  $prefill
      */
-    private function createSell(array $prefill): int
+    private function createSell(string $orderSn, array $prefill): int
     {
-        return (int) DB::transaction(function () use ($prefill) {
+        return (int) DB::transaction(function () use ($orderSn, $prefill) {
+            // Push, poll and the crons can try the same order at the same moment.
+            $order = $this->channelOrder($orderSn)->lockForUpdate()->first();
+            if ($order !== null && $this->sellPostGuard->nativeAlreadyPosted($order)) {
+                throw new \RuntimeException('Transaction sudah ada.');
+            }
+
             $invoice = (string) ($prefill['invoice'] ?? '');
             if ($invoice !== '' && $this->sellInvoiceGuard->sellInvoiceInTransactions($invoice)) {
                 throw new \RuntimeException('Invoice sudah ada.');
@@ -215,6 +267,13 @@ class ShopeeFlexiEscrowSellPoster
             $transaction->save();
 
             $this->transactionService->handleTransaction($transaction);
+
+            if ($order !== null && Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
+                $order->forceFill([
+                    'posted_transaction_id' => (int) $transaction->id,
+                    'posted_at' => now(),
+                ])->save();
+            }
 
             return (int) $transaction->id;
         });

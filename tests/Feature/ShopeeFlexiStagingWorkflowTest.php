@@ -161,6 +161,7 @@ function flexiStagingEscrowResponse(float $rate = 3600): array
                 'pri_currency' => 'IDR',
                 'exchange_rate' => $rate,
                 'escrow_amount' => 200,
+                'escrow_amount_pri' => 200 * $rate,
             ],
         ],
     ];

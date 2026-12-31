@@ -19,6 +19,7 @@ class OmnichannelPostSellBlockEvaluator
         private MarketplaceSellPostGuard $sellPostGuard,
         private OmnichannelPostSellItemMatcher $itemMatcher,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
+        private ShopeeFlexiPickupStock $flexiPickupStock,
     ) {}
 
     /**
@@ -31,8 +32,18 @@ class OmnichannelPostSellBlockEvaluator
         }
 
         $reject = $this->eligibility->rejectReason($order);
-        if ($reject !== null) {
+        if ($reject === OmnichannelPostSellEligibility::FLEXI_WAIT_COMPLETED) {
+            return $this->eligibility->passesRollingWindow($order)
+                ? $this->flexiPickupStock->missingMoveWarning($order) ?? $reject
+                : $reject;
+        }
+        // Waiting for Shopee's rupiah amount: still report what ops can fix meanwhile (SKU, customer, stock).
+        $flexiWaitsEscrow = $reject === OmnichannelPostSellEligibility::FLEXI_WAIT_ESCROW;
+        if ($reject !== null && ! $flexiWaitsEscrow) {
             return $reject;
+        }
+        if ($flexiWaitsEscrow && (int) ($order->aria_warehouse_id ?? 0) <= 0) {
+            return 'Gudang Aria belum dipetakan.';
         }
 
         if ($this->sellPostGuard->resolveExistingSellInvoice($order) !== null) {
@@ -53,7 +64,9 @@ class OmnichannelPostSellBlockEvaluator
             return 'Gudang belum dipetakan.';
         }
 
-        $customerId = $this->customerResolver->customerIdForOrder($order);
+        $customerId = $flexiWaitsEscrow
+            ? $this->customerResolver->customerIdForFlexiOrder($order, (int) $order->shop_ref, (int) $order->aria_warehouse_id)
+            : $this->customerResolver->customerIdForOrder($order);
         if ($customerId <= 0) {
             return 'Customer channel tidak ditemukan untuk gudang.';
         }
@@ -73,7 +86,14 @@ class OmnichannelPostSellBlockEvaluator
             return $stockError;
         }
 
-        return null;
+        if ($flexiWaitsEscrow) {
+            return $reject;
+        }
+
+        // Row carries the Indonesian shop, but the order was sold in a FLEXI shop.
+        return $this->flexiSellWarehouseResolver->flexiShopIdForOrder($order) > 0
+            ? $this->eligibility->flexiSaleReason($order)
+            : null;
     }
 
     /**

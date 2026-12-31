@@ -239,11 +239,13 @@ it('does not make flexi sell eligible before indonesia domestic completed', func
         return Http::response([], 404);
     });
 
+    // Completed: no longer waiting for the order, but still for Shopee's rupiah escrow amount.
     $data['order']->update(['order_status' => 'COMPLETED']);
-    expect($eligibility->isEligibleForPosting($data['order']->fresh()))->toBeTrue();
+    expect($eligibility->isEligibleForPosting($data['order']->fresh()))->toBeFalse()
+        ->and($eligibility->rejectReason($data['order']->fresh()))->toBe(OmnichannelPostSellEligibility::FLEXI_WAIT_ESCROW);
 });
 
-it('posts native sell from flexi staging after move and indonesia domestic completed', function () {
+it('posts the flexi sell from staging with the rupiah escrow amount after move and completed', function () {
     $data = flexiWorkflowSeed();
 
     app(ShopeeFlexiAwbStagingMoveCoordinator::class)->afterAwbPrepareSucceeded(9999, 'FLEXI-WF-001');
@@ -255,6 +257,21 @@ it('posts native sell from flexi staging after move and indonesia domestic compl
                 'error' => '',
                 'response' => ['order_list' => [['order_sn' => 'FLEXI-WF-001', 'order_status' => 'COMPLETED']]],
             ]);
+        }
+
+        if (str_contains($url, 'get_order_detail')) {
+            return Http::response(['error' => '', 'response' => ['order_list' => [[
+                'order_sn' => 'FLEXI-WF-001',
+                'order_status' => 'COMPLETED',
+                'currency' => 'MYR',
+                'total_amount' => 45.80,
+                'item_list' => [['model_sku' => 'SKU-FLEXI-FLOW', 'model_quantity_purchased' => 2, 'model_discounted_price' => 22.90]],
+            ]]]]);
+        }
+        if (str_contains($url, 'get_escrow_detail')) {
+            return Http::response(['error' => '', 'response' => ['order_income' => [
+                'pri_currency' => 'IDR', 'aff_currency' => 'MYR', 'escrow_amount' => 38.10, 'escrow_amount_pri' => 141000,
+            ]]]);
         }
 
         return Http::response([], 404);
@@ -273,6 +290,7 @@ it('posts native sell from flexi staging after move and indonesia domestic compl
 
     expect($sell)->not->toBeNull()
         ->and((int) $sell->sender_id)->toBe($data['staging']->id)
+        ->and(abs((float) $sell->total))->toBe(141000.0)
         ->and((float) WarehouseItem::query()
             ->where('warehouse_id', $data['staging']->id)
             ->where('item_id', $data['item']->id)

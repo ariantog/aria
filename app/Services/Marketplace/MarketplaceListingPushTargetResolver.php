@@ -12,10 +12,29 @@ use Illuminate\Support\Facades\Schema;
  */
 class MarketplaceListingPushTargetResolver
 {
+    public function __construct(
+        private OmnichannelFlexiSellWarehouseResolver $flexiShops,
+    ) {}
+
     /**
+     * Without FLEXI export shops: Shopee syncs their stock itself, and {@see ShopeeListingStockWriter} always
+     * writes with the Indonesian shop's token, so a FLEXI mapping would change the wrong shop.
+     *
      * @return list<array{channel: string, shop_ref: string, shop_cipher: string, platform_location_id: string, platform_warehouse_id: string, warehouse_id: int, commerce_platform: string}>
      */
     public function targetsForWarehouse(int $warehouseId): array
+    {
+        return array_values(array_filter(
+            $this->mappedTargetsForWarehouse($warehouseId),
+            fn (array $target): bool => $target['channel'] !== MarketplaceWarehouseSync::CHANNEL_SHOPEE
+                || ! $this->flexiShops->isFlexiExportShopRef($target['shop_ref']),
+        ));
+    }
+
+    /**
+     * @return list<array{channel: string, shop_ref: string, shop_cipher: string, platform_location_id: string, platform_warehouse_id: string, warehouse_id: int, commerce_platform: string}>
+     */
+    private function mappedTargetsForWarehouse(int $warehouseId): array
     {
         if ($warehouseId <= 0) {
             return [];
@@ -93,7 +112,7 @@ class MarketplaceListingPushTargetResolver
     public function shopeeTargetsForShop(?int $shopId): array
     {
         $shopRef = $shopId !== null && $shopId > 0 ? (string) $shopId : '';
-        if ($shopRef === '') {
+        if ($shopRef === '' || $this->flexiShops->isFlexiExportShopRef($shopRef)) {
             return [];
         }
 

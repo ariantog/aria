@@ -75,7 +75,7 @@ class ShopeeFlexiOrderAmountResolver
                 'attempts' => [],
             ];
         } elseif ($fetchEscrowIfMissing && $shopId > 0 && $orderSn !== '') {
-            $fetched = $this->fetchForFlexiOrder($shopId, $orderSn);
+            $fetched = $this->fetchForFlexiOrder($shopId, $orderSn, $effectiveOrderCurrency, $orderTotalOriginal);
             $escrowPayload = $fetched['payload'];
             $orderIncome = $fetched['order_income'];
             $escrowFetchMeta = $fetched['meta'];
@@ -84,11 +84,14 @@ class ShopeeFlexiOrderAmountResolver
         $escrowLoaded = $escrowPayload !== null;
         $escrowSnippet = $this->escrowSnippet($orderIncome);
         $exchangeRate = $this->positiveFloat($orderIncome['exchange_rate'] ?? null);
-        $idrEscrowTotal = $orderIncome !== null
-            ? $this->resolvedIdrEscrowTotal($orderIncome)
-            : null;
+        $idrEscrowTotal = $this->escrowRupiah(
+            $orderIncome,
+            (bool) ($escrowFetchMeta['via_primary_shop'] ?? false),
+            $effectiveOrderCurrency,
+            $orderTotalOriginal,
+        );
 
-        $escrowUsable = $this->isUsableOrderIncome($orderIncome);
+        $escrowUsable = $idrEscrowTotal !== null || $this->isUsableOrderIncome($orderIncome);
 
         $needsConversion = $this->orderNeedsIdrConversion($effectiveOrderCurrency, $orderIncome);
 
@@ -102,33 +105,6 @@ class ShopeeFlexiOrderAmountResolver
             'idr_escrow_total' => $idrEscrowTotal,
             'escrow_fetch' => $escrowFetchMeta,
         ];
-
-        if ($needsConversion && $exchangeRate !== null && $exchangeRate > 0) {
-            $lines = $this->convertLinesByRate($rawSummary['lines'], $exchangeRate);
-            $totalIdr = $idrEscrowTotal !== null
-                ? round((float) $idrEscrowTotal, 2)
-                : ($orderTotalOriginal !== null
-                    ? round((float) $orderTotalOriginal * $exchangeRate, 2)
-                    : round((float) collect($lines)->sum('amount'), 2));
-
-            $priCurrency = strtoupper(trim((string) ($orderIncome['pri_currency'] ?? 'IDR')));
-            $affCurrency = strtoupper(trim((string) ($orderIncome['aff_currency'] ?? $orderCurrency ?? 'MYR')));
-
-            return array_merge([
-                'lines' => $lines,
-                'line_count' => count($lines),
-                'total_amount' => $totalIdr,
-                'price_source' => self::PRICE_SOURCE_ESCROW_FX,
-                'exchange_rate' => $exchangeRate,
-                'banner' => sprintf(
-                    'Harga baris IDR dari kurs escrow Shopee (%s → %s, rate %s).',
-                    $affCurrency !== '' ? $affCurrency : 'MYR',
-                    $priCurrency !== '' ? $priCurrency : 'IDR',
-                    $this->formatRate($exchangeRate),
-                ),
-                'note_reference' => $this->buildNoteReference($orderSn, $orderCurrency, $orderTotalOriginal, $exchangeRate, $idrEscrowTotal),
-            ], $baseTail);
-        }
 
         if ($needsConversion && $idrEscrowTotal !== null && $orderIncome !== null) {
             $lines = $this->linesFromIdrEscrow($orderIncome, $rawSummary['lines'], $idrEscrowTotal);
@@ -152,6 +128,31 @@ class ShopeeFlexiOrderAmountResolver
                 'exchange_rate' => null,
                 'banner' => $banner,
                 'note_reference' => $this->buildNoteReference($orderSn, $orderCurrency, $orderTotalOriginal, null, $idrEscrowTotal),
+            ], $baseTail);
+        }
+
+        if ($needsConversion && $exchangeRate !== null && $exchangeRate > 0) {
+            $lines = $this->convertLinesByRate($rawSummary['lines'], $exchangeRate);
+            $totalIdr = $orderTotalOriginal !== null
+                ? round((float) $orderTotalOriginal * $exchangeRate, 2)
+                : round((float) collect($lines)->sum('amount'), 2);
+
+            $priCurrency = strtoupper(trim((string) ($orderIncome['pri_currency'] ?? 'IDR')));
+            $affCurrency = strtoupper(trim((string) ($orderIncome['aff_currency'] ?? $orderCurrency ?? 'MYR')));
+
+            return array_merge([
+                'lines' => $lines,
+                'line_count' => count($lines),
+                'total_amount' => $totalIdr,
+                'price_source' => self::PRICE_SOURCE_ESCROW_FX,
+                'exchange_rate' => $exchangeRate,
+                'banner' => sprintf(
+                    'Harga baris IDR dari kurs escrow Shopee (%s → %s, rate %s).',
+                    $affCurrency !== '' ? $affCurrency : 'MYR',
+                    $priCurrency !== '' ? $priCurrency : 'IDR',
+                    $this->formatRate($exchangeRate),
+                ),
+                'note_reference' => $this->buildNoteReference($orderSn, $orderCurrency, $orderTotalOriginal, $exchangeRate, $idrEscrowTotal),
             ], $baseTail);
         }
 
@@ -534,54 +535,16 @@ class ShopeeFlexiOrderAmountResolver
     }
 
     /**
-     * Strict FLEXI manual sell: escrow API must have loaded and amounts must not rely on catalog-only fallback for FX orders.
+     * A FLEXI SELL needs Shopee's own rupiah escrow amount (ari, 2026-12-31). An exchange rate alone would give
+     * the buyer's total in rupiah, and an "IDR" order total is not what Shopee pays out either.
      *
      * @param  array<string, mixed>  $amounts  output of {@see resolve()}
      */
     public function amountsUsableForSellPrefill(array $amounts): bool
     {
-        if (! ($amounts['escrow_loaded'] ?? false)) {
-            return false;
-        }
-
-        if (! ($amounts['escrow_usable'] ?? false)) {
-            return false;
-        }
-
-        $source = (string) ($amounts['price_source'] ?? '');
-        $effectiveCurrency = $this->effectiveOrderCurrencyFromAmounts($amounts);
-        $foreignCheckout = $effectiveCurrency !== null && $effectiveCurrency !== '' && $effectiveCurrency !== 'IDR';
-
-        if ($foreignCheckout) {
-            if (! in_array($source, [self::PRICE_SOURCE_ESCROW_FX, self::PRICE_SOURCE_ESCROW_IDR], true)) {
-                return false;
-            }
-        }
-
-        if ($source === self::PRICE_SOURCE_ESCROW_FX) {
-            $rate = $amounts['exchange_rate'] ?? null;
-            if (! is_numeric($rate) || (float) $rate <= 0) {
-                return false;
-            }
-
-            return $this->resolvedHeaderPayableIdr($amounts) !== null;
-        }
-
-        if ($source === self::PRICE_SOURCE_ESCROW_IDR) {
-            return $this->resolvedHeaderPayableIdr($amounts) !== null;
-        }
-
-        if ($source === self::PRICE_SOURCE_SHOPEE_IDR) {
-            if ($foreignCheckout) {
-                return false;
-            }
-
-            $lines = $amounts['lines'] ?? [];
-
-            return $lines !== [] && (float) collect($lines)->sum('amount') > 0;
-        }
-
-        return false;
+        return ($amounts['escrow_loaded'] ?? false)
+            && (float) ($amounts['idr_escrow_total'] ?? 0) > 0
+            && ($amounts['lines'] ?? []) !== [];
     }
 
     /**
@@ -603,23 +566,6 @@ class ShopeeFlexiOrderAmountResolver
         }
 
         return null;
-    }
-
-    /**
-     * @param  array<string, mixed>  $amounts
-     */
-    private function effectiveOrderCurrencyFromAmounts(array $amounts): ?string
-    {
-        $orderCurrency = $amounts['order_currency'] ?? null;
-        if (is_string($orderCurrency) && trim($orderCurrency) !== '') {
-            return strtoupper(trim($orderCurrency));
-        }
-
-        $inferred = $amounts['inferred_affiliate_currency'] ?? null;
-
-        return is_string($inferred) && trim($inferred) !== ''
-            ? strtoupper(trim($inferred))
-            : null;
     }
 
     private function positiveFloat(mixed $value): ?float
@@ -650,8 +596,12 @@ class ShopeeFlexiOrderAmountResolver
      *     },
      * }
      */
-    private function fetchForFlexiOrder(int $affiliateShopId, string $orderSn): array
-    {
+    private function fetchForFlexiOrder(
+        int $affiliateShopId,
+        string $orderSn,
+        ?string $orderCurrency,
+        ?float $orderTotal,
+    ): array {
         $orderSn = trim($orderSn);
         $emptyMeta = [
             'shop_id' => $affiliateShopId,
@@ -680,6 +630,7 @@ class ShopeeFlexiOrderAmountResolver
         }
 
         $lastPayload = null;
+        $rateOnly = null;
 
         foreach ($shopQueue as $tryShopId) {
             foreach ($snVariants as $trySn) {
@@ -688,7 +639,9 @@ class ShopeeFlexiOrderAmountResolver
                     $lastPayload = $payload;
                 }
                 $income = $this->orderIncomeFromPayload($payload);
-                $usable = $this->isUsableOrderIncome($income);
+                $viaPrimary = $tryShopId === $primaryShopId && $tryShopId !== $affiliateShopId;
+                $hasRupiah = $this->escrowRupiah($income, $viaPrimary, $orderCurrency, $orderTotal) !== null;
+                $usable = $hasRupiah || $this->isUsableOrderIncome($income);
 
                 $attempts[] = [
                     'shop_id' => $tryShopId,
@@ -701,22 +654,33 @@ class ShopeeFlexiOrderAmountResolver
                         'affiliate_shop_id' => $affiliateShopId,
                         'escrow_shop_id' => $tryShopId,
                         'escrow_order_sn' => $trySn,
-                        'via_primary' => $tryShopId === $primaryShopId && $tryShopId !== $affiliateShopId,
+                        'via_primary' => $viaPrimary,
                     ]);
 
-                    return [
+                    $found = [
                         'payload' => $payload,
                         'order_income' => $income,
                         'meta' => [
                             'shop_id' => $tryShopId,
                             'order_sn' => $trySn,
                             'usable' => true,
-                            'via_primary_shop' => $tryShopId === $primaryShopId && $tryShopId !== $affiliateShopId,
+                            'via_primary_shop' => $viaPrimary,
                             'attempts' => $attempts,
                         ],
                     ];
+                    if ($hasRupiah) {
+                        return $found;
+                    }
+                    // Only an exchange rate: keep it for display, another shop / ref may have the rupiah amount.
+                    $rateOnly ??= $found;
                 }
             }
+        }
+
+        if ($rateOnly !== null) {
+            $rateOnly['meta']['attempts'] = $attempts;
+
+            return $rateOnly;
         }
 
         return [
@@ -765,25 +729,55 @@ class ShopeeFlexiOrderAmountResolver
             return false;
         }
 
-        if ($this->positiveFloat($orderIncome['exchange_rate'] ?? null) !== null) {
-            return true;
-        }
-
-        if ($this->resolvedIdrEscrowTotal($orderIncome) !== null) {
-            return true;
-        }
-
-        return false;
+        return $this->positiveFloat($orderIncome['exchange_rate'] ?? null) !== null;
     }
 
     /**
+     * Shopee's order_income has no currency for escrow_amount: it is the currency of the shop that was asked.
+     * Asked at the Indonesian shop that is rupiah. As a safety net it must also be far above the ringgit order
+     * total, because an escrow in ringgit is never more than what the buyer paid.
+     *
+     * @param  array<string, mixed>|null  $orderIncome
+     */
+    private function escrowRupiah(
+        ?array $orderIncome,
+        bool $askedAtIndonesianShop,
+        ?string $orderCurrency,
+        ?float $orderTotal,
+    ): ?float {
+        if ($orderIncome === null) {
+            return null;
+        }
+
+        $stated = $this->resolvedIdrEscrowTotal($orderIncome);
+        if ($stated !== null || ! $askedAtIndonesianShop) {
+            return $stated;
+        }
+        foreach (['currency', 'pri_currency', 'aff_currency'] as $key) {
+            if (trim((string) ($orderIncome[$key] ?? '')) !== '') {
+                return null;
+            }
+        }
+
+        $amount = $this->positiveFloat($orderIncome['escrow_amount'] ?? null);
+        if ($amount === null || $orderCurrency === 'IDR') {
+            return $amount;
+        }
+
+        return $orderTotal !== null && $orderTotal > 0 && $amount > $orderTotal * 10 ? $amount : null;
+    }
+
+    /**
+     * escrow_amount_pri is in the currency of the shop the seller operates (Indonesia); escrow_amount in the
+     * currency of the shop that was asked.
+     *
      * @param  array<string, mixed>  $orderIncome
      */
     private function resolvedIdrEscrowTotal(array $orderIncome): ?float
     {
         $priCurrency = strtoupper(trim((string) ($orderIncome['pri_currency'] ?? '')));
         $escrowPri = $this->positiveFloat($orderIncome['escrow_amount_pri'] ?? null);
-        if ($priCurrency === 'IDR' && $escrowPri !== null) {
+        if (in_array($priCurrency, ['', 'IDR'], true) && $escrowPri !== null) {
             return $escrowPri;
         }
 
@@ -791,10 +785,6 @@ class ShopeeFlexiOrderAmountResolver
         $escrowAmount = $this->positiveFloat($orderIncome['escrow_amount'] ?? null);
         if ($currency === 'IDR' && $escrowAmount !== null) {
             return $escrowAmount;
-        }
-
-        if ($priCurrency === '' && $currency === 'IDR' && $escrowPri !== null) {
-            return $escrowPri;
         }
 
         return null;

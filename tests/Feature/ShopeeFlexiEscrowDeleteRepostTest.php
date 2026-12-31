@@ -18,7 +18,7 @@ beforeEach(function () {
         ]);
     }
 
-    config(['marketplace.flexi.auto_post_escrow_sell' => true]);
+    config(['marketplace.post_sell.enabled' => true]);
 });
 
 it('blocks flexi escrow auto repost after marketplace SPMY sell is deleted', function () {

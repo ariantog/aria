@@ -16,6 +16,14 @@ class OmnichannelPostSellEligibility
 
     public const REJECT_FLEXI_MOVED_BACK = 'Unit FLEXI sudah dikembalikan ke gudang asal — tidak ada yang dijual.';
 
+    /** FLEXI sale states that only need time, not a fix by ops ({@see flexiSaleIsWaiting()}). */
+    public const FLEXI_WAIT_COMPLETED = 'SELL FLEXI menunggu order selesai (COMPLETED) di Shopee.';
+
+    public const FLEXI_WAIT_ESCROW = 'SELL FLEXI menunggu nominal rupiah (escrow) dari Shopee. Dicek otomatis, SELL diposting begitu nominalnya ada.';
+
+    /** Past the normal posting window the units must provably still be in the FLEXI gudang. */
+    public const REJECT_FLEXI_OLD_WITHOUT_MOVE = 'SELL FLEXI tidak diposting otomatis: order lama tanpa MOVE ke gudang FLEXI. Pakai tombol Buat Transaksi Manual (FLEXI).';
+
     public const REJECT_JUBELIO_QUEUE = 'Jubelio queue SELL pending untuk invoice ini.';
 
     public function __construct(
@@ -25,7 +33,6 @@ class OmnichannelPostSellEligibility
         private MarketplaceSellPostGuard $sellPostGuard,
         private MarketplaceShippingAgentResolver $shippingAgentResolver,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
-        private ShopeeFlexiIndonesiaCompletedGate $flexiIndonesiaCompletedGate,
         private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
     ) {}
 
@@ -107,13 +114,12 @@ class OmnichannelPostSellEligibility
         if ($this->sellPostGuard->nativeAlreadyPosted($order)) {
             return 'Transaction sudah ada.';
         }
-        if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)
-            && ShopeeFlexiStagingMoveBack::movedBack((string) $order->order_ref)) {
-            return self::REJECT_FLEXI_MOVED_BACK;
-        }
         $invoice = $this->resolveInvoice($order);
         if ($this->sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref)) {
             return self::REJECT_JUBELIO_QUEUE;
+        }
+        if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
+            return $this->flexiSaleReason($order);
         }
         if (! $this->passesRollingWindow($order)) {
             return 'Order di luar rolling window.';
@@ -129,6 +135,42 @@ class OmnichannelPostSellEligibility
         }
 
         return null;
+    }
+
+    /**
+     * Never null: a FLEXI SELL is only posted by {@see ShopeeFlexiEscrowSellPoster}, with Shopee's rupiah
+     * escrow amount (ari, 2026-12-31). FLEXI_WAIT_ESCROW = that poster may try now. Database only, this
+     * also runs while a list page is painted.
+     */
+    public function flexiSaleReason(MarketplaceChannelOrder $order): string
+    {
+        if (ShopeeFlexiStagingMoveBack::movedBack((string) $order->order_ref)) {
+            return self::REJECT_FLEXI_MOVED_BACK;
+        }
+        if ($this->isCancelled($order)) {
+            return 'Order dibatalkan.';
+        }
+        if (! $this->orderStatusIsCompleted($order)) {
+            return self::FLEXI_WAIT_COMPLETED;
+        }
+        // Escrow can take weeks, so there is no age limit. But an old order without its own MOVE was never
+        // booked into the FLEXI gudang by Aria: its SELL would take another order's units.
+        if (! $this->passesRollingWindow($order)
+            && ! ShopeeFlexiStagingMovePoster::moveExistsForOrder((string) $order->order_ref)) {
+            return self::REJECT_FLEXI_OLD_WITHOUT_MOVE;
+        }
+
+        return self::FLEXI_WAIT_ESCROW;
+    }
+
+    public static function flexiSaleIsWaiting(?string $reason): bool
+    {
+        return in_array(trim((string) $reason), [self::FLEXI_WAIT_COMPLETED, self::FLEXI_WAIT_ESCROW], true);
+    }
+
+    private function orderStatusIsCompleted(MarketplaceChannelOrder $order): bool
+    {
+        return MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($order->order_status) === 'COMPLETED';
     }
 
     public function isEligibleForPosting(MarketplaceChannelOrder $order): bool
@@ -244,7 +286,7 @@ class OmnichannelPostSellEligibility
     private function passesShippedGate(MarketplaceChannelOrder $order): bool
     {
         if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
-            return $this->flexiIndonesiaCompletedGate->allowsFlexiPosting((string) $order->order_ref);
+            return $this->orderStatusIsCompleted($order);
         }
 
         if ($this->workflowResolver->columnsReady()) {

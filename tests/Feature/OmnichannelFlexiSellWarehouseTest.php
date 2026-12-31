@@ -13,6 +13,7 @@ use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelFlexiSellWarehouseResolver;
 use App\Services\Marketplace\OmnichannelOrderStockPostPresenter;
 use App\Services\Marketplace\OmnichannelPostSellBlockEvaluator;
+use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellItemMatcher;
 use App\Services\Marketplace\OmnichannelPostSellLineResolver;
 use App\Services\Marketplace\OmnichannelSettingStore;
@@ -293,7 +294,8 @@ it('matches flexi native post by seller sku without shopee catalog link', functi
         return Http::response([], 404);
     });
 
-    expect(app(OmnichannelPostSellBlockEvaluator::class)->primaryBlockReason($fresh))->toBeNull();
+    expect(app(OmnichannelPostSellBlockEvaluator::class)->primaryBlockReason($fresh))
+        ->toBe(OmnichannelPostSellEligibility::FLEXI_WAIT_ESCROW);
 });
 
 it('uses staging warehouse qty on omnichannel stock panel for flexi order', function () {
