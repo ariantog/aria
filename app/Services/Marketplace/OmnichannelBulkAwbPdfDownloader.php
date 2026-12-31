@@ -17,7 +17,43 @@ class OmnichannelBulkAwbPdfDownloader
     public function __construct(
         private readonly OmnichannelAwbPdfStorage $awbStorage,
         private readonly MarketplaceChannelOrderAwbCourierPartition $courierPartition,
+        private readonly OmnichannelAwbPdfMerger $pdfMerger,
     ) {}
+
+    /**
+     * Unduh AWB: load stored PDF bytes in selection order and merge (no marketplace download API).
+     *
+     * @param  list<array{storage_channel: string, order_ref: string}>  $orderedRows
+     */
+    public function mergedStoredPdfsForUnduh(array $orderedRows): string
+    {
+        $pdfs = [];
+        foreach ($orderedRows as $row) {
+            $storageChannel = strtolower(trim((string) ($row['storage_channel'] ?? '')));
+            $orderRef = trim((string) ($row['order_ref'] ?? ''));
+            if ($storageChannel === '' || $orderRef === '') {
+                continue;
+            }
+
+            $stored = $this->awbStorage->readStoredIfPresent($storageChannel, $orderRef);
+            if ($stored === null || $stored === '') {
+                throw new \RuntimeException(
+                    'AWB belum tersimpan untuk '.$orderRef.' — gunakan Minta AWB terlebih dahulu.',
+                );
+            }
+            $pdfs[] = $stored;
+        }
+
+        if ($pdfs === []) {
+            throw new \RuntimeException('Tidak ada AWB tersimpan untuk diunduh.');
+        }
+
+        if (count($pdfs) === 1) {
+            return $pdfs[0];
+        }
+
+        return $this->pdfMerger->merge($pdfs);
+    }
 
     /**
      * @param  list<string>  $orderSns

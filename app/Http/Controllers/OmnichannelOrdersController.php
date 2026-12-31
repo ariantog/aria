@@ -2748,40 +2748,20 @@ class OmnichannelOrdersController extends Controller
             return redirect()->back()->with('error', 'Tidak ada order yang valid untuk diunduh AWB-nya.');
         }
 
-        $files = [];
+        $orderedUnduhRows = [];
+        $mergedPdf = '';
         try {
-            foreach ($allowedShopee['by_shop'] as $shopId => $orderSns) {
-                $orderSns = array_values(array_unique($orderSns));
-                $pdfs = $bulkAwbDownloader->downloadShopeePdfsForShop(
-                    $shopeeAwb,
-                    (int) $shopId,
-                    $orderSns,
-                    assumeDocumentsPrepared: true,
-                );
-                $files = array_merge($files, $this->awbArchiveEntriesForShopBatch(
-                    'shopee',
-                    (string) $shopId,
-                    $orderSns,
-                    $pdfs,
-                ));
+            $orderedUnduhRows = $this->buildOrderedUnduhRows(
+                $request,
+                $shopeeChannel,
+                $tiktokChannel,
+                $allowedShopee['order_refs'],
+                $allowedTiktok['order_refs'],
+            );
+            if ($orderedUnduhRows === []) {
+                throw new \RuntimeException('Tidak ada AWB tersimpan untuk diunduh.');
             }
-
-            foreach ($allowedTiktok['by_cipher'] as $shopCipher => $orderIds) {
-                $orderIds = array_values(array_unique($orderIds));
-                $pdfs = $bulkAwbDownloader->downloadTikTokPdfsForShop(
-                    $tiktokAwb,
-                    (string) $shopCipher,
-                    $orderIds,
-                    assumeDocumentsPrepared: true,
-                );
-                $safeCipher = preg_replace('/[^a-zA-Z0-9_-]+/', '_', (string) $shopCipher) ?: 'shop';
-                $files = array_merge($files, $this->awbArchiveEntriesForShopBatch(
-                    'tiktok-'.$safeCipher,
-                    '',
-                    $orderIds,
-                    $pdfs,
-                ));
-            }
+            $mergedPdf = $bulkAwbDownloader->mergedStoredPdfsForUnduh($orderedUnduhRows);
         } catch (\Throwable $e) {
             $message = $e->getMessage();
             if ($allowedShopee['order_refs'] !== []) {
@@ -2817,7 +2797,17 @@ class OmnichannelOrdersController extends Controller
             session()->flash('warning', "{$skippedUnsupported} baris channel lain dilewati.");
         }
 
-        return $this->streamAwbFiles($files, $shopeeAwb);
+        if (count($orderedUnduhRows) === 1) {
+            $singleRef = preg_replace(
+                '/[^a-zA-Z0-9_-]+/',
+                '_',
+                trim((string) ($orderedUnduhRows[0]['order_ref'] ?? 'awb')),
+            ) ?: 'awb';
+
+            return $this->streamSingleAwbPdfDownload($mergedPdf, 'omnichannel-awb-'.$singleRef.'.pdf');
+        }
+
+        return $this->streamBulkUnduhZipWithSinglePdf($mergedPdf);
     }
 
     /**
@@ -3002,10 +2992,11 @@ class OmnichannelOrdersController extends Controller
                 continue;
             }
 
-            if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK || $channel === 'tokopedia') {
                 $shopCipher = $tiktokAwb->resolveShopCipher($row['shop_ref'] ?? null);
                 if ($shopCipher === null) {
-                    $skippedUnmappedShop[] = "TikTok {$orderRef} (shop_ref «{$shopRefLabel}»)";
+                    $label = $channel === 'tokopedia' ? 'Tokopedia' : 'TikTok';
+                    $skippedUnmappedShop[] = "{$label} {$orderRef} (shop_ref «{$shopRefLabel}»)";
 
                     continue;
                 }
@@ -3111,6 +3102,97 @@ class OmnichannelOrdersController extends Controller
             'by_shop' => $byShop,
             'order_refs' => array_values(array_unique($remainingRefs)),
         ];
+    }
+
+    /**
+     * @param  list<string>  $allowedShopeeRefs
+     * @param  list<string>  $allowedTiktokRefs
+     * @return list<array{storage_channel: string, order_ref: string}>
+     */
+    private function buildOrderedUnduhRows(
+        Request $request,
+        string $shopeeChannel,
+        string $tiktokChannel,
+        array $allowedShopeeRefs,
+        array $allowedTiktokRefs,
+    ): array {
+        $shopeeAllowed = array_fill_keys($allowedShopeeRefs, true);
+        $tiktokAllowed = array_fill_keys($allowedTiktokRefs, true);
+        $ordered = [];
+
+        foreach ($request->input('rows', []) as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $channel = strtolower(trim((string) ($row['channel'] ?? '')));
+            $orderRef = trim((string) ($row['order_ref'] ?? ''));
+            if ($orderRef === '') {
+                continue;
+            }
+
+            if ($channel === $shopeeChannel && isset($shopeeAllowed[$orderRef])) {
+                $ordered[] = [
+                    'storage_channel' => $shopeeChannel,
+                    'order_ref' => $orderRef,
+                ];
+
+                continue;
+            }
+
+            if ($channel === 'tokopedia') {
+                $channel = $tiktokChannel;
+            }
+
+            if ($channel === $tiktokChannel && isset($tiktokAllowed[$orderRef])) {
+                $ordered[] = [
+                    'storage_channel' => $tiktokChannel,
+                    'order_ref' => $orderRef,
+                ];
+            }
+        }
+
+        return $ordered;
+    }
+
+    private function streamSingleAwbPdfDownload(string $pdfBinary, string $filename): StreamedResponse
+    {
+        return response()->streamDownload(
+            static function () use ($pdfBinary) {
+                echo $pdfBinary;
+            },
+            $filename,
+            ['Content-Type' => 'application/pdf'],
+        );
+    }
+
+    private function streamBulkUnduhZipWithSinglePdf(string $pdfBinary): StreamedResponse
+    {
+        $pdfFilename = 'omnichannel-awb-'.now()->format('Y-m-d-His').'.pdf';
+        $zipFilename = 'omnichannel-awb-'.now()->format('Y-m-d-His').'.zip';
+
+        return response()->streamDownload(
+            function () use ($pdfBinary, $pdfFilename) {
+                $tmp = tempnam(sys_get_temp_dir(), 'awb-zip-');
+                if ($tmp === false) {
+                    throw new \RuntimeException('Gagal membuat file sementara.');
+                }
+
+                $zip = new ZipArchive;
+                if ($zip->open($tmp, ZipArchive::OVERWRITE) !== true) {
+                    @unlink($tmp);
+
+                    throw new \RuntimeException('Gagal membuka arsip ZIP.');
+                }
+
+                $zip->addFromString($pdfFilename, $pdfBinary);
+                $zip->close();
+
+                readfile($tmp);
+                @unlink($tmp);
+            },
+            $zipFilename,
+            ['Content-Type' => 'application/zip'],
+        );
     }
 
     /**
