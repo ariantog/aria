@@ -208,8 +208,10 @@ Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_
 | Order of 2 arrives (qty 10) | 8 | 2 | `qty_moved = 2` |
 | 1 of 2 cancelled before handoff | 9 | 1 | Item list shows a lower qty for a SKU still present (`MarketplaceOnOrderPartialCancelReducer`) |
 | Whole order cancelled before handoff | 10 | 0 | `MarketplaceOnOrderCancelRelease` deletes the row → units given back |
-| SELL posts | 8 | 0 | Reservation released first, then normal deduct — never deducted twice |
-| Cancelled after handoff, SELL not posted | 8 | 2 | Reservation kept. The post-shipped cron keeps the order in scope and posts its SELL (workflow tab stays Dibatalkan); **Post SELL** on the order works too. **Returns → Verify** answers "posting SELL dulu" until the SELL exists |
+| Marketplace says shipped / **completed**, SELL not posted | 8 | 2 | Reservation kept (`MarketplaceOnOrderCompletedRelease` only deletes rows once a SELL exists). The parcel is gone, so nothing returns to quantity until Returns → Verify |
+| SELL posts | 8 | 0 | Reservation released first, then normal deduct — never deducted twice. Same for the cron, the order page button, and a SELL typed in by hand with the order's invoice number |
+| Cancelled after handoff or AWB scan, SELL not posted | 8 | 2 | Reservation kept. The post-shipped cron posts its SELL once it was in Siap Kirim (workflow tab stays Dibatalkan); **Buat Transaksi Manual** on the order works too. **Returns → Verify** answers "posting SELL dulu" until the SELL exists |
+| Cancelled after the marketplace reported it shipped, no scan / handoff in Aria | 8 | 2 | Reservation kept too (`MarketplaceOrderShippedEvidence`: status before the cancel, or a stored webhook event — kept 90 days). The cron does **not** post it (it never entered Siap Kirim): use **Buat Transaksi Manual** on the order, then Verify |
 | Return verified | 10 | 0 | RETURN transaction as before |
 | Shelf has 1, order of 2 | 0 | 2 | `qty_moved = 1` (short); quantity never goes negative. Order list shows error **Stok kurang** (`error_status = stock_shortage`, message `Stok kurang: SKU (pesan 2, tersedia 1)`); it clears on the next refresh of the order after stock arrives. SELL needs the missing unit on the shelf |
 | Unknown SKU line | — | — | Waits in `marketplace_on_order_pending_lines`; reserves (and moves) when the SKU is linked |
@@ -227,6 +229,8 @@ Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_
 3. `php artisan omnichannel:reconcile-on-order --execute --force`, then `php artisan omnichannel:on-order-qty-check` (read-only, exit code 1 on problems): `0 ≤ qty_moved ≤ qty` per row, no unconverted or leftover rows, reservation in its order's gudang, `on_order` = ledger, `Σ qty_moved ≤ on_order`, no negative quantity. It checks rules that hold at any moment — not totals against an earlier snapshot — so sales and cancels during the conversion do not cause false alarms.
 
 Production was converted on 2026-12-31 (253 reservations, 260 units, check clean).
+
+**Units wrongly put back (2026-12-31 only):** until the fix, an order that completed (or was cancelled after shipping) without a SELL lost its reservation and its units went back to quantity. `omnichannel:on-order-qty-reclaim` lists those orders and changes nothing; `--execute` reserves them again in the order's own gudang, so the later SELL takes the units once. Only orders with proof that their units had been taken are corrected: they are in a conversion CSV, or their first ready-to-pack push came after the rule started (`--since`, default: read from this server). Running it twice changes nothing. `--order=` limits it to given orders, `-v` also lists orders without proof.
 
 **Shopee push HTTP path:** `POST /shopee/push` verifies signature, returns **200** immediately, then `PersistShopeePushInboxJob` (queue worker required) runs shadow stub, optional inbox/unified storage, warehouse snapshot on channel orders, status ingest, and on_order. Disable on_order: `MARKETPLACE_ON_ORDER_ENABLED=false`.
 

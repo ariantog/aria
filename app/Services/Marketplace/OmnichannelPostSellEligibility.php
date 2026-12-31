@@ -14,6 +14,9 @@ class OmnichannelPostSellEligibility
 {
     public const REJECT_SHIPPED_GATE = 'Order belum memenuhi gate shipped.';
 
+    /** Shipped at the marketplace without AWB scan / handoff in Aria, then cancelled: the order page's button posts it, not the cron. */
+    public const REJECT_CANCELLED_AFTER_SHIPPED = 'Dibatalkan setelah dikirim — SELL belum ada. Klik Buat Transaksi Manual di detail order, lalu Verify return.';
+
     public const REJECT_FLEXI_MOVED_BACK = 'Unit FLEXI sudah dikembalikan ke gudang asal — tidak ada yang dijual.';
 
     /** FLEXI sale states that only need time, not a fix by ops ({@see flexiSaleIsWaiting()}). */
@@ -34,6 +37,7 @@ class OmnichannelPostSellEligibility
         private MarketplaceShippingAgentResolver $shippingAgentResolver,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
         private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
+        private MarketplaceOrderShippedEvidence $shippedEvidence,
     ) {}
 
     public function masterEnabled(): bool
@@ -128,7 +132,7 @@ class OmnichannelPostSellEligibility
             return 'Order dibatalkan.';
         }
         if (! $this->passesGate($order)) {
-            return self::REJECT_SHIPPED_GATE;
+            return $this->isCancelled($order) ? self::REJECT_CANCELLED_AFTER_SHIPPED : self::REJECT_SHIPPED_GATE;
         }
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
             return 'Gudang Aria belum dipetakan.';
@@ -196,10 +200,13 @@ class OmnichannelPostSellEligibility
         if (! $this->passesRollingWindow($order)) {
             return false;
         }
-        if ($this->isCancelled($order) && ! $this->cancelledAfterLeavingStillNeedsSell($order)) {
+        $cancelled = $this->isCancelled($order);
+        if ($cancelled && ! $this->cancelledAfterLeavingStillNeedsSell($order)) {
             return false;
         }
-        if (! $this->passesShippedGate($order)
+        // Cancelled past this point = it left the warehouse, so a click may post it without Siap Kirim.
+        if (! $cancelled
+            && ! $this->passesShippedGate($order)
             && ! $this->passesReadyToShipInstantManualOverride($order)
             && ! $this->manualCourierHandoffSetsSellPostEligible($order)) {
             return false;
@@ -235,13 +242,16 @@ class OmnichannelPostSellEligibility
     }
 
     /**
-     * Order cancelled AFTER it left the warehouse (AWB scan or Sudah diserahkan kurir) while its
-     * reservation is still open and no SELL exists yet.
+     * Order cancelled AFTER it left the warehouse (AWB scan, Sudah diserahkan kurir, or the marketplace
+     * reported it shipped) while its reservation is still open and no SELL exists yet.
      *
      * The parcel is physically gone, so the SELL must still be posted (it consumes the reservation);
      * the stock then comes back only through Returns → Verify. Without this the reservation would
      * stay in on_order forever: cancel release skips post-handoff orders and the poster rejected
      * every cancelled order.
+     *
+     * The cron still posts only from Siap Kirim ({@see passesShippedGate()}); an order the marketplace
+     * shipped without scan / handoff in Aria gets {@see REJECT_CANCELLED_AFTER_SHIPPED} and needs the button.
      *
      * "Reserve moves quantity" is permanent ({@see MarketplaceOnOrderQtyMover}).
      */
@@ -260,17 +270,17 @@ class OmnichannelPostSellEligibility
             return false;
         }
 
-        $leftWarehouse = $this->manualCourierHandoffSetsSellPostEligible($order)
-            || (Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')
-                && $order->awb_scanned_at !== null);
-        if (! $leftWarehouse) {
+        if (! app(MarketplaceOnOrderCancelRelease::class)->hasActiveReservations(
+            (string) $order->channel,
+            (string) $order->order_ref,
+        )) {
             return false;
         }
 
-        return app(MarketplaceOnOrderCancelRelease::class)->hasActiveReservations(
-            (string) $order->channel,
-            (string) $order->order_ref,
-        );
+        return $this->manualCourierHandoffSetsSellPostEligible($order)
+            || (Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')
+                && $order->awb_scanned_at !== null)
+            || $this->shippedEvidence->reportedShipped($order);
     }
 
     public function orderIsCancelled(MarketplaceChannelOrder $order): bool

@@ -155,7 +155,7 @@ class OmnichannelBuyerCancelMarketplaceReconcile
         $this->workflowResolver->refreshOrder($fresh->fresh());
 
         if ($terminal) {
-            $this->onOrderCancelRelease->releaseForOrder($channel, $orderRef);
+            $this->onOrderCancelRelease->releaseForOrder($channel, $orderRef, $statusBefore);
             $this->flexiMoveBack->afterCancel($fresh->fresh() ?? $fresh, $statusBefore);
 
             Log::info('Omnichannel buyer cancel marketplace '.$logContext.' applied', [

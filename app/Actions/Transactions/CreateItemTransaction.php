@@ -9,6 +9,7 @@ use App\Models\Addrbook;
 use App\Models\Transaction;
 use App\Models\WarehouseItem;
 use App\Services\Jubelio\JubelioSellInvoiceGuard;
+use App\Services\Marketplace\ShopeeJubelioSellOnOrderRelease;
 use App\Services\TransactionService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -33,7 +34,7 @@ class CreateItemTransaction
 
         return DB::transaction(function () use ($type, $data, $sender, $receiver, $cashInPayload) {
             $this->assertUniqueInvoiceForCreate($type, $data['invoice'] ?? null);
-            $this->validateStock($type, $sender, $data['items']);
+            $this->validateStock($type, $sender, $data['items'], (string) ($data['invoice'] ?? ''));
             $transaction = $this->createTransaction($type, $data, $sender, $receiver);
             $this->createDetails($transaction, $data);
             $this->calculateAndSetTotals($transaction, $type, $data, $sender, $receiver);
@@ -94,7 +95,7 @@ class CreateItemTransaction
         }
     }
 
-    private function validateStock(int $type, Addrbook $sender, array $items): void
+    private function validateStock(int $type, Addrbook $sender, array $items, string $invoice = ''): void
     {
         if (! Transaction::typeHasItems($type)) {
             return;
@@ -116,6 +117,11 @@ class CreateItemTransaction
             }
             $wi = WarehouseItem::where('warehouse_id', $sender->id)->where('item_id', $item['item_id'])->first();
             $available = $wi ? (float) $wi->quantity : 0;
+            if ($type === Transaction::TYPE_SELL && (float) $item['quantity'] > $available) {
+                // Units the marketplace order behind this invoice already took out of quantity are its own stock.
+                $available += app(ShopeeJubelioSellOnOrderRelease::class)
+                    ->movedQtyForSellInvoice($invoice, (int) $sender->id, (int) $item['item_id']);
+            }
             if ((float) $item['quantity'] > $available) {
                 $insufficient[] = ($itemModel ? $itemModel->code : 'ID: '.$item['item_id'])." (avail: {$available})";
             }

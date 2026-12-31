@@ -4,6 +4,7 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
+use App\Models\Transaction;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceOnOrderCompletedRelease;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
@@ -14,7 +15,7 @@ beforeEach(function () {
     config(['marketplace.on_order.enabled' => true]);
 });
 
-it('releases on_order and ledger when shopee order becomes completed unposted', function () {
+it('keeps the reservation and quantity when a shopee order completes without a sell', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $item = Item::factory()->create();
 
@@ -46,11 +47,12 @@ it('releases on_order and ledger when shopee order becomes completed unposted', 
     $order->order_status = 'COMPLETED';
     $order->save();
 
-    expect(MarketplaceOnOrderReservation::count())->toBe(0)
-        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(0.0);
+    expect(MarketplaceOnOrderReservation::count())->toBe(1)
+        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('quantity'))->toBe(46.0)
+        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(4.0);
 });
 
-it('releases on_order and ledger when tiktok order becomes completed unposted', function () {
+it('keeps the reservation and quantity when a tiktok order completes without a sell', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $item = Item::factory()->create();
 
@@ -82,11 +84,12 @@ it('releases on_order and ledger when tiktok order becomes completed unposted', 
     $order->order_status = 'COMPLETED';
     $order->save();
 
-    expect(MarketplaceOnOrderReservation::count())->toBe(0)
-        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(0.0);
+    expect(MarketplaceOnOrderReservation::count())->toBe(1)
+        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('quantity'))->toBe(23.0)
+        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(2.0);
 });
 
-it('completed release is idempotent on repeat saves', function () {
+it('completed without a sell keeps units out of quantity on repeat saves', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $item = Item::factory()->create();
 
@@ -117,7 +120,8 @@ it('completed release is idempotent on repeat saves', function () {
     $order->save();
     $order->touch();
 
-    expect((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(0.0);
+    expect((float) WarehouseItem::query()->where('item_id', $item->id)->value('quantity'))->toBe(9.0)
+        ->and((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(1.0);
 });
 
 it('posted completed order deletes stale ledger without decrementing on_order again', function () {
@@ -143,11 +147,18 @@ it('posted completed order deletes stale ledger without decrementing on_order ag
         'qty' => 3,
     ]);
 
+    $sell = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-SP-COMPLETE-POSTED',
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+    ]);
+
     $order = MarketplaceChannelOrder::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'SP-COMPLETE-POSTED',
         'order_status' => 'SHIPPED',
-        'posted_transaction_id' => 4242,
+        'posted_transaction_id' => $sell->id,
         'last_event_at' => now(),
         'first_received_at' => now(),
     ]);
@@ -178,11 +189,18 @@ it('completed release service ledger-only path for posted orders', function () {
         'qty' => 3,
     ]);
 
+    $sell = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SP-SP-COMPLETE-SVC',
+        'submit_type' => Transaction::SUBMIT_TYPE_MARKETPLACE,
+        'sender_id' => $warehouse->id,
+    ]);
+
     $order = MarketplaceChannelOrder::query()->create([
         'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
         'order_ref' => 'SP-COMPLETE-SVC',
         'order_status' => 'COMPLETED',
-        'posted_transaction_id' => 88,
+        'posted_transaction_id' => $sell->id,
         'last_event_at' => now(),
         'first_received_at' => now(),
     ]);
