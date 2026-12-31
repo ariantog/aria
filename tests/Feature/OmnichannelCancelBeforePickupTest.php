@@ -153,6 +153,33 @@ it('undoes the posted SELL with a RETURN when the cancel comes before the courie
     expect(pickupStock())->toBe([10.0, 0.0, 1, 1]);
 });
 
+it('gives the RETURN exactly the total of the SELL', function (array $header, float $total, array $line) {
+    pickupPrintedOrder();
+    pickupScan();
+    pickupCron();
+    // The SELL as it is after vouchers (adjustment), or typed in by hand with a discount and PPN.
+    $sell = Transaction::query()->where('type', Transaction::TYPE_SELL)->firstOrFail();
+    $sell->forceFill($header + ['total' => Transaction::signedAmount(Transaction::TYPE_SELL, $total)])->save();
+    $sell->details()->firstOrFail()->forceFill($line)->save();
+    $this->item->update(['price' => 99000]);
+
+    pickupPush('CANCEL');
+
+    $sell->refresh();
+    $return = Transaction::query()->where('type', Transaction::TYPE_RETURN)->firstOrFail();
+    expect((float) $return->total)->toBe($total)
+        ->and((float) $return->adjustment)->toBe((float) $sell->adjustment)
+        ->and((float) $return->discount)->toBe((float) $sell->discount)
+        ->and((float) $return->ppn)->toBe((float) $sell->ppn)
+        ->and($return->details()->get(['item_id', 'quantity', 'price', 'discount', 'total'])->toArray())
+        ->toBe($sell->details()->get(['item_id', 'quantity', 'price', 'discount', 'total'])->toArray())
+        ->and(pickupStock())->toBe([10.0, 0.0, 1, 1]);
+})->with([
+    'voucher in the adjustment' => [['adjustment' => -7500], 42500.0, []],
+    'percentage discount and PPN' => [['discount' => 10, 'ppn' => 4950], 49950.0, []],
+    'discount on the line' => [[], 40000.0, ['discount' => 20, 'total' => 40000]],
+]);
+
 it('works without stored item lines, because it reads the SELL', function () {
     pickupPrintedOrder();
     pickupScan();
