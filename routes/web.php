@@ -269,6 +269,7 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
     Route::post('omnichannel/settings/tokopedia', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateTokopedia'])->name('omnichannel.settings.tokopedia.update');
     Route::post('omnichannel/settings/flexi-staging', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateFlexiStaging'])->name('omnichannel.settings.flexi-staging.update');
     Route::post('omnichannel/settings/on-order-listing-sync', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateOnOrderListingSync'])->name('omnichannel.settings.on-order-listing-sync.update');
+    Route::post('omnichannel/settings/on-order-moves-qty', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateOnOrderMovesQty'])->name('omnichannel.settings.on-order-moves-qty.update');
     Route::post('omnichannel/settings/flexi-staging-move-post-sync', [App\Http\Controllers\OmnichannelSettingsController::class, 'updateFlexiStagingMovePostSync'])->name('omnichannel.settings.flexi-staging-move-post-sync.update');
     Route::get('omnichannel/listing-qty-push', [App\Http\Controllers\OmnichannelListingQtyPushController::class, 'index'])->name('omnichannel.listing-qty-push.index');
     Route::get('omnichannel/listing-qty-push/item-search', [App\Http\Controllers\OmnichannelListingQtyPushController::class, 'itemSearch'])->name('omnichannel.listing-qty-push.item-search');

@@ -1,0 +1,311 @@
+<?php
+
+namespace App\Services\Marketplace;
+
+use App\Models\Addrbook;
+use App\Models\Item;
+use App\Models\MarketplaceOnOrderReservation;
+use App\Models\WarehouseItem;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * The ONLY writer that moves stock between warehouse_item.quantity and a marketplace reservation.
+ *
+ * Each ledger row (marketplace_on_order_reservations) records in qty_moved how many of its units
+ * were taken out of warehouse_item.quantity. Rules:
+ *
+ * - take: quantity -= n, qty_moved += n (never below zero quantity: takes what exists, the rest stays short)
+ * - give back: quantity += n, qty_moved -= n (cancel, link removal, pickup move, or the SELL post that
+ *   then deducts quantity through the normal transaction path)
+ * - 0 <= qty_moved <= qty on every row
+ *
+ * warehouse_item.on_order is still assigned from the ledger by {@see MarketplaceOnOrderLedgerSync};
+ * this class never writes on_order. items.qty (cached total) follows every move.
+ *
+ * Called from the {@see MarketplaceOnOrderReservation} model events, so every create / qty change /
+ * delete of a ledger row goes through here.
+ */
+class MarketplaceOnOrderQtyMover
+{
+    public const EPSILON = 0.0001;
+
+    private static ?bool $columnReady = null;
+
+    public function __construct(
+        private OmnichannelOnOrderQtyMoveSettings $settings,
+    ) {}
+
+    public static function flushColumnCache(): void
+    {
+        self::$columnReady = null;
+    }
+
+    public function columnReady(): bool
+    {
+        // Cache only a positive answer: a long-running worker must notice the column after migrate.
+        if (self::$columnReady !== true) {
+            self::$columnReady = Schema::hasTable('marketplace_on_order_reservations')
+                && Schema::hasColumn('marketplace_on_order_reservations', 'qty_moved');
+        }
+
+        return self::$columnReady === true;
+    }
+
+    public function enabled(): bool
+    {
+        return $this->columnReady() && $this->settings->enabled();
+    }
+
+    /**
+     * Ledger row was created or its qty changed.
+     *
+     * Qty lowered below qty_moved (partial cancel, partial SELL consume) always gives the excess back.
+     * Qty above qty_moved takes the difference only while the switch is on.
+     */
+    public function afterReservationSaved(MarketplaceOnOrderReservation $reservation): void
+    {
+        if (! $this->columnReady()) {
+            return;
+        }
+
+        // Read stored values: the model instance may have been loaded before another mover ran.
+        $stored = DB::table('marketplace_on_order_reservations')
+            ->where('id', $reservation->getKey())
+            ->first(['qty', 'qty_moved']);
+        if ($stored === null) {
+            return;
+        }
+
+        $qty = max(0.0, (float) $stored->qty);
+        $moved = max(0.0, (float) $stored->qty_moved);
+
+        if ($moved > $qty + self::EPSILON) {
+            $this->giveBack($reservation, $moved - $qty);
+
+            return;
+        }
+
+        if ($qty > $moved + self::EPSILON && $this->settings->enabled()) {
+            $this->topUp($reservation);
+        }
+    }
+
+    /**
+     * Ledger row is about to be deleted: everything it took goes back to quantity.
+     */
+    public function beforeReservationDeleted(MarketplaceOnOrderReservation $reservation): void
+    {
+        if (! $this->columnReady()) {
+            return;
+        }
+
+        $moved = max(0.0, (float) DB::table('marketplace_on_order_reservations')
+            ->where('id', $reservation->getKey())
+            ->value('qty_moved'));
+        if ($moved > self::EPSILON) {
+            $this->giveBack($reservation, $moved);
+        }
+    }
+
+    /**
+     * Take the not-yet-moved part of this reservation out of quantity (as much as the shelf has).
+     * Does not look at the switch — callers decide (model event when on, conversion command).
+     *
+     * @return float Units taken now.
+     */
+    public function topUp(MarketplaceOnOrderReservation $reservation): float
+    {
+        if (! $this->columnReady() || ! $reservation->exists) {
+            return 0.0;
+        }
+
+        $warehouseId = (int) $reservation->warehouse_id;
+        $itemId = (int) $reservation->item_id;
+        if (! $this->pairMovesQty($warehouseId, $itemId)) {
+            return 0.0;
+        }
+
+        return (float) DB::transaction(function () use ($reservation, $warehouseId, $itemId): float {
+            $row = WarehouseItem::query()
+                ->where('warehouse_id', $warehouseId)
+                ->where('item_id', $itemId)
+                ->lockForUpdate()
+                ->first();
+            if ($row === null) {
+                return 0.0;
+            }
+
+            $current = $this->freshMovedAndQty($reservation);
+            if ($current === null) {
+                return 0.0;
+            }
+
+            $want = round($current['qty'] - $current['moved'], 2);
+            $available = max(0.0, (float) $row->quantity);
+            $take = round(min($want, $available), 2);
+            if ($take <= self::EPSILON) {
+                return 0.0;
+            }
+
+            $row->quantity = (float) $row->quantity - $take;
+            $row->save();
+            $this->adjustItemCachedQty($itemId, -$take);
+            $this->writeMoved($reservation, $current['moved'] + $take);
+
+            return $take;
+        });
+    }
+
+    /**
+     * Return up to $units of this reservation's moved stock to quantity.
+     *
+     * @return float Units given back now.
+     */
+    public function giveBack(MarketplaceOnOrderReservation $reservation, float $units): float
+    {
+        if (! $this->columnReady() || $units <= self::EPSILON) {
+            return 0.0;
+        }
+
+        // The pair the units were taken from (a row is never re-pointed, but stay safe on edits).
+        $warehouseId = (int) ($reservation->getOriginal('warehouse_id') ?? $reservation->warehouse_id);
+        $itemId = (int) ($reservation->getOriginal('item_id') ?? $reservation->item_id);
+        if ($warehouseId <= 0 || $itemId <= 0) {
+            return 0.0;
+        }
+
+        return (float) DB::transaction(function () use ($reservation, $units, $warehouseId, $itemId): float {
+            // Lock the stock row first (same order as topUp) so concurrent movers cannot deadlock.
+            WarehouseItem::query()
+                ->where('warehouse_id', $warehouseId)
+                ->where('item_id', $itemId)
+                ->lockForUpdate()
+                ->first();
+
+            $current = $this->freshMovedAndQty($reservation);
+            $moved = $current !== null
+                ? $current['moved']
+                : max(0.0, (float) ($reservation->qty_moved ?? 0));
+
+            $give = round(min($units, $moved), 2);
+            if ($give <= self::EPSILON) {
+                return 0.0;
+            }
+
+            WarehouseItem::applyDelta($warehouseId, $itemId, $give);
+            $this->adjustItemCachedQty($itemId, $give);
+            $this->writeMoved($reservation, $moved - $give);
+
+            return $give;
+        });
+    }
+
+    /**
+     * Units of this pair that sit in on_order AND are already out of quantity (all orders).
+     */
+    public function movedSum(int $warehouseId, int $itemId): float
+    {
+        if (! $this->columnReady() || $warehouseId <= 0 || $itemId <= 0) {
+            return 0.0;
+        }
+
+        return max(0.0, (float) DB::table('marketplace_on_order_reservations')
+            ->where('warehouse_id', $warehouseId)
+            ->where('item_id', $itemId)
+            ->sum('qty_moved'));
+    }
+
+    /**
+     * Units one order already holds for this pair — they count as available stock for that order's SELL.
+     */
+    public function movedForOrder(string $channel, string $orderRef, int $warehouseId, int $itemId): float
+    {
+        $channel = strtolower(trim($channel));
+        $orderRef = trim($orderRef);
+        if (! $this->columnReady() || $channel === '' || $orderRef === '' || $warehouseId <= 0 || $itemId <= 0) {
+            return 0.0;
+        }
+
+        return max(0.0, (float) DB::table('marketplace_on_order_reservations')
+            ->where('channel', $channel)
+            ->where('order_ref', $orderRef)
+            ->where('warehouse_id', $warehouseId)
+            ->where('item_id', $itemId)
+            ->sum('qty_moved'));
+    }
+
+    /**
+     * on_order units that are NOT yet out of quantity (old-rule reservations, short reservations,
+     * manual on_order). Listing sellable = quantity − this − buffer.
+     */
+    public function unmovedOnOrder(int $warehouseId, int $itemId, float $onOrder): float
+    {
+        return max(0.0, $onOrder - $this->movedSum($warehouseId, $itemId));
+    }
+
+    private function pairMovesQty(int $warehouseId, int $itemId): bool
+    {
+        if ($warehouseId <= 0 || $itemId <= 0) {
+            return false;
+        }
+
+        $physical = Addrbook::withTrashed()
+            ->whereKey($warehouseId)
+            ->where('type', Addrbook::TYPE_WAREHOUSE)
+            ->exists();
+        if (! $physical) {
+            return false;
+        }
+
+        $item = Item::query()->find($itemId);
+
+        return $item !== null && $item->tracksInventory();
+    }
+
+    /**
+     * @return array{qty: float, moved: float}|null Null when the row no longer exists.
+     */
+    private function freshMovedAndQty(MarketplaceOnOrderReservation $reservation): ?array
+    {
+        $fresh = DB::table('marketplace_on_order_reservations')
+            ->where('id', $reservation->getKey())
+            ->lockForUpdate()
+            ->first(['qty', 'qty_moved']);
+
+        if ($fresh === null) {
+            return null;
+        }
+
+        return [
+            'qty' => max(0.0, (float) $fresh->qty),
+            'moved' => max(0.0, (float) $fresh->qty_moved),
+        ];
+    }
+
+    private function writeMoved(MarketplaceOnOrderReservation $reservation, float $moved): void
+    {
+        $moved = max(0.0, round($moved, 2));
+
+        DB::table('marketplace_on_order_reservations')
+            ->where('id', $reservation->getKey())
+            ->update(['qty_moved' => $moved]);
+
+        $reservation->setAttribute('qty_moved', $moved);
+        $reservation->syncOriginalAttribute('qty_moved');
+    }
+
+    private function adjustItemCachedQty(int $itemId, float $delta): void
+    {
+        if (abs($delta) <= self::EPSILON) {
+            return;
+        }
+
+        $query = Item::query()->whereKey($itemId);
+        if ($delta > 0) {
+            $query->increment('qty', $delta);
+        } else {
+            $query->decrement('qty', -$delta);
+        }
+    }
+}

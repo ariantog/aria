@@ -197,6 +197,27 @@ Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_
 | Release (cancel) | Terminal cancel on `marketplace_channel_orders` (Shopee `CANCELLED`/`CANCELED`, TikTok `CANCEL`/`CANCELLED`; not `IN_CANCEL`) **pre–courier handoff** decrements `on_order` and removes `marketplace_on_order_reservations` for that order ref (`MarketplaceOnOrderCancelRelease`, idempotent). **Skip release** when native SELL already posted (stock left warehouse — use RETURN for post-ship cancel/return) or when handoff already happened (`ready_to_ship_cleared_at`, `awb_scanned_at`, Siap kirim / in-transit `workflow_status`) but verified native SELL is still missing — `on_order` stays until ops fixes the error and SELL posts (SELL deduct consumes on_order). Shopee FLEXI export never reserves `on_order`; domestic rules only. |
 | UI | Gudang **Items**, global **/items** & **/assetlancar** index, item show warehouse grid, and warehouse stock export show **Aria on order** when `warehouse_item.on_order` exists (distinct from Jubelio on order) |
 
+#### Reserve moves quantity (`on_order_moves_qty`, default off)
+
+**Omnichannel → Settings → Fulfillment → "Order masuk mengurangi qty gudang".** When on, a new reservation also takes its units out of `warehouse_item.quantity` (qty 10, order of 2 → qty 8, on_order 2). `MarketplaceOnOrderQtyMover` is the only writer; it runs from the `MarketplaceOnOrderReservation` model events and records each row's moved units in `marketplace_on_order_reservations.qty_moved` (migration `2026_12_31_120000_add_qty_moved_to_marketplace_on_order_reservations.php`).
+
+| Event | quantity | on_order | Notes |
+|-------|----------|----------|-------|
+| Order of 2 arrives (qty 10) | 8 | 2 | `qty_moved = 2` |
+| 1 of 2 cancelled before handoff | 9 | 1 | Item list shows a lower qty for a SKU still present (`MarketplaceOnOrderPartialCancelReducer`) |
+| Whole order cancelled before handoff | 10 | 0 | `MarketplaceOnOrderCancelRelease` deletes the row → units given back |
+| SELL posts | 8 | 0 | Reservation released first, then normal deduct — never deducted twice |
+| Cancelled after handoff, SELL not posted | 8 | 2 | Reservation kept. **Post SELL** on the order is offered again (cancelled orders are otherwise rejected); **Returns → Verify** answers "posting SELL dulu" until the SELL exists |
+| Return verified | 10 | 0 | RETURN transaction as before |
+| Shelf has 1, order of 2 | 0 | 2 | `qty_moved = 1` (short); quantity never goes negative. SELL needs the missing unit on the shelf |
+| Unknown SKU line | — | — | Waits in `marketplace_on_order_pending_lines`; reserves (and moves) when the SKU is linked |
+
+- Rows created while the switch was off keep `qty_moved = 0` and behave exactly as before (SELL deducts quantity) until converted.
+- Stock checks before SELL (`validateWarehouseStock` in native poster, KPI block evaluator, Jubelio poster) count `quantity + this order's qty_moved`.
+- Listing sellable = `quantity − (on_order − Σ qty_moved) − buffer`.
+- The post-shipped **cron** does not pick up cancelled orders (workflow tab Dibatalkan); a user posts the SELL from the order detail.
+- Turning the switch off stops new takes only; moved units are still given back on release.
+
 **Shopee push HTTP path:** `POST /shopee/push` verifies signature, returns **200** immediately, then `PersistShopeePushInboxJob` (queue worker required) runs shadow stub, optional inbox/unified storage, warehouse snapshot on channel orders, status ingest, and on_order. Disable on_order: `MARKETPLACE_ON_ORDER_ENABLED=false`.
 
 **On-order cross-channel listing sync (OMN-95):** **Off by default** — enabled only when `omnichannel_settings.on_order_cross_channel_listing_sync` is `'1'` (**Omnichannel → Settings → Fulfillment**). When enabled, a new `marketplace_on_order_reservations` row on **domestic Shopee Indonesia** or **TikTok Shop** triggers `OmnichannelOnOrderCrossChannelListingSync::pushAfterReserve` — sellable listing push to other mapped shops on the same Aria gudang for **all linked SKUs** (never the originating shop; domestic Shopee never pushes to peer domestic Shopee shops). Hooks also run after **late SKU link** reserve (`OmnichannelOnOrderPendingLineService`, `OmnichannelOnOrderReserveAfterItemLinkService`) and after **`on_order` release** on terminal cancel or link removal (`MarketplaceOnOrderCancelRelease`, `OmnichannelPostSellOrderFlagsRefresher` reconcile) so peer listings restore sellable qty. **Shopee FLEXI export** never reserves `on_order`; `ShopeeFlexiOnOrderListingSync` uses the same DB master switch (no env fallback). Listing API failures are logged only; reserve/release always succeeds. Multi-link writer loop (OMN-300) is separate.
