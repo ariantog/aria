@@ -62,6 +62,7 @@ it('orders index avoids sync post sell rebuild and ops aggregate on http get', f
 
     $this->mock(MarketplaceChannelOrderOpsBucket::class, function (MockInterface $mock): void {
         $mock->shouldNotReceive('aggregateBucketCounts');
+        $mock->shouldReceive('errorTabPredicateSql')->andReturn('error_status IS NOT NULL');
         $mock->shouldIgnoreMissing();
     });
 

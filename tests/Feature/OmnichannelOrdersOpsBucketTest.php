@@ -455,7 +455,7 @@ it('reverse-maps platform status to ops bucket for list chips', function () {
             ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP);
     }
     expect($service->opsBucketForOrderStatus('shopee', null, 'UNPAID'))
-        ->toBeNull();
+        ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID);
     expect($service->opsBucketForOrderStatus('shopee', null, 'SHIPPED'))
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT);
 });

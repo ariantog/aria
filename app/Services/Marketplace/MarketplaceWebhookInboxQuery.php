@@ -143,6 +143,7 @@ class MarketplaceWebhookInboxQuery
             'view' => $view,
             'date_from' => $dateFrom,
             'date_to' => $dateTo,
+            'date_range_explicit' => $dateRangeExplicit,
             'apply_date_window' => $view === 'events' || $ordersDateWindow,
             'shop_ref' => $shopRef,
             'warehouse_id' => $warehouseId,

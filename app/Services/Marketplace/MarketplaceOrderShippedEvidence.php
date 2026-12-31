@@ -28,15 +28,13 @@ class MarketplaceOrderShippedEvidence
     {
         $channel = strtolower(trim((string) $order->channel));
         $orderRef = trim((string) $order->order_ref);
-        $statuses = self::SHIPPED_STATUSES[$channel] ?? [];
+        $statuses = self::shippedStatuses($channel);
         if ($statuses === [] || $orderRef === '') {
             return false;
         }
 
-        foreach ([$order->order_status, $previousStatus] as $status) {
-            if (in_array(MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($status), $statuses, true)) {
-                return true;
-            }
+        if (self::statusIsShipped($channel, $order->order_status) || self::statusIsShipped($channel, $previousStatus)) {
+            return true;
         }
 
         return Schema::hasTable('marketplace_webhook_events')
@@ -45,5 +43,20 @@ class MarketplaceOrderShippedEvidence
                 ->where('order_ref', $orderRef)
                 ->whereIn('order_status', $statuses)
                 ->exists();
+    }
+
+    /** @return list<string> */
+    public static function shippedStatuses(string $channel): array
+    {
+        return self::SHIPPED_STATUSES[strtolower(trim($channel))] ?? [];
+    }
+
+    public static function statusIsShipped(string $channel, ?string $status): bool
+    {
+        return in_array(
+            MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($status),
+            self::shippedStatuses($channel),
+            true,
+        );
     }
 }

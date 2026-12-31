@@ -168,7 +168,7 @@ $omnichannelOrdersAlpineConfig = [
             @foreach([
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ALL, 'label' => 'Semua', 'badge' => null],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID, 'label' => 'Belum Dibayar', 'badge' => null],
-                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, 'label' => 'Error', 'badge' => null],
+                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, 'label' => 'Error', 'badge' => 'red'],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED, 'label' => 'Siap Proses', 'badge' => 'blue'],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL, 'label' => 'Request Batal', 'badge' => 'red'],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP, 'label' => 'Siap Kirim', 'badge' => null],
@@ -674,6 +674,10 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             <span class="ml-1 inline-flex rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-semibold text-amber-950"
                                   title="{{ $row->error_message ?? '' }}"
                                   data-testid="omnichannel-order-error-chip-{{ $row->id }}">{{ MarketplaceChannelOrderWorkflowStatus::errorLabel((string) $row->error_status) }}</span>
+                            @if(in_array(MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, $listStatusTokens, true) && filled($row->error_message ?? null))
+                            <div class="mt-1 max-w-xs text-[10px] leading-snug text-amber-900"
+                                 data-testid="omnichannel-order-error-message-{{ $row->id }}">{{ $row->error_message }}</div>
+                            @endif
                             @endif
                             @php
                                 $buyerCancelActive = app(\App\Services\Marketplace\OmnichannelBuyerCancellationResponseService::class)->qualifies($row);

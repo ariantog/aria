@@ -137,6 +137,11 @@ class OmnichannelOrdersController extends Controller
             $rows = $inboxQuery->ordersQuery($filters, $viewer)
                 ->paginate($filters['per_page'])
                 ->withQueryString();
+            if ($filters['list_status_tokens'] === [MarketplaceChannelOrderOpsBucket::BUCKET_ERROR]
+                && blank($filters['order_ref']) && blank($filters['tracking'])) {
+                // The badge is cached for a minute; on its own tab it must match the list below it.
+                $workflowBadgeCountsByKey[MarketplaceChannelOrderOpsBucket::BUCKET_ERROR] = $rows->total();
+            }
             if (Schema::hasColumn('marketplace_channel_orders', 'awb_printed_by')) {
                 $rows->load('awbPrintedBy:id,username');
             }
