@@ -6,13 +6,17 @@ use App\Models\MarketplaceChannelOrderAwbPrint;
 use App\Models\Omnichannel;
 use App\Models\Setting;
 use App\Models\User;
-use App\Services\PermissionGenerator;
+use App\Services\Marketplace\OmnichannelAwbPdfMerger;
 use App\Services\Marketplace\OmnichannelAwbPdfStorage;
+use App\Services\Marketplace\OmnichannelBulkAwbPdfDownloader;
+use App\Services\PermissionGenerator;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
+use App\Services\Shopee\ShopeeShippingDocumentService;
 use App\Services\Shopee\Support\ShopeeAwbPortraitPdf;
+use App\Services\TikTokShop\TikTokShopShippingDocumentService;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Permission;
 
 beforeEach(function () {
@@ -72,6 +76,40 @@ function bulkAwbTestPdf(string $label): string
     $pdf->Cell(80, 8, $label);
 
     return $pdf->Output('S');
+}
+
+function unduhResponsePdfBinary(\Illuminate\Testing\TestResponse $response): string
+{
+    $contentType = (string) $response->headers->get('content-type');
+    if (str_contains($contentType, 'zip')) {
+        $zipBinary = $response->streamedContent();
+        $tmp = tempnam(sys_get_temp_dir(), 'pest-awb-zip');
+        file_put_contents($tmp, $zipBinary);
+        $zip = new ZipArchive;
+        expect($zip->open($tmp))->toBeTrue()
+            ->and($zip->numFiles)->toBe(1);
+        $pdf = (string) $zip->getFromIndex(0);
+        $zip->close();
+        @unlink($tmp);
+
+        return $pdf;
+    }
+
+    return $response->streamedContent();
+}
+
+function seedStoredAwbPdf(string $storageChannel, string $orderRef, ?string $pdf = null): void
+{
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_stored_path')) {
+        return;
+    }
+
+    $label = $storageChannel === 'tiktok' ? 'TT-'.$orderRef : 'AWB-'.$orderRef;
+    app(OmnichannelAwbPdfStorage::class)->store(
+        $storageChannel,
+        $orderRef,
+        $pdf ?? bulkAwbTestPdf($label),
+    );
 }
 
 function awbOrderDetailResponse(string $orderSn, string $orderStatus = 'PROCESSED', string $tracking = 'SPXAWB123'): array
@@ -210,7 +248,7 @@ it('requests then downloads shopee awb pdf for selected orders', function () {
                 ],
             ]),
         'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => Http::response(
-            '%PDF-1.4 fake-awb-binary',
+            bulkAwbTestPdf('AWB-'.$orderSn),
             200,
             ['Content-Type' => 'application/pdf'],
         ),
@@ -290,7 +328,7 @@ it('does not precreate jubelio queue on awb print', function () {
             ],
         ]),
         'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => Http::response(
-            '%PDF-1.4 fake-awb-binary',
+            bulkAwbTestPdf('AWB-'.$orderSn),
             200,
             ['Content-Type' => 'application/pdf'],
         ),
@@ -350,7 +388,7 @@ it('does not precreate jubelio queue on awb when native post sells enabled', fun
             ],
         ]),
         'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => Http::response(
-            '%PDF-1.4 fake-awb-binary',
+            bulkAwbTestPdf('AWB-'.$orderSn),
             200,
             ['Content-Type' => 'application/pdf'],
         ),
@@ -506,19 +544,23 @@ function fakeShopeeAwbHttpForOrder(string $orderSn): void
             ],
         ]),
         'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => Http::response(
-            '%PDF-1.4 fake-awb-binary',
+            bulkAwbTestPdf('AWB-'.$orderSn),
             200,
             ['Content-Type' => 'application/pdf'],
         ),
     ]));
 }
 
-function awbMarkDocumentReady(string $orderSn): void
+function awbMarkDocumentReady(string $orderSn, bool $seedStoredPdf = true): void
 {
     MarketplaceChannelOrder::query()
         ->where('channel', 'shopee')
         ->where('order_ref', $orderSn)
         ->update(['awb_document_ready_at' => now()]);
+
+    if ($seedStoredPdf) {
+        seedStoredAwbPdf('shopee', $orderSn);
+    }
 }
 
 it('blocks second awb print without reprint permission', function () {
@@ -705,7 +747,7 @@ it('downloads awb for ready_to_ship order when shipping document is already read
             ],
         ]),
         'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => Http::response(
-            '%PDF-1.4 ready-to-ship-existing',
+            bulkAwbTestPdf('AWB-'.$orderSn),
             200,
             ['Content-Type' => 'application/pdf'],
         ),
@@ -727,7 +769,7 @@ it('downloads awb for ready_to_ship order when shipping document is already read
     });
 });
 
-it('rejects prepared download when shopee document status is failed', function () {
+it('rejects unduh when offline awb storage is missing despite ready flag', function () {
     $user = User::factory()->create(['id' => 50]);
     Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
     $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
@@ -743,29 +785,9 @@ it('rejects prepared download when shopee document status is failed', function (
         'first_received_at' => now(),
     ]);
 
-    Http::fake([
-        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
-            'error' => '',
-            'response' => ['result_list' => []],
-        ]),
-        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
-            'error' => '',
-            'response' => [
-                'result_list' => [
-                    [
-                        'order_sn' => $orderSn,
-                        'status' => 'FAILED',
-                        'fail_error' => 'logistics.shipping_document_should_print_first',
-                    ],
-                ],
-            ],
-        ]),
-        'partner.shopeemobile.com/api/v2/logistics/create_shipping_document*' => Http::response([
-            'error' => 'must_not_call',
-        ], 500),
-    ]);
+    Http::fake();
 
-    awbMarkDocumentReady($orderSn);
+    awbMarkDocumentReady($orderSn, seedStoredPdf: false);
 
     $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
         'rows' => [
@@ -775,7 +797,8 @@ it('rejects prepared download when shopee document status is failed', function (
         ->assertRedirect()
         ->assertSessionHas('error');
 
-    Http::assertNotSent(fn ($request) => str_contains($request->url(), '/api/v2/logistics/create_shipping_document'));
+    expect(session('error'))->toContain($orderSn)->toContain('Minta AWB');
+    Http::assertNothingSent();
 });
 
 it('completes awb when create returns tracking_number_invalid but label task becomes ready', function () {
@@ -1145,9 +1168,9 @@ it('bulk unduh xhr returns one application pdf for multi-select stored offline',
         'Accept' => 'application/pdf, application/zip',
     ]);
 
-    $response->assertOk()->assertHeader('content-type', 'application/pdf');
-    expect($response->streamedContent())->toStartWith('%PDF');
-    expect($response->headers->get('content-disposition'))->toContain('.pdf');
+    $response->assertOk()->assertHeader('content-type', 'application/zip');
+    expect(unduhResponsePdfBinary($response))->toStartWith('%PDF');
+    expect($response->headers->get('content-disposition'))->toContain('.zip');
 });
 
 it('bulk unduh returns all same-courier orders when awb pdfs are already stored offline', function () {
@@ -1186,8 +1209,8 @@ it('bulk unduh returns all same-courier orders when awb pdfs are already stored 
         ],
     ]);
 
-    $response->assertOk()->assertHeader('content-type', 'application/pdf');
-    $pdf = $response->streamedContent();
+    $response->assertOk()->assertHeader('content-type', 'application/zip');
+    $pdf = unduhResponsePdfBinary($response);
     expect($pdf)->toStartWith('%PDF')
         ->and(str_contains($pdf, '/Count 2'))->toBeTrue();
 
@@ -1214,39 +1237,10 @@ it('downloads awb for two shopee orders selected in one post', function () {
             'first_received_at' => now(),
             'awb_document_ready_at' => now(),
         ]);
+        seedStoredAwbPdf('shopee', $orderSn);
     }
 
-    Http::fake([
-        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
-            'error' => '',
-            'response' => ['result_list' => []],
-        ]),
-        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
-            'error' => '',
-            'response' => [
-                'result_list' => array_map(
-                    fn (string $sn) => ['order_sn' => $sn, 'status' => 'READY'],
-                    $orderSns,
-                ),
-            ],
-        ]),
-        'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => function ($request) {
-            $list = $request->data()['order_list'] ?? [];
-            if (count($list) > 1) {
-                return Http::response([
-                    'error' => 'logistics.error',
-                    'message' => 'Packages can not download together.',
-                ], 200, ['Content-Type' => 'application/json']);
-            }
-            $sn = trim((string) ($list[0]['order_sn'] ?? 'single'));
-
-            return Http::response(
-                bulkAwbTestPdf('AWB-'.$sn),
-                200,
-                ['Content-Type' => 'application/pdf'],
-            );
-        },
-    ]);
+    Http::fake();
 
     $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
         'rows' => [
@@ -1255,8 +1249,9 @@ it('downloads awb for two shopee orders selected in one post', function () {
         ],
     ]);
 
-    $response->assertOk()->assertHeader('content-type', 'application/pdf');
-    expect($response->streamedContent())->toContain('%PDF');
+    $response->assertOk()->assertHeader('content-type', 'application/zip');
+    expect(unduhResponsePdfBinary($response))->toContain('%PDF');
+    Http::assertNothingSent();
 
     foreach ($orderSns as $orderSn) {
         $channelOrder = MarketplaceChannelOrder::query()->where('order_ref', $orderSn)->first();
@@ -1264,10 +1259,6 @@ it('downloads awb for two shopee orders selected in one post', function () {
             ->and($channelOrder->awb_printed_at)->not->toBeNull();
     }
 
-    $downloadRequests = collect(Http::recorded())->filter(
-        fn ($pair) => str_contains($pair[0]->url(), '/api/v2/logistics/download_shipping_document'),
-    );
-    expect($downloadRequests->count())->toBeGreaterThan(1);
 });
 
 it('downloads merged shopee awb pdf for mixed courier bulk selection when documents are ready', function () {
@@ -1295,41 +1286,12 @@ it('downloads merged shopee awb pdf for mixed courier bulk selection when docume
             'first_received_at' => now(),
             'awb_document_ready_at' => now(),
         ]);
+        seedStoredAwbPdf('shopee', $row['order_ref']);
     }
 
     $orderSns = array_column($orders, 'order_ref');
 
-    Http::fake([
-        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
-            'error' => '',
-            'response' => ['result_list' => []],
-        ]),
-        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
-            'error' => '',
-            'response' => [
-                'result_list' => array_map(
-                    fn (string $sn) => ['order_sn' => $sn, 'status' => 'READY'],
-                    $orderSns,
-                ),
-            ],
-        ]),
-        'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => function ($request) {
-            $list = $request->data()['order_list'] ?? [];
-            if (count($list) > 1) {
-                return Http::response([
-                    'error' => 'logistics.error',
-                    'message' => 'Packages can not download together.',
-                ], 200, ['Content-Type' => 'application/json']);
-            }
-            $sn = trim((string) ($list[0]['order_sn'] ?? 'single'));
-
-            return Http::response(
-                bulkAwbTestPdf('AWB-'.$sn),
-                200,
-                ['Content-Type' => 'application/pdf'],
-            );
-        },
-    ]);
+    Http::fake();
 
     $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
         'rows' => [
@@ -1338,15 +1300,12 @@ it('downloads merged shopee awb pdf for mixed courier bulk selection when docume
         ],
     ]);
 
-    $response->assertOk()->assertHeader('content-type', 'application/pdf');
-    $pdf = $response->streamedContent();
+    $response->assertOk()->assertHeader('content-type', 'application/zip');
+    $pdf = unduhResponsePdfBinary($response);
     expect($pdf)->toStartWith('%PDF');
     expect(str_contains($pdf, '/Count 2'))->toBeTrue();
 
-    $downloadRequests = collect(Http::recorded())->filter(
-        fn ($pair) => str_contains($pair[0]->url(), '/api/v2/logistics/download_shipping_document'),
-    );
-    expect($downloadRequests->count())->toBeGreaterThanOrEqual(2);
+    Http::assertNothingSent();
 
     foreach ($orderSns as $orderSn) {
         $channelOrder = MarketplaceChannelOrder::query()->where('order_ref', $orderSn)->first();
@@ -1375,7 +1334,9 @@ it('skips unmapped shopee shop rows but still downloads valid bulk selection', f
         'awb_document_ready_at' => now(),
     ]);
 
-    fakeShopeeAwbHttpForOrder($goodOrder);
+    awbMarkDocumentReady($goodOrder);
+
+    Http::fake();
 
     $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
         'rows' => [
@@ -1401,10 +1362,9 @@ it('forbids awb download without omnichannel orders permission', function () {
         ->assertForbidden();
 });
 
-it('bulk unduh re-fetches per order when same-courier stored awbs are duplicated single-page copies', function () {
-    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_stored_path')
-        || ! Schema::hasColumn('marketplace_channel_orders', 'shipping_agent')) {
-        $this->markTestSkipped('awb_stored_path and shipping_agent columns required');
+it('bulk unduh merges four stored spx awb pdfs offline into one file in zip', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_stored_path')) {
+        $this->markTestSkipped('awb_stored_path column required');
     }
 
     Storage::fake(OmnichannelAwbPdfStorage::DISK);
@@ -1420,9 +1380,6 @@ it('bulk unduh re-fetches per order when same-courier stored awbs are duplicated
         '2612297FCEJYAQ',
     ];
 
-    $storage = app(OmnichannelAwbPdfStorage::class);
-    $wrongDuplicate = bulkAwbTestPdf('AWB-2612297F3VVW96');
-
     foreach ($orderSns as $orderSn) {
         MarketplaceChannelOrder::query()->create([
             'channel' => 'shopee',
@@ -1434,34 +1391,10 @@ it('bulk unduh re-fetches per order when same-courier stored awbs are duplicated
             'first_received_at' => now(),
             'awb_document_ready_at' => now(),
         ]);
-        $storage->store('shopee', $orderSn, $wrongDuplicate);
+        seedStoredAwbPdf('shopee', $orderSn);
     }
 
-    Http::fake([
-        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter*' => Http::response([
-            'error' => '',
-            'response' => ['result_list' => []],
-        ]),
-        'partner.shopeemobile.com/api/v2/logistics/get_shipping_document_result*' => Http::response([
-            'error' => '',
-            'response' => [
-                'result_list' => array_map(
-                    fn (string $sn) => ['order_sn' => $sn, 'status' => 'READY'],
-                    $orderSns,
-                ),
-            ],
-        ]),
-        'partner.shopeemobile.com/api/v2/logistics/download_shipping_document*' => function ($request) {
-            $list = $request->data()['order_list'] ?? [];
-            $sn = trim((string) ($list[0]['order_sn'] ?? ''));
-
-            return Http::response(
-                bulkAwbTestPdf('AWB-'.$sn),
-                200,
-                ['Content-Type' => 'application/pdf'],
-            );
-        },
-    ]);
+    Http::fake();
 
     $rows = array_map(
         fn (string $sn) => ['channel' => 'shopee', 'order_ref' => $sn, 'shop_ref' => '100'],
@@ -1472,24 +1405,318 @@ it('bulk unduh re-fetches per order when same-courier stored awbs are duplicated
         'rows' => $rows,
     ]);
 
-    $response->assertOk()->assertHeader('content-type', 'application/pdf');
-    $pdf = $response->streamedContent();
+    $response->assertOk()->assertHeader('content-type', 'application/zip');
+    $pdf = unduhResponsePdfBinary($response);
     expect($pdf)->toStartWith('%PDF')
         ->and(str_contains($pdf, '/Count 4'))->toBeTrue();
 
-    $wrongFingerprint = md5($wrongDuplicate);
-    $storedHashes = [];
-    foreach ($orderSns as $orderSn) {
-        $path = (string) MarketplaceChannelOrder::query()->where('order_ref', $orderSn)->value('awb_stored_path');
-        $binary = Storage::disk('local')->get($path);
-        $fingerprint = md5($binary);
-        expect($fingerprint)->not->toBe($wrongFingerprint);
-        $storedHashes[] = $fingerprint;
-    }
-    expect(count(array_unique($storedHashes)))->toBe(4);
+    Http::assertNothingSent();
+});
 
-    $downloadRequests = collect(Http::recorded())->filter(
-        fn ($pair) => str_contains($pair[0]->url(), '/api/v2/logistics/download_shipping_document'),
+it('bulk unduh merges shopee and tiktok stored pdfs in selection order', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_stored_path')) {
+        $this->markTestSkipped('awb_stored_path column required');
+    }
+
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    config(['tiktok_shop.driver' => 'mock', 'tiktok_shop.shop_cipher' => 'MOCK_TTS_SHOP_CIPHER']);
+
+    $user = User::factory()->create(['id' => 67]);
+    Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $shopeeSn = 'CROSS-MERGE-SHOPEE';
+    $tiktokId = 'CROSS-MERGE-TT';
+
+    MarketplaceChannelOrder::query()->create([
+        'channel' => 'shopee',
+        'order_ref' => $shopeeSn,
+        'shop_ref' => '100',
+        'order_status' => 'READY_TO_SHIP',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'awb_document_ready_at' => now(),
+    ]);
+    MarketplaceChannelOrder::query()->create([
+        'channel' => 'tiktok',
+        'order_ref' => $tiktokId,
+        'shop_ref' => 'MOCK_TTS_SHOP_CIPHER',
+        'order_status' => 'AWAITING_COLLECTION',
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'awb_document_ready_at' => now(),
+    ]);
+
+    seedStoredAwbPdf('shopee', $shopeeSn);
+    seedStoredAwbPdf('tiktok', $tiktokId);
+
+    Http::fake();
+
+    $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => [
+            ['channel' => 'shopee', 'order_ref' => $shopeeSn, 'shop_ref' => '100'],
+            ['channel' => 'tiktok', 'order_ref' => $tiktokId, 'shop_ref' => 'MOCK_TTS_SHOP_CIPHER'],
+        ],
+    ]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/zip');
+    expect(str_contains(unduhResponsePdfBinary($response), '/Count 2'))->toBeTrue();
+    Http::assertNothingSent();
+});
+
+it('bulk unduh redirects when stored awb missing for an order', function () {
+    if (! Schema::hasColumn('marketplace_channel_orders', 'awb_stored_path')) {
+        $this->markTestSkipped('awb_stored_path column required');
+    }
+
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+
+    $user = User::factory()->create(['id' => 68]);
+    Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    $readySn = 'MISSING-STORE-READY';
+    $missingSn = 'MISSING-STORE-NOFILE';
+
+    foreach ([$readySn, $missingSn] as $orderSn) {
+        MarketplaceChannelOrder::query()->create([
+            'channel' => 'shopee',
+            'order_ref' => $orderSn,
+            'shop_ref' => '100',
+            'order_status' => 'READY_TO_SHIP',
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+            'awb_document_ready_at' => now(),
+        ]);
+    }
+
+    seedStoredAwbPdf('shopee', $readySn);
+
+    Http::fake();
+
+    $response = $this->actingAs($user)->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => [
+            ['channel' => 'shopee', 'order_ref' => $readySn, 'shop_ref' => '100'],
+            ['channel' => 'shopee', 'order_ref' => $missingSn, 'shop_ref' => '100'],
+        ],
+    ]);
+
+    $response->assertRedirect()->assertSessionHas('error');
+    expect(session('error'))->toContain($missingSn)->toContain('Minta AWB')->not->toContain($readySn);
+
+    $ready = MarketplaceChannelOrder::query()->where('order_ref', $readySn)->first();
+    $missing = MarketplaceChannelOrder::query()->where('order_ref', $missingSn)->first();
+    expect($ready->error_status)->toBeNull()
+        ->and($ready->awb_printed_at)->toBeNull()
+        ->and($missing->error_status)->toBe('awb_failed')
+        ->and($missing->awb_printed_at)->toBeNull();
+});
+
+/**
+ * @param  list<array{0: string, 1: string, 2?: bool}>  $orders  channel, order_ref, awb ready
+ * @return list<array{channel: string, order_ref: string, shop_ref: string}>
+ */
+function unduhOrders(array $orders): array
+{
+    config(['tiktok_shop.driver' => 'mock', 'tiktok_shop.shop_cipher' => 'MOCK_TTS_SHOP_CIPHER']);
+
+    $rows = [];
+    foreach ($orders as $order) {
+        [$channel, $orderRef] = $order;
+        $shopRef = $channel === 'shopee' ? '100' : 'MOCK_TTS_SHOP_CIPHER';
+        MarketplaceChannelOrder::query()->create([
+            'channel' => $channel,
+            'order_ref' => $orderRef,
+            'shop_ref' => $shopRef,
+            'order_status' => $channel === 'shopee' ? 'READY_TO_SHIP' : 'AWAITING_COLLECTION',
+            'last_event_at' => now(),
+            'first_received_at' => now(),
+            'awb_document_ready_at' => ($order[2] ?? true) ? now() : null,
+        ]);
+        $rows[] = ['channel' => $channel, 'order_ref' => $orderRef, 'shop_ref' => $shopRef];
+    }
+
+    return $rows;
+}
+
+function unduhUser(): User
+{
+    $user = User::factory()->create();
+    Permission::findOrCreate(Omnichannel::getPermissions()['orders'], 'web');
+    $user->givePermissionTo(Omnichannel::getPermissions()['orders']);
+
+    return $user;
+}
+
+/**
+ * @return list<string>
+ */
+function unduhPageTexts(string $pdf): array
+{
+    return array_map(
+        static fn ($page) => trim($page->getText()),
+        (new Smalot\PdfParser\Parser)->parseContent($pdf)->getPages(),
     );
-    expect($downloadRequests->count())->toBeGreaterThanOrEqual(4);
+}
+
+it('bulk unduh gives eight shopee orders as eight distinct pages in selection order', function () {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    Http::fake();
+
+    $refs = ['SHP-5', 'SHP-2', 'SHP-8', 'SHP-1', 'SHP-7', 'SHP-3', 'SHP-6', 'SHP-4'];
+    $rows = unduhOrders(array_map(fn (string $ref) => ['shopee', $ref], $refs));
+    foreach ($refs as $ref) {
+        seedStoredAwbPdf('shopee', $ref);
+    }
+
+    $response = $this->actingAs(unduhUser())->post(route('omnichannel.orders.shipping-documents'), ['rows' => $rows]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/zip');
+    expect(unduhPageTexts(unduhResponsePdfBinary($response)))
+        ->toBe(array_map(fn (string $ref) => 'AWB-'.$ref, $refs));
+    Http::assertNothingSent();
+});
+
+it('bulk unduh interleaves tiktok and shopee labels in selection order', function () {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    Http::fake();
+
+    $rows = unduhOrders([['tiktok', '580001'], ['shopee', 'SHP-A'], ['tiktok', '580002']]);
+    seedStoredAwbPdf('tiktok', '580001', file_get_contents(base_path('tests/Fixtures/awb/compressed-xref.pdf')));
+    seedStoredAwbPdf('shopee', 'SHP-A');
+    seedStoredAwbPdf('tiktok', '580002');
+
+    $response = $this->actingAs(unduhUser())->post(route('omnichannel.orders.shipping-documents'), ['rows' => $rows]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/zip');
+    expect(unduhPageTexts(unduhResponsePdfBinary($response)))->toBe(['TT-SAMPLE', 'AWB-SHP-A', 'TT-580002']);
+    Http::assertNothingSent();
+});
+
+it('bulk unduh stops and names a selected order that never had minta awb', function () {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    Http::fake();
+
+    $rows = unduhOrders([['shopee', 'SHP-OK'], ['tiktok', '580009', false]]);
+    seedStoredAwbPdf('shopee', 'SHP-OK');
+
+    $this->actingAs(unduhUser())->post(route('omnichannel.orders.shipping-documents'), ['rows' => $rows])
+        ->assertRedirect()->assertSessionHas('error');
+
+    expect(session('error'))->toContain('580009')->not->toContain('SHP-OK')
+        ->and(MarketplaceChannelOrder::query()->whereNotNull('awb_printed_at')->count())->toBe(0);
+});
+
+it('bulk unduh keeps an unmergeable label as a separate pdf in the same zip', function () {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    Http::fake();
+
+    $rows = unduhOrders([['shopee', 'SHP-1'], ['tiktok', '580010'], ['shopee', 'SHP-2']]);
+    $encrypted = file_get_contents(base_path('tests/Fixtures/awb/encrypted.pdf'));
+    seedStoredAwbPdf('shopee', 'SHP-1');
+    seedStoredAwbPdf('tiktok', '580010', $encrypted);
+    seedStoredAwbPdf('shopee', 'SHP-2');
+
+    $response = $this->actingAs(unduhUser())->post(route('omnichannel.orders.shipping-documents'), ['rows' => $rows]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/zip')->assertSessionHas('warning');
+    expect(session('warning'))->toContain('580010');
+
+    $tmp = tempnam(sys_get_temp_dir(), 'pest-awb-zip');
+    file_put_contents($tmp, $response->streamedContent());
+    $zip = new ZipArchive;
+    $zip->open($tmp);
+    expect($zip->numFiles)->toBe(2)
+        ->and(unduhPageTexts((string) $zip->getFromIndex(0)))->toBe(['AWB-SHP-1', 'AWB-SHP-2'])
+        ->and($zip->getFromName('terpisah-580010.pdf'))->toBe($encrypted);
+    $zip->close();
+    @unlink($tmp);
+});
+
+it('bulk unduh still delivers every label when the pdf library is missing on the server', function () {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    Http::fake();
+    app()->bind(OmnichannelAwbPdfMerger::class, fn () => new class extends OmnichannelAwbPdfMerger
+    {
+        protected function pdfLibraryInstalled(): bool
+        {
+            return false;
+        }
+    });
+
+    $rows = unduhOrders([['shopee', 'SHP-1'], ['tiktok', '580011']]);
+    seedStoredAwbPdf('shopee', 'SHP-1');
+    seedStoredAwbPdf('tiktok', '580011');
+
+    $response = $this->actingAs(unduhUser())->post(route('omnichannel.orders.shipping-documents'), ['rows' => $rows]);
+
+    $response->assertOk()->assertHeader('content-type', 'application/zip');
+    expect(session('warning'))->toContain('composer install')->toContain('SHP-1, 580011');
+
+    $tmp = tempnam(sys_get_temp_dir(), 'pest-awb-zip');
+    file_put_contents($tmp, $response->streamedContent());
+    $zip = new ZipArchive;
+    $zip->open($tmp);
+    expect($zip->numFiles)->toBe(2)
+        ->and(unduhPageTexts((string) $zip->getFromName('terpisah-SHP-1.pdf')))->toBe(['AWB-SHP-1'])
+        ->and(unduhPageTexts((string) $zip->getFromName('terpisah-580011.pdf')))->toBe(['TT-580011']);
+    $zip->close();
+    @unlink($tmp);
+});
+
+it('minta awb stores one label per order so a partial unduh prints only the selected orders', function (string $channel) {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    Http::fake();
+
+    $refs = ['70001', '70002', '70003'];
+    $rows = unduhOrders(array_map(fn (string $ref) => [$channel, $ref], $refs));
+
+    // Like the real services: several orders in one call come back as one merged PDF.
+    $download = function ($shop, array $orderRefs): array {
+        $pdf = new ShopeeAwbPortraitPdf('P', 'mm');
+        foreach ($orderRefs as $ref) {
+            $pdf->AddPage('P', [105, 148]);
+            $pdf->SetFont('Helvetica', '', 10);
+            $pdf->Cell(80, 8, 'LABEL-'.$ref);
+        }
+
+        return [$pdf->Output('S')];
+    };
+
+    $downloader = app(OmnichannelBulkAwbPdfDownloader::class);
+    if ($channel === 'shopee') {
+        $service = Mockery::mock(ShopeeShippingDocumentService::class);
+        $service->shouldReceive('downloadPdfBatchesForShop')->andReturnUsing($download);
+        $downloader->prefetchShopeeStorageAfterPrepare($service, 100, $refs);
+    } else {
+        $service = Mockery::mock(TikTokShopShippingDocumentService::class);
+        $service->shouldReceive('downloadPdfBatchesForShop')->andReturnUsing($download);
+        $downloader->prefetchTikTokStorageAfterPrepare($service, 'MOCK_TTS_SHOP_CIPHER', $refs);
+    }
+
+    $response = $this->actingAs(unduhUser())->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => [$rows[2], $rows[0]],
+    ]);
+
+    $response->assertOk();
+    expect(unduhPageTexts(unduhResponsePdfBinary($response)))->toBe(['LABEL-70003', 'LABEL-70001']);
+})->with(['shopee', 'tiktok']);
+
+it('minta awb keeps storing the other labels when one order fails', function () {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    unduhOrders([['tiktok', '70011'], ['tiktok', '70012'], ['tiktok', '70013']]);
+
+    $service = Mockery::mock(TikTokShopShippingDocumentService::class);
+    $service->shouldReceive('downloadPdfBatchesForShop')->andReturnUsing(
+        fn ($shop, array $refs) => $refs === ['70012']
+            ? throw new RuntimeException('label not ready')
+            : [bulkAwbTestPdf('LABEL-'.$refs[0])],
+    );
+    app(OmnichannelBulkAwbPdfDownloader::class)
+        ->prefetchTikTokStorageAfterPrepare($service, 'MOCK_TTS_SHOP_CIPHER', ['70011', '70012', '70013']);
+
+    $storage = app(OmnichannelAwbPdfStorage::class);
+    expect($storage->readStoredIfPresent('tiktok', '70011'))->not->toBeNull()
+        ->and($storage->readStoredIfPresent('tiktok', '70012'))->toBeNull()
+        ->and($storage->readStoredIfPresent('tiktok', '70013'))->not->toBeNull();
 });
