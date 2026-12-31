@@ -35,12 +35,12 @@ class MarketplaceChannelOrderWorkflowResolver
     public function computePatch(MarketplaceChannelOrder $order): array
     {
         $workflow = $this->resolveWorkflowStatus($order);
-        $error = $this->resolveErrorStatus($order, $workflow);
+        $error = $this->resolveError($order, $workflow);
 
         $patch = [
             'workflow_status' => $workflow,
-            'error_status' => $error,
-            'error_message' => $error !== null ? $this->resolveErrorMessage($order, $error) : null,
+            'error_status' => $error['status'] ?? null,
+            'error_message' => $error['message'] ?? null,
         ];
 
         if ($this->opsBucketColumnReady()) {
@@ -202,84 +202,125 @@ class MarketplaceChannelOrderWorkflowResolver
         return true;
     }
 
-    public function resolveErrorStatus(MarketplaceChannelOrder $order, string $workflow): ?string
+    /**
+     * What ops has to fix on this order, or null. Status and message come from the same check, so the chip
+     * and its explanation always belong together. An order with a SELL, or closed with "Tandai selesai",
+     * never has an error; neither has an order that only waits for the cron or for Shopee (FLEXI).
+     *
+     * @return array{status: string, message: string}|null
+     */
+    private function resolveError(MarketplaceChannelOrder $order, string $workflow): ?array
     {
-        if (in_array($workflow, [
+        if ($this->opsBucket->orderOpsManuallyFinished($order)
+            || $this->nativeSellPosted($order)
+            || (bool) ($order->has_sell_invoice ?? false)) {
+            return null;
+        }
+
+        $missingSell = app(MarketplaceOrderMissingSell::class)->reason($order);
+        $kpiError = (bool) ($order->post_sell_kpi_error ?? false);
+        $closed = in_array($workflow, [
             MarketplaceChannelOrderWorkflowStatus::CANCELLED,
             MarketplaceChannelOrderWorkflowStatus::COMPLETED,
-        ], true)) {
+        ], true);
+        if ($closed && $missingSell === null && ! $kpiError) {
             return null;
         }
 
-        if ($this->nativeSellPosted($order)) {
-            return null;
-        }
-
-        if ($this->hasOpenPendingLines($order)) {
-            return MarketplaceChannelOrderWorkflowStatus::ERROR_UNLINKED_ITEM;
+        $pending = $this->openPendingLineSummary($order);
+        if ($pending !== '') {
+            return $this->error(MarketplaceChannelOrderWorkflowStatus::ERROR_UNLINKED_ITEM, $pending);
         }
 
         // Reserve-moves-quantity: the order reserved more than the shelf has (bought 2, 1 left).
-        if ($this->reservationShortSummary($order) !== '') {
-            return MarketplaceChannelOrderWorkflowStatus::ERROR_STOCK_SHORTAGE;
+        $short = $this->reservationShortSummary($order);
+        if ($short !== '') {
+            return $this->error(MarketplaceChannelOrderWorkflowStatus::ERROR_STOCK_SHORTAGE, $short);
         }
 
-        $block = OmnichannelPostSellEligibility::flexiSaleIsWaiting($order->post_sell_block_reason ?? null)
-            ? ''
-            : strtolower(trim((string) ($order->post_sell_block_reason ?? '')));
+        $block = $this->fixableBlockReason($order);
         if ($block !== '') {
-            if (str_contains($block, 'stok') || str_contains($block, 'stock')) {
-                return MarketplaceChannelOrderWorkflowStatus::ERROR_STOCK_SHORTAGE;
-            }
-            if (str_contains($block, 'belum terhubung') || str_contains($block, 'unlinked') || str_contains($block, 'link')) {
-                return MarketplaceChannelOrderWorkflowStatus::ERROR_UNLINKED_ITEM;
-            }
-            if (str_contains($block, 'perkaya') || str_contains($block, 'enrich') || str_contains($block, 'shadow')) {
-                return MarketplaceChannelOrderWorkflowStatus::ERROR_ENRICH_FAILED;
-            }
-            if (str_contains($block, 'awb') || str_contains($block, 'label')) {
-                return MarketplaceChannelOrderWorkflowStatus::ERROR_AWB_FAILED;
-            }
-
-            return MarketplaceChannelOrderWorkflowStatus::ERROR_POST_FAILED;
+            return $this->error($this->errorStatusForBlockReason($block), $block);
         }
 
         if (filled($order->detail_enrich_error ?? null) && blank($order->detail_enriched_at ?? null)) {
-            return MarketplaceChannelOrderWorkflowStatus::ERROR_ENRICH_FAILED;
+            return $this->error(
+                MarketplaceChannelOrderWorkflowStatus::ERROR_ENRICH_FAILED,
+                trim((string) $order->detail_enrich_error),
+            );
         }
 
-        if ((bool) ($order->post_sell_kpi_error ?? false)) {
-            return MarketplaceChannelOrderWorkflowStatus::ERROR_POST_FAILED;
+        if ($missingSell !== null) {
+            return $missingSell;
+        }
+
+        if ($kpiError) {
+            return $this->error(
+                MarketplaceChannelOrderWorkflowStatus::ERROR_POST_FAILED,
+                trim((string) ($order->post_sell_block_reason ?? '')),
+            );
+        }
+
+        if ($this->awbFailureStillOpen($order, $workflow)) {
+            return $this->error(
+                MarketplaceChannelOrderWorkflowStatus::ERROR_AWB_FAILED,
+                trim((string) ($order->error_message ?? '')),
+            );
         }
 
         return null;
     }
 
-    public function resolveErrorMessage(MarketplaceChannelOrder $order, string $errorStatus): string
+    /** @return array{status: string, message: string} */
+    private function error(string $status, string $message): array
     {
-        $label = MarketplaceChannelOrderWorkflowStatus::errorLabel($errorStatus) ?? $errorStatus;
+        $message = $message !== '' ? $message : (string) MarketplaceChannelOrderWorkflowStatus::errorLabel($status);
+
+        return ['status' => $status, 'message' => mb_substr($message, 0, 255)];
+    }
+
+    /**
+     * The stored block reason, without the ones that say "not yet" instead of what to fix: FLEXI waiting,
+     * and the shipped gate, which {@see MarketplaceOrderMissingSell} explains per order.
+     */
+    private function fixableBlockReason(MarketplaceChannelOrder $order): string
+    {
         $block = trim((string) ($order->post_sell_block_reason ?? ''));
-        if ($block !== '') {
-            return mb_substr($block, 0, 255);
+
+        return OmnichannelPostSellEligibility::flexiSaleIsWaiting($block) || in_array($block, [
+            OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE,
+            OmnichannelPostSellEligibility::REJECT_CANCELLED_AFTER_SHIPPED,
+        ], true) ? '' : $block;
+    }
+
+    private function errorStatusForBlockReason(string $block): string
+    {
+        $block = strtolower($block);
+        if (str_contains($block, 'stok') || str_contains($block, 'stock')) {
+            return MarketplaceChannelOrderWorkflowStatus::ERROR_STOCK_SHORTAGE;
+        }
+        if (str_contains($block, 'belum terhubung') || str_contains($block, 'unlinked') || str_contains($block, 'link')) {
+            return MarketplaceChannelOrderWorkflowStatus::ERROR_UNLINKED_ITEM;
+        }
+        if (str_contains($block, 'perkaya') || str_contains($block, 'enrich') || str_contains($block, 'shadow')) {
+            return MarketplaceChannelOrderWorkflowStatus::ERROR_ENRICH_FAILED;
+        }
+        if (str_contains($block, 'awb') || str_contains($block, 'label')) {
+            return MarketplaceChannelOrderWorkflowStatus::ERROR_AWB_FAILED;
         }
 
-        if ($errorStatus === MarketplaceChannelOrderWorkflowStatus::ERROR_STOCK_SHORTAGE) {
-            $short = $this->reservationShortSummary($order);
-            if ($short !== '') {
-                return mb_substr($short, 0, 255);
-            }
-        }
+        return MarketplaceChannelOrderWorkflowStatus::ERROR_POST_FAILED;
+    }
 
-        if ($errorStatus === MarketplaceChannelOrderWorkflowStatus::ERROR_UNLINKED_ITEM) {
-            $pending = $this->openPendingLineSummary($order);
-            if ($pending !== '') {
-                return mb_substr($pending, 0, 255);
-            }
-        }
-
-        $enrich = trim((string) ($order->detail_enrich_error ?? ''));
-
-        return mb_substr($enrich !== '' ? $enrich : $label, 0, 255);
+    /**
+     * A failed Minta / Unduh stays listed until the AWB succeeds ({@see MarketplaceChannelOrderAwbErrorState})
+     * or the order moves on. Its block reason is gone after any later save, so error_status itself is the record.
+     */
+    private function awbFailureStillOpen(MarketplaceChannelOrder $order, string $workflow): bool
+    {
+        return (string) ($order->error_status ?? '') === MarketplaceChannelOrderWorkflowStatus::ERROR_AWB_FAILED
+            && $workflow === MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS
+            && $order->awb_printed_at === null;
     }
 
     /**
@@ -483,19 +524,6 @@ class MarketplaceChannelOrderWorkflowResolver
         $upper = MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($order->order_status);
 
         return $upper === 'UNPAID';
-    }
-
-    private function hasOpenPendingLines(MarketplaceChannelOrder $order): bool
-    {
-        if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
-            return false;
-        }
-
-        return MarketplaceOnOrderPendingLine::query()
-            ->where('channel', (string) $order->channel)
-            ->where('order_ref', (string) $order->order_ref)
-            ->whereNull('resolved_at')
-            ->exists();
     }
 
     private function marketplaceAwbScanColumnReady(): bool

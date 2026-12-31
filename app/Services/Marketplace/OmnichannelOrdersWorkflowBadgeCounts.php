@@ -9,11 +9,11 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Indexed COUNT for Siap Proses and Request Batal badge pills only.
+ * Numbers on the Siap Proses, Request Batal and Error pills.
  */
 class OmnichannelOrdersWorkflowBadgeCounts
 {
-    private const CACHE_PREFIX = 'omnichannel.workflow_badges.v1.';
+    private const CACHE_PREFIX = 'omnichannel.workflow_badges.v2.';
 
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
@@ -21,7 +21,8 @@ class OmnichannelOrdersWorkflowBadgeCounts
     ) {}
 
     /**
-     * Cached Siap Proses / Request Batal badge SUM for the orders index shell.
+     * Cached badge SUM for the orders index shell. Counts what a click on the pill lists: the pill keeps the
+     * dates the user picked, but not the 7 days "Semua" applies by itself.
      *
      * @param  array<string, mixed>  $filters
      * @return array<string, int>
@@ -31,6 +32,10 @@ class OmnichannelOrdersWorkflowBadgeCounts
         ?User $viewer,
         MarketplaceWebhookInboxQuery $inboxQuery,
     ): array {
+        if (! ($filters['date_range_explicit'] ?? false)) {
+            $filters['date_from'] = $filters['date_to'] = null;
+        }
+
         $ttl = max(15, (int) config('marketplace.dashboard_cache.workflow_badge_ttl_seconds', 60));
         $cacheKey = self::CACHE_PREFIX.$this->indexBadgeFingerprint($filters, $viewer);
 
@@ -62,6 +67,8 @@ class OmnichannelOrdersWorkflowBadgeCounts
             'tracking' => (string) ($filters['tracking'] ?? ''),
             'shipping_agent' => (string) ($filters['shipping_agent'] ?? ''),
             'awb_state' => (string) ($filters['awb_state'] ?? ''),
+            'date_from' => (string) ($filters['date_from'] ?? ''),
+            'date_to' => (string) ($filters['date_to'] ?? ''),
             'warehouse_acl' => $warehouseAcl,
         ], JSON_THROW_ON_ERROR));
     }
@@ -70,7 +77,8 @@ class OmnichannelOrdersWorkflowBadgeCounts
      * @return array{
      *     ready_to_process: int,
      *     request_cancel: int,
-     * } keys are {@see MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS} and ::REQUEST_CANCEL
+     *     error: int,
+     * } keys are {@see MarketplaceChannelOrderOpsBucket::workflowBadgeCountKey()}
      */
     public function countBadges(Builder $baseQuery, string $channelFilter = 'all'): array
     {
@@ -94,6 +102,7 @@ class OmnichannelOrdersWorkflowBadgeCounts
         return [
             MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS => 0,
             MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL => 0,
+            MarketplaceChannelOrderOpsBucket::BUCKET_ERROR => 0,
         ];
     }
 
@@ -118,11 +127,14 @@ class OmnichannelOrdersWorkflowBadgeCounts
             $parts[] = "SUM(CASE WHEN {$col} = '{$cancel}' THEN 1 ELSE 0 END) AS {$aliasCancel}";
         }
 
+        $parts[] = 'SUM(CASE WHEN '.$this->opsBucket->errorTabPredicateSql().' THEN 1 ELSE 0 END) AS `'.MarketplaceChannelOrderOpsBucket::BUCKET_ERROR.'`';
+
         $row = $baseQuery->selectRaw(implode(', ', $parts))->toBase()->first();
 
         return [
             $aliasReady => (int) ($row?->{$aliasReady} ?? 0),
             $aliasCancel => (int) ($row?->{$aliasCancel} ?? 0),
+            MarketplaceChannelOrderOpsBucket::BUCKET_ERROR => (int) ($row?->{MarketplaceChannelOrderOpsBucket::BUCKET_ERROR} ?? 0),
         ];
     }
 
@@ -147,11 +159,14 @@ class OmnichannelOrdersWorkflowBadgeCounts
             $parts[] = "SUM(CASE WHEN {$col} = '{$cancel}' THEN 1 ELSE 0 END) AS {$aliasCancel}";
         }
 
+        $parts[] = 'SUM(CASE WHEN '.$this->opsBucket->errorTabPredicateSql().' THEN 1 ELSE 0 END) AS `'.MarketplaceChannelOrderOpsBucket::BUCKET_ERROR.'`';
+
         $row = $baseQuery->selectRaw(implode(', ', $parts))->toBase()->first();
 
         return [
             $aliasReady => (int) ($row?->{$aliasReady} ?? 0),
             $aliasCancel => (int) ($row?->{$aliasCancel} ?? 0),
+            MarketplaceChannelOrderOpsBucket::BUCKET_ERROR => (int) ($row?->{MarketplaceChannelOrderOpsBucket::BUCKET_ERROR} ?? 0),
         ];
     }
 
@@ -163,6 +178,7 @@ class OmnichannelOrdersWorkflowBadgeCounts
         $pairs = [
             MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
             MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL => MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL,
+            MarketplaceChannelOrderOpsBucket::BUCKET_ERROR => MarketplaceChannelOrderOpsBucket::BUCKET_ERROR,
         ];
 
         $counts = $this->emptyCounts();

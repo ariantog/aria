@@ -9,6 +9,7 @@ use App\Models\MarketplaceWarehouseSync;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\WarehouseItem;
+use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus;
 use App\Services\Marketplace\MarketplaceOnOrderLedgerSync;
 use App\Services\Marketplace\MarketplaceOnOrderQtyMover;
 use App\Services\Marketplace\OmnichannelOnOrderQtyConversionService;
@@ -223,7 +224,9 @@ it('a cancel after shipping without a scan keeps the units until sell and verify
         ->and(app(OmnichannelReturnVerifySellBackfill::class)->ensureSellExists($order))
         ->toBe(OmnichannelReturnVerifySellBackfill::SELL_FIRST_MESSAGE)
         ->and(app(OmnichannelPostSellEligibility::class)->rejectReason($order->fresh()))
-        ->toBe(OmnichannelPostSellEligibility::REJECT_CANCELLED_AFTER_SHIPPED);
+        ->toBe(OmnichannelPostSellEligibility::REJECT_CANCELLED_AFTER_SHIPPED)
+        ->and($order->fresh()->error_status)->toBe(MarketplaceChannelOrderWorkflowStatus::ERROR_SELL_MISSING)
+        ->and($order->fresh()->error_message)->toBe(OmnichannelPostSellEligibility::REJECT_CANCELLED_AFTER_SHIPPED);
 
     // Not the cron (it never entered Siap Kirim), but the button on the order page.
     app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false);
@@ -237,6 +240,7 @@ it('a cancel after shipping without a scan keeps the units until sell and verify
         ->assertSessionHas('success');
 
     expect(shippedStock())->toBe([8.0, 0.0, 8.0])
+        ->and($order->fresh()->error_status)->toBeNull()
         ->and(app(OmnichannelReturnVerifySellBackfill::class)->ensureSellExists($order))->toBeNull();
 });
 
@@ -306,6 +310,31 @@ it('finds orders from the conversion log and corrects them in the gudang of the 
         ->and(shippedStock()[0])->toBe(10.0)
         ->and((float) WarehouseItem::query()->where('warehouse_id', $locked->id)->value('quantity'))->toBe(0.0)
         ->and(app(MarketplaceOnOrderQtyMover::class)->movedSum((int) $locked->id, (int) $this->item->id))->toBe(1.0);
+});
+
+it('corrects a cancelled order only when it is named, with the SKU from the conversion log', function () {
+    // As on the server: a TikTok order without stored item lines, converted, shipped, then cancelled.
+    $order = shippedOrder('LEFTH', reserve: false, arrivedAt: now()->subDays(2));
+    MarketplaceOrderShadow::query()->where('external_order_sn', 'LEFTH')->delete();
+    MarketplaceOnOrderReservation::withoutEvents(fn () => MarketplaceOnOrderReservation::query()->create([
+        'channel' => 'tiktok', 'order_ref' => 'LEFTH', 'warehouse_id' => $this->warehouse->id, 'item_id' => $this->item->id, 'qty' => 2,
+    ]));
+    app(OmnichannelOnOrderQtyConversionService::class)->convert(cleanStale: true);
+    MarketplaceOnOrderReservation::query()->sole()->delete();
+    shippedEvent('LEFTH', 'IN_TRANSIT');
+    MarketplaceChannelOrder::withoutEvents(fn () => $order->fresh()->forceFill(['order_status' => 'CANCEL'])->save());
+    expect(shippedStock()[0])->toBe(10.0);
+
+    $this->artisan('omnichannel:on-order-qty-reclaim', ['--execute' => true])
+        ->expectsOutputToContain('Diambil lagi dari qty: 0 order, 0 unit · kurang stok: 0 unit · perlu dicek sendiri: 1')
+        ->expectsOutputToContain('SHIPPED-SKU x2')
+        ->assertSuccessful();
+    expect(shippedStock()[0])->toBe(10.0);
+
+    $this->artisan('omnichannel:on-order-qty-reclaim', ['--execute' => true, '--order' => ['LEFTH']])
+        ->expectsOutputToContain('Diambil lagi dari qty: 1 order, 2 unit')
+        ->assertSuccessful();
+    expect(shippedStock()[0])->toBe(8.0);
 });
 
 it('asks for --since when the server has no trace of when the rule started', function () {

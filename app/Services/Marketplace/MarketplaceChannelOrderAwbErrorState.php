@@ -93,6 +93,8 @@ class MarketplaceChannelOrderAwbErrorState
                     $order->post_sell_block_reason = null;
                 }
             }
+            $order->error_status = null;
+            $order->error_message = null;
             $this->workflowResolver->refreshOrder($order);
         }
     }

@@ -48,6 +48,15 @@ final class MarketplaceChannelOrderWorkflowStatus
 
     public const ERROR_POST_FAILED = 'post_failed';
 
+    /** Shipped at the marketplace, no SELL, nothing posts it by itself ({@see MarketplaceOrderMissingSell}). */
+    public const ERROR_NOT_SCANNED = 'not_scanned';
+
+    public const ERROR_NOT_DOWNLOADED = 'not_downloaded';
+
+    public const ERROR_TOO_OLD = 'too_old';
+
+    public const ERROR_SELL_MISSING = 'sell_missing';
+
     public static function label(string $workflowStatus): string
     {
         return match ($workflowStatus) {
@@ -70,6 +79,10 @@ final class MarketplaceChannelOrderWorkflowStatus
             self::ERROR_ENRICH_FAILED => 'Enrich gagal',
             self::ERROR_AWB_FAILED => 'Gagal AWB',
             self::ERROR_POST_FAILED => 'Gagal post',
+            self::ERROR_NOT_SCANNED => 'Belum scan',
+            self::ERROR_NOT_DOWNLOADED => 'Belum unduh AWB',
+            self::ERROR_TOO_OLD => 'Lewat '.(int) config('marketplace.post_sell.max_age_days', 30).' hari',
+            self::ERROR_SELL_MISSING => 'Belum ada SELL',
             default => null,
         };
     }

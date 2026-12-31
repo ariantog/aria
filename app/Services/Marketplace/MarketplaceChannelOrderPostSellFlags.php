@@ -83,21 +83,19 @@ class MarketplaceChannelOrderPostSellFlags
             'has_sell_invoice' => $hasSellInvoice,
         ];
 
-        $kpiFlags = [];
         if ($this->kpiColumnsReady()) {
             $nativePosted = $this->sellPostOrderFilter->orderMatchesNativePosted($order);
-            $kpiFlags = $this->computeKpiFlags(
+            $flags = array_merge($flags, $this->computeKpiFlags(
                 $postSellShipped,
                 $order,
                 $hasSellInvoice,
                 $nativePosted,
                 $this->jubelioBlocksNativeForOrder($order),
-            );
-            $flags = array_merge($flags, $kpiFlags);
+            ));
         }
 
         if ($this->workflowResolver->columnsReady()) {
-            $probe = $this->orderWithComputedKpiFlags($order, $kpiFlags);
+            $probe = $this->orderWithComputedFlags($order, $flags);
             $workflowPatch = $this->workflowResolver->computePatch($probe);
             $flags['workflow_status'] = $workflowPatch['workflow_status'];
             $flags['error_status'] = $workflowPatch['error_status'];
@@ -136,20 +134,18 @@ class MarketplaceChannelOrderPostSellFlags
             'has_sell_invoice' => $hasSellInvoice,
         ];
 
-        $kpiFlags = [];
         if ($this->kpiColumnsReady()) {
-            $kpiFlags = $this->computeKpiFlags(
+            $flags = array_merge($flags, $this->computeKpiFlags(
                 $postSellShipped,
                 $order,
                 $hasSellInvoice,
                 $nativeMarketplacePosted,
                 $jubelioBlocksNative,
-            );
-            $flags = array_merge($flags, $kpiFlags);
+            ));
         }
 
         if ($this->workflowResolver->columnsReady()) {
-            $probe = $this->orderWithComputedKpiFlags($order, $kpiFlags);
+            $probe = $this->orderWithComputedFlags($order, $flags);
             $workflowPatch = $this->workflowResolver->computePatch($probe);
             $flags['workflow_status'] = $workflowPatch['workflow_status'];
             $flags['error_status'] = $workflowPatch['error_status'];
@@ -165,18 +161,14 @@ class MarketplaceChannelOrderPostSellFlags
     }
 
     /**
-     * @param  array<string, mixed>  $kpiFlags
+     * @param  array<string, mixed>  $flags
      */
-    private function orderWithComputedKpiFlags(MarketplaceChannelOrder $order, array $kpiFlags): MarketplaceChannelOrder
+    private function orderWithComputedFlags(MarketplaceChannelOrder $order, array $flags): MarketplaceChannelOrder
     {
-        if ($kpiFlags === []) {
-            return $order;
-        }
-
         $probe = clone $order;
-        foreach (['native_marketplace_posted', 'post_sell_kpi_eligible', 'post_sell_kpi_error', 'post_sell_block_reason'] as $key) {
-            if (array_key_exists($key, $kpiFlags)) {
-                $probe->setAttribute($key, $kpiFlags[$key]);
+        foreach (['has_sell_invoice', 'native_marketplace_posted', 'post_sell_kpi_eligible', 'post_sell_kpi_error', 'post_sell_block_reason'] as $key) {
+            if (array_key_exists($key, $flags)) {
+                $probe->setAttribute($key, $flags[$key]);
             }
         }
 
@@ -466,6 +458,12 @@ class MarketplaceChannelOrderPostSellFlags
                         }
                         if ($this->opsBucketColumnReady()) {
                             $patch['ops_bucket_code'] = $next['ops_bucket_code'] ?? null;
+                        }
+                        // A SELL typed in by hand must also take the order out of the Error tab.
+                        if ($this->workflowResolver->columnsReady()) {
+                            $patch['workflow_status'] = $next['workflow_status'];
+                            $patch['error_status'] = $next['error_status'];
+                            $patch['error_message'] = $next['error_message'];
                         }
 
                         MarketplaceChannelOrder::query()->whereKey($order->id)->update($patch);

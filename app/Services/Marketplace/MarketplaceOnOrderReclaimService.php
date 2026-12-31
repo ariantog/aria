@@ -47,11 +47,11 @@ class MarketplaceOnOrderReclaimService
      * What `omnichannel:on-order-qty-convert --execute` wrote down: units it took out of quantity per
      * order, and the leftover rows it deleted with the units those rows still held.
      *
-     * @return array{started_at: ?Carbon, units_by_order: array<string, float>, stale_rows: int, stale_units: float}
+     * @return array{started_at: ?Carbon, units_by_order: array<string, float>, items_by_order: array<string, array<int, array{sku: string, qty: float}>>, stale_rows: int, stale_units: float}
      */
     public function conversionLog(): array
     {
-        $log = ['started_at' => null, 'units_by_order' => [], 'stale_rows' => 0, 'stale_units' => 0.0];
+        $log = ['started_at' => null, 'units_by_order' => [], 'items_by_order' => [], 'stale_rows' => 0, 'stale_units' => 0.0];
         $disk = Storage::disk('local');
 
         foreach ($disk->files(OmnichannelOnOrderQtyConversionService::LOG_DIR) as $path) {
@@ -79,6 +79,11 @@ class MarketplaceOnOrderReclaimService
                 } elseif ((float) ($row['units'] ?? 0) > MarketplaceOnOrderQtyMover::EPSILON) {
                     $key = $this->orderKey((string) $row['channel'], (string) $row['order_ref']);
                     $log['units_by_order'][$key] = ($log['units_by_order'][$key] ?? 0.0) + (float) $row['units'];
+                    // The reserved qty, not added up: a second run logs the same reservation again.
+                    $log['items_by_order'][$key][(int) $row['item_id']] = [
+                        'sku' => (string) $row['sku'],
+                        'qty' => (float) $row['reserved_qty'],
+                    ];
                 }
             }
         }
@@ -117,7 +122,8 @@ class MarketplaceOnOrderReclaimService
      */
     public function plan(Carbon $since, array $orderRefs = []): array
     {
-        $converted = $this->conversionLog()['units_by_order'];
+        $log = $this->conversionLog();
+        $converted = $log['units_by_order'];
         $convertedRefs = array_map(static fn (string $key): string => explode('|', $key, 2)[1], array_keys($converted));
         $shelf = [];
         $plan = [];
@@ -136,9 +142,9 @@ class MarketplaceOnOrderReclaimService
                     ->whereColumn('r.channel', 'marketplace_channel_orders.channel')
                     ->whereColumn('r.order_ref', 'marketplace_channel_orders.order_ref');
             })
-            ->chunkById(200, function ($orders) use ($since, $converted, &$shelf, &$plan): void {
+            ->chunkById(200, function ($orders) use ($since, $log, $orderRefs, &$shelf, &$plan): void {
                 foreach ($orders as $order) {
-                    $row = $this->planOrder($order, $since, $converted, $shelf);
+                    $row = $this->planOrder($order, $since, $log, in_array((string) $order->order_ref, $orderRefs, true), $shelf);
                     if ($row !== null) {
                         $plan[] = $row;
                     }
@@ -149,20 +155,22 @@ class MarketplaceOnOrderReclaimService
     }
 
     /**
-     * @param  array<string, float>  $converted
+     * @param  array<string, mixed>  $log  {@see conversionLog()}
+     * @param  bool  $named  The user asked for this order by number
      * @param  array<string, float>  $shelf  Simulated quantity per gudang + item, shared by all planned orders
      * @return array{order: MarketplaceChannelOrder, proof: ?string, skip: ?string, lines: list<array{item_id: int, sku: string, qty: float, would_take: float}>}|null Null: this order cannot have been hit
      */
-    private function planOrder(MarketplaceChannelOrder $order, Carbon $since, array $converted, array &$shelf): ?array
+    private function planOrder(MarketplaceChannelOrder $order, Carbon $since, array $log, bool $named, array &$shelf): ?array
     {
+        $cancelled = $this->sellEligibility->orderIsCancelled($order);
         // FLEXI never reserves; an order with a SELL is done; a cancel before shipping gave back correctly.
         if ($this->flexiSellWarehouseResolver->flexiShopIdForOrder($order) > 0
             || $this->sellPostGuard->nativeAlreadyPosted($order)
-            || ($this->sellEligibility->orderIsCancelled($order) && ! $this->cancelRelease->shouldSkipCancelRelease($order))) {
+            || ($cancelled && ! $this->cancelRelease->shouldSkipCancelRelease($order))) {
             return null;
         }
 
-        $row = ['order' => $order, 'proof' => $this->proof($order, $since, $converted), 'skip' => null, 'lines' => []];
+        $row = ['order' => $order, 'proof' => $this->proof($order, $since, $log['units_by_order']), 'skip' => null, 'lines' => []];
         $warehouseId = (int) ($order->aria_warehouse_id ?? 0);
         if ($row['proof'] === null) {
             $row['skip'] = 'Tidak ada bukti unitnya pernah diambil dari qty';
@@ -177,7 +185,20 @@ class MarketplaceOnOrderReclaimService
             return $row;
         }
 
-        foreach ($this->reservableQtyByItem($order) as $itemId => $line) {
+        // TikTok pushes carry no item lines, but the conversion wrote down what the order had reserved.
+        $items = $this->reservableQtyByItem($order)
+            ?: ($log['items_by_order'][$this->orderKey((string) $order->channel, (string) $order->order_ref)] ?? []);
+        if ($cancelled && ! $named) {
+            // Aria can only tell that the marketplace called it shipped, not that the parcel is really gone.
+            $row['skip'] = 'Order batal: pastikan paketnya memang sudah keluar gudang, lalu jalankan dengan --order='.$order->order_ref;
+            foreach ($items as $itemId => $line) {
+                $row['lines'][] = ['item_id' => $itemId, 'sku' => $line['sku'], 'qty' => $line['qty'], 'would_take' => 0.0];
+            }
+
+            return $row;
+        }
+
+        foreach ($items as $itemId => $line) {
             $key = $warehouseId.':'.$itemId;
             $shelf[$key] ??= max(0.0, (float) WarehouseItem::query()
                 ->where('warehouse_id', $warehouseId)

@@ -90,7 +90,7 @@ class MarketplaceOnOrderQtyMover
 
     /**
      * A reservation that could not take all its units marks the order "Stok kurang" on the order
-     * list ({@see MarketplaceChannelOrderWorkflowResolver::resolveErrorStatus()}).
+     * list ({@see MarketplaceChannelOrderWorkflowResolver::computePatch()}).
      */
     private function refreshOrderShortFlag(MarketplaceOnOrderReservation $reservation): void
     {

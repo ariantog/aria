@@ -70,6 +70,7 @@ class MarketplaceChannelOrderOpsBucket
 
     /** @var array<string, list<string>> */
     private const SHOPEE_STATUSES = [
+        self::BUCKET_UNPAID => ['UNPAID'],
         self::BUCKET_UNPROCESSED => ['PROCESSED'],
         self::BUCKET_READY_TO_SHIP => ['READY_TO_SHIP', 'RETRY_SHIP'],
         self::BUCKET_IN_TRANSIT => ['SHIPPED', 'TO_CONFIRM_RECEIVE'],
@@ -80,6 +81,7 @@ class MarketplaceChannelOrderOpsBucket
 
     /** @var array<string, list<string>> */
     private const TIKTOK_STATUSES = [
+        self::BUCKET_UNPAID => ['UNPAID'],
         self::BUCKET_UNPROCESSED => ['AWAITING_SHIPMENT'],
         self::BUCKET_READY_TO_SHIP => ['AWAITING_COLLECTION'],
         self::BUCKET_IN_TRANSIT => ['PARTIALLY_SHIPPING', 'IN_TRANSIT', 'DELIVERED'],
@@ -343,11 +345,7 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         if ($opsBucket === self::BUCKET_ERROR) {
-            if ($this->errorStatusColumnAvailable()) {
-                $query->whereNotNull('error_status');
-            } else {
-                $query->whereRaw('1 = 0');
-            }
+            $query->whereRaw($this->errorTabPredicateSql());
 
             return;
         }
@@ -464,6 +462,7 @@ class MarketplaceChannelOrderOpsBucket
         return match ($opsBucket) {
             self::BUCKET_UNPROCESSED => MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS,
             self::BUCKET_REQUEST_CANCEL => MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL,
+            self::BUCKET_ERROR => self::BUCKET_ERROR,
             default => null,
         };
     }
@@ -749,6 +748,9 @@ class MarketplaceChannelOrderOpsBucket
         };
         $statuses = $this->statusesForBucket($statusKey, $opsBucket);
         if ($statuses === []) {
+            // No status of this channel belongs to the tab: list nothing. Adding no clause listed every order.
+            $outer->whereRaw('1 = 0', [], $boolean === 'orWhere' ? 'or' : 'and');
+
             return;
         }
 
@@ -937,7 +939,7 @@ class MarketplaceChannelOrderOpsBucket
             }
 
             if ($bucket === self::BUCKET_ERROR) {
-                $parts[] = 'COUNT(CASE WHEN error_status IS NOT NULL THEN 1 END) AS `'.self::BUCKET_ERROR.'`';
+                $parts[] = 'COUNT(CASE WHEN '.$this->errorTabPredicateSql().' THEN 1 END) AS `'.self::BUCKET_ERROR.'`';
 
                 continue;
             }
@@ -989,11 +991,7 @@ class MarketplaceChannelOrderOpsBucket
             }
 
             if ($bucket === self::BUCKET_ERROR) {
-                if ($this->errorStatusColumnAvailable()) {
-                    $parts[] = 'COUNT(CASE WHEN error_status IS NOT NULL THEN 1 END) AS `'.self::BUCKET_ERROR.'`';
-                } else {
-                    $parts[] = '0 AS `'.self::BUCKET_ERROR.'`';
-                }
+                $parts[] = 'COUNT(CASE WHEN '.$this->errorTabPredicateSql().' THEN 1 END) AS `'.self::BUCKET_ERROR.'`';
 
                 continue;
             }
@@ -1055,6 +1053,14 @@ class MarketplaceChannelOrderOpsBucket
         return $this->usesWorkflowStatusColumn();
     }
 
+    /** The Error tab: its list and its number both use this, so they cannot disagree. */
+    public function errorTabPredicateSql(): string
+    {
+        return $this->errorStatusColumnAvailable()
+            ? 'error_status IS NOT NULL'.$this->opsManualFinishExcludeSqlSuffix()
+            : '1 = 0';
+    }
+
     private function errorStatusColumnAvailable(): bool
     {
         return Schema::hasTable('marketplace_channel_orders')
@@ -1066,12 +1072,6 @@ class MarketplaceChannelOrderOpsBucket
      */
     private function applyWorkflowStatusFilter(Builder $query, string $opsBucket): void
     {
-        if ($opsBucket === self::BUCKET_ERROR) {
-            $query->whereNotNull('error_status');
-
-            return;
-        }
-
         $workflow = app(MarketplaceChannelOrderWorkflowResolver::class)->workflowFromOpsBucket($opsBucket);
         if ($workflow !== null) {
             $query->where(MarketplaceChannelOrder::COL_WORKFLOW_STATUS, $workflow);

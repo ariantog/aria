@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Services\Marketplace\MarketplaceOrderErrorSweep;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelFlexiSellWarehouseResolver;
@@ -187,6 +188,11 @@ class OmnichannelPostShippedOrdersCommand extends Command
         }
 
         $this->recordTick($cronRun, 'sell', 'success', null, $stats, $sellEligibility, $reconciled, $modeDetail, $channel);
+
+        if ($runMode === 'cron' && ! $effectiveDryRun) {
+            $sweep = app(MarketplaceOrderErrorSweep::class)->tick();
+            $this->line("Tab Error: {$sweep['checked']} order dicek, {$sweep['changed']} diperbarui.");
+        }
 
         return self::SUCCESS;
     }
