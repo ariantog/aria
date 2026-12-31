@@ -170,6 +170,19 @@ Authoritative helper: `Transaction::signedAmount($type, $amount)` in `app/Models
 - **Balance bugs:** fix running-balance recalculation, observer/job ordering, or back-dated row
   updates — **not** the sign convention. Delete reverts whatever was posted from `total`.
 
+### Do NOT break the Shopee fulfilment gudang lock
+
+An order's gudang (`marketplace_channel_orders.aria_warehouse_id`) is locked after the first
+authoritative Shopee pickup map (`fulfilment_warehouse_frozen_at`). Minta AWB, AWB enrich, later
+webhooks, page refresh and the post-sell warehouse refresher must **not** move it. Fixes: PRs #1534,
+#1538, #1546 (after #1539 was reverted) and #1561. Only `MarketplaceChannelOrderWarehousePersist` may
+write `aria_warehouse_id` / `fulfilment_warehouse_frozen_at`. The on_order reservation (and, with
+"reserve moves quantity", `warehouse_item.quantity`) **follows** the order's gudang and never the other
+way round: no reserve / webhook path may move or duplicate a reservation into another gudang
+(`MarketplaceOnOrderReservationWarehouseMove`). Regression tests:
+`MarketplaceChannelOrderWarehousePersistTest`, `MarketplaceOnOrderMovesQtyWarehouseChangeTest`,
+`ShopeeShippingDocumentServiceTest`. Details: `doc/omnichannel.md` ("Freeze fulfilment gudang").
+
 ### Do NOT delete or rebuild `warehouse_item` stock
 
 Per-warehouse quantities live in **`warehouse_item`** and change **only through completed transaction

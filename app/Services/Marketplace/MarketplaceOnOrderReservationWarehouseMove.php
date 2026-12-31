@@ -2,6 +2,7 @@
 
 namespace App\Services\Marketplace;
 
+use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 
 /**
@@ -12,10 +13,24 @@ use App\Models\MarketplaceOnOrderReservation;
 class MarketplaceOnOrderReservationWarehouseMove
 {
     /**
+     * The gudang a reserve call must use: the order's own (locked) gudang when it is mapped, else the
+     * one the caller resolved from the payload. Reservations follow the order — PRs #1534, #1538, #1546, #1561.
+     */
+    public function reserveWarehouseId(string $channel, string $orderRef, int $callerWarehouseId): int
+    {
+        $orderWarehouseId = (int) (MarketplaceChannelOrder::query()
+            ->where('channel', $channel)
+            ->where('order_ref', $orderRef)
+            ->value('aria_warehouse_id') ?? 0);
+
+        return $orderWarehouseId > 0 ? $orderWarehouseId : $callerWarehouseId;
+    }
+
+    /**
      * Re-point the order's reservation for this item to $warehouseId when it sits in another gudang.
      * The model events give moved units back to the old gudang and take them from the new one.
      *
-     * @return list<array{warehouse_id: int, item_id: int}>|null Pairs to sync, or null when there was nothing to move
+     * @return list<array{warehouse_id: int, item_id: int}>|null Pairs to sync (empty: reserved elsewhere and left there), or null when the order has no reservation for the item yet
      */
     public function moveFromOtherWarehouse(string $channel, string $orderRef, int $warehouseId, int $itemId): ?array
     {
@@ -33,6 +48,17 @@ class MarketplaceOnOrderReservationWarehouseMove
 
         if ($elsewhere === null) {
             return null;
+        }
+
+        // The order's own gudang is the truth (pickup realign keeps the reservation there). A caller
+        // that names a different gudang — e.g. a late webhook still carrying the old pickup — must
+        // neither pull the reservation back nor add a second row.
+        $orderWarehouseId = (int) (MarketplaceChannelOrder::query()
+            ->where('channel', $channel)
+            ->where('order_ref', $orderRef)
+            ->value('aria_warehouse_id') ?? 0);
+        if ($orderWarehouseId > 0 && $orderWarehouseId !== $warehouseId) {
+            return [];
         }
 
         $fromWarehouseId = (int) $elsewhere->warehouse_id;

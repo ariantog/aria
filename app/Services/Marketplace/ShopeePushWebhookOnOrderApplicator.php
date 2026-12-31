@@ -204,6 +204,10 @@ class ShopeePushWebhookOnOrderApplicator
             return $newItemIds;
         }
 
+        // Reserve in the order's own (locked) gudang, whatever gudang this payload names.
+        $warehouseId = app(MarketplaceOnOrderReservationWarehouseMove::class)
+            ->reserveWarehouseId($channel, $orderRef, $warehouseId);
+
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
             $shopRef = MarketplaceChannelOrder::query()
                 ->where('channel', $channel)

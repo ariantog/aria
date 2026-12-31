@@ -529,7 +529,7 @@ it('moves the reservation instead of adding a second one when the order changed 
         'order_ref' => $orderRef,
         'shop_ref' => '9001',
         'order_status' => 'AWAITING_SHIPMENT',
-        'aria_warehouse_id' => $warehouseB->id,
+        'aria_warehouse_id' => $warehouseA->id,
         'last_event_at' => now(),
         'first_received_at' => now(),
     ]);
@@ -537,7 +537,8 @@ it('moves the reservation instead of adding a second one when the order changed 
     $applicator = app(TikTokShopWebhookOnOrderApplicator::class);
     $line = [['item_id' => $item->id, 'sku' => $item->code, 'qty' => 2]];
     $applicator->applyLines(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $orderRef, $warehouseA->id, $line);
-    // Same order arrives again, now mapped to gudang B.
+    // The order itself is re-mapped to gudang B, then arrives again.
+    MarketplaceChannelOrder::query()->where('order_ref', $orderRef)->update(['aria_warehouse_id' => $warehouseB->id]);
     $applicator->applyLines(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $orderRef, $warehouseB->id, $line);
 
     $rows = MarketplaceOnOrderReservation::query()->where('order_ref', $orderRef)->get();

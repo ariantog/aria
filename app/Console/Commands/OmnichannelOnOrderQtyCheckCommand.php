@@ -78,6 +78,7 @@ class OmnichannelOnOrderQtyCheckCommand extends Command
             'stale_sell_posted', 'stale_cancelled' => 'reservasi sisa → omnichannel:on-order-qty-convert --execute --clean-stale',
             'moved_more_than_reserved' => sprintf('qty_moved %s > reservasi %s', $p['qty_moved'] ?? '?', $p['qty'] ?? '?'),
             'moved_more_than_on_order' => sprintf('Σ qty_moved %s > on_order %s', $p['moved_sum'] ?? '?', $p['on_order'] ?? '?'),
+            'reservation_not_in_order_warehouse' => sprintf('reservasi di gudang #%s, order di gudang #%s → omnichannel:reconcile-on-order --backfill-reservations --execute', $p['warehouse_id'] ?? '?', $p['order_warehouse_id'] ?? '?'),
             'negative_quantity' => 'quantity '.($p['quantity'] ?? '?'),
             default => (string) ($p['detail'] ?? ''),
         };

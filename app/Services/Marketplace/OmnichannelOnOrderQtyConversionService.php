@@ -350,6 +350,34 @@ class OmnichannelOnOrderQtyConversionService
             }
         }
 
+        // 1b. A reservation sits in the gudang of its order (the order's gudang is locked; the
+        // reservation follows it). Rows of already posted orders are reported as leftovers above.
+        $misplaced = DB::table('marketplace_on_order_reservations as r')
+            ->join('marketplace_channel_orders as o', function ($join): void {
+                $join->on('o.channel', '=', 'r.channel')->on('o.order_ref', '=', 'r.order_ref');
+            })
+            ->where('o.aria_warehouse_id', '>', 0)
+            ->whereColumn('o.aria_warehouse_id', '!=', 'r.warehouse_id')
+            ->where(function ($q): void {
+                $q->whereNull('o.posted_transaction_id')->orWhere('o.posted_transaction_id', '<=', 0);
+            })
+            ->when($warehouseId !== null, fn ($q) => $q->where('r.warehouse_id', $warehouseId))
+            ->when($itemId !== null, fn ($q) => $q->where('r.item_id', $itemId))
+            ->get(['r.id', 'r.channel', 'r.order_ref', 'r.warehouse_id', 'r.item_id', 'r.qty', 'r.qty_moved', 'o.aria_warehouse_id']);
+        foreach ($misplaced as $row) {
+            $problems[] = [
+                'type' => 'reservation_not_in_order_warehouse',
+                'reservation_id' => (int) $row->id,
+                'channel' => (string) $row->channel,
+                'order_ref' => (string) $row->order_ref,
+                'warehouse_id' => (int) $row->warehouse_id,
+                'order_warehouse_id' => (int) $row->aria_warehouse_id,
+                'item_id' => (int) $row->item_id,
+                'qty' => (float) $row->qty,
+                'qty_moved' => (float) $row->qty_moved,
+            ];
+        }
+
         // 2. Per gudang + item: on_order equals the active ledger (existing drift report).
         if ($this->reconcile->ready()) {
             foreach ($this->reconcile->buildDriftRows($warehouseId, $itemId) as $drift) {

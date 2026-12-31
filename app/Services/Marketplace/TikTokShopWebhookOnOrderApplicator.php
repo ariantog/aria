@@ -241,6 +241,10 @@ class TikTokShopWebhookOnOrderApplicator
             return $newItemIds;
         }
 
+        // Reserve in the order's own (locked) gudang, whatever gudang this payload names.
+        $warehouseId = app(MarketplaceOnOrderReservationWarehouseMove::class)
+            ->reserveWarehouseId($channel, $orderRef, $warehouseId);
+
         DB::transaction(function () use ($channel, $orderRef, $warehouseId, $lines, &$newItemIds): void {
             $pairsToSync = [];
             $incomingQtyByItemId = [];
