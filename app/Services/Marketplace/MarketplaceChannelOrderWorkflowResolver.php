@@ -44,7 +44,11 @@ class MarketplaceChannelOrderWorkflowResolver
         ];
 
         if ($this->opsBucketColumnReady()) {
-            $patch['ops_bucket_code'] = $this->opsBucket->resolveOpsBucketCodeForOrder($order);
+            // TikTok / Tokopedia have no status for a buyer cancel request, so the tab follows the workflow.
+            $patch['ops_bucket_code'] = $workflow === MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL
+                && ! $this->opsBucket->orderOpsManuallyFinished($order)
+                ? MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL
+                : $this->opsBucket->resolveOpsBucketCodeForOrder($order);
         }
 
         return $patch;
@@ -122,6 +126,12 @@ class MarketplaceChannelOrderWorkflowResolver
         }
 
         if ($this->nativeSellPosted($order)) {
+            // A scanned parcel has its SELL within minutes and may still be on the shelf: the buyer's cancel
+            // request then still needs an answer.
+            if ($this->buyerCancelEvaluator->requestOpenBeforeShipping($order)) {
+                return MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL;
+            }
+
             return $this->workflowAfterNativeSellPosted($order);
         }
 

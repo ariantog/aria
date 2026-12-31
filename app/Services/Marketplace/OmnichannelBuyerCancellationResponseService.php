@@ -27,8 +27,9 @@ class OmnichannelBuyerCancellationResponseService
 
     public function qualifies(MarketplaceChannelOrder $order): bool
     {
+        // With a posted SELL the request still needs an answer while the parcel waits for the courier.
         if ((int) ($order->posted_transaction_id ?? 0) > 0) {
-            return false;
+            return $this->buyerCancelEvaluator->requestOpenBeforeShipping($order);
         }
 
         return $this->buyerCancelEvaluator->cancelInProgressNonTerminal($order);
@@ -157,7 +158,8 @@ class OmnichannelBuyerCancellationResponseService
             throw new \InvalidArgumentException('Shop cipher TikTok tidak ditemukan untuk order ini.');
         }
 
-        $cancellationId = $this->tikTokShop->extractActiveCancellationId($detail, $orderRef);
+        $cancellationId = $this->tikTokShop->extractActiveCancellationId($detail, $orderRef)
+            ?? $this->buyerCancelReconcile->tiktokCancelIdFromWebhooks($orderRef);
         if ($cancellationId === null || $cancellationId === '') {
             throw new \InvalidArgumentException('Tidak ada cancellation_id aktif pada order TikTok.');
         }

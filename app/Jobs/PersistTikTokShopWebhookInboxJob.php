@@ -6,6 +6,7 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\TikTokShopWebhookInbox;
 use App\Services\Marketplace\MarketplaceTikTokCommercePlatformEnricher;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelBuyerCancelMarketplaceReconcile;
 use App\Services\Marketplace\TikTokShopWebhookOnOrderApplicator;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -28,8 +29,7 @@ class PersistTikTokShopWebhookInboxJob implements ShouldQueue
     public function handle(
         MarketplaceWebhookRecorder $unifiedRecorder,
         TikTokShopWebhookOnOrderApplicator $onOrderApplicator,
-    ): void
-    {
+    ): void {
         if (! config('tiktok_shop.webhook.store_inbox', true)) {
             return;
         }
@@ -47,7 +47,7 @@ class PersistTikTokShopWebhookInboxJob implements ShouldQueue
         $rawJson = json_encode($this->payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '';
 
         if ($notificationId === '') {
-            $notificationId = 'body:'. substr(hash('sha256', $rawJson), 0, 32);
+            $notificationId = 'body:'.substr(hash('sha256', $rawJson), 0, 32);
             Log::warning('TikTok Shop webhook missing tts_notification_id — using body hash inbox key', [
                 'tts_notification_id' => $notificationId,
             ]);
@@ -75,6 +75,13 @@ class PersistTikTokShopWebhookInboxJob implements ShouldQueue
             $unifiedRecorder->recordTikTok($this->payload, $this->signatureOk);
 
             $onOrderApplicator->applyFromWebhook($this->payload);
+
+            // A buyer cancel request changes no order status, so only this webhook tells Aria about it.
+            if ($eventType === OmnichannelBuyerCancelMarketplaceReconcile::TIKTOK_CANCELLATION_WEBHOOK_TYPE
+                && filled($orderId)) {
+                app(OmnichannelBuyerCancelMarketplaceReconcile::class)
+                    ->syncTikTokRequestFromCancellationWebhook($orderId);
+            }
 
             if (filled($orderId)) {
                 $this->dispatchCommercePlatformEnrichIfNeeded($orderId);

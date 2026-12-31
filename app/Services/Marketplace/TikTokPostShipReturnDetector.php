@@ -305,7 +305,7 @@ class TikTokPostShipReturnDetector
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>|null
      */
-    private function extractOrderDetailFromPayload(array $payload): ?array
+    public function extractOrderDetailFromPayload(array $payload): ?array
     {
         $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
 
