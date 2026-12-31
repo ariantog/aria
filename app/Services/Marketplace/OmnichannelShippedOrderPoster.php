@@ -37,6 +37,7 @@ class OmnichannelShippedOrderPoster
         private OmnichannelPostSellPlatformTotalResolver $platformTotalResolver,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
         private OmnichannelPostSellShopeeWarehouseRefresher $shopeeWarehouseRefresher,
+        private ShopeeFlexiEscrowSellPoster $flexiEscrowSellPoster,
     ) {}
 
     /**
@@ -189,6 +190,13 @@ class OmnichannelShippedOrderPoster
             && $this->eligibility->passesReadyToShipInstantManualOverride($order)) {
             $reject = null;
         }
+        $flexiShopId = $this->flexiSellWarehouseResolver->flexiShopIdForOrder($order);
+        if ($flexiShopId > 0 && $reject === null) {
+            $reject = $this->eligibility->flexiSaleReason($order);
+        }
+        if ($reject === OmnichannelPostSellEligibility::FLEXI_WAIT_ESCROW && ! $dryRun) {
+            return $this->postFlexiOrder($order, $flexiShopId);
+        }
         if ($reject !== null) {
             if ($reject === 'Transaction sudah ada.') {
                 $existingInvoice = $this->sellPostGuard->resolveExistingSellInvoice($order)
@@ -318,6 +326,31 @@ class OmnichannelShippedOrderPoster
     }
 
     /**
+     * This class writes the marketplace's own amount as rupiah, which is ringgit for a FLEXI order.
+     *
+     * @return array{posted: bool, skipped: bool, dry_run: bool, error: ?string}
+     */
+    private function postFlexiOrder(MarketplaceChannelOrder $order, int $flexiShopId): array
+    {
+        $result = $this->flexiEscrowSellPoster->postIfEligible($flexiShopId, trim((string) $order->order_ref));
+        if ($result['posted']) {
+            return ['posted' => true, 'skipped' => false, 'dry_run' => false, 'error' => null];
+        }
+
+        // A row flagged "eligible" under the old rules would otherwise stay in the candidate list.
+        app(OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($order->fresh() ?? $order);
+
+        $error = $result['error'] ?? null;
+
+        return [
+            'posted' => false,
+            'skipped' => $error === null || $result['waiting'],
+            'dry_run' => false,
+            'error' => $error ?? $result['skip_reason'] ?? OmnichannelPostSellEligibility::FLEXI_WAIT_ESCROW,
+        ];
+    }
+
+    /**
      * Maintainer dry-run: same gates as {@see postOrder()} without posting or reconcile side effects.
      */
     public function diagnosePrimarySkipReason(MarketplaceChannelOrder $order): string
@@ -337,6 +370,11 @@ class OmnichannelShippedOrderPoster
                 $q->where('channel', strtolower($channelFilter));
             })
             ->whereIn('channel', $this->eligibility->allowedChannels())
+            ->when($orderRef === null || $orderRef === '', function (Builder $q) {
+                // FLEXI orders have their own pass: {@see ShopeeFlexiEscrowSellBatchService}.
+                $flexiShopRefs = $this->flexiSellWarehouseResolver->flexiShopRefs();
+                $q->where(fn (Builder $shop) => $shop->whereNull('shop_ref')->orWhereNotIn('shop_ref', $flexiShopRefs));
+            })
             ->when($orderRef !== null && $orderRef !== '', function (Builder $q) use ($orderRef) {
                 $q->where('order_ref', trim($orderRef));
             });

@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\Http;
 
 beforeEach(function () {
     config([
-        'marketplace.flexi.auto_post_escrow_sell' => true,
+        'marketplace.post_sell.enabled' => true,
         'services.shopee_admin.partner_id' => '2053195',
         'services.shopee_admin.partner_key' => 'test-admin-partner-key',
         'services.shopee_admin.base_url' => 'https://partner.shopeemobile.com',

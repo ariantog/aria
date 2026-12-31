@@ -2,13 +2,17 @@
 
 namespace App\Console\Commands;
 
+use App\Models\MarketplaceChannelOrder;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelFlexiSellWarehouseResolver;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
-use App\Services\Marketplace\OmnichannelPostShippedCronRunService;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
+use App\Services\Marketplace\OmnichannelPostShippedCronRunService;
 use App\Services\Marketplace\OmnichannelReturnOrderPoster;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
+use App\Services\Marketplace\ShopeeFlexiEscrowSellBatchService;
 use Illuminate\Console\Command;
 
 class OmnichannelPostShippedOrdersCommand extends Command
@@ -18,6 +22,11 @@ class OmnichannelPostShippedOrdersCommand extends Command
 
     /** Internal only — max rows processed in one cron tick to avoid runaway loops on repeated skips. */
     private const CRON_PROCESSED_SAFETY_CAP = 50;
+
+    /** FLEXI orders asked at Shopee per tick: several API calls each, so also bounded in time. */
+    private const CRON_FLEXI_CHECKS = 5;
+
+    private const CRON_FLEXI_SECONDS = 20;
 
     protected $signature = 'omnichannel:post-shipped-orders
                             {--channel= : Limit to one channel (shopee|tiktok)}
@@ -39,6 +48,7 @@ class OmnichannelPostShippedOrdersCommand extends Command
         OmnichannelPostReturnEligibility $returnEligibility,
         MarketplaceSellPostGuard $sellPostGuard,
         OmnichannelPostShippedCronRunService $cronRun,
+        ShopeeFlexiEscrowSellBatchService $flexiBatch,
     ): int {
         $this->tickStartedAt = microtime(true);
 
@@ -46,7 +56,7 @@ class OmnichannelPostShippedOrdersCommand extends Command
             return $this->runReturns($returnPoster, $returnEligibility, $cronRun);
         }
 
-        return $this->runSell($sellPoster, $sellEligibility, $sellPostGuard, $cronRun);
+        return $this->runSell($sellPoster, $sellEligibility, $sellPostGuard, $cronRun, $flexiBatch);
     }
 
     private function runSell(
@@ -54,6 +64,7 @@ class OmnichannelPostShippedOrdersCommand extends Command
         OmnichannelPostSellEligibility $sellEligibility,
         MarketplaceSellPostGuard $sellPostGuard,
         OmnichannelPostShippedCronRunService $cronRun,
+        ShopeeFlexiEscrowSellBatchService $flexiBatch,
     ): int {
         $enabled = $sellEligibility->masterEnabled();
         $dryRun = (bool) $this->option('dry-run');
@@ -143,6 +154,10 @@ class OmnichannelPostShippedOrdersCommand extends Command
 
         $stats = $sellPoster->runUntilDrained($channel, $batchSize, $maxPerRun, $dryRun, $orderRef, $targetPosts);
 
+        if (! $effectiveDryRun && ($channel === null || $channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE)) {
+            $stats = $this->runFlexi($flexiBatch, $sellPoster, $stats, $orderRef);
+        }
+
         if ($stats['posted'] > 0) {
             app(OmnichannelPostSellStatsStore::class)->queueDebouncedFullRefresh();
         }
@@ -174,6 +189,56 @@ class OmnichannelPostShippedOrdersCommand extends Command
         $this->recordTick($cronRun, 'sell', 'success', null, $stats, $sellEligibility, $reconciled, $modeDetail, $channel);
 
         return self::SUCCESS;
+    }
+
+    /**
+     * FLEXI orders are not in the native candidate list: their SELL waits for Shopee's rupiah escrow amount.
+     *
+     * @param  array<string, mixed>  $stats
+     * @return array<string, mixed>
+     */
+    private function runFlexi(
+        ShopeeFlexiEscrowSellBatchService $flexiBatch,
+        OmnichannelShippedOrderPoster $sellPoster,
+        array $stats,
+        ?string $orderRef,
+    ): array {
+        if ($orderRef !== null) {
+            $order = $stats['processed'] === 0
+                ? MarketplaceChannelOrder::query()
+                    ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                    ->where('order_ref', $orderRef)
+                    ->first()
+                : null;
+            if ($order === null || app(OmnichannelFlexiSellWarehouseResolver::class)->flexiShopIdForOrder($order) <= 0) {
+                return $stats;
+            }
+
+            $result = $sellPoster->postOrder($order);
+            $stats['processed']++;
+            $stats[$result['posted'] ? 'posted' : 'skipped']++;
+            if ($result['error'] !== null) {
+                $stats['skip_reasons'][$result['error']] = 1;
+            }
+
+            return $stats;
+        }
+
+        $flexi = $flexiBatch->run(null, self::CRON_FLEXI_CHECKS, self::CRON_FLEXI_SECONDS);
+        if ($flexi['candidates'] > 0) {
+            $this->line(sprintf(
+                'FLEXI (escrow rupiah): %d order COMPLETED tanpa SELL, dicek=%d, diposting=%d, menunggu=%d, error=%d',
+                $flexi['candidates'],
+                $flexi['processed'],
+                $flexi['posted'],
+                $flexi['waiting'],
+                $flexi['errors'],
+            ));
+        }
+        $stats['posted'] += $flexi['posted'];
+        $stats['errors'] = array_merge($stats['errors'], $flexi['error_samples']);
+
+        return $stats;
     }
 
     private function runReturns(
@@ -233,9 +298,9 @@ class OmnichannelPostShippedOrdersCommand extends Command
         return self::SUCCESS;
     }
 
-  /**
-   * @param  array<string, mixed>  $stats
-   */
+    /**
+     * @param  array<string, mixed>  $stats
+     */
     private function recordTick(
         OmnichannelPostShippedCronRunService $cronRun,
         string $path,

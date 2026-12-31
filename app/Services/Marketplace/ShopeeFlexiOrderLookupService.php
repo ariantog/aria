@@ -295,12 +295,7 @@ class ShopeeFlexiOrderLookupService
         }
 
         if (! $this->amountResolver->amountsUsableForSellPrefill($amounts)) {
-            $source = (string) ($amounts['price_source'] ?? '');
-            if ($source === ShopeeFlexiOrderAmountResolver::PRICE_SOURCE_CATALOG) {
-                return 'Escrow IDR/kurs tidak ditemukan — SELL tidak tersedia (coba shop primary + ref MY-{ordersn}, atau tunggu exchange_rate).';
-            }
-
-            return 'Nominal escrow tidak cukup untuk prefill SELL — periksa get_escrow_detail.';
+            return OmnichannelPostSellEligibility::FLEXI_WAIT_ESCROW;
         }
 
         $staging = $this->stagingWarehouse->resolveWarehouse();

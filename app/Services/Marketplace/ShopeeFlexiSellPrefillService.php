@@ -4,10 +4,9 @@ namespace App\Services\Marketplace;
 
 use App\Models\Addrbook;
 use App\Models\Item;
-use App\Models\Jubeliosync;
+use App\Models\MarketplaceChannelOrder;
 use App\Services\Jubelio\JubelioSellInvoiceGuard;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Build session prefill for manual FLEXI sell (form entry, not auto-post).
@@ -25,10 +24,13 @@ class ShopeeFlexiSellPrefillService
         private ShopeeFlexiStagingWarehouse $stagingWarehouse,
         private ShopeeFlexiIndonesiaCompletedGate $indonesiaCompletedGate,
         private ShopeeFlexiIndonesiaDomesticCompletedAt $domesticCompletedAt,
+        private OmnichannelMarketplaceCustomerResolver $customerResolver,
     ) {}
 
     /**
-     * @return array{success: bool, message: string, prefill?: array<string, mixed>}
+     * waiting = nothing to fix, only not ready at Shopee yet (order not completed, no rupiah escrow).
+     *
+     * @return array{success: bool, message: string, waiting?: bool, prefill?: array<string, mixed>}
      */
     public function build(int $shopId, string $orderSn): array
     {
@@ -39,7 +41,7 @@ class ShopeeFlexiSellPrefillService
 
         $indonesiaBlock = $this->indonesiaCompletedGate->skipReason($orderSn);
         if ($indonesiaBlock !== null) {
-            return ['success' => false, 'message' => $indonesiaBlock];
+            return $this->waiting($indonesiaBlock);
         }
 
         $invoice = $this->invoicePrefix->invoiceForOrderSn($shopId, $orderSn);
@@ -73,10 +75,7 @@ class ShopeeFlexiSellPrefillService
 
         $orderStatus = (string) ($orderRow['order_status'] ?? '');
         if (! $this->orderLookup->orderStatusAllowsManualSell($orderStatus)) {
-            return [
-                'success' => false,
-                'message' => 'Order belum COMPLETED — Buat Transaksi Manual ditahan (status: '.($orderStatus !== '' ? $orderStatus : '—').').',
-            ];
+            return $this->waiting('Order belum COMPLETED — Buat Transaksi Manual ditahan (status: '.($orderStatus !== '' ? $orderStatus : '—').').');
         }
 
         $pushData = [
@@ -86,23 +85,33 @@ class ShopeeFlexiSellPrefillService
             'order_detail' => $orderRow,
         ];
 
-        $warehouseId = $this->warehouseResolver->ariaWarehouseIdForIngest($shopId, $pushData, $orderRow);
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('order_ref', $orderSn)
+            ->first();
+        // The order's own gudang is locked after the first pickup map; ask Shopee only when it has none.
+        $warehouseId = (int) ($order->aria_warehouse_id ?? 0);
+        if ($warehouseId <= 0) {
+            $warehouseId = $this->warehouseResolver->ariaWarehouseIdForIngest($shopId, $pushData, $orderRow);
+        }
         if ($warehouseId <= 0) {
             return ['success' => false, 'message' => 'Gudang Aria tidak ter-resolve — cek Warehouse Map (product_location_id / pickup).'];
         }
 
-        $customerId = $this->resolveCustomerId($warehouseId);
+        $customerId = $order !== null
+            ? $this->customerResolver->customerIdForFlexiOrder($order, $shopId, $warehouseId)
+            : $this->customerResolver->flexiJubelioCustomerId($warehouseId);
         if ($customerId <= 0) {
             return ['success' => false, 'message' => 'Customer channel tidak ditemukan — mapping jubeliosyncs untuk gudang ini butuh customer_id.'];
         }
 
         $amounts = $this->amountResolver->resolve($shopId, $orderSn, $orderRow);
         if (! ($amounts['escrow_loaded'] ?? false)) {
-            return ['success' => false, 'message' => 'Escrow belum dimuat dari Shopee (get_escrow_detail).'];
+            return $this->waiting('Escrow belum dimuat dari Shopee (get_escrow_detail).');
         }
 
         if (! $this->amountResolver->amountsUsableForSellPrefill($amounts)) {
-            return ['success' => false, 'message' => 'Nominal escrow tidak cukup untuk prefill SELL — periksa exchange_rate / get_escrow_detail.'];
+            return $this->waiting(OmnichannelPostSellEligibility::FLEXI_WAIT_ESCROW);
         }
 
         $matched = $this->itemMatcher->matchLines($amounts['lines']);
@@ -147,30 +156,12 @@ class ShopeeFlexiSellPrefillService
         ];
     }
 
-    private function resolveCustomerId(int $warehouseId): int
+    /**
+     * @return array{success: false, waiting: true, message: string}
+     */
+    private function waiting(string $message): array
     {
-        if (! Schema::hasTable('jubeliosyncs')) {
-            return 0;
-        }
-
-        $sync = Jubeliosync::query()
-            ->where('warehouse_id', $warehouseId)
-            ->where('customer_id', '>', 0)
-            ->whereMappedJubelioLocation()
-            ->orderBy('id')
-            ->first();
-
-        if ($sync !== null) {
-            return (int) $sync->customer_id;
-        }
-
-        $fallback = Jubeliosync::query()
-            ->where('warehouse_id', $warehouseId)
-            ->where('customer_id', '>', 0)
-            ->orderBy('id')
-            ->first();
-
-        return $fallback !== null ? (int) $fallback->customer_id : 0;
+        return ['success' => false, 'waiting' => true, 'message' => $message];
     }
 
     /**

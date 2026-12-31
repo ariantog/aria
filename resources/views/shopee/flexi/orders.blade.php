@@ -168,7 +168,6 @@ $loadDetailChecked = (bool) old('load_detail', $loadDetail ?? false);
                 @php
                     $priceSource = $result['amount_resolution']['price_source'] ?? null;
                     $priceSourceLabel = match ($priceSource) {
-                        'escrow_fx' => 'Harga prefill: kurs escrow Shopee (IDR)',
                         'escrow_idr' => 'Harga prefill: penghasilan IDR dari escrow (tanpa kurs)',
                         'catalog_fallback' => 'Harga prefill: katalog Aria (escrow IDR/kurs tidak ditemukan)',
                         'shopee_idr' => 'Harga prefill: nominal Shopee (IDR)',

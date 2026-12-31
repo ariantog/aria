@@ -777,6 +777,11 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             @elseif($sellState === 'eligible')
                             <span class="inline-flex rounded-full bg-green-50 px-1.5 py-0.5 text-[10px] font-semibold text-green-800"
                                   data-testid="omnichannel-order-sell-state-eligible-{{ $row->id }}">Eligible</span>
+                            @elseif($sellState === 'waiting')
+                            <span class="inline-flex rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900"
+                                  data-testid="omnichannel-order-sell-state-waiting-{{ $row->id }}">Menunggu</span>
+                            <span class="mt-0.5 block max-w-[14rem] text-[10px] leading-snug text-sky-900"
+                                  data-testid="omnichannel-order-sell-waiting-reason-{{ $row->id }}">{{ $sellReject }}</span>
                             @elseif($sellState === 'blocked')
                             <span class="inline-flex rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900"
                                   data-testid="omnichannel-order-sell-state-blocked-{{ $row->id }}"

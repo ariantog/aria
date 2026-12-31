@@ -38,7 +38,9 @@ class OmnichannelReturnVerifySellBackfill
         }
 
         if (! $this->mayBackfillSell($order)) {
-            return 'Invoice jual tidak ditemukan.';
+            $reason = $this->sellEligibility->rejectReason($order);
+
+            return OmnichannelPostSellEligibility::flexiSaleIsWaiting($reason) ? $reason : 'Invoice jual tidak ditemukan.';
         }
 
         $result = $this->sellPoster->postOrder($order, false, true);

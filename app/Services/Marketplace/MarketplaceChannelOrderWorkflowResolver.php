@@ -224,7 +224,9 @@ class MarketplaceChannelOrderWorkflowResolver
             return MarketplaceChannelOrderWorkflowStatus::ERROR_STOCK_SHORTAGE;
         }
 
-        $block = strtolower(trim((string) ($order->post_sell_block_reason ?? '')));
+        $block = OmnichannelPostSellEligibility::flexiSaleIsWaiting($order->post_sell_block_reason ?? null)
+            ? ''
+            : strtolower(trim((string) ($order->post_sell_block_reason ?? '')));
         if ($block !== '') {
             if (str_contains($block, 'stok') || str_contains($block, 'stock')) {
                 return MarketplaceChannelOrderWorkflowStatus::ERROR_STOCK_SHORTAGE;

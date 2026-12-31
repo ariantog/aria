@@ -270,7 +270,7 @@ class ScheduledTaskSeeder extends Seeder
                 'name' => 'Shopee FLEXI post escrow sells',
                 'frequency' => 'hourly',
                 'active' => false,
-                'description' => 'Batch scan marketplace_channel_orders for FLEXI shops at COMPLETED and post staging SELL when escrow settled. Requires SHOPEE_FLEXI_AUTO_POST_ESCROW_SELL=true; command no-ops when false.',
+                'description' => 'Optional extra pass: post the staging SELL of COMPLETED FLEXI orders once Shopee gives the rupiah escrow amount. omnichannel:post-shipped-orders already does this every run; both need OMNICHANNEL_POST_SELLS=true.',
             ]
         );
 

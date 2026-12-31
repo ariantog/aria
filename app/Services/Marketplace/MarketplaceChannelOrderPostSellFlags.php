@@ -18,6 +18,8 @@ class MarketplaceChannelOrderPostSellFlags
         private MarketplaceSellPostGuard $sellPostGuard,
         private OmnichannelPostSellBlockEvaluator $blockEvaluator,
         private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
+        private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
+        private OmnichannelPostSellEligibility $eligibility,
     ) {}
 
     public function columnsReady(): bool
@@ -229,6 +231,13 @@ class MarketplaceChannelOrderPostSellFlags
             return $this->kpiNeutral();
         }
 
+        if (! $nativeMarketplacePosted && ! $hasSellInvoice) {
+            $flexiFlags = $this->flexiKpiFlags($order);
+            if ($flexiFlags !== null) {
+                return $flexiFlags;
+            }
+        }
+
         if (! $postSellShipped) {
             return $this->kpiNeutral();
         }
@@ -262,11 +271,40 @@ class MarketplaceChannelOrderPostSellFlags
         }
 
         $blockReason = $this->blockEvaluator->primaryBlockReason($order);
+        if (OmnichannelPostSellEligibility::flexiSaleIsWaiting($blockReason)) {
+            return $this->kpiWaiting($blockReason);
+        }
         if ($blockReason !== null) {
             return $this->kpiBlocked($blockReason);
         }
 
         return $this->kpiEligible();
+    }
+
+    /**
+     * FLEXI rows do not follow the Siap Kirim / 30-day scope: waiting for Shopee is not an error, and a MOVE
+     * that Minta AWB could not post is one, also before the parcel ships.
+     *
+     * @return array<string, mixed>|null null = not a FLEXI row
+     */
+    private function flexiKpiFlags(MarketplaceChannelOrder $order): ?array
+    {
+        if (! $this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
+            return null;
+        }
+
+        $reason = $this->blockEvaluator->primaryBlockReason($order);
+        if ($this->eligibility->orderIsCancelled($order) || in_array($reason, [
+            null,
+            OmnichannelPostSellEligibility::REJECT_FLEXI_MOVED_BACK,
+            OmnichannelPostSellEligibility::REJECT_FLEXI_OLD_WITHOUT_MOVE,
+        ], true)) {
+            return $this->kpiNeutral();
+        }
+
+        return OmnichannelPostSellEligibility::flexiSaleIsWaiting($reason)
+            ? $this->kpiWaiting($reason)
+            : $this->kpiBlocked($reason);
     }
 
     /**
@@ -308,6 +346,17 @@ class MarketplaceChannelOrderPostSellFlags
         ];
         if ($this->blockReasonColumnReady()) {
             $flags['post_sell_block_reason'] = null;
+        }
+
+        return $flags;
+    }
+
+    /** Keeps the reason for the order page without counting the order as an error. */
+    private function kpiWaiting(string $reason): array
+    {
+        $flags = $this->kpiNeutral();
+        if ($this->blockReasonColumnReady()) {
+            $flags['post_sell_block_reason'] = $reason;
         }
 
         return $flags;

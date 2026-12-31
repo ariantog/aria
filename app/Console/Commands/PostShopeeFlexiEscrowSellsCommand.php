@@ -12,15 +12,14 @@ class PostShopeeFlexiEscrowSellsCommand extends Command
                             {--shop-id= : Hanya shop FLEXI tertentu}
                             {--order-ref= : Satu order_sn saja}';
 
-    protected $description = 'Post SELL dari gudang staging FLEXI setelah COMPLETED + escrow (butuh SHOPEE_FLEXI_AUTO_POST_ESCROW_SELL=true).';
+    protected $description = 'Post SELL dari gudang staging FLEXI untuk order COMPLETED yang nominal rupiah (escrow) sudah ada di Shopee.';
 
     public function handle(
         ShopeeFlexiEscrowSellPoster $poster,
         ShopeeFlexiEscrowSellBatchService $batch,
-    ): int
-    {
+    ): int {
         if (! $poster->enabled()) {
-            $this->comment('SHOPEE_FLEXI_AUTO_POST_ESCROW_SELL=false — tidak ada yang dijalankan.');
+            $this->comment('OMNICHANNEL_POST_SELLS=false — tidak ada yang dijalankan.');
 
             return self::SUCCESS;
         }
@@ -47,10 +46,11 @@ class PostShopeeFlexiEscrowSellsCommand extends Command
         $summary = $batch->run($onlyShopId > 0 ? $onlyShopId : null);
 
         $this->info(sprintf(
-            'Batch FLEXI escrow SELL: candidates=%d processed=%d posted=%d skipped=%d errors=%d',
+            'Batch FLEXI escrow SELL: candidates=%d processed=%d posted=%d waiting=%d skipped=%d errors=%d',
             $summary['candidates'],
             $summary['processed'],
             $summary['posted'],
+            $summary['waiting'],
             $summary['skipped'],
             $summary['errors'],
         ));

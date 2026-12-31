@@ -107,6 +107,11 @@ class OmnichannelChannelOrderManualSellPrefillService
      */
     public function build(MarketplaceChannelOrder $order): array
     {
+        if ($this->flexiSellWarehouseResolver->flexiShopIdForOrder($order) > 0) {
+            // This prefill takes the marketplace's own amount, which is ringgit for a FLEXI order.
+            return ['success' => false, 'message' => 'Order FLEXI: pakai Buat Transaksi Manual (FLEXI), nominalnya dari escrow rupiah.'];
+        }
+
         $invoice = $this->sellEligibility->resolveInvoice($order);
         if ($invoice === '') {
             return ['success' => false, 'message' => 'Invoice jual kosong.'];

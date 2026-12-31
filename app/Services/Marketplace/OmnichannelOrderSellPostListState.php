@@ -20,6 +20,9 @@ class OmnichannelOrderSellPostListState
 
     public const STATE_BLOCKED = 'blocked';
 
+    /** FLEXI sale that waits for Shopee (order completed, rupiah escrow): nothing for ops to fix. */
+    public const STATE_WAITING = 'waiting';
+
     public function __construct(
         private OmnichannelPostSellEligibility $eligibility,
         private MarketplaceSellPostGuard $sellPostGuard,
@@ -97,12 +100,14 @@ class OmnichannelOrderSellPostListState
             $blockReason = $this->blockEvaluator->primaryBlockReason($order);
             if ($blockReason === null) {
                 $state = self::STATE_ELIGIBLE;
+            } elseif (OmnichannelPostSellEligibility::flexiSaleIsWaiting($blockReason)) {
+                $state = self::STATE_WAITING;
             } else {
                 $state = self::STATE_BLOCKED;
             }
         }
 
-        $rejectReason = $state === self::STATE_BLOCKED
+        $rejectReason = in_array($state, [self::STATE_BLOCKED, self::STATE_WAITING], true)
             ? ($blockReason ?? $this->eligibility->rejectReason($order))
             : null;
 

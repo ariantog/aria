@@ -3,6 +3,9 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceWebhookEvent;
+use App\Models\ShopeeFlexiShop;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * FLEXI export shops SELL from gudang staging (after MOVE), not pickup / online aria_warehouse_id.
@@ -28,6 +31,49 @@ class OmnichannelFlexiSellWarehouseResolver
         $shopId = (int) trim((string) ($shopRef ?? ''));
 
         return $shopId > 0 && $this->invoicePrefix->isFlexiExportShop($shopId);
+    }
+
+    /**
+     * FLEXI shop the order was sold in, also when the row now carries the Indonesian shop: both shops can
+     * push the same order_sn and the unified row keeps the shop of the last push.
+     */
+    public function flexiShopIdForOrder(MarketplaceChannelOrder $order): int
+    {
+        if ($this->isFlexiExportOrder($order)) {
+            return (int) $order->shop_ref;
+        }
+
+        $orderRef = trim((string) $order->order_ref);
+        if ($orderRef === '' || strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            return 0;
+        }
+
+        $shopRefs = $this->flexiShopRefs();
+        if ($shopRefs === [] || ! Schema::hasTable('marketplace_webhook_events')) {
+            return 0;
+        }
+
+        return (int) MarketplaceWebhookEvent::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+            ->where('order_ref', $orderRef)
+            ->whereIn('shop_ref', $shopRefs)
+            ->value('shop_ref');
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function flexiShopRefs(): array
+    {
+        if (! Schema::hasTable('shopee_flexi_shops')) {
+            return [];
+        }
+
+        return ShopeeFlexiShop::query()
+            ->where('shop_id', '>', 0)
+            ->pluck('shop_id')
+            ->map(static fn ($id): string => (string) (int) $id)
+            ->all();
     }
 
     /**

@@ -7,8 +7,8 @@ use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\ShopeeFlexiEscrowSellPoster;
 use Illuminate\Support\Facades\Schema;
 
-it('no-ops batch when SHOPEE_FLEXI_AUTO_POST_ESCROW_SELL is false', function () {
-    config(['marketplace.flexi.auto_post_escrow_sell' => false]);
+it('no-ops batch when OMNICHANNEL_POST_SELLS is false', function () {
+    config(['marketplace.post_sell.enabled' => false]);
 
     ShopeeFlexiShop::query()->create([
         'shop_id' => 9999,
@@ -34,7 +34,7 @@ it('no-ops batch when SHOPEE_FLEXI_AUTO_POST_ESCROW_SELL is false', function () 
 
     $this->artisan('shopee:flexi-post-escrow-sells')
         ->assertSuccessful()
-        ->expectsOutputToContain('SHOPEE_FLEXI_AUTO_POST_ESCROW_SELL=false');
+        ->expectsOutputToContain('OMNICHANNEL_POST_SELLS=false');
 });
 
 it('batch scans completed flexi shadow row and calls escrow sell poster', function () {
@@ -42,7 +42,7 @@ it('batch scans completed flexi shadow row and calls escrow sell poster', functi
         $this->markTestSkipped('required tables missing');
     }
 
-    config(['marketplace.flexi.auto_post_escrow_sell' => true]);
+    config(['marketplace.post_sell.enabled' => true]);
 
     ShopeeFlexiShop::query()->create([
         'shop_id' => 8888,

@@ -184,14 +184,9 @@
     <ul>
         <li>Detail order menampilkan <strong>Mata uang Shopee</strong> (mis. MYR) dan total asli marketplace.</li>
         <li><strong>Buat Transaksi Manual</strong> di halaman FLEXI hanya aktif setelah detail dimuat dan gate internal terpenuhi (termasuk status <span class="mono">COMPLETED</span> + data escrow jika dipersyaratkan — lihat pesan blokir <span class="mono">manual_sell_block</span> di UI).</li>
-        <li>Prefill harga SELL memakai <span class="mono">ShopeeFlexiOrderAmountResolver</span>:
-            <ul>
-                <li><strong>escrow_fx</strong> — penghasilan dikonversi ke IDR dari escrow Shopee (setelah pembayaran diterima di escrow API).</li>
-                <li><strong>escrow_idr</strong> — nominal IDR langsung dari escrow.</li>
-                <li><strong>catalog_fallback</strong> — harga katalog Aria jika escrow/kurs tidak tersedia (banner peringatan di UI).</li>
-            </ul>
-        </li>
-        <li>Poll opsional <span class="mono">shopee:poll-orders</span> untuk shop dengan <span class="mono">direct_order_ingest</span> mengisi shadow/omnichannel events; <strong>posting SELL FLEXI tidak otomatis</strong> dari cron native post Indonesia — maintainer mempost dari halaman FLEXI setelah MOVE staging.</li>
+        <li><strong>Nominal SELL selalu rupiah dari escrow Shopee.</strong> Selama Shopee belum memberi nominal rupiah, tidak ada SELL (juga tidak dengan harga ringgit atau harga katalog Aria).</li>
+        <li><strong>SELL FLEXI diposting otomatis</strong> dari gudang FLEXI begitu order <span class="mono">COMPLETED</span> dan nominal rupiahnya ada, dengan tanggal hari order selesai. Sebelum itu kolom SELL menampilkan <strong>Menunggu</strong> dan order dicek ulang otomatis; ini bukan error.</li>
+        <li>Bila stok gudang asal kurang saat Minta AWB, order menampilkan <strong>Stok gudang asal kurang</strong> sampai unit dipindah ke gudang FLEXI: betulkan stok, lalu klik Minta AWB lagi atau Sudah diserahkan kurir.</li>
         <li>Jubelio <strong>tidak</strong> mengirim payload order export — jangan menunggu antrean Jubelio untuk shop FLEXI.</li>
     </ul>
 

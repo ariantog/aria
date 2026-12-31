@@ -10,6 +10,7 @@ use App\Models\Shopeesync;
 use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\ShopeeFlexiOrderAmountResolver;
 use App\Services\Marketplace\ShopeeFlexiSellPrefillService;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
@@ -371,7 +372,7 @@ it('uses IDR escrow total for header payable when line allocation is lower', fun
         ->and($itemsTotal + $adjustment)->toBe(58811.0);
 });
 
-it('shows currency escrow snippet and price source on flexi orders lookup', function () {
+it('shows the escrow snippet but no sell button while shopee only gives an exchange rate', function () {
     $user = User::factory()->create();
     $user->givePermissionTo(['shopee-stock-sync']);
     flexiEscrowBaseSetup();
@@ -406,6 +407,6 @@ it('shows currency escrow snippet and price source on flexi orders lookup', func
         ->assertSee('MYR', false)
         ->assertSee('data-testid="result-escrow-snippet"', false)
         ->assertSee('exchange_rate', false)
-        ->assertSee('data-testid="shopee-flexi-price-source"', false)
-        ->assertSee('kurs escrow', false);
+        ->assertDontSee('data-testid="shopee-flexi-create-sell"', false)
+        ->assertSee(OmnichannelPostSellEligibility::FLEXI_WAIT_ESCROW, false);
 });
