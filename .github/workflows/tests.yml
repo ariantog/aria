@@ -3,16 +3,16 @@ name: tests
 on:
   push:
     branches:
-      - develop
       - main
-      - master
-      - workos
   pull_request:
     branches:
-      - develop
       - main
-      - master
-      - workos
+
+# A new push to a pull request cancels the run for its previous commit.
+# Runs on main are grouped per commit, so they are never cancelled.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 jobs:
   changes:
@@ -69,11 +69,3 @@ jobs:
 
       - name: Tests
         run: ./vendor/bin/pest --parallel
-
-  ci-skipped:
-    needs: changes
-    if: needs.changes.outputs.app != 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Skip full suite (no application changes)
-        run: echo "No PHP/app/test/workflow changes — skipping pest."
