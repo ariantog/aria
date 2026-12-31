@@ -68,7 +68,7 @@ class OmnichannelPostSellBlockEvaluator
             return $matched['error'];
         }
 
-        $stockError = $this->validateWarehouseStock($warehouseId, $matched['items']);
+        $stockError = $this->validateWarehouseStock($warehouseId, $matched['items'], $order);
         if ($stockError !== null) {
             return $stockError;
         }
@@ -79,7 +79,7 @@ class OmnichannelPostSellBlockEvaluator
     /**
      * @param  list<array<string, mixed>>  $items
      */
-    private function validateWarehouseStock(int $warehouseId, array $items): ?string
+    private function validateWarehouseStock(int $warehouseId, array $items, ?MarketplaceChannelOrder $order = null): ?string
     {
         $warehouse = Addrbook::find($warehouseId);
         if (! $warehouse || ! Addrbook::typeIsWarehouse((int) $warehouse->type)) {
@@ -96,6 +96,14 @@ class OmnichannelPostSellBlockEvaluator
                 ->where('item_id', $item['itemId'])
                 ->first();
             $available = $wi ? (float) $wi->quantity : 0.0;
+            if ($order !== null) {
+                $available += app(MarketplaceOnOrderQtyMover::class)->movedForOrder(
+                    (string) $order->channel,
+                    (string) $order->order_ref,
+                    $warehouseId,
+                    (int) $item['itemId'],
+                );
+            }
             $needed = (float) $item['quantity'];
             if ($needed > $available) {
                 $insufficient[] = "{$item['code']} (avail: {$available}, need: {$needed})";

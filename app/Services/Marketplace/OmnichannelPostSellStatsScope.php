@@ -33,6 +33,12 @@ class OmnichannelPostSellStatsScope
             return false;
         }
 
+        // Cancelled after it left the warehouse with an open reservation: the SELL is still owed
+        // (it consumes the reservation), so the cron keeps the order in scope until it posts.
+        if ($this->eligibility->cancelledAfterLeavingStillNeedsSell($order)) {
+            return true;
+        }
+
         if ($this->eligibility->orderIsCancelled($order)) {
             return false;
         }

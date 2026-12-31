@@ -4,7 +4,6 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
-use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use App\Services\WarehouseOnOrderService;
 use Illuminate\Support\Facades\DB;
@@ -232,7 +231,7 @@ class TikTokShopWebhookOnOrderApplicator
 
     /**
      * @param  list<array{sku: string, qty: float}>  $lines
-     * @return list<int>  Item ids for newly created reservations only
+     * @return list<int> Item ids for newly created reservations only
      */
     public function applyLines(string $channel, string $orderRef, int $warehouseId, array $lines): array
     {
@@ -244,6 +243,7 @@ class TikTokShopWebhookOnOrderApplicator
 
         DB::transaction(function () use ($channel, $orderRef, $warehouseId, $lines, &$newItemIds): void {
             $pairsToSync = [];
+            $incomingQtyByItemId = [];
 
             foreach ($lines as $line) {
                 $qty = (float) ($line['qty'] ?? 0);
@@ -259,6 +259,7 @@ class TikTokShopWebhookOnOrderApplicator
                 }
 
                 $itemId = (int) $item->id;
+                $incomingQtyByItemId[$itemId] = ($incomingQtyByItemId[$itemId] ?? 0.0) + $qty;
 
                 $existing = MarketplaceOnOrderReservation::query()
                     ->where('channel', $channel)
@@ -281,6 +282,17 @@ class TikTokShopWebhookOnOrderApplicator
 
                 $pairsToSync[] = ['warehouse_id' => $warehouseId, 'item_id' => $itemId];
                 $newItemIds[] = $itemId;
+            }
+
+            // Partial cancel before handoff (bought 2, item list now says 1): lower the ledger row;
+            // the released unit returns to quantity. No-op unless "reserve moves quantity" is on.
+            foreach (app(MarketplaceOnOrderPartialCancelReducer::class)->reduceToIncoming(
+                $channel,
+                $orderRef,
+                $warehouseId,
+                array_diff_key($incomingQtyByItemId, array_flip($newItemIds)),
+            ) as $reducedPair) {
+                $pairsToSync[] = $reducedPair;
             }
 
             foreach ($pairsToSync as $pair) {

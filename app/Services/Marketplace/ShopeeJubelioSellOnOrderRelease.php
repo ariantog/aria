@@ -71,6 +71,25 @@ class ShopeeJubelioSellOnOrderRelease
             ->releaseOnPhysicalDeduct($warehouseId, $itemId, $deductQty);
     }
 
+    /**
+     * Units the order behind this SELL invoice already took out of quantity for one gudang + item.
+     * Stock checks before a SELL post add this to warehouse_item.quantity.
+     */
+    public function movedQtyForSellInvoice(string $invoice, int $warehouseId, int $itemId): float
+    {
+        $parsed = $this->parseMarketplaceSellInvoice(trim($invoice));
+        if ($parsed === null) {
+            return 0.0;
+        }
+
+        return app(MarketplaceOnOrderQtyMover::class)->movedForOrder(
+            $parsed['channel'],
+            $parsed['order_ref'],
+            $warehouseId,
+            $itemId,
+        );
+    }
+
     public function shouldReleaseForTransaction(Transaction $transaction): bool
     {
         if ((int) $transaction->type !== Transaction::TYPE_SELL) {

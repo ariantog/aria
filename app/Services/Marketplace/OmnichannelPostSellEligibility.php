@@ -90,7 +90,7 @@ class OmnichannelPostSellEligibility
 
     public function passesGate(MarketplaceChannelOrder $order): bool
     {
-        if ($this->isCancelled($order)) {
+        if ($this->isCancelled($order) && ! $this->cancelledAfterLeavingStillNeedsSell($order)) {
             return false;
         }
 
@@ -112,7 +112,7 @@ class OmnichannelPostSellEligibility
         if (! $this->passesRollingWindow($order)) {
             return 'Order di luar rolling window.';
         }
-        if ($this->isCancelled($order)) {
+        if ($this->isCancelled($order) && ! $this->cancelledAfterLeavingStillNeedsSell($order)) {
             return 'Order dibatalkan.';
         }
         if (! $this->passesGate($order)) {
@@ -148,7 +148,7 @@ class OmnichannelPostSellEligibility
         if (! $this->passesRollingWindow($order)) {
             return false;
         }
-        if ($this->isCancelled($order)) {
+        if ($this->isCancelled($order) && ! $this->cancelledAfterLeavingStillNeedsSell($order)) {
             return false;
         }
         if (! $this->passesShippedGate($order)
@@ -183,6 +183,45 @@ class OmnichannelPostSellEligibility
 
         return $this->shippingAgentResolver->isInstantOrSameDay(
             filled($order->shipping_agent ?? null) ? (string) $order->shipping_agent : null,
+        );
+    }
+
+    /**
+     * Order cancelled AFTER it left the warehouse (AWB scan or Sudah diserahkan kurir) while its
+     * reservation is still open and no SELL exists yet.
+     *
+     * The parcel is physically gone, so the SELL must still be posted (it consumes the reservation);
+     * the stock then comes back only through Returns → Verify. Without this the reservation would
+     * stay in on_order forever: cancel release skips post-handoff orders and the poster rejected
+     * every cancelled order.
+     *
+     * Only while "reserve moves quantity" is on ({@see OmnichannelOnOrderQtyMoveSettings}).
+     */
+    public function cancelledAfterLeavingStillNeedsSell(MarketplaceChannelOrder $order): bool
+    {
+        if (! app(MarketplaceOnOrderQtyMover::class)->enabled()) {
+            return false;
+        }
+        if (! $this->isCancelled($order)) {
+            return false;
+        }
+        if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
+            return false;
+        }
+        if ($this->sellPostGuard->nativeAlreadyPosted($order)) {
+            return false;
+        }
+
+        $leftWarehouse = $this->manualCourierHandoffSetsSellPostEligible($order)
+            || (Schema::hasColumn('marketplace_channel_orders', 'awb_scanned_at')
+                && $order->awb_scanned_at !== null);
+        if (! $leftWarehouse) {
+            return false;
+        }
+
+        return app(MarketplaceOnOrderCancelRelease::class)->hasActiveReservations(
+            (string) $order->channel,
+            (string) $order->order_ref,
         );
     }
 

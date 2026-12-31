@@ -160,8 +160,10 @@ class TransactionService
                 $senderType = $senderId === (int) $transaction->sender_id
                     ? $transaction->sender_type
                     : $this->partyType($senderId);
-                $this->adjustStock($senderId, $senderType, (int) $detail->item_id, -$qty);
-
+                // Release the order's reservation BEFORE the physical deduct: units the reservation
+                // already took out of quantity (qty_moved) are given back here, then deducted once
+                // by adjustStock below — so reserved stock is never deducted twice, and a fully
+                // reserved shelf (quantity 0, on_order 2) can still post its own sale.
                 if ($releaseShopeeOnOrder && ! $revert && $qty > 0) {
                     app(ShopeeJubelioSellOnOrderRelease::class)->releaseOnOrderAndReservationLedgerForSellDetail(
                         $transaction,
@@ -170,6 +172,8 @@ class TransactionService
                         $qty,
                     );
                 }
+
+                $this->adjustStock($senderId, $senderType, (int) $detail->item_id, -$qty);
             }
 
             if ($receiverId) {

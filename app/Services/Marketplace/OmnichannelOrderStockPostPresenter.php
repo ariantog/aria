@@ -283,8 +283,10 @@ class OmnichannelOrderStockPostPresenter
             $physical = $wi ? (float) $wi->quantity : 0.0;
             $onOrder = $wi ? (float) $wi->on_order : 0.0;
             $reservationQty = $this->reservationSum($channel, $orderRef, $warehouseId, $itemId);
-            $sellableListing = max(0.0, $physical - $onOrder - $listingBuffer);
-            $physicalShort = $qtyNeeded > $physical;
+            $mover = app(MarketplaceOnOrderQtyMover::class);
+            $sellableListing = max(0.0, $physical - $mover->unmovedOnOrder($warehouseId, $itemId, $onOrder) - $listingBuffer);
+            // Units this order's reservation already took out of quantity still count for its own SELL.
+            $physicalShort = $qtyNeeded > $physical + $mover->movedForOrder($channel, $orderRef, $warehouseId, $itemId);
         } elseif ($matchError !== null) {
             $sku = strtoupper(trim((string) ($rawLine['sku'] ?? '')));
             $itemLinksUrl = $this->fixActions->marketplaceItemLinkUrl(

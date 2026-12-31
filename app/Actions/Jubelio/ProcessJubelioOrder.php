@@ -11,17 +11,17 @@ use App\Models\TransactionDetail;
 use App\Models\WarehouseItem;
 use App\Services\Jubelio\JubelioOrderLineQuantity;
 use App\Services\Jubelio\JubelioOrderPayloadService;
-use App\Services\Jubelio\JubelioOrderReadyToShip;
 use App\Services\Jubelio\JubelioOrderQueueEligibility;
+use App\Services\Jubelio\JubelioOrderReadyToShip;
 use App\Services\Jubelio\JubelioOrderSyncStatus;
+use App\Services\Jubelio\JubelioOrderWarehouseResolver;
+use App\Services\Jubelio\JubelioSellerIncomeResolver;
 use App\Services\Jubelio\JubelioSellInvoiceGuard;
 use App\Services\Jubelio\JubelioSellReturnGuard;
+use App\Services\LocationAccessService;
 use App\Services\Marketplace\MarketplaceReturnPostGuard;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\OmnichannelJubelioCutoverGate;
-use App\Services\Jubelio\JubelioOrderWarehouseResolver;
-use App\Services\Jubelio\JubelioSellerIncomeResolver;
-use App\Services\LocationAccessService;
 use App\Services\TransactionService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -226,7 +226,7 @@ class ProcessJubelioOrder
             return ['success' => false, 'message' => 'Transaction sudah ada'];
         }
 
-        $stockError = $this->validateWarehouseStock($jubelioSync->warehouse_id, $matched['items']);
+        $stockError = $this->validateWarehouseStock($jubelioSync->warehouse_id, $matched['items'], (string) $arrayInvoice);
         if ($stockError !== null) {
             $order->update([
                 'run_count' => $runCount,
@@ -509,7 +509,7 @@ class ProcessJubelioOrder
      * @param  list<array<string, mixed>>  $items
      * @return array{message: string, items: list<array{item_id: int, code: string, available: float, needed: float}>}|null
      */
-    protected function validateWarehouseStock(int $warehouseId, array $items): ?array
+    protected function validateWarehouseStock(int $warehouseId, array $items, ?string $sellInvoice = null): ?array
     {
         $warehouse = Addrbook::find($warehouseId);
         if (! $warehouse || ! Addrbook::typeIsWarehouse((int) $warehouse->type)) {
@@ -527,6 +527,11 @@ class ProcessJubelioOrder
                 ->where('item_id', $item['itemId'])
                 ->first();
             $available = $wi ? (float) $wi->quantity : 0.0;
+            if ($sellInvoice !== null && $sellInvoice !== '') {
+                // Units this order's marketplace reservation already took out of quantity.
+                $available += app(\App\Services\Marketplace\ShopeeJubelioSellOnOrderRelease::class)
+                    ->movedQtyForSellInvoice($sellInvoice, $warehouseId, (int) $item['itemId']);
+            }
             $needed = (float) $item['quantity'];
 
             if ($needed > $available) {

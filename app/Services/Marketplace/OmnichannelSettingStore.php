@@ -27,6 +27,9 @@ class OmnichannelSettingStore
     /** Legacy DB key — return auto-listing removed; value ignored if present. */
     public const KEY_RETURN_VERIFY_BUNDLE_POST_AND_LISTING = 'return_verify_bundle_post_and_listing';
 
+    /** '1' = a new on_order reservation also takes its units out of warehouse_item.quantity. Default off. */
+    public const KEY_ON_ORDER_MOVES_QTY = 'on_order_moves_qty';
+
     public const KEY_POST_SELL_GATE = 'post_sell_gate';
 
     public const POST_SELL_GATE_SHIPPED = 'shipped';
