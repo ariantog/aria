@@ -101,6 +101,10 @@ it('lets hr set leftover days and records who edited', function () {
 });
 
 it('decrements leftover when tahunan cuti is recorded and restores on delete', function () {
+    // Fixed mid-year date: leave is charged per calendar year, so "today + tomorrow" on
+    // 31 December spans two years and only one day comes off this year's leftover.
+    $this->travelTo('2026-08-10 09:00:00');
+
     $karyawan = staffForSisa();
 
     $this->actingAs($this->hr)
@@ -133,6 +137,42 @@ it('decrements leftover when tahunan cuti is recorded and restores on delete', f
     $cutiLogs = KaryawanCutiSisaLog::query()->where('sumber', KaryawanCutiSisaLog::SOURCE_CUTI)->get();
     expect($cutiLogs)->toHaveCount(2)
         ->and($cutiLogs->first()->user_id)->toBe($this->hr->id);
+});
+
+it('charges each calendar year separately when tahunan cuti crosses new year', function () {
+    $this->travelTo('2026-12-31 09:00:00');
+
+    $karyawan = staffForSisa();
+
+    $this->actingAs($this->hr)
+        ->patch(route('karyawan.cuti-sisa.update', $karyawan), [
+            'tahun' => 2026,
+            'sisa_tahunan' => 5,
+            'sisa_sakit' => 20,
+        ]);
+
+    $this->actingAs($this->hr)
+        ->post(route('karyawan.cuti.store', $karyawan), [
+            'tipe' => Cuti::TYPE_TAHUNAN,
+            'tgl_mulai' => '2026-12-31',
+            'tgl_akhir' => '2027-01-01',
+        ])
+        ->assertRedirect();
+
+    $sisa = fn (int $tahun) => KaryawanCutiSisa::query()
+        ->where('karyawan_id', $karyawan->id)
+        ->where('tahun', $tahun)
+        ->value('sisa_tahunan');
+
+    expect($sisa(2026))->toBe(4)
+        ->and($sisa(2027))->toBe(11);
+
+    $this->actingAs($this->hr)
+        ->delete(route('cuti.destroy', Cuti::query()->first()))
+        ->assertRedirect();
+
+    expect($sisa(2026))->toBe(5)
+        ->and($sisa(2027))->toBe(12);
 });
 
 it('does not change leftover when recording izin', function () {
