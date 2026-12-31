@@ -219,6 +219,11 @@ class MarketplaceChannelOrderWorkflowResolver
             return MarketplaceChannelOrderWorkflowStatus::ERROR_UNLINKED_ITEM;
         }
 
+        // Reserve-moves-quantity: the order reserved more than the shelf has (bought 2, 1 left).
+        if ($this->reservationShortSummary($order) !== '') {
+            return MarketplaceChannelOrderWorkflowStatus::ERROR_STOCK_SHORTAGE;
+        }
+
         $block = strtolower(trim((string) ($order->post_sell_block_reason ?? '')));
         if ($block !== '') {
             if (str_contains($block, 'stok') || str_contains($block, 'stock')) {
@@ -256,6 +261,13 @@ class MarketplaceChannelOrderWorkflowResolver
             return mb_substr($block, 0, 255);
         }
 
+        if ($errorStatus === MarketplaceChannelOrderWorkflowStatus::ERROR_STOCK_SHORTAGE) {
+            $short = $this->reservationShortSummary($order);
+            if ($short !== '') {
+                return mb_substr($short, 0, 255);
+            }
+        }
+
         if ($errorStatus === MarketplaceChannelOrderWorkflowStatus::ERROR_UNLINKED_ITEM) {
             $pending = $this->openPendingLineSummary($order);
             if ($pending !== '') {
@@ -266,6 +278,34 @@ class MarketplaceChannelOrderWorkflowResolver
         $enrich = trim((string) ($order->detail_enrich_error ?? ''));
 
         return mb_substr($enrich !== '' ? $enrich : $label, 0, 255);
+    }
+
+    /**
+     * "Stok kurang: SKU (pesan 2, tersedia 1)" for lines whose reservation the shelf cannot cover.
+     * Empty when nothing is short or "reserve moves quantity" is off.
+     */
+    private function reservationShortSummary(MarketplaceChannelOrder $order): string
+    {
+        $lines = app(MarketplaceOnOrderQtyMover::class)->shortLinesForOrder(
+            (string) $order->channel,
+            (string) $order->order_ref,
+        );
+        if ($lines === []) {
+            return '';
+        }
+
+        $fmt = static fn (float $n): string => rtrim(rtrim(number_format($n, 2, '.', ''), '0'), '.');
+        $labels = [];
+        foreach (array_slice($lines, 0, 5) as $line) {
+            $labels[] = sprintf(
+                '%s (pesan %s, tersedia %s)',
+                $line['sku'],
+                $fmt($line['reserved']),
+                $fmt($line['moved'] + $line['available']),
+            );
+        }
+
+        return 'Stok kurang: '.implode(', ', $labels);
     }
 
     private function openPendingLineSummary(MarketplaceChannelOrder $order): string

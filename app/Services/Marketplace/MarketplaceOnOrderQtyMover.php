@@ -88,7 +88,25 @@ class MarketplaceOnOrderQtyMover
 
         if ($qty > $moved + self::EPSILON && $this->settings->enabled()) {
             $this->topUp($reservation);
+            $this->refreshOrderShortFlag($reservation);
         }
+    }
+
+    /**
+     * A reservation that could not take all its units marks the order "Stok kurang" on the order
+     * list ({@see MarketplaceChannelOrderWorkflowResolver::resolveErrorStatus()}).
+     */
+    private function refreshOrderShortFlag(MarketplaceOnOrderReservation $reservation): void
+    {
+        $channel = (string) $reservation->channel;
+        $orderRef = (string) $reservation->order_ref;
+        if ($this->shortLinesForOrder($channel, $orderRef) === []) {
+            return;
+        }
+
+        DB::afterCommit(function () use ($channel, $orderRef): void {
+            app(MarketplaceChannelOrderWorkflowResolver::class)->refreshByOrderRef($channel, $orderRef);
+        });
     }
 
     /**
@@ -263,6 +281,58 @@ class MarketplaceOnOrderQtyMover
             ->where('warehouse_id', $warehouseId)
             ->where('item_id', $itemId)
             ->sum('qty_moved'));
+    }
+
+    /**
+     * Lines of one order that the shelf cannot cover: the reservation still needs units
+     * (qty − qty_moved) and warehouse_item.quantity has fewer than that. Empty while the switch is off.
+     *
+     * @return list<array{item_id: int, warehouse_id: int, sku: string, reserved: float, moved: float, available: float, short: float}>
+     */
+    public function shortLinesForOrder(string $channel, string $orderRef): array
+    {
+        $channel = strtolower(trim($channel));
+        $orderRef = trim($orderRef);
+        if ($channel === '' || $orderRef === '' || ! $this->enabled()) {
+            return [];
+        }
+
+        $rows = DB::table('marketplace_on_order_reservations')
+            ->where('channel', $channel)
+            ->where('order_ref', $orderRef)
+            ->whereColumn('qty_moved', '<', 'qty')
+            ->orderBy('id')
+            ->get(['warehouse_id', 'item_id', 'qty', 'qty_moved']);
+
+        $short = [];
+        foreach ($rows as $row) {
+            $warehouseId = (int) $row->warehouse_id;
+            $itemId = (int) $row->item_id;
+            if (! $this->pairMovesQty($warehouseId, $itemId)) {
+                continue;
+            }
+
+            $need = round((float) $row->qty - (float) $row->qty_moved, 2);
+            $available = max(0.0, (float) (WarehouseItem::query()
+                ->where('warehouse_id', $warehouseId)
+                ->where('item_id', $itemId)
+                ->value('quantity') ?? 0));
+            if ($need <= self::EPSILON || $available >= $need - self::EPSILON) {
+                continue;
+            }
+
+            $short[] = [
+                'item_id' => $itemId,
+                'warehouse_id' => $warehouseId,
+                'sku' => (string) (Item::query()->whereKey($itemId)->value('code') ?? '#'.$itemId),
+                'reserved' => (float) $row->qty,
+                'moved' => (float) $row->qty_moved,
+                'available' => $available,
+                'short' => round($need - $available, 2),
+            ];
+        }
+
+        return $short;
     }
 
     /**

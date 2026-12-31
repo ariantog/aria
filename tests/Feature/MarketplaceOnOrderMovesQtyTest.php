@@ -413,3 +413,102 @@ it('offers and runs the manual sale post for an order cancelled after it left th
         ->and(movesQtyShelf($warehouse, $item))->toBe(8.0)
         ->and(MarketplaceOnOrderReservation::count())->toBe(0);
 });
+
+it('cron batch posts the sale for an order cancelled after it left the warehouse', function () {
+    movesQtySwitch(true);
+    ['warehouse' => $warehouse, 'customer' => $customer, 'item' => $item] = movesQtyStock(10);
+    movesQtyReserve($warehouse, $item, 'MQCRONCANCEL', 2);
+    $order = movesQtySellableOrder($warehouse, $customer, 'MQCRONCANCEL', ['order_status' => 'CANCELLED']);
+
+    expect((bool) $order->fresh()->post_sell_kpi_eligible)->toBeTrue()
+        ->and((string) $order->fresh()->workflow_status)->toBe(\App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus::CANCELLED);
+
+    $stats = app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false);
+
+    expect($stats['posted'])->toBe(1)
+        ->and(movesQtyShelf($warehouse, $item))->toBe(8.0)
+        ->and(movesQtyOnOrder($warehouse, $item))->toBe(0.0)
+        ->and(MarketplaceOnOrderReservation::count())->toBe(0);
+
+    // Posted once: the next run has nothing to do.
+    expect(app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false)['posted'])->toBe(0);
+});
+
+it('cron batch leaves cancelled orders alone while the switch is off', function () {
+    ['warehouse' => $warehouse, 'customer' => $customer, 'item' => $item] = movesQtyStock(10);
+    movesQtyReserve($warehouse, $item, 'MQCRONCANCELOFF', 2);
+    movesQtySellableOrder($warehouse, $customer, 'MQCRONCANCELOFF', ['order_status' => 'CANCELLED']);
+
+    expect(app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false)['posted'])->toBe(0)
+        ->and(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(0);
+});
+
+it('marks the order for the cron when the cancel arrives after handoff', function () {
+    movesQtySwitch(true);
+    ['warehouse' => $warehouse, 'customer' => $customer, 'item' => $item] = movesQtyStock(10);
+    movesQtyReserve($warehouse, $item, 'MQLATECANCEL', 2);
+    $order = movesQtySellableOrder($warehouse, $customer, 'MQLATECANCEL', ['order_status' => 'AWAITING_COLLECTION']);
+
+    $order->fresh()->update(['order_status' => 'CANCELLED', 'last_event_at' => now()]);
+
+    expect(MarketplaceOnOrderReservation::count())->toBe(1)
+        ->and(movesQtyShelf($warehouse, $item))->toBe(8.0)
+        ->and((bool) $order->fresh()->post_sell_kpi_eligible)->toBeTrue();
+
+    expect(app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false)['posted'])->toBe(1);
+});
+
+it('flags an order as Stok kurang on the order list when the shelf cannot cover it', function () {
+    movesQtySwitch(true);
+    ['warehouse' => $warehouse, 'item' => $item] = movesQtyStock(1);
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => 'MQSHORTFLAG',
+        'shop_ref' => '9001',
+        'order_status' => 'AWAITING_SHIPMENT',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    app(TikTokShopWebhookOnOrderApplicator::class)->applyLines(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, 'MQSHORTFLAG', $warehouse->id, [
+        ['item_id' => $item->id, 'sku' => $item->code, 'qty' => 2],
+    ]);
+
+    $order->refresh();
+    expect(movesQtyShelf($warehouse, $item))->toBe(0.0)
+        ->and($order->error_status)->toBe(\App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus::ERROR_STOCK_SHORTAGE)
+        ->and((string) $order->error_message)->toBe('Stok kurang: MOVE-SKU-1 (pesan 2, tersedia 1)');
+
+    Permission::findOrCreate('omnichannel-orders', 'web');
+    $user = User::factory()->create();
+    $user->givePermissionTo('omnichannel-orders');
+    $this->actingAs($user)
+        ->get(route('omnichannel.orders.index', ['view' => 'orders', 'q' => 'MQSHORTFLAG']))
+        ->assertOk()
+        ->assertSee('pesan 2, tersedia 1', false);
+
+    // Stock arrives: the flag clears on the next refresh of the order.
+    WarehouseItem::applyDelta($warehouse->id, $item->id, 5);
+    app(\App\Services\Marketplace\MarketplaceChannelOrderWorkflowResolver::class)->refreshOrder($order->fresh());
+    expect($order->fresh()->error_status)->toBeNull();
+});
+
+it('does not flag old-rule or fully covered orders as short', function () {
+    ['warehouse' => $warehouse, 'item' => $item] = movesQtyStock(10);
+    $order = createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => 'MQNOTSHORT',
+        'shop_ref' => '9001',
+        'order_status' => 'AWAITING_SHIPMENT',
+        'aria_warehouse_id' => $warehouse->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+    movesQtyReserve($warehouse, $item, 'MQNOTSHORT', 2);
+    movesQtySwitch(true);
+
+    app(\App\Services\Marketplace\MarketplaceChannelOrderWorkflowResolver::class)->refreshOrder($order->fresh());
+
+    expect($order->fresh()->error_status)->toBeNull();
+});

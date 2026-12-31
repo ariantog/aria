@@ -207,15 +207,15 @@ Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_
 | 1 of 2 cancelled before handoff | 9 | 1 | Item list shows a lower qty for a SKU still present (`MarketplaceOnOrderPartialCancelReducer`) |
 | Whole order cancelled before handoff | 10 | 0 | `MarketplaceOnOrderCancelRelease` deletes the row → units given back |
 | SELL posts | 8 | 0 | Reservation released first, then normal deduct — never deducted twice |
-| Cancelled after handoff, SELL not posted | 8 | 2 | Reservation kept. **Post SELL** on the order is offered again (cancelled orders are otherwise rejected); **Returns → Verify** answers "posting SELL dulu" until the SELL exists |
+| Cancelled after handoff, SELL not posted | 8 | 2 | Reservation kept. The post-shipped cron keeps the order in scope and posts its SELL (workflow tab stays Dibatalkan); **Post SELL** on the order works too. **Returns → Verify** answers "posting SELL dulu" until the SELL exists |
 | Return verified | 10 | 0 | RETURN transaction as before |
-| Shelf has 1, order of 2 | 0 | 2 | `qty_moved = 1` (short); quantity never goes negative. SELL needs the missing unit on the shelf |
+| Shelf has 1, order of 2 | 0 | 2 | `qty_moved = 1` (short); quantity never goes negative. Order list shows error **Stok kurang** (`error_status = stock_shortage`, message `Stok kurang: SKU (pesan 2, tersedia 1)`); it clears on the next refresh of the order after stock arrives. SELL needs the missing unit on the shelf |
 | Unknown SKU line | — | — | Waits in `marketplace_on_order_pending_lines`; reserves (and moves) when the SKU is linked |
 
 - Rows created while the switch was off keep `qty_moved = 0` and behave exactly as before (SELL deducts quantity) until converted.
 - Stock checks before SELL (`validateWarehouseStock` in native poster, KPI block evaluator, Jubelio poster) count `quantity + this order's qty_moved`.
 - Listing sellable = `quantity − (on_order − Σ qty_moved) − buffer`.
-- The post-shipped **cron** does not pick up cancelled orders (workflow tab Dibatalkan); a user posts the SELL from the order detail.
+- Partial cancel detection only acts when the marketplace item list shows a **lower quantity** for a SKU. TikTok keeps a cancelled unit in `line_items` with cancel markers instead (per third-party schema docs; the official pages could not be read when this was written), and Shopee's item-level cancel fields are unconfirmed — in those cases the full quantity stays reserved, the SELL posts the full quantity, and the cancelled unit comes back through Returns (existing partial-return flow).
 - Turning the switch off stops new takes only; moved units are still given back on release.
 - `on_order` keeps counting units that an inactive row (order posted / cancelled / completed) already took out of quantity, until that row is released — so `quantity + on_order` never loses them.
 

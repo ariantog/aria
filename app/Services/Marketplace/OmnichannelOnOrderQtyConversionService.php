@@ -196,6 +196,9 @@ class OmnichannelOnOrderQtyConversionService
             if ($shortNow > MarketplaceOnOrderQtyMover::EPSILON) {
                 $stats['short_rows']++;
                 $stats['units_short'] += $shortNow;
+                // Show "Stok kurang" on the order list for this order.
+                app(MarketplaceChannelOrderWorkflowResolver::class)
+                    ->refreshByOrderRef((string) $planned['channel'], (string) $planned['order_ref']);
             }
 
             if ($detail['taken'] > MarketplaceOnOrderQtyMover::EPSILON || $shortNow > MarketplaceOnOrderQtyMover::EPSILON) {
