@@ -12,7 +12,6 @@ use App\Models\TransactionDetail;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 class FixedAssetService
@@ -38,15 +37,13 @@ class FixedAssetService
             $code = strtoupper(trim((string) ($data['code'] ?? '')));
             $life = max(1, (int) $data['useful_life_months']);
             $residual = round((float) ($data['residual_value'] ?? 0), 2);
-            $groupId = Schema::getConnection()->getDriverName() === 'mysql' ? 0 : null;
-
             $item = Item::create([
                 'name' => trim($data['name']),
                 'code' => $code !== '' ? $code : 'AT-TMP',
                 'pcode' => $code !== '' ? $code : 'AT-TMP',
                 'type' => ItemType::ASSET_TETAP,
                 'brand' => ItemBrand::NO_BRAND,
-                'group_id' => $groupId,
+                'group_id' => Item::absentGroupId(),
                 'price' => 0,
                 'cost' => 0,
                 'qty' => 0,

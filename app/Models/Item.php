@@ -433,6 +433,27 @@ class Item extends Model
         return (int) $this->group_id > 0 && $this->group !== null;
     }
 
+    /**
+     * Persisted sentinel when an item has no item_group row (asset tetap, etc.).
+     * Legacy L10 MySQL uses 0 (NOT NULL, no FK); greenfield / FK hosts require NULL.
+     */
+    public static function absentGroupId(): ?int
+    {
+        if (Schema::getConnection()->getDriverName() !== 'mysql') {
+            return null;
+        }
+
+        foreach (Schema::getColumns('items') as $column) {
+            if (($column['name'] ?? '') !== 'group_id') {
+                continue;
+            }
+
+            return ! empty($column['nullable']) ? null : 0;
+        }
+
+        return 0;
+    }
+
     public function getItemName(): string
     {
         $stored = trim((string) $this->name);
