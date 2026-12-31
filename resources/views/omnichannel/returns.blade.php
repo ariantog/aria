@@ -5,6 +5,10 @@
 @section('content')
 @php
 use App\Support\OmnichannelChannelOrderDetailUrl;
+use Illuminate\Support\Facades\Schema;
+
+$showPaymentMethodColumn = Schema::hasColumn('marketplace_channel_orders', 'order_payment_method');
+$returnsTableColspan = $showPaymentMethodColumn ? 8 : 7;
 
 $breadcrumbs = [
     ['title' => 'Marketplace returns', 'href' => route('omnichannel.returns.index')],
@@ -196,6 +200,9 @@ $cards = [
                     <th class="{{ $th }}">Order</th>
                     <th class="{{ $th }}">Status platform</th>
                     <th class="{{ $th }}">Sell invoice</th>
+                    @if($showPaymentMethodColumn)
+                    <th class="{{ $th }}" data-testid="omnichannel-returns-payment-method-header">Metode pembayaran</th>
+                    @endif
                     <th class="{{ $th }}">Workflow</th>
                     <th class="{{ $th }}">Terakhir event</th>
                     <th class="{{ $th }} text-right">Aksi</th>
@@ -283,6 +290,12 @@ $cards = [
                         —
                         @endif
                     </td>
+                    @if($showPaymentMethodColumn)
+                    <td class="{{ $td }} text-xs text-gray-800"
+                        data-testid="omnichannel-returns-payment-method-{{ $row->id }}">
+                        {{ filled($row->order_payment_method ?? null) ? $row->order_payment_method : '—' }}
+                    </td>
+                    @endif
                     <td class="{{ $td }}">
                         @if($workflowStatus === 'posted')
                             <span class="rounded bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">Posted</span>
@@ -472,7 +485,7 @@ $cards = [
                 </tr>
                 @if(($lineExclusionsReady ?? false) && $workflowStatus === 'pending_verification' && !empty($returnLinesByOrderId[$row->id] ?? []))
                 <tr data-testid="omnichannel-returns-lines-row-{{ $row->id }}">
-                    <td colspan="7" class="border-t border-gray-100 bg-gray-50/80 px-3 py-3">
+                    <td colspan="{{ $returnsTableColspan }}" class="border-t border-gray-100 bg-gray-50/80 px-3 py-3">
                         <form method="POST" action="{{ route('omnichannel.returns.line-exclusions', $row) }}" class="space-y-2"
                               data-testid="omnichannel-returns-line-exclusions-form-{{ $row->id }}">
                             @csrf
@@ -525,7 +538,7 @@ $cards = [
                 @endif
                 @empty
                 <tr>
-                    <td colspan="7" class="px-4 py-10 text-center text-sm text-gray-500">Tidak ada return pada filter ini.</td>
+                    <td colspan="{{ $returnsTableColspan }}" class="px-4 py-10 text-center text-sm text-gray-500">Tidak ada return pada filter ini.</td>
                 </tr>
                 @endforelse
             </tbody>

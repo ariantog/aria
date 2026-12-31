@@ -17,6 +17,7 @@ class MarketplaceChannelOrderListTotalsPersist
         private TikTokOrderLineSummary $tikTokLineSummary,
         private OmnichannelPostSellPlatformTotalResolver $platformTotalResolver,
         private TikTokShopOpenApiService $tikTokOpenApi,
+        private MarketplaceChannelOrderPaymentMethodResolver $paymentMethodResolver,
     ) {}
 
     /**
@@ -36,7 +37,9 @@ class MarketplaceChannelOrderListTotalsPersist
             $payment = (float) $summary['total_amount'];
         }
 
-        $this->write($order, $qtyTotal, $payment);
+        $paymentMethod = $this->paymentMethodResolver->fromShopeeOrderRow($orderRow);
+
+        $this->write($order, $qtyTotal, $payment, $paymentMethod);
     }
 
     /**
@@ -56,7 +59,9 @@ class MarketplaceChannelOrderListTotalsPersist
             ? $this->platformTotalResolver->buyerTotalFromMarketplaceOrderRow($orderRow)
             : null;
 
-        $this->write($order, $qtyTotal, $payment);
+        $paymentMethod = $this->paymentMethodResolver->fromTikTokApiResponse($apiResponse);
+
+        $this->write($order, $qtyTotal, $payment, $paymentMethod);
     }
 
     /**
@@ -79,8 +84,12 @@ class MarketplaceChannelOrderListTotalsPersist
         return $sum > 0 ? $sum : null;
     }
 
-    private function write(MarketplaceChannelOrder $order, ?int $qtyTotal, ?float $payment): void
-    {
+    private function write(
+        MarketplaceChannelOrder $order,
+        ?int $qtyTotal,
+        ?float $payment,
+        ?string $paymentMethod = null,
+    ): void {
         $dirty = false;
 
         if ($qtyTotal !== null && Schema::hasColumn('marketplace_channel_orders', 'order_line_qty_total')) {
@@ -92,6 +101,12 @@ class MarketplaceChannelOrderListTotalsPersist
             && $payment >= 0
             && Schema::hasColumn('marketplace_channel_orders', 'order_payment_received')) {
             $order->order_payment_received = round($payment, 2);
+            $dirty = true;
+        }
+
+        if (filled($paymentMethod)
+            && Schema::hasColumn('marketplace_channel_orders', 'order_payment_method')) {
+            $order->order_payment_method = $paymentMethod;
             $dirty = true;
         }
 
