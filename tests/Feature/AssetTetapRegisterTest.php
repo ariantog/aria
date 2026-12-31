@@ -38,6 +38,7 @@ it('lists and creates an asset tetap register', function () {
     $item = Item::query()->where('type', ItemType::ASSET_TETAP)->first();
     expect($item)->not->toBeNull()
         ->and($item->name)->toBe('Mesin Jahit Juki')
+        ->and($item->group_id)->toBe(Item::absentGroupId())
         ->and($item->code)->toStartWith('AT-')
         ->and($item->depreciation)->not->toBeNull()
         ->and((int) $item->depreciation->useful_life_months)->toBe(36)
