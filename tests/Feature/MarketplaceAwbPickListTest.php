@@ -161,3 +161,11 @@ it('appends pick list page to shipping label pdf', function () {
     expect(awbPickListPdfPageCount($merged))->toBe(2)
         ->and($merged)->toStartWith('%PDF');
 });
+
+it('refuses to append when the label cannot be copied, so the label is never dropped', function () {
+    $appender = app(MarketplaceAwbPickListPdfAppender::class);
+
+    expect(fn () => $appender->appendPickListPage('%PDF-1.4 not parseable by fpdi', 'TT-12345', [
+        ['sku' => 'AJD-X', 'name' => 'Widget', 'qty' => 3],
+    ]))->toThrow(\RuntimeException::class);
+});

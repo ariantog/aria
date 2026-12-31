@@ -2,8 +2,11 @@
 
 namespace App\Services\TikTokShop;
 
+use App\Models\MarketplaceChannelOrder;
 use App\Services\Marketplace\MarketplaceAwbPickListLineResolver;
 use App\Services\Marketplace\MarketplaceAwbPickListPdfAppender;
+use App\Services\Marketplace\MarketplaceShippingAgentResolver;
+use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelMarketplaceOrderTrackingPersist;
 use App\Services\Marketplace\TikTokAwbLabelContextResolver;
 use App\Services\Marketplace\TikTokAwbPdfInspector;
@@ -18,12 +21,33 @@ use Illuminate\Support\Sleep;
  * Bulk AWB via TikTok Shop Fulfillment API (Ship Package + Get Package Shipping Document).
  *
  * Tokopedia orders on TikTok commerce_platform use the same flow and shop_cipher.
+ *
+ * The label is always TikTok's own PDF: only the courier's document carries the barcode and sort code.
+ * Aria never replaces it. It may append a DAFTAR BARANG page when the label does not list the items, and
+ * it draws its own page ({@see TikTokIntegratedAwbPdfBuilder}) only for instant / same-day couriers,
+ * which never publish a printable label. See doc/omnichannel.md ("TikTok label is never replaced").
  */
 class TikTokShopShippingDocumentService
 {
     public const MAX_ORDERS_PER_BATCH = 50;
 
     public const POLL_MAX_SECONDS = 90;
+
+    /**
+     * Courier wording that means "handed to a driver with a booking code, no printable label"
+     * (GoSend Instant, GrabExpress Instant, any instant / same-day service).
+     *
+     * @var list<string>
+     */
+    private const INSTANT_COURIER_TOKENS = ['instan', 'same day', 'same_day', 'sameday', 'gosend', 'gojek', 'grabexpress', 'grab express'];
+
+    /** @var list<string> GoSend booking codes look like GK-1-901983289. */
+    private const INSTANT_BOOKING_CODE_PREFIXES = ['GK-'];
+
+    /** @var list<string> */
+    private const COURIER_LABEL_KEYS = [
+        'shipping_provider_name', 'shipping_provider', 'delivery_option_name', 'delivery_option', 'delivery_type',
+    ];
 
     public function __construct(
         private TikTokShopOpenApiService $openApi,
@@ -34,6 +58,7 @@ class TikTokShopShippingDocumentService
         private TikTokIntegratedAwbPdfBuilder $integratedAwbPdfBuilder,
         private TikTokAwbLabelContextResolver $awbLabelContextResolver,
         private OmnichannelMarketplaceOrderTrackingPersist $orderTrackingPersist,
+        private MarketplaceShippingAgentResolver $shippingAgentResolver,
     ) {}
 
     public function resolveShopCipher(?string $shopRef): ?string
@@ -139,8 +164,8 @@ class TikTokShopShippingDocumentService
                 $doc = $this->fetchShippingDocument($shopCipher, $packageId);
             }
 
-            if ($doc === null && $this->orderDetailSatisfiesTrackingOnlyAwb($orderDetail)) {
-                Log::info('TikTok Minta AWB: skip label poll — resi sudah ada (instant / pickup)', [
+            if ($doc === null && $this->orderShipsWithoutPrintableLabel($orderId, $orderDetail)) {
+                Log::info('TikTok Minta AWB: skip label poll — kurir instant tanpa label, resi sudah ada', [
                     'order_id' => $orderId,
                     'package_id' => $packageId,
                 ]);
@@ -149,7 +174,7 @@ class TikTokShopShippingDocumentService
             }
 
             if ($doc === null) {
-                $doc = $this->pollShippingDocument($shopCipher, $packageId);
+                $doc = $this->pollShippingDocument($shopCipher, $packageId, orderId: $orderId);
             }
 
             $this->persistTrackingFromShippingDocumentJson($orderId, $doc['json'] ?? null);
@@ -190,42 +215,35 @@ class TikTokShopShippingDocumentService
         }
 
         if ($this->openApi->isMock()) {
-            return $this->finalizeTikTokAwbPdf(
-                '%PDF-1.4 mock-tiktok-awb-'.$orderId,
-                $shopCipher,
-                $orderId,
-                $orderDetail,
-                null,
-            );
+            return $this->finalizeTikTokAwbPdf('%PDF-1.4 mock-tiktok-awb-'.$orderId, $orderId, $orderDetail, false);
         }
 
         $packageIds = $this->extractPackageIdsFromOrder($orderDetail, $orderId);
 
         $binaries = [];
-        $shippingDocJson = null;
+        $everyLabelHasPackingSlip = true;
+        $ariaDrawnPages = 0;
         foreach ($packageIds as $packageId) {
             $doc = $this->fetchShippingDocument($shopCipher, $packageId);
             if ($doc === null) {
                 if ($assumePrepared) {
-                    if ($this->orderDetailSatisfiesTrackingOnlyAwb($orderDetail)) {
-                        $binaries[] = $this->finalizeTikTokAwbPdf(
-                            $this->buildIntegratedLabelOnlyPdf($shopCipher, $orderId, $orderDetail),
-                            $shopCipher,
-                            $orderId,
-                            $orderDetail,
-                            null,
-                        );
+                    if ($this->orderShipsWithoutPrintableLabel($orderId, $orderDetail)) {
+                        // Instant / same-day courier: TikTok never publishes a label, so Aria's own page is all there is.
+                        $binaries[] = $this->buildIntegratedLabelOnlyPdf($shopCipher, $orderId, $orderDetail);
+                        $ariaDrawnPages++;
 
                         continue;
                     }
 
-                    $doc = $this->pollShippingDocument($shopCipher, $packageId, assumePreparedDownload: true);
+                    $doc = $this->pollShippingDocument($shopCipher, $packageId, assumePreparedDownload: true, orderId: $orderId);
                 } else {
                     $doc = $this->shipThenPollShippingDocument($shopCipher, $packageId, $orderDetail, $orderId);
                 }
             }
 
-            $shippingDocJson = $doc['json'] ?? $shippingDocJson;
+            if (! $this->shippingDocumentIncludesPackingSlip($doc['json'] ?? null)) {
+                $everyLabelHasPackingSlip = false;
+            }
             $binaries[] = $this->downloadBinaryFromUrl((string) ($doc['url'] ?? ''), $orderId, $packageId);
         }
 
@@ -238,9 +256,18 @@ class TikTokShopShippingDocumentService
             throw new \RuntimeException("TikTok AWB kosong untuk order {$orderId}.");
         }
 
+        if ($ariaDrawnPages === count($binaries)) {
+            return $body;
+        }
+
         $normalized = $this->awbPdfPortraitNormalizer->normalize($body, true);
 
-        return $this->finalizeTikTokAwbPdf($normalized, $shopCipher, $orderId, $orderDetail, $shippingDocJson);
+        return $this->finalizeTikTokAwbPdf(
+            $normalized,
+            $orderId,
+            $orderDetail,
+            $everyLabelHasPackingSlip && $ariaDrawnPages === 0,
+        );
     }
 
     /**
@@ -257,68 +284,70 @@ class TikTokShopShippingDocumentService
     }
 
     /**
+     * Returns TikTok's own label, with a DAFTAR BARANG page appended when the label does not list the items.
+     *
+     * The label itself is never rebuilt or replaced: only TikTok's document carries the courier barcode.
+     *
      * @param  array<string, mixed>|null  $orderDetail
-     * @param  array<string, mixed>|null  $shippingDocJson
+     * @param  bool  $labelIncludesPackingSlip  TikTok answered with its combined label + packing slip document.
      */
     private function finalizeTikTokAwbPdf(
         string $labelPdf,
-        string $shopCipher,
         string $orderId,
         ?array $orderDetail,
-        ?array $shippingDocJson,
+        bool $labelIncludesPackingSlip,
     ): string {
-        $pickLines = $this->pickListLineResolver->pickLinesForTikTokOrder($orderId, $orderDetail);
-        $tableLines = array_map(static fn (array $row) => [
-            'product_name' => (string) ($row['product_name'] ?? $row['name'] ?? ''),
-            'variant_sku' => (string) ($row['variant_sku'] ?? ''),
-            'seller_sku' => (string) ($row['seller_sku'] ?? $row['sku'] ?? ''),
-            'qty' => (float) ($row['qty'] ?? 0),
-        ], $pickLines);
-
-        if (
-            $tableLines !== []
-            && $this->awbPdfInspector->looksLikeIntegratedSellerCenterLabel($labelPdf)
-            && $this->awbPdfInspector->labelContainsPickLineContent($labelPdf, $tableLines)
-        ) {
+        $alwaysAppend = $this->appendLegacyPickListPageEnabled();
+        if ($labelIncludesPackingSlip && ! $alwaysAppend) {
             return $labelPdf;
         }
 
-        if ($this->fallbackIntegratedLabelEnabled() && $tableLines !== []) {
-            try {
-                $context = $this->awbLabelContextResolver->resolve(
-                    $shopCipher,
-                    $orderId,
-                    $orderDetail ?? ['code' => 0, 'data' => ['orders' => [['id' => $orderId]]]],
-                    $shippingDocJson,
-                );
+        $pickLines = $this->pickListLineResolver->pickLinesForTikTokOrder($orderId, $orderDetail);
+        $tableLines = $this->integratedTableLines($pickLines);
 
-                return $this->integratedAwbPdfBuilder->build($context, $tableLines);
-            } catch (\Throwable $e) {
-                Log::warning('TikTok integrated AWB fallback build failed', [
-                    'order_id' => $orderId,
-                    'message' => $e->getMessage(),
-                ]);
-            }
+        if ($tableLines !== [] && $this->awbPdfInspector->labelListsOrderItems($labelPdf, $tableLines)) {
+            return $labelPdf;
         }
 
-        if ($this->appendLegacyPickListPageEnabled() || $tableLines !== []) {
-            $orderRefLabel = $this->pickListLineResolver->displayInvoiceRef($orderId);
-            try {
-                return $this->pickListPdfAppender->appendPickListPage($labelPdf, $orderRefLabel, $pickLines);
-            } catch (\Throwable $e) {
-                Log::warning('TikTok AWB pick list append failed — returning label only', [
-                    'order_id' => $orderId,
-                    'message' => $e->getMessage(),
-                ]);
-            }
+        if ($tableLines === [] && ! $alwaysAppend) {
+            return $labelPdf;
+        }
+
+        $orderRefLabel = $this->pickListLineResolver->displayInvoiceRef($orderId);
+        try {
+            return $this->pickListPdfAppender->appendPickListPage($labelPdf, $orderRefLabel, $pickLines);
+        } catch (\Throwable $e) {
+            Log::warning('TikTok AWB pick list append failed — returning label only', [
+                'order_id' => $orderId,
+                'message' => $e->getMessage(),
+            ]);
         }
 
         return $labelPdf;
     }
 
-    private function fallbackIntegratedLabelEnabled(): bool
+    /**
+     * @param  list<array<string, mixed>>  $pickLines
+     * @return list<array{product_name: string, variant_sku: string, seller_sku: string, qty: float}>
+     */
+    private function integratedTableLines(array $pickLines): array
     {
-        return filter_var(config('tiktok_shop.awb_fallback_integrated_label', true), FILTER_VALIDATE_BOOLEAN);
+        return array_map(static fn (array $row) => [
+            'product_name' => (string) ($row['product_name'] ?? $row['name'] ?? ''),
+            'variant_sku' => (string) ($row['variant_sku'] ?? ''),
+            'seller_sku' => (string) ($row['seller_sku'] ?? $row['sku'] ?? ''),
+            'qty' => (float) ($row['qty'] ?? 0),
+        ], $pickLines);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $shippingDocJson
+     */
+    private function shippingDocumentIncludesPackingSlip(?array $shippingDocJson): bool
+    {
+        $type = strtoupper(trim((string) ($shippingDocJson[TikTokShopOpenApiService::SHIPPING_DOCUMENT_TYPE_KEY] ?? '')));
+
+        return $type === TikTokShopOpenApiService::SHIPPING_DOCUMENT_TYPE_LABEL_AND_PACKING_SLIP;
     }
 
     private function appendLegacyPickListPageEnabled(): bool
@@ -400,7 +429,7 @@ class TikTokShopShippingDocumentService
         }
 
         try {
-            return $this->pollShippingDocument($shopCipher, $packageId);
+            return $this->pollShippingDocument($shopCipher, $packageId, orderId: $orderId);
         } catch (\RuntimeException $pollError) {
             if ($shipError !== null) {
                 throw $shipError;
@@ -434,8 +463,12 @@ class TikTokShopShippingDocumentService
     /**
      * @return array{url: string, json: array<string, mixed>}|null
      */
-    private function pollShippingDocument(string $shopCipher, string $packageId, bool $assumePreparedDownload = false): ?array
-    {
+    private function pollShippingDocument(
+        string $shopCipher,
+        string $packageId,
+        bool $assumePreparedDownload = false,
+        ?string $orderId = null,
+    ): ?array {
         $deadline = microtime(true) + $this->documentPollMaxSeconds($assumePreparedDownload);
 
         do {
@@ -455,6 +488,13 @@ class TikTokShopShippingDocumentService
         $suffix = $assumePreparedDownload
             ? ' Gunakan Minta AWB lalu unduh lagi.'
             : '';
+
+        if ($orderId !== null && $orderId !== '') {
+            throw new \RuntimeException(
+                "Label TikTok untuk order {$orderId} belum siap setelah {$pollSeconds} detik (package {$packageId})"
+                .' — klik Minta AWB lagi untuk order ini. Jika tetap belum ada, cetak dari TikTok Seller Center.',
+            );
+        }
 
         throw new \RuntimeException(
             "Timeout menunggu label TikTok untuk package {$packageId} ({$pollSeconds} detik).{$suffix}",
@@ -571,10 +611,79 @@ class TikTokShopShippingDocumentService
     }
 
     /**
-     * @param  array<string, mixed>  $order
+     * True when TikTok will never publish a printable label for this order: an instant / same-day courier
+     * (GoSend, GrabExpress, ...) whose booking code is already known. Only then may Aria draw its own page.
+     *
+     * Every other courier does issue a label, sometimes a few seconds after Ship Package, so Aria waits
+     * for it and reports the order when it is still missing. It must never fall back to its own page there.
+     *
+     * @param  array<string, mixed>  $orderDetail
      */
+    private function orderShipsWithoutPrintableLabel(string $orderId, array $orderDetail): bool
+    {
+        return $this->orderDetailSatisfiesTrackingOnlyAwb($orderDetail)
+            && $this->orderUsesInstantCourier($orderId, $orderDetail);
+    }
+
     /**
-     * Instant / pickup couriers often ship with resi but never expose a printable doc_url before collection.
+     * @param  array<string, mixed>  $orderDetail
+     */
+    private function orderUsesInstantCourier(string $orderId, array $orderDetail): bool
+    {
+        $order = $this->openApi->extractFirstOrder($orderDetail) ?? [];
+        $rows = [$order];
+        foreach ([$order['packages'] ?? null, $order['package_list'] ?? null] as $packages) {
+            foreach (is_array($packages) ? $packages : [] as $package) {
+                if (is_array($package)) {
+                    $rows[] = $package;
+                }
+            }
+        }
+
+        $labels = [$this->shippingAgentResolver->extractDisplayFromTikTokDetail($orderDetail)];
+        foreach ($rows as $row) {
+            foreach (self::COURIER_LABEL_KEYS as $key) {
+                $labels[] = $row[$key] ?? null;
+            }
+        }
+        if (Schema::hasTable('marketplace_channel_orders')) {
+            $labels[] = MarketplaceChannelOrder::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+                ->where('order_ref', $orderId)
+                ->value('shipping_agent');
+        }
+
+        foreach ($labels as $label) {
+            if (! is_string($label) || trim($label) === '') {
+                continue;
+            }
+            if ($this->shippingAgentResolver->isInstantOrSameDay($label)) {
+                return true;
+            }
+            $lower = strtolower($label);
+            foreach (self::INSTANT_COURIER_TOKENS as $token) {
+                if (str_contains($lower, $token)) {
+                    return true;
+                }
+            }
+        }
+
+        foreach ($rows as $row) {
+            foreach (['tracking_number', 'tracking_no', 'tracking_id'] as $key) {
+                $tracking = strtoupper(trim((string) ($row[$key] ?? '')));
+                foreach (self::INSTANT_BOOKING_CODE_PREFIXES as $prefix) {
+                    if ($tracking !== '' && str_starts_with($tracking, $prefix)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The order already has its resi / booking code and is in a status where the parcel can be handed over.
      *
      * @param  array<string, mixed>  $orderDetail
      */
@@ -603,13 +712,9 @@ class TikTokShopShippingDocumentService
      */
     private function buildIntegratedLabelOnlyPdf(string $shopCipher, string $orderId, array $orderDetail): string
     {
-        $pickLines = $this->pickListLineResolver->pickLinesForTikTokOrder($orderId, $orderDetail);
-        $tableLines = array_map(static fn (array $row) => [
-            'product_name' => (string) ($row['product_name'] ?? $row['name'] ?? ''),
-            'variant_sku' => (string) ($row['variant_sku'] ?? ''),
-            'seller_sku' => (string) ($row['seller_sku'] ?? $row['sku'] ?? ''),
-            'qty' => (float) ($row['qty'] ?? 0),
-        ], $pickLines);
+        $tableLines = $this->integratedTableLines(
+            $this->pickListLineResolver->pickLinesForTikTokOrder($orderId, $orderDetail),
+        );
 
         if ($tableLines === []) {
             throw new \RuntimeException(

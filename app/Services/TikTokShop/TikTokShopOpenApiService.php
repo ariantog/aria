@@ -13,6 +13,12 @@ use Illuminate\Support\Facades\Schema;
  */
 class TikTokShopOpenApiService
 {
+    /** Key added to a Get Package Shipping Document answer: the document_type TikTok returned a doc_url for. */
+    public const SHIPPING_DOCUMENT_TYPE_KEY = 'aria_document_type';
+
+    /** TikTok's own label with the item list (Seller Center "Label pengiriman + Daftar pengemasan"). */
+    public const SHIPPING_DOCUMENT_TYPE_LABEL_AND_PACKING_SLIP = 'SHIPPING_LABEL_AND_PACKING_SLIP';
+
     /** @var array{http_status: int|null, code: int|string|null, message: string|null, path: string}|null */
     private ?array $lastOpenApiError = null;
 
@@ -721,6 +727,8 @@ class TikTokShopOpenApiService
      *
      * GET /fulfillment/{version}/packages/{package_id}/shipping_documents
      *
+     * The answer also carries {@see SHIPPING_DOCUMENT_TYPE_KEY}: the candidate document type that worked.
+     *
      * @return array<string, mixed>|null
      */
     public function getPackageShippingDocument(string $shopCipher, string $packageId): ?array
@@ -766,6 +774,9 @@ class TikTokShopOpenApiService
             ]);
 
             if ($json !== null && trim((string) ($json['data']['doc_url'] ?? '')) !== '') {
+                // Which candidate TikTok answered: the caller keeps a label + packing slip untouched.
+                $json[self::SHIPPING_DOCUMENT_TYPE_KEY] = strtoupper($documentType);
+
                 return $json;
             }
         }

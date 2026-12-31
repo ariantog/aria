@@ -31,7 +31,6 @@ it('does not sleep poll when tiktok gojek order already has tracking during mint
         'tiktok_shop.order_api_version' => '202507',
         'tiktok_shop.fulfillment_api_version' => '202309',
         'tiktok_shop.awb_prepare_poll_seconds' => 60,
-        'tiktok_shop.awb_fallback_integrated_label' => true,
     ]);
 
     Setting::query()->updateOrCreate(

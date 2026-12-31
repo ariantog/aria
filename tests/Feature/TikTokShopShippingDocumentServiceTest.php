@@ -338,124 +338,113 @@ it('does not ship package on prepared download when doc url already exists', fun
         && $request->method() === 'POST');
 });
 
-it('uses integrated fallback pdf when downloaded label lacks item table', function (): void {
-    $orderId = '5790888777666';
-    $packageId = 'PKG-PICKLIST';
+it('returns the combined label and packing slip from tiktok untouched', function (): void {
+    // Even a label Aria cannot read the item table from: TikTok's own document is never rebuilt.
+    $official = tiktokOfficialLabelPdf(withItemTable: false);
+    fakeTikTokLabelApi('588100000000000001', 'PKG-COMBINED', [], ['SHIPPING_LABEL_AND_PACKING_SLIP', 'SHIPPING_LABEL'], $official);
 
-    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderId, $packageId) {
-        $url = (string) $request->url();
+    $pdfs = app(TikTokShopShippingDocumentService::class)
+        ->downloadPdfBatchesForShop('test-shop-cipher', ['588100000000000001'], assumeDocumentsPrepared: true);
 
-        if (str_contains($url, '/order/202507/orders')) {
-            return Http::response([
-                'code' => 0,
-                'data' => [
-                    'orders' => [
-                        [
-                            'id' => $orderId,
-                            'packages' => [['id' => $packageId]],
-                            'line_items' => [
-                                [
-                                    'seller_sku' => 'SKU-FROM-API',
-                                    'quantity' => 1,
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ]);
-        }
-
-        if (str_contains($url, '/packages/'.$packageId.'/shipping_documents')) {
-            return Http::response([
-                'code' => 0,
-                'data' => ['doc_url' => 'https://label.tiktok.test/'.$packageId.'.pdf'],
-            ]);
-        }
-
-        if (str_contains($url, 'label.tiktok.test')) {
-            $label = new ShopeeAwbPortraitPdf('P', 'mm');
-            $label->AddPage('P', [105, 148]);
-            $label->SetFont('Helvetica', '', 12);
-            $label->Cell(30, 8, 'SHIPPING');
-
-            return Http::response($label->Output('S'), 200, ['Content-Type' => 'application/pdf']);
-        }
-
-        return Http::response(['code' => 999, 'message' => 'unexpected'], 400);
-    });
-
-    $service = app(TikTokShopShippingDocumentService::class);
-    $pdfs = $service->downloadPdfBatchesForShop('test-shop-cipher', [$orderId], assumeDocumentsPrepared: true);
-
-    expect(tiktokAwbPdfPageCount($pdfs[0]))->toBe(1)
-        ->and(str_contains($pdfs[0], 'Seller SKU'))->toBeTrue()
-        ->and(str_contains($pdfs[0], 'SKU-FROM-API'))->toBeTrue()
-        ->and(str_contains($pdfs[0], 'Product Name'))->toBeTrue();
+    expect($pdfs[0])->toBe($official);
 });
 
-it('builds integrated fallback when carrier pdf lacks product names', function (): void {
-    $orderId = '587559814349752251';
-    $packageId = 'PKG-JNT-CARRIER';
+it('keeps a compressed label-only document that already lists the items', function (): void {
+    $official = tiktokOfficialLabelPdf(withItemTable: true);
+    expect(str_contains($official, 'Seller SKU'))->toBeFalse();
+    fakeTikTokLabelApi('588100000000000002', 'PKG-LABEL-TABLE', [], ['SHIPPING_LABEL'], $official);
 
-    Http::fake(function (\Illuminate\Http\Client\Request $request) use ($orderId, $packageId) {
-        $url = (string) $request->url();
+    $pdfs = app(TikTokShopShippingDocumentService::class)
+        ->downloadPdfBatchesForShop('test-shop-cipher', ['588100000000000002'], assumeDocumentsPrepared: true);
 
-        if (str_contains($url, '/order/202507/orders')) {
-            return Http::response([
-                'code' => 0,
-                'data' => [
-                    'orders' => [
-                        [
-                            'id' => $orderId,
-                            'commerce_platform' => 'TOKOPEDIA',
-                            'shipping_provider_name' => 'J&T Express Hemat',
-                            'packages' => [['id' => $packageId]],
-                            'line_items' => [
-                                [
-                                    'seller_sku' => '',
-                                    'quantity' => 1,
-                                    'product_name' => 'CoreNation Lifting Belt',
-                                    'sku_name' => 'PINK, M',
-                                    'product_id' => '7490000111',
-                                    'sku_id' => '7491000222',
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ]);
-        }
+    expect($pdfs[0])->toBe($official);
+});
 
-        if (str_contains($url, '/packages/'.$packageId.'/shipping_documents')) {
-            return Http::response([
-                'code' => 0,
-                'data' => ['doc_url' => 'https://label.tiktok.test/'.$packageId.'.pdf'],
-            ]);
-        }
+it('keeps the tiktok label and appends an item page when the label lacks the item table', function (): void {
+    fakeTikTokLabelApi(
+        '588100000000000003',
+        'PKG-LABEL-ONLY',
+        ['commerce_platform' => 'TOKOPEDIA', 'shipping_provider_name' => 'J&T Express Hemat'],
+        ['SHIPPING_LABEL'],
+        tiktokOfficialLabelPdf(withItemTable: false),
+    );
 
-        if (str_contains($url, 'label.tiktok.test')) {
-            $label = new ShopeeAwbPortraitPdf('P', 'mm');
-            $label->AddPage('P', [105, 148]);
-            $label->SetFont('Helvetica', '', 12);
-            $label->Cell(30, 8, 'J&T');
-            $label->Ln(8);
-            $label->Cell(80, 8, 'Jumlah / Barang : PINK, M');
+    $pdfs = app(TikTokShopShippingDocumentService::class)
+        ->downloadPdfBatchesForShop('test-shop-cipher', ['588100000000000003'], assumeDocumentsPrepared: true);
+    $text = tiktokAwbPdfText($pdfs[0]);
 
-            return Http::response($label->Output('S'), 200, ['Content-Type' => 'application/pdf']);
-        }
+    expect(tiktokAwbPdfPageCount($pdfs[0]))->toBe(2)
+        ->and($text)->toContain('TIKTOK-OWN-LABEL JNE')
+        ->and($text)->toContain('DAFTAR BARANG')
+        ->and($text)->toContain('ELBOW-02-GREEN')
+        ->and($text)->not->toContain('Kode Pengambilan');
+});
 
-        return Http::response(['code' => 999, 'message' => 'unexpected'], 400);
-    });
+it('returns the tiktok label alone when the item page cannot be appended to it', function (): void {
+    // A label FPDI cannot re-read: the item page is given up, the label is not.
+    $official = '%PDF-1.5 tiktok label that fpdi cannot parse';
+    fakeTikTokLabelApi('588100000000000007', 'PKG-UNPARSEABLE', [], ['SHIPPING_LABEL'], $official);
 
+    $pdfs = app(TikTokShopShippingDocumentService::class)
+        ->downloadPdfBatchesForShop('test-shop-cipher', ['588100000000000007'], assumeDocumentsPrepared: true);
+
+    expect($pdfs[0])->toBe($official);
+});
+
+it('never draws its own page for a regular courier whose tiktok label is not ready', function (): void {
     config([
-        'tiktok_shop.awb_fallback_integrated_label' => true,
-        'tiktok_shop.awb_append_pick_list' => false,
+        'tiktok_shop.awb_prepare_poll_seconds' => 1,
+        'tiktok_shop.awb_download_poll_seconds' => 1,
     ]);
+    $orderId = '588100000000000004';
+    fakeTikTokLabelApi($orderId, 'PKG-LATE', [
+        'order_status' => 'AWAITING_COLLECTION',
+        'shipping_provider_name' => 'JNE',
+        'delivery_option_name' => 'Reguler',
+        'tracking_number' => 'TG0000000004',
+    ], []);
 
     $service = app(TikTokShopShippingDocumentService::class);
+
+    expect(fn () => $service->prepareShippingDocumentsForShop('test-shop-cipher', [$orderId]))
+        ->toThrow(\RuntimeException::class, "Label TikTok untuk order {$orderId} belum siap")
+        ->and(fn () => $service->downloadPdfBatchesForShop('test-shop-cipher', [$orderId], assumeDocumentsPrepared: true))
+        ->toThrow(\RuntimeException::class, "Label TikTok untuk order {$orderId} belum siap");
+});
+
+it('draws its own page only for an instant courier that never gets a tiktok label', function (): void {
+    config(['tiktok_shop.awb_prepare_poll_seconds' => 30, 'tiktok_shop.awb_download_poll_seconds' => 30]);
+    $orderId = '588100000000000005';
+    fakeTikTokLabelApi($orderId, 'PKG-INSTANT', [
+        'order_status' => 'AWAITING_SHIPMENT',
+        'shipping_provider_name' => 'GoSend',
+        'delivery_option_name' => 'Instant',
+        'tracking_number' => 'GK-1-901983289',
+    ], []);
+
+    $service = app(TikTokShopShippingDocumentService::class);
+    $started = microtime(true);
+    $service->prepareShippingDocumentsForShop('test-shop-cipher', [$orderId]);
     $pdfs = $service->downloadPdfBatchesForShop('test-shop-cipher', [$orderId], assumeDocumentsPrepared: true);
 
-    expect(tiktokAwbPdfPageCount($pdfs[0]))->toBe(1)
-        ->and(str_contains($pdfs[0], 'CoreNation Lifting Belt'))->toBeTrue()
-        ->and(str_contains($pdfs[0], 'Seller SKU'))->toBeTrue();
+    expect(microtime(true) - $started)->toBeLessThan(5.0)
+        ->and(tiktokAwbPdfPageCount($pdfs[0]))->toBe(1)
+        ->and($pdfs[0])->toContain('Kode Pengambilan')
+        ->and($pdfs[0])->toContain('GK-1-901983289')
+        ->and($pdfs[0])->toContain('ELBOW-02-GREEN');
+});
+
+it('uses the tiktok label for an instant courier when tiktok does publish one', function (): void {
+    $official = tiktokOfficialLabelPdf(withItemTable: true);
+    fakeTikTokLabelApi('588100000000000006', 'PKG-INSTANT-DOC', [
+        'order_status' => 'AWAITING_COLLECTION',
+        'shipping_provider_name' => 'GrabExpress',
+        'delivery_option_name' => 'Instant',
+        'tracking_number' => 'IN-2-000000006',
+    ], ['SHIPPING_LABEL_AND_PACKING_SLIP'], $official);
+
+    $pdfs = app(TikTokShopShippingDocumentService::class)
+        ->downloadPdfBatchesForShop('test-shop-cipher', ['588100000000000006'], assumeDocumentsPrepared: true);
+
+    expect($pdfs[0])->toBe($official);
 });
