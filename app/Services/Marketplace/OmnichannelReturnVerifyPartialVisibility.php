@@ -12,6 +12,7 @@ class OmnichannelReturnVerifyPartialVisibility
     public function __construct(
         private OmnichannelReturnQueueReconciler $reconciler,
         private OmnichannelMarketplaceReturnWorkflow $workflow,
+        private ShopeeFlexiStagingMoveBack $flexiMoveBack,
     ) {}
 
     public function sellExists(MarketplaceChannelOrder $order, int $resolvedSellTxnId = 0): bool
@@ -52,6 +53,7 @@ class OmnichannelReturnVerifyPartialVisibility
             return false;
         }
 
-        return $this->sellExists($order, $resolvedSellTxnId);
+        return $this->sellExists($order, $resolvedSellTxnId)
+            || $this->flexiMoveBack->canBringBackOnVerify($order);
     }
 }

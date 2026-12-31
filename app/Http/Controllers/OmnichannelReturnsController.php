@@ -81,6 +81,7 @@ class OmnichannelReturnsController extends Controller
         $sellExistsByOrderId = [];
         $returnSubmittedByOrderId = [];
         $showVerifyPartialByOrderId = [];
+        $flexiMoveBackTxnIds = [];
 
         $statsSkipped = $filters['invoice'] !== ''
             || filled($filters['order_ref'] ?? null)
@@ -110,6 +111,12 @@ class OmnichannelReturnsController extends Controller
 
             $existingReturnByOrderId = $reconciler->detectExistingReturnTransactionIdsForOrders($rows);
             $verifyColumnsReady = $workflow->verifyColumnsReady();
+            // FLEXI orders without a SELL are closed by a MOVE back to the original gudang, not by a RETURN.
+            $flexiMoveBackTxnIds = Transaction::query()
+                ->where('type', Transaction::TYPE_MOVE)
+                ->whereIn('id', $rows->pluck('posted_return_transaction_id')->filter()->all())
+                ->pluck('id')
+                ->all();
 
             foreach ($rows as $row) {
                 if (! in_array($workflow->workflowStatus($row), [
@@ -285,6 +292,7 @@ class OmnichannelReturnsController extends Controller
             'sellExistsByOrderId' => $sellExistsByOrderId,
             'returnSubmittedByOrderId' => $returnSubmittedByOrderId,
             'showVerifyPartialByOrderId' => $showVerifyPartialByOrderId,
+            'flexiMoveBackTxnIds' => $flexiMoveBackTxnIds,
             'canReturnTransaction' => $canReturnTransaction,
             'requiresCompletedReturnConfirmByOrderId' => $requiresCompletedReturnConfirmByOrderId,
             'passesReturnGateForVerifyByOrderId' => $passesReturnGateForVerifyByOrderId,

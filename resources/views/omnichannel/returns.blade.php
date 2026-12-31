@@ -300,7 +300,7 @@ $cards = [
                         @if($workflowStatus === 'posted')
                             <span class="rounded bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">Posted</span>
                             @if($postedReturnId > 0)
-                                <a href="{{ route('transactions.show', $postedReturnId) }}" class="mt-1 block text-[11px] font-medium text-blue-700 hover:underline" data-testid="omnichannel-returns-txn-link-{{ $row->id }}">RETURN #{{ $postedReturnId }}</a>
+                                <a href="{{ route('transactions.show', $postedReturnId) }}" class="mt-1 block text-[11px] font-medium text-blue-700 hover:underline" data-testid="omnichannel-returns-txn-link-{{ $row->id }}">{{ in_array($postedReturnId, $flexiMoveBackTxnIds, true) ? 'MOVE balik FLEXI' : 'RETURN' }} #{{ $postedReturnId }}</a>
                             @endif
                         @elseif($workflowStatus === 'dismissed')
                             <span class="rounded bg-gray-200 px-2 py-0.5 text-xs font-medium text-gray-700">Di-skip</span>
@@ -318,7 +318,9 @@ $cards = [
                         @if($linkedReturnId && $workflowStatus !== 'posted')
                             <a href="{{ route('transactions.show', $linkedReturnId) }}" class="mt-1 block text-[11px] font-medium text-blue-700 hover:underline" data-testid="omnichannel-returns-detected-txn-{{ $row->id }}">RETURN #{{ $linkedReturnId }} terdeteksi</a>
                         @endif
-                        @if($reject && ! in_array($workflowStatus, ['posted', 'dismissed'], true))
+                        @if($showVerifyAction && ! $sellExistsForRow)
+                            <p class="mt-1 text-[11px] text-gray-500" data-testid="omnichannel-returns-flexi-move-back-hint-{{ $row->id }}">Order FLEXI tanpa SELL — Verify mengembalikan unit dari gudang FLEXI ke gudang asal.</p>
+                        @elseif($reject && ! in_array($workflowStatus, ['posted', 'dismissed'], true))
                             <p class="mt-1 text-[11px] text-gray-500">{{ $reject }}</p>
                         @endif
                     </td>
