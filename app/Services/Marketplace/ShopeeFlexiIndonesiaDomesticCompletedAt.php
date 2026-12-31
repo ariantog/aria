@@ -114,7 +114,9 @@ class ShopeeFlexiIndonesiaDomesticCompletedAt
 
         $updateTime = $orderRow['update_time'] ?? null;
         if (is_numeric($updateTime) && (int) $updateTime > 0) {
-            return Carbon::createFromTimestamp((int) $updateTime);
+            // In the app's time zone: without it the moment is UTC, and an order completed between 00:00 and
+            // 07:00 WIB got the day before as its SELL date.
+            return Carbon::createFromTimestamp((int) $updateTime, config('app.timezone'));
         }
 
         return null;
