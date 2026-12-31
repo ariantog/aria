@@ -246,3 +246,91 @@ it('handles an old-rule reservation that was never converted', function () {
         ->and(whChangeStock($f['a'], $f['item']))->toBe([10.0, 0.0])
         ->and(whChangeStock($f['b'], $f['item']))->toBe([3.0, 0.0]);
 });
+
+/*
+ * Frozen fulfilment gudang (PRs #1534, #1538, #1546, #1561): once the first authoritative Shopee pickup
+ * mapped the order, AWB enrich and later webhooks must not move it — and the reservation follows the order.
+ */
+
+/** Order frozen at gudang A while Shopee's stored / incoming pickup says gudang B. */
+function whChangeFrozenFixture(string $orderRef): array
+{
+    $f = whChangeFixture($orderRef);
+    $f['order']->forceFill(['fulfilment_warehouse_frozen_at' => now()->subHour()])->save();
+    whChangeReserveInA($f);
+
+    return $f;
+}
+
+function whChangeExpectStillInA(array $f): void
+{
+    $rows = MarketplaceOnOrderReservation::query()->where('order_ref', $f['ref'])->get();
+    expect((int) $f['order']->fresh()->aria_warehouse_id)->toBe((int) $f['a']->id)
+        ->and($rows)->toHaveCount(1)
+        ->and((int) $rows->first()->warehouse_id)->toBe((int) $f['a']->id)
+        ->and((float) $rows->first()->qty_moved)->toBe(2.0)
+        ->and(whChangeStock($f['a'], $f['item']))->toBe([8.0, 2.0])
+        ->and(whChangeStock($f['b'], $f['item']))->toBe([5.0, 0.0]);
+}
+
+it('changes nothing for a frozen order when AWB enrich and webhooks name another gudang', function () {
+    whChangeSwitch(true);
+    $f = whChangeFrozenFixture('261231WHFROZEN1');
+    whChangeExpectStillInA($f);
+
+    // AWB enrich / get_order_detail says pickup is B.
+    whChangePickupShowsB($f);
+    whChangeExpectStillInA($f);
+
+    // Reserve path called directly with B.
+    app(ShopeePushWebhookOnOrderApplicator::class)
+        ->applyLines(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $f['ref'], $f['b']->id, $f['lines']);
+    whChangeExpectStillInA($f);
+
+    // Enrich reserve path with an order detail row whose pickup is B and no preferred gudang.
+    app(ShopeePushWebhookOnOrderApplicator::class)->applyFromEnrichedChannelOrder(
+        76610113,
+        $f['ref'],
+        'READY_TO_SHIP',
+        [
+            'order_sn' => $f['ref'],
+            'order_status' => 'READY_TO_SHIP',
+            'item_list' => [[
+                'item_id' => (int) $f['item']->shopee_item_id,
+                'model_id' => (int) $f['item']->shopee_model_id,
+                'model_sku' => $f['item']->code,
+                'model_quantity_purchased' => 2,
+                'model_discounted_price' => 100000,
+                'product_location_id' => ['ID00XPBYZ'],
+            ]],
+        ],
+    );
+    whChangeExpectStillInA($f);
+
+    // Sale posts from the frozen gudang A, once.
+    $result = app(OmnichannelShippedOrderPoster::class)->postOrder($f['order']->fresh(), false);
+    expect($result['error'])->toBeNull()->and($result['posted'])->toBeTrue();
+
+    $order = $f['order']->fresh();
+    expect((int) $order->aria_warehouse_id)->toBe((int) $f['a']->id)
+        ->and((int) Transaction::find($order->posted_transaction_id)->sender_id)->toBe((int) $f['a']->id)
+        ->and(whChangeStock($f['a'], $f['item']))->toBe([8.0, 0.0])
+        ->and(whChangeStock($f['b'], $f['item']))->toBe([5.0, 0.0])
+        ->and(MarketplaceOnOrderReservation::query()->where('order_ref', $f['ref'])->count())->toBe(0);
+});
+
+it('changes nothing for a frozen order while the switch is off', function () {
+    whChangeSwitch(false);
+    $f = whChangeFrozenFixture('261231WHFROZEN2');
+
+    whChangePickupShowsB($f);
+    app(ShopeePushWebhookOnOrderApplicator::class)
+        ->applyLines(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $f['ref'], $f['b']->id, $f['lines']);
+
+    $rows = MarketplaceOnOrderReservation::query()->where('order_ref', $f['ref'])->get();
+    expect((int) $f['order']->fresh()->aria_warehouse_id)->toBe((int) $f['a']->id)
+        ->and($rows)->toHaveCount(1)
+        ->and((int) $rows->first()->warehouse_id)->toBe((int) $f['a']->id)
+        ->and(whChangeStock($f['a'], $f['item']))->toBe([10.0, 2.0])
+        ->and(whChangeStock($f['b'], $f['item']))->toBe([5.0, 0.0]);
+});
