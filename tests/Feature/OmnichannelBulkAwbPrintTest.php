@@ -11,10 +11,6 @@ use App\Services\Marketplace\OmnichannelAwbPdfStorage;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\Shopee\Support\ShopeeAwbPortraitPdf;
 use Illuminate\Support\Facades\Http;
-<<<<<<< HEAD
-use setasign\Fpdi\PdfParser\StreamReader;
-=======
->>>>>>> parent of f58b2165 (Merge pull request #1636 from ariantog/cursor/bulk-awb-one-merged-pdf-in-zip-4b37)
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
