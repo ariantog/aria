@@ -146,6 +146,10 @@ class ShopeePushWebhookOnOrderApplicator
             return;
         }
 
+        // Reservation and listing sync both use the order's own (locked) gudang, not the payload's.
+        $warehouseId = app(MarketplaceOnOrderReservationWarehouseMove::class)
+            ->reserveWarehouseId(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $orderRef, $warehouseId);
+
         $newReservedItemIds = $this->applyLines(
             MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
             $orderRef,
@@ -219,7 +223,9 @@ class ShopeePushWebhookOnOrderApplicator
             }
         }
 
-        DB::transaction(function () use ($channel, $orderRef, $warehouseId, $lines, &$newItemIds): void {
+        $reducedItemIds = [];
+
+        DB::transaction(function () use ($channel, $orderRef, $warehouseId, $lines, &$newItemIds, &$reducedItemIds): void {
             $pairsToSync = [];
             $incomingQtyByItemId = [];
 
@@ -280,6 +286,7 @@ class ShopeePushWebhookOnOrderApplicator
                 array_diff_key($incomingQtyByItemId, array_flip($newItemIds)),
             ) as $reducedPair) {
                 $pairsToSync[] = $reducedPair;
+                $reducedItemIds[] = (int) $reducedPair['item_id'];
             }
 
             foreach ($pairsToSync as $pair) {
@@ -288,6 +295,12 @@ class ShopeePushWebhookOnOrderApplicator
                 }
             }
         });
+
+        // Partial cancel gave units back to quantity: set the other shops to the new number too.
+        if ($reducedItemIds !== []) {
+            app(OmnichannelOnOrderReserveCrossChannelHook::class)
+                ->afterReleasedReservations($channel, $orderRef, [$warehouseId => $reducedItemIds]);
+        }
 
         return $newItemIds;
     }

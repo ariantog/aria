@@ -95,7 +95,9 @@ class ShopeeFlexiOnOrderListingSync
     }
 
     /**
-     * Domestic Shopee (SP / shopee_syncs) shares stock with FLEXI — skip listing push on those shops.
+     * Domestic Shopee target (not a FLEXI export shop). The domestic Shopee entries are ONE shop with
+     * several mapped gudang — each gudang has its own quantity / on_order, and Shopee deducts its own
+     * sale — so an order from domestic Shopee never pushes to them (ari, 2026-12-31; not a "shared pool").
      *
      * @param  array{channel: string, shop_ref: string, shop_cipher: string, platform_location_id: string, platform_warehouse_id: string, warehouse_id: int, commerce_platform: string}  $target
      */

@@ -34,6 +34,9 @@ class MarketplaceListingStockPusher
 
     public const TRIGGER_ON_ORDER_CROSS_CHANNEL_RESERVE = 'on_order_cross_channel_reserve';
 
+    /** Automatic retry of a failed on_order cross-channel push ({@see OmnichannelOnOrderListingPushRetry}). */
+    public const TRIGGER_ON_ORDER_CROSS_CHANNEL_RETRY = 'on_order_cross_channel_retry';
+
     public function __construct(
         private MarketplaceListingSellableCalculator $sellable,
         private MarketplaceListingPushTargetResolver $targets,
@@ -198,6 +201,23 @@ class MarketplaceListingStockPusher
             $target,
             self::TRIGGER_ON_ORDER_CROSS_CHANNEL_RESERVE,
             $orderRef,
+        );
+    }
+
+    /**
+     * Retry of a failed cross-channel push. Sends the sellable qty as it is NOW, never the old number.
+     *
+     * @param  array{channel: string, shop_ref: string, shop_cipher: string, platform_location_id: string, platform_warehouse_id: string, warehouse_id: int, commerce_platform: string}  $target
+     * @return array{pushed: int, skipped: int, errors: list<string>}
+     */
+    public function pushOnOrderCrossChannelRetryTarget(Item $item, array $target, ?string $orderRef): array
+    {
+        return $this->pushOne(
+            $item,
+            $target,
+            self::TRIGGER_ON_ORDER_CROSS_CHANNEL_RETRY,
+            $orderRef,
+            bypassIdempotency: true,
         );
     }
 
