@@ -589,7 +589,49 @@ it('blanks repeated transaction header columns on subsequent detail lines in exc
         ->and($sheet->getCell('I3')->getValue())->toBeNull()
         ->and($sheet->getCell('J3')->getValue())->toBeNull()
         ->and($sheet->getCell('K3')->getValue())->toBeNull()
-        ->and($sheet->getCell('L3')->getValue())->toBeNull();
+        ->and($sheet->getCell('L3')->getValue())->toBe('Grouped header note');
+});
+
+it('repeats transaction description on every line in the html table', function () {
+    $itemA = Item::factory()->create(['code' => 'DESC-LINE-A']);
+    $itemB = Item::factory()->create(['code' => 'DESC-LINE-B']);
+
+    $transaction = Transaction::factory()->create([
+        'type' => Transaction::TYPE_SELL,
+        'invoice' => 'SELL-DESC-REPEAT',
+        'date' => '2026-03-11',
+        'description' => 'TT-58797773679496595 marketplace ref',
+    ]);
+
+    TransactionDetail::factory()->create([
+        'transaction_id' => $transaction->id,
+        'transaction_type' => Transaction::TYPE_SELL,
+        'item_id' => $itemA->id,
+        'date' => '2026-03-11',
+    ]);
+    TransactionDetail::factory()->create([
+        'transaction_id' => $transaction->id,
+        'transaction_type' => Transaction::TYPE_SELL,
+        'item_id' => $itemB->id,
+        'date' => '2026-03-11',
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->get(route('transactions.export-sell', [
+            'invoice' => 'SELL-DESC-REPEAT',
+            'show_tx_description' => 1,
+        ]));
+
+    $response->assertOk()
+        ->assertSeeInOrder(['DESC-LINE-A', 'DESC-LINE-B']);
+
+    preg_match_all(
+        '/data-copy-col="description" data-copy-value="TT-58797773679496595 marketplace ref"/',
+        $response->getContent(),
+        $matches,
+    );
+
+    expect($matches[0] ?? [])->toHaveCount(2);
 });
 
 it('filters export sell lines by user location', function () {
