@@ -75,10 +75,23 @@ class ShopeeItemLinkApplier
             return ['ok' => false, 'message' => $collision];
         }
 
+        // Callers that pass $prefetchedModels (bulk link, auto-link) have opted out of extra
+        // Shopee calls: bulk runs handle 1000 rows per batch and auto-link has an hourly API
+        // budget. Only look up listing labels from the API when this method fetched the models
+        // itself; otherwise use what the prefetched models already tell us. Missing labels are
+        // filled in later by ItemMarketplaceLinkListingEnricher on the item's Shopee tab.
         $listingSku = null;
         $listingName = null;
         $resolvedModelId = (int) ($storedModelId ?? 0);
-        if ($resolvedModelId > 0 && $this->stockApi->isReady()) {
+        if ($resolvedModelId > 0 && $prefetchedModels !== null) {
+            foreach ($models as $model) {
+                if ((int) ($model['model_id'] ?? 0) === $resolvedModelId) {
+                    $sku = trim((string) ($model['model_sku'] ?? ''));
+                    $listingSku = $sku !== '' ? $sku : null;
+                    break;
+                }
+            }
+        } elseif ($resolvedModelId > 0 && $this->stockApi->isReady()) {
             $labelRow = $this->stockApi->listingLabelsForPairs([
                 ['item_id' => $shopeeItemId, 'model_id' => $resolvedModelId],
             ]);
