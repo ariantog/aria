@@ -8,9 +8,12 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Services\Marketplace\OmnichannelAwbPdfMerger;
 use App\Services\Marketplace\OmnichannelAwbPdfStorage;
+use App\Services\Marketplace\OmnichannelBulkAwbPdfDownloader;
 use App\Services\PermissionGenerator;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
+use App\Services\Shopee\ShopeeShippingDocumentService;
 use App\Services\Shopee\Support\ShopeeAwbPortraitPdf;
+use App\Services\TikTokShop\TikTokShopShippingDocumentService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -1659,4 +1662,61 @@ it('bulk unduh still delivers every label when the pdf library is missing on the
         ->and(unduhPageTexts((string) $zip->getFromName('terpisah-580011.pdf')))->toBe(['TT-580011']);
     $zip->close();
     @unlink($tmp);
+});
+
+it('minta awb stores one label per order so a partial unduh prints only the selected orders', function (string $channel) {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    Http::fake();
+
+    $refs = ['70001', '70002', '70003'];
+    $rows = unduhOrders(array_map(fn (string $ref) => [$channel, $ref], $refs));
+
+    // Like the real services: several orders in one call come back as one merged PDF.
+    $download = function ($shop, array $orderRefs): array {
+        $pdf = new ShopeeAwbPortraitPdf('P', 'mm');
+        foreach ($orderRefs as $ref) {
+            $pdf->AddPage('P', [105, 148]);
+            $pdf->SetFont('Helvetica', '', 10);
+            $pdf->Cell(80, 8, 'LABEL-'.$ref);
+        }
+
+        return [$pdf->Output('S')];
+    };
+
+    $downloader = app(OmnichannelBulkAwbPdfDownloader::class);
+    if ($channel === 'shopee') {
+        $service = Mockery::mock(ShopeeShippingDocumentService::class);
+        $service->shouldReceive('downloadPdfBatchesForShop')->andReturnUsing($download);
+        $downloader->prefetchShopeeStorageAfterPrepare($service, 100, $refs);
+    } else {
+        $service = Mockery::mock(TikTokShopShippingDocumentService::class);
+        $service->shouldReceive('downloadPdfBatchesForShop')->andReturnUsing($download);
+        $downloader->prefetchTikTokStorageAfterPrepare($service, 'MOCK_TTS_SHOP_CIPHER', $refs);
+    }
+
+    $response = $this->actingAs(unduhUser())->post(route('omnichannel.orders.shipping-documents'), [
+        'rows' => [$rows[2], $rows[0]],
+    ]);
+
+    $response->assertOk();
+    expect(unduhPageTexts(unduhResponsePdfBinary($response)))->toBe(['LABEL-70003', 'LABEL-70001']);
+})->with(['shopee', 'tiktok']);
+
+it('minta awb keeps storing the other labels when one order fails', function () {
+    Storage::fake(OmnichannelAwbPdfStorage::DISK);
+    unduhOrders([['tiktok', '70011'], ['tiktok', '70012'], ['tiktok', '70013']]);
+
+    $service = Mockery::mock(TikTokShopShippingDocumentService::class);
+    $service->shouldReceive('downloadPdfBatchesForShop')->andReturnUsing(
+        fn ($shop, array $refs) => $refs === ['70012']
+            ? throw new RuntimeException('label not ready')
+            : [bulkAwbTestPdf('LABEL-'.$refs[0])],
+    );
+    app(OmnichannelBulkAwbPdfDownloader::class)
+        ->prefetchTikTokStorageAfterPrepare($service, 'MOCK_TTS_SHOP_CIPHER', ['70011', '70012', '70013']);
+
+    $storage = app(OmnichannelAwbPdfStorage::class);
+    expect($storage->readStoredIfPresent('tiktok', '70011'))->not->toBeNull()
+        ->and($storage->readStoredIfPresent('tiktok', '70012'))->toBeNull()
+        ->and($storage->readStoredIfPresent('tiktok', '70013'))->not->toBeNull();
 });
