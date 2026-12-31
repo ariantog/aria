@@ -185,6 +185,10 @@ class TransactionService
 
             $this->updateGlobalStock($transaction, $detail, $revert);
         }
+
+        if ($releaseShopeeOnOrder) {
+            app(ShopeeJubelioSellOnOrderRelease::class)->releaseLeftoversOfFinishedOrder($transaction);
+        }
     }
 
     protected function partyType(int $partyId): ?int

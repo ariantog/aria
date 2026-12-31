@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Log;
  */
 class OmnichannelReturnVerifySellBackfill
 {
-    public const SELL_FIRST_MESSAGE = 'Order dibatalkan setelah keluar gudang — posting SELL dulu (Post SELL di detail order), baru Verify return.';
+    public const SELL_FIRST_MESSAGE = 'Order dibatalkan setelah keluar gudang — posting SELL dulu (Buat Transaksi Manual di detail order), baru Verify return.';
 
     public function __construct(
         private OmnichannelPostReturnEligibility $returnEligibility,
@@ -32,7 +32,7 @@ class OmnichannelReturnVerifySellBackfill
         }
 
         // Cancelled after leaving the warehouse with an open reservation: the SELL must be posted
-        // first (Post SELL on the order, or the cron) — Verify does not create it on the fly.
+        // first (button on the order, or the cron) — Verify does not create it on the fly.
         if ($this->sellEligibility->cancelledAfterLeavingStillNeedsSell($order)) {
             return self::SELL_FIRST_MESSAGE;
         }

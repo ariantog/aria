@@ -9,15 +9,19 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Release on_order reservations when a channel order reaches terminal COMPLETED.
+ * Clean up on_order reservations when a channel order reaches terminal COMPLETED.
  *
- * Deletes leftover ledger rows; warehouse_item.on_order is synced from active ledger.
+ * With a SELL: leftover ledger rows are deleted. Without a SELL the rows stay: the parcel left the
+ * warehouse, so its units must not go back to warehouse_item.quantity. The SELL posted later (cron, Post
+ * SELL, or typed in by hand) consumes the reservation and deducts the units once.
  */
 class MarketplaceOnOrderCompletedRelease
 {
     public function __construct(
         private WarehouseOnOrderService $warehouseOnOrder,
         private MarketplaceOnOrderLedgerSync $ledgerSync,
+        private MarketplaceSellPostGuard $sellPostGuard,
+        private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
     ) {}
 
     public function releaseForOrder(MarketplaceChannelOrder $order): void
@@ -42,7 +46,11 @@ class MarketplaceOnOrderCompletedRelease
             return;
         }
 
-        DB::transaction(function () use ($reservations): void {
+        // FLEXI never holds on_order (its SELL comes from the FLEXI gudang), so a row there is a leftover.
+        $delete = $this->sellPostGuard->nativeAlreadyPosted($order)
+            || $this->flexiSellWarehouseResolver->flexiShopIdForOrder($order) > 0;
+
+        DB::transaction(function () use ($reservations, $delete): void {
             $pairs = [];
 
             foreach ($reservations as $reservation) {
@@ -50,7 +58,9 @@ class MarketplaceOnOrderCompletedRelease
                     'warehouse_id' => (int) $reservation->warehouse_id,
                     'item_id' => (int) $reservation->item_id,
                 ];
-                $reservation->delete();
+                if ($delete) {
+                    $reservation->delete();
+                }
             }
 
             if ($this->ledgerSync->ready()) {

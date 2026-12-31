@@ -190,6 +190,11 @@ class OmnichannelShippedOrderPoster
             && $this->eligibility->passesReadyToShipInstantManualOverride($order)) {
             $reject = null;
         }
+        // Only a click posts this one ({@see OmnichannelPostSellEligibility::canOfferManualPost()}), never the cron.
+        if ($reject === OmnichannelPostSellEligibility::REJECT_CANCELLED_AFTER_SHIPPED
+            && $allowInstantPreShipManualOverride) {
+            $reject = null;
+        }
         $flexiShopId = $this->flexiSellWarehouseResolver->flexiShopIdForOrder($order);
         if ($flexiShopId > 0 && $reject === null) {
             $reject = $this->eligibility->flexiSaleReason($order);

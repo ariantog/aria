@@ -24,13 +24,17 @@ class MarketplaceOnOrderCancelRelease
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
+        private MarketplaceOrderShippedEvidence $shippedEvidence,
     ) {}
 
     /**
      * Terminal cancel must not release on_order when stock already left via native SELL (RETURN owns
-     * reversal), or when courier handoff happened but SELL is still missing — on_order stays until SELL posts.
+     * reversal), or when the parcel left (handoff, AWB scan, or the marketplace reported it shipped) but
+     * SELL is still missing — the reservation stays until SELL posts.
+     *
+     * @param  string|null  $previousStatus  order_status before the cancel, when the caller knows it
      */
-    public function shouldSkipCancelRelease(MarketplaceChannelOrder $order): bool
+    public function shouldSkipCancelRelease(MarketplaceChannelOrder $order, ?string $previousStatus = null): bool
     {
         if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
             return false;
@@ -44,7 +48,9 @@ class MarketplaceOnOrderCancelRelease
             return true;
         }
 
-        return $this->orderPastCourierHandoffWithoutNativeSell($order);
+        return $this->orderPastCourierHandoffWithoutNativeSell($order)
+            || ($this->shippedEvidence->reportedShipped($order, $previousStatus)
+                && $this->flexiSellWarehouseResolver->flexiShopIdForOrder($order) === 0);
     }
 
     private function orderPastCourierHandoffWithoutNativeSell(MarketplaceChannelOrder $order): bool
@@ -94,7 +100,7 @@ class MarketplaceOnOrderCancelRelease
             ->exists();
     }
 
-    public function releaseForOrder(string $channel, string $orderRef): void
+    public function releaseForOrder(string $channel, string $orderRef, ?string $previousStatus = null): void
     {
         if (! Schema::hasTable('marketplace_on_order_reservations')
             || ! $this->warehouseOnOrder->columnAvailable()) {
@@ -112,7 +118,7 @@ class MarketplaceOnOrderCancelRelease
             ->where('order_ref', $orderRef)
             ->first();
 
-        if ($order !== null && $this->shouldSkipCancelRelease($order)) {
+        if ($order !== null && $this->shouldSkipCancelRelease($order, $previousStatus)) {
             return;
         }
 

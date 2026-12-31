@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\Jubelioorder;
+use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\Transaction;
 use App\Services\WarehouseOnOrderService;
@@ -38,7 +39,7 @@ class ShopeeJubelioSellOnOrderRelease
         $submitType = (int) $transaction->submit_type;
         $invoice = (string) $transaction->invoice;
 
-        if ($submitType === Transaction::SUBMIT_TYPE_MARKETPLACE) {
+        if ($submitType !== Transaction::SUBMIT_TYPE_JUBELIO) {
             $this->consumeReservationLedgerForSellLineReturningQty(
                 $invoice,
                 $warehouseId,
@@ -72,6 +73,32 @@ class ShopeeJubelioSellOnOrderRelease
     }
 
     /**
+     * The order was already completed / cancelled at the marketplace when its SELL posted: no later event
+     * cleans up rows the SELL lines did not match (other gudang or SKU), so do it now.
+     */
+    public function releaseLeftoversOfFinishedOrder(Transaction $transaction): void
+    {
+        $parsed = $this->parseMarketplaceSellInvoice(trim((string) $transaction->invoice));
+        if ($parsed === null || ! $this->hasOnOrderReservationForInvoice((string) $transaction->invoice)) {
+            return;
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', $parsed['channel'])
+            ->where('order_ref', $parsed['order_ref'])
+            ->first();
+        if ($order === null) {
+            return;
+        }
+
+        $finished = MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($order->order_status) === 'COMPLETED'
+            || app(OmnichannelPostSellEligibility::class)->orderIsCancelled($order);
+        if ($finished) {
+            app(MarketplaceOnOrderCompletedRelease::class)->releaseForOrder($order);
+        }
+    }
+
+    /**
      * Units the order behind this SELL invoice already took out of quantity for one gudang + item.
      * Stock checks before a SELL post add this to warehouse_item.quantity.
      */
@@ -97,11 +124,16 @@ class ShopeeJubelioSellOnOrderRelease
         }
 
         $submitType = (int) $transaction->submit_type;
-        if (! in_array($submitType, [Transaction::SUBMIT_TYPE_JUBELIO, Transaction::SUBMIT_TYPE_MARKETPLACE], true)) {
+        if (! in_array($submitType, [
+            Transaction::SUBMIT_TYPE_JUBELIO,
+            Transaction::SUBMIT_TYPE_MARKETPLACE,
+            Transaction::SUBMIT_TYPE_MANUAL,
+        ], true)) {
             return false;
         }
 
-        if ($submitType === Transaction::SUBMIT_TYPE_MARKETPLACE) {
+        // Manual: a SELL typed in for a marketplace order ("Buat SELL manual") sells the same units.
+        if ($submitType !== Transaction::SUBMIT_TYPE_JUBELIO) {
             return $this->hasOnOrderReservationForInvoice((string) $transaction->invoice);
         }
 

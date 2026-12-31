@@ -67,7 +67,7 @@ class MarketplaceChannelOrderObserver
             && $this->statusPresenter->isTerminalCancelledStatus($channel, $previousStatus);
 
         if ($order->wasChanged('order_status') && ! $previousWasTerminal) {
-            $this->onOrderCancelRelease->releaseForOrder($channel, $orderRef);
+            $this->onOrderCancelRelease->releaseForOrder($channel, $orderRef, $previousStatus);
             app(ShopeeFlexiStagingMoveBack::class)->afterCancel($order, $previousStatus);
 
             return;
