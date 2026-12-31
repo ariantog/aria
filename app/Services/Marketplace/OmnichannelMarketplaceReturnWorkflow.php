@@ -41,6 +41,8 @@ class OmnichannelMarketplaceReturnWorkflow
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private TikTokPostShipReturnDetector $tikTokPostShipReturnDetector,
         private OmnichannelReturnsListFilters $returnsListFilters,
+        private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
+        private MarketplaceWebhookStatusPresenter $statusPresenter,
     ) {}
 
     public function requirePhysicalVerify(): bool
@@ -435,18 +437,37 @@ class OmnichannelMarketplaceReturnWorkflow
         }
     }
 
+    /**
+     * Which orders belong on the Returns page. A buyer return in progress (Shopee TO_RETURN) always does. A
+     * cancelled order only when something has to come back; an open cancel request (Shopee IN_CANCEL) is
+     * answered in Request Batal, not here.
+     */
     private function applyReturnSignalScope(Builder $query, bool $includeLinkedReturnTxn = true): void
     {
-        $statuses = $this->eligibility->candidateStatuses();
+        [$returnStatuses, $cancelledStatuses] = $this->returnAndCancelledCandidateStatuses();
 
-        $query->where(function (Builder $outer) use ($statuses, $includeLinkedReturnTxn) {
-            $outer->where(function (Builder $signal) use ($statuses) {
-                $signal->where(function (Builder $inner) use ($statuses) {
-                    foreach ($statuses as $status) {
-                        $inner->orWhereRaw('UPPER(TRIM(order_status)) = ?', [strtoupper($status)]);
+        $query->where(function (Builder $outer) use ($returnStatuses, $cancelledStatuses, $includeLinkedReturnTxn) {
+            $outer->where(function (Builder $signal) use ($returnStatuses, $cancelledStatuses) {
+                $signal->where(function (Builder $inner) use ($returnStatuses) {
+                    if ($returnStatuses === []) {
+                        $inner->whereRaw('0 = 1');
                     }
-                    $inner->orWhere(function (Builder $cancelled) {
-                        $this->opsBucket->applyOpsBucketFilter($cancelled, MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED);
+                    foreach ($returnStatuses as $status) {
+                        $inner->orWhereRaw('UPPER(TRIM(order_status)) = ?', [$status]);
+                    }
+                });
+
+                $signal->orWhere(function (Builder $cancelled) use ($cancelledStatuses) {
+                    $cancelled->where(function (Builder $status) use ($cancelledStatuses) {
+                        foreach ($cancelledStatuses as $cancelledStatus) {
+                            $status->orWhereRaw('UPPER(TRIM(order_status)) = ?', [$cancelledStatus]);
+                        }
+                        $status->orWhere(function (Builder $bucket) {
+                            $this->opsBucket->applyOpsBucketFilter($bucket, MarketplaceChannelOrderOpsBucket::BUCKET_CANCELLED);
+                        });
+                    });
+                    $cancelled->where(function (Builder $needsReturn) {
+                        $this->applyCancelledOrderNeedsReturnScope($needsReturn);
                     });
                 });
             });
@@ -457,6 +478,120 @@ class OmnichannelMarketplaceReturnWorkflow
                 $this->applyWorkflowEnteredReturnScope($workflow, $includeLinkedReturnTxn);
             });
         });
+    }
+
+    /**
+     * The configured return statuses, split: [buyer return in progress, terminal cancel]. Buyer cancel
+     * requests (Shopee IN_CANCEL) are left out of both.
+     *
+     * @return array{0: list<string>, 1: list<string>}
+     */
+    private function returnAndCancelledCandidateStatuses(): array
+    {
+        $requestStatuses = array_map(
+            'strtoupper',
+            $this->opsBucket->statusesForBucket('shopee', MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL),
+        );
+
+        $return = [];
+        $cancelled = [];
+        foreach ($this->eligibility->candidateStatuses() as $status) {
+            $status = strtoupper(trim((string) $status));
+            if ($status === '' || in_array($status, $requestStatuses, true)) {
+                continue;
+            }
+
+            $isCancelled = $this->statusPresenter->isTerminalCancelledStatus(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $status)
+                || $this->statusPresenter->isTerminalCancelledStatus(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $status);
+            if ($isCancelled) {
+                $cancelled[] = $status;
+            } else {
+                $return[] = $status;
+            }
+        }
+
+        return [array_values(array_unique($return)), array_values(array_unique($cancelled))];
+    }
+
+    /**
+     * A cancelled order has something to bring back when its parcel left the gudang (same signals as
+     * {@see MarketplaceOnOrderCancelRelease::parcelLeft()}: "Sudah diserahkan kurir", or the marketplace
+     * reported it shipped), when a SELL exists (the pending tab then shows it until its RETURN exists),
+     * when its units are still reserved, or when it is a FLEXI order whose units were moved at Minta AWB.
+     * An order cancelled before it was paid, packed or picked up needs nothing: its units came back by
+     * themselves ({@see MarketplaceCancelBeforePickup}).
+     */
+    private function applyCancelledOrderNeedsReturnScope(Builder $query): void
+    {
+        $table = 'marketplace_channel_orders';
+
+        $query->whereRaw('0 = 1');
+
+        if (Schema::hasColumn($table, 'ready_to_ship_cleared_at')) {
+            $query->orWhereNotNull($table.'.ready_to_ship_cleared_at');
+        }
+
+        if (Schema::hasColumn($table, 'posted_transaction_id')) {
+            $query->orWhere($table.'.posted_transaction_id', '>', 0);
+        }
+
+        // A SELL that exists without the link: posted by hand, or before the native posting.
+        foreach (['native_marketplace_posted', 'has_sell_invoice'] as $sellFlag) {
+            if (Schema::hasColumn($table, $sellFlag)) {
+                $query->orWhere($table.'.'.$sellFlag, true);
+            }
+        }
+
+        if (Schema::hasTable('marketplace_webhook_events')) {
+            foreach ([MarketplaceWebhookRecorder::CHANNEL_SHOPEE, MarketplaceWebhookRecorder::CHANNEL_TIKTOK] as $channel) {
+                $shipped = MarketplaceOrderShippedEvidence::shippedStatuses($channel);
+                $query->orWhere(function (Builder $reported) use ($table, $channel, $shipped) {
+                    $reported->where($table.'.channel', $channel)
+                        ->whereExists(function ($sub) use ($table, $channel, $shipped) {
+                            $sub->selectRaw('1')
+                                ->from('marketplace_webhook_events')
+                                ->whereColumn('marketplace_webhook_events.order_ref', $table.'.order_ref')
+                                ->where('marketplace_webhook_events.channel', $channel)
+                                ->whereIn('marketplace_webhook_events.order_status', $shipped);
+                        });
+                });
+            }
+        }
+
+        if (Schema::hasTable('marketplace_on_order_reservations')) {
+            $query->orWhereExists(function ($sub) use ($table) {
+                $sub->selectRaw('1')
+                    ->from('marketplace_on_order_reservations')
+                    ->whereColumn('marketplace_on_order_reservations.channel', $table.'.channel')
+                    ->whereColumn('marketplace_on_order_reservations.order_ref', $table.'.order_ref');
+            });
+        }
+
+        $flexiShopRefs = $this->flexiSellWarehouseResolver->flexiShopRefs();
+        if ($flexiShopRefs !== [] && Schema::hasColumn($table, 'awb_document_requested_at')) {
+            // FLEXI: Minta AWB moved the units to the FLEXI gudang; they come back on Verify, or by themselves
+            // when the parcel never left (a scan counts as left there). Listed either way, as before.
+            $query->orWhere(function (Builder $flexi) use ($table, $flexiShopRefs) {
+                $flexi->where($table.'.channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                    ->where(function (Builder $minta) use ($table) {
+                        $minta->whereNotNull($table.'.awb_document_requested_at')
+                            ->orWhereNotNull($table.'.awb_document_ready_at');
+                    })
+                    ->where(function (Builder $shop) use ($table, $flexiShopRefs) {
+                        $shop->whereIn($table.'.shop_ref', $flexiShopRefs);
+                        if (Schema::hasTable('marketplace_webhook_events')) {
+                            // The row may carry the Indonesian shop: both shops can push the same order_sn.
+                            $shop->orWhereExists(function ($sub) use ($table, $flexiShopRefs) {
+                                $sub->selectRaw('1')
+                                    ->from('marketplace_webhook_events')
+                                    ->whereColumn('marketplace_webhook_events.order_ref', $table.'.order_ref')
+                                    ->where('marketplace_webhook_events.channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                                    ->whereIn('marketplace_webhook_events.shop_ref', $flexiShopRefs);
+                            });
+                        }
+                    });
+            });
+        }
     }
 
     private function applyWorkflowEnteredReturnScope(Builder $query, bool $includeLinkedReturnTxn = true): void

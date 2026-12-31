@@ -2,6 +2,7 @@
 
 use App\Models\User;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
+
 use function Pest\Laravel\actingAs;
 
 beforeEach(function () {
@@ -21,6 +22,8 @@ function seedReturnPlatformStatusRow(string $orderRef, string $orderStatus): \Ap
         'order_ref' => $orderRef,
         'shop_ref' => 'shop-platform-status',
         'order_status' => $orderStatus,
+        // Handed to the courier: a cancelled order is on the Returns page only when its parcel left.
+        'ready_to_ship_cleared_at' => $now,
         'last_event_at' => $now,
         'first_received_at' => $now,
         'marketplace_ordered_at' => $now,
