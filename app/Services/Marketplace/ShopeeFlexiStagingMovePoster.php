@@ -6,7 +6,6 @@ use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\Transaction;
 use App\Models\TransactionDetail;
-use App\Models\WarehouseItem;
 use App\Services\TransactionService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +21,7 @@ class ShopeeFlexiStagingMovePoster
         private ShopeeFlexiSellItemMatcher $itemMatcher,
         private TransactionService $transactionService,
         private ShopeeFlexiStagingMovePostSync $postSync,
+        private ShopeeFlexiPickupStock $pickupStock,
     ) {}
 
     public function enabled(): bool
@@ -76,8 +76,9 @@ class ShopeeFlexiStagingMovePoster
             return $result;
         }
 
-        $stockError = $this->validatePickupStock($fromWarehouseId, $matched['items']);
-        if ($stockError !== null) {
+        $short = $this->pickupStock->shortage($fromWarehouseId, $matched['items']);
+        if ($short !== null) {
+            $stockError = 'Stok pickup tidak cukup: '.$short;
             $result['error'] = $stockError;
             Log::warning('FLEXI auto staging move skipped — insufficient pickup stock', [
                 'order_ref' => $orderRef,
@@ -116,6 +117,14 @@ class ShopeeFlexiStagingMovePoster
     public static function moveInvoice(string $orderRef): string
     {
         return 'FLEXI-STG-'.self::orderSlug($orderRef);
+    }
+
+    public static function moveExistsForOrder(string $orderRef): bool
+    {
+        return trim($orderRef) !== '' && Transaction::query()
+            ->where('type', Transaction::TYPE_MOVE)
+            ->where('invoice', self::moveInvoice($orderRef))
+            ->exists();
     }
 
     public static function orderSlug(string $orderRef): string
@@ -187,35 +196,6 @@ class ShopeeFlexiStagingMovePoster
         }
 
         return $out;
-    }
-
-    /**
-     * @param  list<array{itemId: int, quantity: float}>  $items
-     */
-    private function validatePickupStock(int $warehouseId, array $items): ?string
-    {
-        $insufficient = [];
-        foreach ($items as $row) {
-            $itemId = (int) ($row['itemId'] ?? 0);
-            $needed = (float) ($row['quantity'] ?? 0);
-            if ($itemId <= 0 || $needed <= 0) {
-                continue;
-            }
-            $wi = WarehouseItem::query()
-                ->where('warehouse_id', $warehouseId)
-                ->where('item_id', $itemId)
-                ->first();
-            $available = $wi ? (float) $wi->quantity : 0.0;
-            if ($needed > $available) {
-                $insufficient[] = '#'.$itemId." (avail: {$available}, need: {$needed})";
-            }
-        }
-
-        if ($insufficient === []) {
-            return null;
-        }
-
-        return 'Stok pickup tidak cukup: '.implode(', ', $insufficient);
     }
 
     /**
