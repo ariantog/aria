@@ -137,7 +137,7 @@ it('does not reserve on_order or auto move when flexi webhook context is applied
         ->and((int) $move->receiver_id)->toBe($setup['staging']->id);
 });
 
-it('excludes domestic shopee indonesia from flexi on order listing targets', function () {
+it('has no shopee shop at all in flexi on order listing targets', function () {
     $setup = flexiOnOrderSetup();
     $tiktokWh = Addrbook::factory()->warehouse()->create();
 
@@ -169,8 +169,9 @@ it('excludes domestic shopee indonesia from flexi on order listing targets', fun
     $channels = collect($targets)->map(fn ($t) => strtolower((string) $t['channel']).':'.($t['shop_ref'] ?? ''))->all();
 
     expect($channels)->toContain('tiktok:tiktok-shop-1')
-        ->and($channels)->toContain('shopee:9999')
-        ->and($channels)->not->toContain('shopee:42');
+        ->and($channels)->not->toContain('shopee:42')
+        // Shopee syncs the FLEXI shop itself, and a write for it would land in the Indonesian shop.
+        ->and($channels)->not->toContain('shopee:9999');
 });
 
 it('does not auto move when SHOPEE_FLEXI_AUTO_STAGING_MOVE is false', function () {

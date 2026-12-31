@@ -322,5 +322,5 @@ it('excludes tiktok from flexi on_order listing when post-move tiktok sync enabl
     $sync->pushForReservedItems($setup['pickup']->id, [(int) $setup['item']->id], 'ORDER-REF');
 
     expect($tiktokCalls)->toBe(0)
-        ->and($shopeeCalls)->toBe(1);
+        ->and($shopeeCalls)->toBe(0);
 });
