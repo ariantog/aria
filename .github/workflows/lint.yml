@@ -1,27 +1,27 @@
 name: linter
 
 on:
-  push:
-    branches:
-      - develop
-      - main
-      - master
-      - workos
   pull_request:
     branches:
-      - develop
       - main
-      - master
-      - workos
 
 permissions:
-  contents: write
+  contents: read
+
+# A new push to a pull request cancels the run for its previous commit.
+concurrency:
+  group: linter-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   quality:
     runs-on: ubuntu-latest
     steps:
+      # A pull request is checked out as a merge commit whose first parent is the tip of the
+      # base branch. Depth 2 fetches that parent, which is all Pint needs to find the changed files.
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -31,11 +31,10 @@ jobs:
       - name: Install Dependencies
         run: composer install -q --no-ansi --no-interaction --no-scripts --no-progress --prefer-dist
 
-      - name: Run Pint
-        run: composer lint
+      # Only the PHP files this pull request adds or changes are checked. Older files that are
+      # not Pint-clean yet do not fail the check until a pull request touches them.
+      - name: List changed PHP files
+        run: git diff --name-only --diff-filter=AM HEAD^1 HEAD -- '**.php'
 
-      # - name: Commit Changes
-      #   uses: stefanzweifel/git-auto-commit-action@v7
-      #   with:
-      #     commit_message: fix code style
-      #     commit_options: '--no-verify'
+      - name: Run Pint on changed files
+        run: vendor/bin/pint --test --diff=HEAD^1 -v

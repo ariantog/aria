@@ -367,6 +367,11 @@ Omnichannel Blade pages share one layout vocabulary — match **`resources/views
 - Lightweight functional checks are still fine and encouraged before committing: run `./vendor/bin/pest`,
   and use `curl`/`php artisan tinker` to sanity‑check routes, queries, and JSON endpoints.
 - Commit each logical change separately with a clear message; push to the working branch.
+- **Code style (Pint) is checked on changed files only.** The `linter` GitHub check runs
+  `vendor/bin/pint --test` on the PHP files a pull request adds or changes and fails on any style error
+  in them. Before every push, run `git fetch origin main && vendor/bin/pint --diff=origin/main` and
+  commit what it changes. Do **not** run `composer lint` or a bare `vendor/bin/pint`: hundreds of older
+  files are not Pint-clean yet, and reformatting all of them would bury the real diff.
 
 ## Efficient debugging notes
 
