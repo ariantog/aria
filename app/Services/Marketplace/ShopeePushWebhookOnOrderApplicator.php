@@ -246,6 +246,15 @@ class ShopeePushWebhookOnOrderApplicator
                     continue;
                 }
 
+                // Order's gudang changed after it was reserved: move that row, never add a second one.
+                $movedPairs = app(MarketplaceOnOrderReservationWarehouseMove::class)
+                    ->moveFromOtherWarehouse($channel, $orderRef, $warehouseId, $itemId);
+                if ($movedPairs !== null) {
+                    array_push($pairsToSync, ...$movedPairs);
+
+                    continue;
+                }
+
                 MarketplaceOnOrderReservation::query()->create([
                     'channel' => $channel,
                     'order_ref' => $orderRef,

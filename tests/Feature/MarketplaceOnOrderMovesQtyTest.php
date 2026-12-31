@@ -512,3 +512,41 @@ it('does not flag old-rule or fully covered orders as short', function () {
 
     expect($order->fresh()->error_status)->toBeNull();
 });
+
+it('moves the reservation instead of adding a second one when the order changed warehouse', function (bool $switchOn) {
+    movesQtySwitch($switchOn);
+    ['warehouse' => $warehouseA, 'item' => $item] = movesQtyStock(10, 'MOVE-WH-'.($switchOn ? 'ON' : 'OFF'));
+    $warehouseB = Addrbook::factory()->warehouse()->create();
+    WarehouseItem::create([
+        'warehouse_id' => $warehouseB->id,
+        'item_id' => $item->id,
+        'quantity' => 5,
+        'on_order' => 0,
+    ]);
+    $orderRef = 'WHMOVE'.($switchOn ? 'ON' : 'OFF');
+    createMarketplaceChannelOrder([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'order_ref' => $orderRef,
+        'shop_ref' => '9001',
+        'order_status' => 'AWAITING_SHIPMENT',
+        'aria_warehouse_id' => $warehouseB->id,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+    ]);
+
+    $applicator = app(TikTokShopWebhookOnOrderApplicator::class);
+    $line = [['item_id' => $item->id, 'sku' => $item->code, 'qty' => 2]];
+    $applicator->applyLines(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $orderRef, $warehouseA->id, $line);
+    // Same order arrives again, now mapped to gudang B.
+    $applicator->applyLines(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $orderRef, $warehouseB->id, $line);
+
+    $rows = MarketplaceOnOrderReservation::query()->where('order_ref', $orderRef)->get();
+    expect($rows)->toHaveCount(1)
+        ->and((int) $rows->first()->warehouse_id)->toBe((int) $warehouseB->id)
+        ->and((float) $rows->first()->qty)->toBe(2.0)
+        ->and(movesQtyOnOrder($warehouseA, $item))->toBe(0.0)
+        ->and(movesQtyOnOrder($warehouseB, $item))->toBe(2.0)
+        ->and(movesQtyShelf($warehouseA, $item))->toBe(10.0)
+        ->and(movesQtyShelf($warehouseB, $item))->toBe($switchOn ? 3.0 : 5.0)
+        ->and((float) $rows->first()->qty_moved)->toBe($switchOn ? 2.0 : 0.0);
+})->with([true, false]);
