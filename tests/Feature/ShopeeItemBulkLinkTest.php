@@ -143,7 +143,16 @@ it('starts apply in batches and completes small files in one batch', function ()
 });
 
 it('rate limits bulk link to one batch per minute', function () {
-    Item::factory()->create(['code' => 'BATCH-SKU', 'shopee_item_id' => null]);
+    // Only the rows at the batch edges link for real, each to its own SKU. The other rows repeat
+    // a link that already exists, so they are skipped without touching the database. The old
+    // version linked 1001 Shopee listings to one SKU; every new link re-checks all earlier links
+    // of that SKU, which made this single test run for about 25 minutes.
+    $batchSize = ShopeeItemBulkLinkService::BATCH_SIZE;
+
+    Item::factory()->create(['code' => 'BATCH-SKU', 'shopee_item_id' => 9000000, 'shopee_model_id' => 8000000]);
+    $firstOfBatch = Item::factory()->create(['code' => 'BATCH-FIRST', 'shopee_item_id' => null]);
+    $lastOfBatch = Item::factory()->create(['code' => 'BATCH-LAST', 'shopee_item_id' => null]);
+    $nextBatch = Item::factory()->create(['code' => 'BATCH-NEXT', 'shopee_item_id' => null]);
 
     $this->mock(ShopeeStockApiService::class, function ($mock) {
         $mock->shouldReceive('isReady')->andReturn(true);
@@ -151,14 +160,25 @@ it('rate limits bulk link to one batch per minute', function () {
     });
 
     $rows = [];
-    for ($i = 0; $i < 1001; $i++) {
+    for ($i = 0; $i < $batchSize + 1; $i++) {
         $rows[] = [
             'line' => $i + 2,
             'code' => 'BATCH-SKU',
             'aria_item_id' => null,
-            'shopee_item_id' => 9000000 + $i,
-            'shopee_model_id' => 8000000 + $i,
+            'shopee_item_id' => 9000000,
+            'shopee_model_id' => 8000000,
         ];
+    }
+
+    $edgeRows = [
+        0 => 'BATCH-FIRST',
+        $batchSize - 1 => 'BATCH-LAST',
+        $batchSize => 'BATCH-NEXT',
+    ];
+    foreach ($edgeRows as $index => $code) {
+        $rows[$index]['code'] = $code;
+        $rows[$index]['shopee_item_id'] = 9100000 + $index;
+        $rows[$index]['shopee_model_id'] = 8100000 + $index;
     }
 
     $run = ShopeeBulkLinkRun::query()->create([
@@ -176,15 +196,25 @@ it('rate limits bulk link to one batch per minute', function () {
 
     expect($service->processRun($run->fresh(), ignoreInterval: true))->toBeTrue();
     $run->refresh();
-    expect($run->processed_rows)->toBe(1000);
+    expect($run->processed_rows)->toBe($batchSize)
+        ->and($run->linked_count)->toBe(2)
+        ->and($run->skipped_count)->toBe($batchSize - 2)
+        ->and($run->error_count)->toBe(0)
+        ->and($firstOfBatch->fresh()->shopee_item_id)->toBe(9100000)
+        ->and($lastOfBatch->fresh()->shopee_item_id)->toBe(9100000 + $batchSize - 1)
+        ->and($nextBatch->fresh()->shopee_item_id)->toBeNull();
 
     expect($service->processRun($run->fresh()))->toBeFalse();
+    expect($nextBatch->fresh()->shopee_item_id)->toBeNull();
 
     Carbon::setTestNow('2026-10-05 12:01:01');
     expect($service->processRun($run->fresh()))->toBeTrue();
     $run->refresh();
-    expect($run->processed_rows)->toBe(1001)
-        ->and($run->status)->toBe(ShopeeBulkLinkRun::STATUS_COMPLETED);
+    expect($run->processed_rows)->toBe($batchSize + 1)
+        ->and($run->linked_count)->toBe(3)
+        ->and($run->status)->toBe(ShopeeBulkLinkRun::STATUS_COMPLETED)
+        ->and($nextBatch->fresh()->shopee_item_id)->toBe(9100000 + $batchSize)
+        ->and($nextBatch->fresh()->shopee_model_id)->toBe(8100000 + $batchSize);
 
     Carbon::setTestNow();
 });

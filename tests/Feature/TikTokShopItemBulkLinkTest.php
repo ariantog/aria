@@ -119,17 +119,41 @@ it('starts apply in batches and completes small files in one batch', function ()
 });
 
 it('rate limits bulk link to one batch per minute', function () {
-    Item::factory()->create(['code' => 'BATCH-TTS-SKU', 'tiktok_shop_product_id' => null]);
+    // Only the rows at the batch edges link for real, each to its own SKU. The other rows repeat
+    // a link that already exists, so they are skipped without touching the database. The old
+    // version linked 1001 TikTok listings to one SKU; every new link re-checks all earlier links
+    // of that SKU, which made this single test run for many minutes.
+    $batchSize = TikTokShopItemBulkLinkService::BATCH_SIZE;
+
+    Item::factory()->create([
+        'code' => 'BATCH-TTS-SKU',
+        'tiktok_shop_product_id' => '7490000000000',
+        'tiktok_shop_sku_id' => '7491000000000',
+    ]);
+    $firstOfBatch = Item::factory()->create(['code' => 'BATCH-TTS-FIRST', 'tiktok_shop_product_id' => null]);
+    $lastOfBatch = Item::factory()->create(['code' => 'BATCH-TTS-LAST', 'tiktok_shop_product_id' => null]);
+    $nextBatch = Item::factory()->create(['code' => 'BATCH-TTS-NEXT', 'tiktok_shop_product_id' => null]);
 
     $rows = [];
-    for ($i = 0; $i < 1001; $i++) {
+    for ($i = 0; $i < $batchSize + 1; $i++) {
         $rows[] = [
             'line' => $i + 2,
             'code' => 'BATCH-TTS-SKU',
             'aria_item_id' => null,
-            'tiktok_product_id' => '749000000'.str_pad((string) $i, 3, '0', STR_PAD_LEFT),
-            'tiktok_sku_id' => '749100000'.str_pad((string) $i, 3, '0', STR_PAD_LEFT),
+            'tiktok_product_id' => '7490000000000',
+            'tiktok_sku_id' => '7491000000000',
         ];
+    }
+
+    $edgeRows = [
+        0 => 'BATCH-TTS-FIRST',
+        $batchSize - 1 => 'BATCH-TTS-LAST',
+        $batchSize => 'BATCH-TTS-NEXT',
+    ];
+    foreach ($edgeRows as $index => $code) {
+        $rows[$index]['code'] = $code;
+        $rows[$index]['tiktok_product_id'] = '7492'.str_pad((string) $index, 9, '0', STR_PAD_LEFT);
+        $rows[$index]['tiktok_sku_id'] = '7493'.str_pad((string) $index, 9, '0', STR_PAD_LEFT);
     }
 
     $run = TikTokBulkLinkRun::query()->create([
@@ -148,15 +172,25 @@ it('rate limits bulk link to one batch per minute', function () {
 
     expect($service->processRun($run->fresh(), ignoreInterval: true))->toBeTrue();
     $run->refresh();
-    expect($run->processed_rows)->toBe(1000);
+    expect($run->processed_rows)->toBe($batchSize)
+        ->and($run->linked_count)->toBe(2)
+        ->and($run->skipped_count)->toBe($batchSize - 2)
+        ->and($run->error_count)->toBe(0)
+        ->and($firstOfBatch->fresh()->tiktok_shop_sku_id)->toBe($rows[0]['tiktok_sku_id'])
+        ->and($lastOfBatch->fresh()->tiktok_shop_sku_id)->toBe($rows[$batchSize - 1]['tiktok_sku_id'])
+        ->and($nextBatch->fresh()->tiktok_shop_sku_id)->toBeNull();
 
     expect($service->processRun($run->fresh()))->toBeFalse();
+    expect($nextBatch->fresh()->tiktok_shop_sku_id)->toBeNull();
 
     Carbon::setTestNow('2026-11-27 12:01:01');
     expect($service->processRun($run->fresh()))->toBeTrue();
     $run->refresh();
-    expect($run->processed_rows)->toBe(1001)
-        ->and($run->status)->toBe(TikTokBulkLinkRun::STATUS_COMPLETED);
+    expect($run->processed_rows)->toBe($batchSize + 1)
+        ->and($run->linked_count)->toBe(3)
+        ->and($run->status)->toBe(TikTokBulkLinkRun::STATUS_COMPLETED)
+        ->and($nextBatch->fresh()->tiktok_shop_product_id)->toBe($rows[$batchSize]['tiktok_product_id'])
+        ->and($nextBatch->fresh()->tiktok_shop_sku_id)->toBe($rows[$batchSize]['tiktok_sku_id']);
 
     Carbon::setTestNow();
 });
