@@ -900,11 +900,11 @@ class OmnichannelOrdersController extends Controller
 
         try {
             if ($accept) {
-                $cancellationResponse->accept($request->user(), $order);
-                $message = 'Pembatalan pembeli diterima. Order diperbarui dari marketplace.';
+                $message = $cancellationResponse->accept($request->user(), $order)
+                    ?? 'Pembatalan pembeli diterima. Order diperbarui dari marketplace.';
             } else {
-                $cancellationResponse->reject($request->user(), $order);
-                $message = 'Pembatalan pembeli ditolak. Lanjutkan proses kirim di marketplace jika perlu.';
+                $message = $cancellationResponse->reject($request->user(), $order)
+                    ?? 'Pembatalan pembeli ditolak. Lanjutkan proses kirim di marketplace jika perlu.';
             }
         } catch (\InvalidArgumentException $e) {
             return redirect()->back()->with('error', $e->getMessage());

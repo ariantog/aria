@@ -64,20 +64,22 @@ class ReconcileOmnichannelBuyerCancelCommand extends Command
             return self::SUCCESS;
         }
 
-        $query = $reconcile->candidateOrdersQuery()->limit($limit);
-
         $scanned = 0;
         $reconciled = 0;
 
-        $query->chunkById(20, function ($orders) use ($reconcile, &$scanned, &$reconciled): void {
-            foreach ($orders as $order) {
-                $scanned++;
-                if ($reconcile->reconcileOrder($order)) {
-                    $reconciled++;
-                    $this->line("Reconciled {$order->channel} / {$order->order_ref}");
-                }
+        // Newest first, up to --limit. Not chunkById: with this sort it skips rows after the first chunk.
+        foreach ($reconcile->candidateOrdersQuery()->limit($limit)->get() as $order) {
+            $scanned++;
+            if ($reconcile->reconcileOrder($order)) {
+                $reconciled++;
+                $this->line("Reconciled {$order->channel} / {$order->order_ref}");
+
+                continue;
             }
-        });
+
+            $status = (string) ($order->fresh()?->order_status ?? $order->order_status);
+            $this->line("Belum batal {$order->channel} / {$order->order_ref} — status {$status}");
+        }
 
         $this->info("Selesai — dipindai: {$scanned}, disinkronkan terminal cancel: {$reconciled}");
 
