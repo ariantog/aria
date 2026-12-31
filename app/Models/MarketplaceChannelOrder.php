@@ -80,6 +80,7 @@ class MarketplaceChannelOrder extends Model
         'post_sell_block_reason',
         'order_line_qty_total',
         'order_payment_received',
+        'order_payment_method',
     ];
 
     protected function casts(): array

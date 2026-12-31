@@ -12,7 +12,6 @@ use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\Shopee\Support\ShopeeAwbPortraitPdf;
 use Illuminate\Support\Facades\Http;
 use setasign\Fpdi\PdfParser\StreamReader;
-use ZipArchive;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
