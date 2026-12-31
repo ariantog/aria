@@ -13,6 +13,20 @@ use App\Models\MarketplaceOnOrderReservation;
 class MarketplaceOnOrderReservationWarehouseMove
 {
     /**
+     * The gudang a reserve call must use: the order's own (locked) gudang when it is mapped, else the
+     * one the caller resolved from the payload. Reservations follow the order — PRs #1534, #1538, #1546, #1561.
+     */
+    public function reserveWarehouseId(string $channel, string $orderRef, int $callerWarehouseId): int
+    {
+        $orderWarehouseId = (int) (MarketplaceChannelOrder::query()
+            ->where('channel', $channel)
+            ->where('order_ref', $orderRef)
+            ->value('aria_warehouse_id') ?? 0);
+
+        return $orderWarehouseId > 0 ? $orderWarehouseId : $callerWarehouseId;
+    }
+
+    /**
      * Re-point the order's reservation for this item to $warehouseId when it sits in another gudang.
      * The model events give moved units back to the old gudang and take them from the new one.
      *

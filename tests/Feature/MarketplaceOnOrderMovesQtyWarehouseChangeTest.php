@@ -334,3 +334,38 @@ it('changes nothing for a frozen order while the switch is off', function () {
         ->and(whChangeStock($f['a'], $f['item']))->toBe([10.0, 2.0])
         ->and(whChangeStock($f['b'], $f['item']))->toBe([5.0, 0.0]);
 });
+
+it('makes the first reservation in the frozen gudang even when the payload names another', function () {
+    whChangeSwitch(true);
+    $f = whChangeFixture('261231WHFROZEN3');
+    $f['order']->forceFill(['fulfilment_warehouse_frozen_at' => now()->subHour()])->save();
+
+    // No reservation yet; the reserve call names gudang B while the order is locked to A.
+    app(ShopeePushWebhookOnOrderApplicator::class)
+        ->applyLines(MarketplaceWebhookRecorder::CHANNEL_SHOPEE, $f['ref'], $f['b']->id, $f['lines']);
+
+    whChangeExpectStillInA($f);
+});
+
+it('reports and repairs an old reservation that sits outside the order gudang', function () {
+    whChangeSwitch(true);
+    $f = whChangeFixture('261231WHMISPLACED');
+    // Leftover from before the fix: reserved in B while the order is (and stays) in A.
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'order_ref' => $f['ref'],
+        'warehouse_id' => $f['b']->id,
+        'item_id' => $f['item']->id,
+        'qty' => 2,
+    ]);
+    expect(whChangeStock($f['b'], $f['item'])[0])->toBe(3.0);
+
+    $types = collect(app(OmnichannelOnOrderQtyConversionService::class)->check()['problems'])->pluck('type');
+    expect($types)->toContain('reservation_not_in_order_warehouse');
+
+    whChangeReserveInA($f);
+
+    whChangeExpectStillInA($f);
+    $types = collect(app(OmnichannelOnOrderQtyConversionService::class)->check()['problems'])->pluck('type');
+    expect($types)->not->toContain('reservation_not_in_order_warehouse');
+});
