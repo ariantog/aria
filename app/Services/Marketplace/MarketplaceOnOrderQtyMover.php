@@ -77,7 +77,7 @@ class MarketplaceOnOrderQtyMover
         $moved = max(0.0, (float) $stored->qty_moved);
 
         if ($moved > $qty + self::EPSILON) {
-            $this->giveBack($reservation, $moved - $qty);
+            $this->giveBack($reservation, $moved - $qty, keepReserved: true);
 
             return;
         }
@@ -204,9 +204,15 @@ class MarketplaceOnOrderQtyMover
     /**
      * Return up to $units of this reservation's moved stock to quantity.
      *
+     * Two processes can handle the same order at the same moment (two pushes for one cancel, a push
+     * and the cron). Whatever the caller read before is stale by the time the stock row is locked, so
+     * the amount is decided again from the stored row under that lock: a row that is gone gives nothing
+     * (whoever deleted it gave its units back), and with $keepReserved only the part above the row's
+     * current qty goes back (a lowered qty, e.g. a partial cancel).
+     *
      * @return float Units given back now.
      */
-    public function giveBack(MarketplaceOnOrderReservation $reservation, float $units): float
+    public function giveBack(MarketplaceOnOrderReservation $reservation, float $units, bool $keepReserved = false): float
     {
         if (! $this->columnReady() || $units <= self::EPSILON) {
             return 0.0;
@@ -219,7 +225,7 @@ class MarketplaceOnOrderQtyMover
             return 0.0;
         }
 
-        return (float) DB::transaction(function () use ($reservation, $units, $warehouseId, $itemId): float {
+        return (float) DB::transaction(function () use ($reservation, $units, $keepReserved, $warehouseId, $itemId): float {
             // Lock the stock row first (same order as topUp) so concurrent movers cannot deadlock.
             WarehouseItem::query()
                 ->where('warehouse_id', $warehouseId)
@@ -228,11 +234,15 @@ class MarketplaceOnOrderQtyMover
                 ->first();
 
             $current = $this->freshMovedAndQty($reservation);
-            $moved = $current !== null
-                ? $current['moved']
-                : max(0.0, (float) ($reservation->qty_moved ?? 0));
+            if ($current === null) {
+                // Deleted by another process while this one waited for the lock: already given back.
+                return 0.0;
+            }
 
-            $give = round(min($units, $moved), 2);
+            $moved = $current['moved'];
+            $available = $keepReserved ? max(0.0, $moved - $current['qty']) : $moved;
+
+            $give = round(min($units, $available), 2);
             if ($give <= self::EPSILON) {
                 return 0.0;
             }
