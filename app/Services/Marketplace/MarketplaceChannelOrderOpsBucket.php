@@ -250,6 +250,19 @@ class MarketplaceChannelOrderOpsBucket
             'tiktok' => 'tiktok',
             default => $channel,
         };
+        $platformSql = match ($platformScope) {
+            'tokopedia' => " AND UPPER(COALESCE(commerce_platform, '')) = 'TOKOPEDIA'",
+            'tiktok' => " AND (commerce_platform IS NULL OR commerce_platform = '' OR UPPER(commerce_platform) != 'TOKOPEDIA')",
+            default => '',
+        };
+
+        $channelEsc = addslashes($channel);
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK && $opsBucket === self::BUCKET_REQUEST_CANCEL) {
+            return "channel = '{$channelEsc}'{$platformSql} AND ".$this->tiktokRequestCancelPredicateSql()
+                .$this->opsManualFinishExcludeSqlSuffix();
+        }
+
         $statuses = $this->statusesForBucket($statusKey, $opsBucket);
         if ($statuses === []) {
             return '';
@@ -260,13 +273,6 @@ class MarketplaceChannelOrderOpsBucket
             $statuses,
         ));
 
-        $platformSql = match ($platformScope) {
-            'tokopedia' => " AND UPPER(COALESCE(commerce_platform, '')) = 'TOKOPEDIA'",
-            'tiktok' => " AND (commerce_platform IS NULL OR commerce_platform = '' OR UPPER(commerce_platform) != 'TOKOPEDIA')",
-            default => '',
-        };
-
-        $channelEsc = addslashes($channel);
         $statusExpr = $this->orderStatusKeySql();
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && $this->marketplaceAwbGateEnabled()) {
@@ -291,13 +297,15 @@ class MarketplaceChannelOrderOpsBucket
             if ($opsBucket === self::BUCKET_UNPROCESSED) {
                 return '(channel = \''.$channelEsc.'\''.$platformSql.' AND '
                     .$this->tiktokPreSiapKirimStatusPredicateSql().')'
+                    .$this->tiktokNotRequestCancelSqlSuffix()
                     .$this->readyToShipClearSqlSuffix()
                     .$this->opsManualFinishExcludeSqlSuffix();
             }
 
             if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
                 $sql = "channel = '{$channelEsc}'{$platformSql} AND {$statusExpr} IN ({$upperList})"
-                    .$this->tiktokReadyToShipAwbGateSqlSuffix();
+                    .$this->tiktokReadyToShipAwbGateSqlSuffix()
+                    .$this->tiktokNotRequestCancelSqlSuffix();
                 $sql .= $this->readyToShipClearSqlSuffix();
 
                 return $sql.$this->opsManualFinishExcludeSqlSuffix();
@@ -315,12 +323,12 @@ class MarketplaceChannelOrderOpsBucket
                 .' OR (ready_to_ship_cleared_at IS NOT NULL AND '.$preShip.'))';
         }
 
-        if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
-            $clause .= $this->activeCancelRequestPredicateSql();
-        }
-
         if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
             $clause .= $this->readyToShipClearSqlSuffix();
+        }
+
+        if ($opsBucket === self::BUCKET_COMPLETED && $channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $clause = '('.$clause.') OR '.$this->shopeeReturnWithPostedSellPredicateSql();
         }
 
         if ($opsBucket === self::BUCKET_COMPLETED && $this->opsManualFinishColumnAvailable()) {
@@ -353,9 +361,6 @@ class MarketplaceChannelOrderOpsBucket
         if ($useCachedOpsBucketColumn && $this->opsBucketCodeColumnAvailable()
             && $opsBucket !== self::BUCKET_NEED_AWB_PRINT) {
             $query->where(MarketplaceChannelOrder::COL_OPS_BUCKET_CODE, $opsBucket);
-            if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
-                $this->applyActiveCancelRequestConstraints($query);
-            }
 
             return;
         }
@@ -393,6 +398,10 @@ class MarketplaceChannelOrderOpsBucket
             if ($opsBucket === self::BUCKET_COMPLETED && $this->opsManualFinishColumnAvailable()) {
                 $outer->orWhereNotNull('ops_manually_finished_at');
             }
+
+            if ($opsBucket === self::BUCKET_COMPLETED && $this->channelFilterIncludesShopee($channelFilter)) {
+                $outer->orWhereRaw($this->shopeeReturnWithPostedSellPredicateSql());
+            }
         });
 
         if ($opsBucket !== self::BUCKET_COMPLETED
@@ -400,6 +409,17 @@ class MarketplaceChannelOrderOpsBucket
             && $this->opsManualFinishColumnAvailable()) {
             $query->whereNull('ops_manually_finished_at');
         }
+    }
+
+    private function channelFilterIncludesShopee(string $channelFilter): bool
+    {
+        foreach ($this->scopesForChannelFilter($channelFilter) as $scope) {
+            if ($scope['channel'] === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -513,6 +533,10 @@ class MarketplaceChannelOrderOpsBucket
             return self::BUCKET_COMPLETED;
         }
 
+        if ($this->shopeeReturnWithPostedSell($order)) {
+            return self::BUCKET_COMPLETED;
+        }
+
         $bucket = $this->opsBucketForOrderStatus(
             (string) $order->channel,
             $order->commerce_platform,
@@ -565,6 +589,10 @@ class MarketplaceChannelOrderOpsBucket
         return self::BUCKET_UNPROCESSED;
     }
 
+    /**
+     * $postedTransactionId no longer changes the bucket: a buyer cancel request (Shopee IN_CANCEL) stays in
+     * Request Batal after the SELL is posted, because the parcel may still be waiting for the courier.
+     */
     public function opsBucketForOrderStatus(
         string $channel,
         ?string $commercePlatform,
@@ -635,11 +663,6 @@ class MarketplaceChannelOrderOpsBucket
                     return self::BUCKET_UNPROCESSED;
                 }
 
-                if ($bucket === self::BUCKET_REQUEST_CANCEL
-                    && ! $this->qualifiesForActiveCancelRequest($postedTransactionId)) {
-                    return null;
-                }
-
                 if ($readyToShipCleared === true && $bucket === self::BUCKET_READY_TO_SHIP) {
                     continue;
                 }
@@ -665,6 +688,46 @@ class MarketplaceChannelOrderOpsBucket
 
         // Sudah diserahkan kurir: stay on Siap kirim until native SELL posts.
         return self::BUCKET_READY_TO_SHIP;
+    }
+
+    /**
+     * A Shopee return (TO_RETURN) whose SELL is posted. Nothing is left to do on Current orders: "Tandai
+     * selesai" is refused for it and the parcel is handled on the Returns page, so it is listed under Selesai
+     * and not in Siap Proses. Without a SELL the order stays in Siap Proses, for "Tandai selesai".
+     */
+    public function shopeeReturnWithPostedSell(MarketplaceChannelOrder $order): bool
+    {
+        if (strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE
+            || ! $this->shopeeManualFinishQueueStatus(self::normalizeOrderStatusKey($order->order_status))) {
+            return false;
+        }
+
+        if ((int) ($order->posted_transaction_id ?? 0) > 0) {
+            return true;
+        }
+
+        return Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')
+            && (bool) ($order->native_marketplace_posted ?? false);
+    }
+
+    /** SQL twin of {@see shopeeReturnWithPostedSell()}. */
+    public function shopeeReturnWithPostedSellPredicateSql(): string
+    {
+        $statuses = array_values(array_filter(array_map(
+            static fn (string $s) => strtoupper(trim($s)),
+            (array) config('marketplace.ops_manual_finish.shopee_statuses', ['TO_RETURN']),
+        )));
+        if ($statuses === [] || ! Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
+            return '0 = 1';
+        }
+
+        $list = implode(',', array_map(static fn (string $s) => "'".addslashes($s)."'", $statuses));
+        $posted = Schema::hasColumn('marketplace_channel_orders', 'native_marketplace_posted')
+            ? '(posted_transaction_id > 0 OR native_marketplace_posted = 1)'
+            : 'posted_transaction_id > 0';
+
+        return "(channel = '".MarketplaceWebhookRecorder::CHANNEL_SHOPEE."' AND "
+            .$this->orderStatusKeySql()." IN ({$list}) AND {$posted})";
     }
 
     private function shopeeManualFinishQueueStatus(string $upperStatus): bool
@@ -746,6 +809,16 @@ class MarketplaceChannelOrderOpsBucket
             'tiktok' => 'tiktok',
             default => $channel,
         };
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK && $opsBucket === self::BUCKET_REQUEST_CANCEL) {
+            $outer->{$boolean}(function (Builder $inner) use ($channel, $platformScope): void {
+                $inner->where('channel', $channel);
+                $this->applyCommercePlatformScope($inner, $platformScope);
+                $inner->whereRaw($this->tiktokRequestCancelPredicateSql());
+            });
+
+            return;
+        }
+
         $statuses = $this->statusesForBucket($statusKey, $opsBucket);
         if ($statuses === []) {
             // No status of this channel belongs to the tab: list nothing. Adding no clause listed every order.
@@ -770,10 +843,6 @@ class MarketplaceChannelOrderOpsBucket
                 $this->applyTikTokAwbScopedStatuses($inner, $opsBucket, $upperStatuses);
 
                 return;
-            }
-
-            if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
-                $this->applyActiveCancelRequestConstraints($inner);
             }
 
             if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
@@ -801,7 +870,6 @@ class MarketplaceChannelOrderOpsBucket
     {
         if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
             $inner->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses);
-            $this->applyActiveCancelRequestConstraints($inner);
 
             return;
         }
@@ -851,6 +919,7 @@ class MarketplaceChannelOrderOpsBucket
     {
         if ($opsBucket === self::BUCKET_UNPROCESSED) {
             $inner->whereRaw($this->tiktokPreSiapKirimStatusPredicateSql());
+            $inner->whereRaw($this->tiktokNotRequestCancelPredicateSql());
             if ($this->readyToShipClearColumnAvailable()) {
                 $inner->whereNull('ready_to_ship_cleared_at');
             }
@@ -859,6 +928,7 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         if ($opsBucket === self::BUCKET_READY_TO_SHIP) {
+            $inner->whereRaw($this->tiktokNotRequestCancelPredicateSql());
             $inner->where(function (Builder $group) use ($upperStatuses): void {
                 $group->where(function (Builder $scanned) use ($upperStatuses): void {
                     $scanned->whereIn(DB::raw($this->orderStatusKeySql()), $upperStatuses)
@@ -953,12 +1023,7 @@ class MarketplaceChannelOrderOpsBucket
             $workflow = $resolver->workflowFromOpsBucket($bucket);
             if ($workflow !== null) {
                 $esc = addslashes($workflow);
-                if ($bucket === self::BUCKET_REQUEST_CANCEL
-                    && Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
-                    $parts[] = "COUNT(CASE WHEN workflow_status = '{$esc}' AND (posted_transaction_id IS NULL OR posted_transaction_id <= 0) THEN 1 END) AS `{$bucket}`";
-                } else {
-                    $parts[] = "COUNT(CASE WHEN workflow_status = '{$esc}' THEN 1 END) AS `{$bucket}`";
-                }
+                $parts[] = "COUNT(CASE WHEN workflow_status = '{$esc}' THEN 1 END) AS `{$bucket}`";
             } else {
                 $parts[] = "0 AS `{$bucket}`";
             }
@@ -1075,9 +1140,6 @@ class MarketplaceChannelOrderOpsBucket
         $workflow = app(MarketplaceChannelOrderWorkflowResolver::class)->workflowFromOpsBucket($opsBucket);
         if ($workflow !== null) {
             $query->where(MarketplaceChannelOrder::COL_WORKFLOW_STATUS, $workflow);
-            if ($opsBucket === self::BUCKET_REQUEST_CANCEL) {
-                $this->applyActiveCancelRequestConstraints($query);
-            }
 
             return;
         }
@@ -1188,44 +1250,9 @@ class MarketplaceChannelOrderOpsBucket
     /**
      * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
      */
-    private function activeCancelRequestPredicateSql(): string
-    {
-        $parts = [];
-        if (Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
-            $parts[] = '(posted_transaction_id IS NULL OR posted_transaction_id <= 0)';
-        }
-        if ($parts === []) {
-            return '';
-        }
-
-        return ' AND '.implode(' AND ', $parts);
-    }
-
-    /**
-     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
-     */
-    private function applyActiveCancelRequestConstraints(Builder $query): void
-    {
-        if (Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
-            $query->where(function (Builder $posted): void {
-                $posted->whereNull('posted_transaction_id')
-                    ->orWhere('posted_transaction_id', '<=', 0);
-            });
-        }
-
-    }
-
-    /**
-     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
-     */
     private function applyPostAwbCancelProgressConstraints(Builder $query): void
     {
         $query->whereRaw($this->postAwbCancelProgressCoreSql());
-    }
-
-    private function qualifiesForActiveCancelRequest(?int $postedTransactionId): bool
-    {
-        return ! ($postedTransactionId !== null && $postedTransactionId > 0);
     }
 
     /**
@@ -1628,6 +1655,34 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         return $this->orderStatusKeySql().' IN ('.implode(',', $upper).')';
+    }
+
+    /**
+     * TikTok / Tokopedia have no order status for a buyer cancel request (Shopee has IN_CANCEL), so their
+     * Request Batal rows are the ones the workflow resolver marked: it reads the request from the order detail.
+     */
+    private function tiktokRequestCancelPredicateSql(): string
+    {
+        if (! $this->workflowStatusColumnAvailable()) {
+            return '1 = 0';
+        }
+
+        return "workflow_status = '".MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL."'";
+    }
+
+    /** One tab per request: a TikTok / Tokopedia order in Request Batal leaves Siap Proses and Siap Kirim. */
+    private function tiktokNotRequestCancelPredicateSql(): string
+    {
+        if (! $this->workflowStatusColumnAvailable()) {
+            return '1 = 1';
+        }
+
+        return "(workflow_status IS NULL OR workflow_status <> '".MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL."')";
+    }
+
+    private function tiktokNotRequestCancelSqlSuffix(): string
+    {
+        return ' AND '.$this->tiktokNotRequestCancelPredicateSql();
     }
 
     private function tiktokReadyToShipAwbGateSqlSuffix(): string

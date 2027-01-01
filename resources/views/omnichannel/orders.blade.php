@@ -665,6 +665,12 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             <span class="ml-1 inline-flex rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium text-slate-700"
                                   data-testid="omnichannel-order-workflow-chip-{{ $row->id }}">{{ MarketplaceChannelOrderWorkflowStatus::label((string) $row->workflow_status) }}</span>
                             @endif
+                            @if($opsBucketService?->shopeeReturnWithPostedSell($row))
+                            <a href="{{ route('omnichannel.returns.index', ['order_ref' => $row->order_ref]) }}"
+                               class="ml-1 inline-flex rounded-full bg-orange-100 px-1.5 py-0.5 text-[9px] font-semibold text-orange-900 hover:bg-orange-200"
+                               title="Paket dikembalikan pembeli. Verifikasi di halaman Returns saat barang sampai di gudang."
+                               data-testid="omnichannel-order-return-chip-{{ $row->id }}">Retur</a>
+                            @endif
                             @if($orderOpsBucketLabel && (! filled($row->workflow_status ?? null) || (string) $row->workflow_status === MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS))
                             <span class="ml-1 inline-flex rounded-full bg-gray-100 px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wide text-gray-500"
                                   title="Ops queue bucket"

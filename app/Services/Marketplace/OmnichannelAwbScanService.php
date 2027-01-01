@@ -6,12 +6,16 @@ use App\Models\Addrbook;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\User;
 use App\Services\LocationAccessService;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
+use Throwable;
 
 class OmnichannelAwbScanService
 {
     public const REASON_CANCELLED = 'Pesanan sudah DIBATALKAN. Jangan dikirim, kembalikan barang ke rak.';
+
+    public const REASON_CANCEL_REQUESTED = 'Pembeli minta BATAL. Jangan dikirim dulu, jawab di tab Request Batal.';
 
     public function __construct(
         private MarketplaceUnlinkedItemsService $unlinkedItems,
@@ -22,6 +26,8 @@ class OmnichannelAwbScanService
         private OmnichannelTikTokAwbScanLookup $tikTokScanLookup,
         private OmnichannelUserWarehouseScope $warehouseScope,
         private ShopeeFlexiAwbStagingMoveCoordinator $flexiStagingMove,
+        private MarketplaceChannelOrderBuyerCancelEvaluator $buyerCancelEvaluator,
+        private OmnichannelBuyerCancelMarketplaceReconcile $buyerCancelReconcile,
     ) {}
 
     /**
@@ -197,6 +203,11 @@ class OmnichannelAwbScanService
             throw new InvalidArgumentException('Pesanan sudah discan.');
         }
 
+        $cancelRefusal = $this->openCancelRequestRefusal($order);
+        if ($cancelRefusal !== null) {
+            throw new InvalidArgumentException($cancelRefusal);
+        }
+
         if (! $this->opsBucket->qualifiesForAwaitingAwbScan($order)) {
             throw new InvalidArgumentException('Pesanan tidak menunggu scan AWB.');
         }
@@ -246,6 +257,36 @@ class OmnichannelAwbScanService
     }
 
     /**
+     * Why the parcel must stay while the buyer's cancel request is open, or null when there is none. The
+     * marketplace is asked first, so a request the seller already rejected in Seller Center (or the buyer
+     * withdrew) does not keep the parcel on the shelf until the next reconcile run.
+     */
+    private function openCancelRequestRefusal(MarketplaceChannelOrder $order): ?string
+    {
+        if (! $this->buyerCancelEvaluator->cancelInProgressNonTerminal($order)) {
+            return null;
+        }
+
+        try {
+            if ($this->buyerCancelReconcile->syncOrderFromMarketplace($order, logContext: 'awb_scan')) {
+                return self::REASON_CANCELLED;
+            }
+            $order->refresh();
+        } catch (Throwable $e) {
+            Log::warning('AWB scan: buyer cancel request could not be re-checked', [
+                'order_ref' => (string) $order->order_ref,
+                'message' => $e->getMessage(),
+            ]);
+
+            return self::REASON_CANCEL_REQUESTED;
+        }
+
+        return $this->buyerCancelEvaluator->cancelInProgressNonTerminal($order)
+            ? self::REASON_CANCEL_REQUESTED
+            : null;
+    }
+
+    /**
      * @return array{status: 'created'|'updated'|'skipped', reason?: string}
      */
     private function scanSingleOrder(User $user, MarketplaceChannelOrder $order, string $rawBarcode): array
@@ -258,6 +299,15 @@ class OmnichannelAwbScanService
             return [
                 'status' => 'skipped',
                 'reason' => self::REASON_CANCELLED,
+            ];
+        }
+
+        // An open buyer cancel request: the parcel stays until the request is answered.
+        $cancelRefusal = $this->openCancelRequestRefusal($order);
+        if ($cancelRefusal !== null) {
+            return [
+                'status' => 'skipped',
+                'reason' => $cancelRefusal,
             ];
         }
 

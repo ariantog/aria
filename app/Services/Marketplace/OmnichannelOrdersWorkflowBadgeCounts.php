@@ -121,11 +121,8 @@ class OmnichannelOrdersWorkflowBadgeCounts
             "SUM(CASE WHEN {$col} = '{$unprocessed}' THEN 1 ELSE 0 END) AS {$aliasReady}",
         ];
 
-        if (Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
-            $parts[] = "SUM(CASE WHEN {$col} = '{$cancel}' AND (posted_transaction_id IS NULL OR posted_transaction_id <= 0) THEN 1 ELSE 0 END) AS {$aliasCancel}";
-        } else {
-            $parts[] = "SUM(CASE WHEN {$col} = '{$cancel}' THEN 1 ELSE 0 END) AS {$aliasCancel}";
-        }
+        // Also with a posted SELL: the request still needs an answer while the parcel waits for the courier.
+        $parts[] = "SUM(CASE WHEN {$col} = '{$cancel}' THEN 1 ELSE 0 END) AS {$aliasCancel}";
 
         $parts[] = 'SUM(CASE WHEN '.$this->opsBucket->errorTabPredicateSql().' THEN 1 ELSE 0 END) AS `'.MarketplaceChannelOrderOpsBucket::BUCKET_ERROR.'`';
 
@@ -153,11 +150,8 @@ class OmnichannelOrdersWorkflowBadgeCounts
             "SUM(CASE WHEN {$col} = '{$ready}' THEN 1 ELSE 0 END) AS {$aliasReady}",
         ];
 
-        if (Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
-            $parts[] = "SUM(CASE WHEN {$col} = '{$cancel}' AND (posted_transaction_id IS NULL OR posted_transaction_id <= 0) THEN 1 ELSE 0 END) AS {$aliasCancel}";
-        } else {
-            $parts[] = "SUM(CASE WHEN {$col} = '{$cancel}' THEN 1 ELSE 0 END) AS {$aliasCancel}";
-        }
+        // Also with a posted SELL: the request still needs an answer while the parcel waits for the courier.
+        $parts[] = "SUM(CASE WHEN {$col} = '{$cancel}' THEN 1 ELSE 0 END) AS {$aliasCancel}";
 
         $parts[] = 'SUM(CASE WHEN '.$this->opsBucket->errorTabPredicateSql().' THEN 1 ELSE 0 END) AS `'.MarketplaceChannelOrderOpsBucket::BUCKET_ERROR.'`';
 

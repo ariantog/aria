@@ -195,7 +195,7 @@ it('filters request cancel bucket to shopee in_cancel only', function () {
         ->assertSee('data-testid="omnichannel-pill-request_cancel"', false);
 });
 
-it('excludes in_cancel with posted sell from request cancel bucket count and list', function () {
+it('keeps in_cancel with posted sell in request cancel bucket count and list', function () {
     if (! Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
         $this->markTestSkipped('posted_transaction_id column missing');
     }
@@ -230,10 +230,12 @@ it('excludes in_cancel with posted sell from request cancel bucket count and lis
         'first_received_at' => now(),
     ]);
 
+    // The cron posts the SELL minutes after the scan, long before the courier comes: the request still
+    // needs an answer, so the order stays in Request Batal.
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
     $base = \App\Models\MarketplaceChannelOrder::query();
     $counts = $ops->aggregateBucketCounts($base);
-    expect($counts['request_cancel'])->toBe(1);
+    expect($counts['request_cancel'])->toBe(2);
 
     $this->actingAs($this->admin)
         ->get(route('omnichannel.orders.index', [
@@ -242,7 +244,7 @@ it('excludes in_cancel with posted sell from request cancel bucket count and lis
         ]))
         ->assertOk()
         ->assertSee('REQ-CANCEL-ACTIVE', false)
-        ->assertDontSee('REQ-CANCEL-POSTED', false);
+        ->assertSee('REQ-CANCEL-POSTED', false);
 });
 
 it('filters need awb print bucket to scan pending shopee rows only', function () {

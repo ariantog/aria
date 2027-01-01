@@ -3,11 +3,13 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceWebhookEvent;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -15,6 +17,9 @@ use Throwable;
  */
 class OmnichannelBuyerCancelMarketplaceReconcile
 {
+    /** TikTok webhook type: cancellation status change (a buyer asked to cancel, or the request was closed). */
+    public const TIKTOK_CANCELLATION_WEBHOOK_TYPE = 11;
+
     public function __construct(
         private MarketplaceChannelOrderBuyerCancelEvaluator $buyerCancelEvaluator,
         private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
@@ -29,10 +34,6 @@ class OmnichannelBuyerCancelMarketplaceReconcile
 
     public function qualifiesForReconcile(MarketplaceChannelOrder $order): bool
     {
-        if ((int) ($order->posted_transaction_id ?? 0) > 0) {
-            return false;
-        }
-
         $channel = strtolower((string) $order->channel);
         if (! in_array($channel, [
             MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
@@ -74,10 +75,6 @@ class OmnichannelBuyerCancelMarketplaceReconcile
                 MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
                 MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
             ])
-            ->where(function (Builder $q): void {
-                $q->whereNull('posted_transaction_id')
-                    ->orWhere('posted_transaction_id', 0);
-            })
             ->where(function (Builder $q): void {
                 $q->where(function (Builder $inner): void {
                     $inner->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
@@ -136,7 +133,7 @@ class OmnichannelBuyerCancelMarketplaceReconcile
         $statusBefore = MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($order->order_status);
 
         try {
-            $remoteStatus = $this->fetchRemoteOrderStatus($order);
+            $remote = $this->fetchRemoteOrder($order);
         } catch (Throwable $e) {
             // Marketplace unreachable: keep the order as it is, the next click or cron run tries again.
             Log::warning('Omnichannel buyer cancel marketplace status not readable', [
@@ -148,12 +145,18 @@ class OmnichannelBuyerCancelMarketplaceReconcile
             return false;
         }
 
+        $remoteStatus = $remote['status'];
         if ($remoteStatus === null || $remoteStatus === '') {
             return false;
         }
 
         $remoteKey = MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($remoteStatus);
         $terminal = $this->statusPresenter->isTerminalCancelledStatus($channel, $remoteKey);
+
+        // TikTok keeps the status and only flags the request, so the answer (or a withdrawal) shows in the flag.
+        if (! $terminal && $remote['tiktok_order'] !== null) {
+            $this->storeTikTokBuyerCancelFlag($order, $remote['tiktok_order']);
+        }
 
         if ($remoteKey !== $statusBefore) {
             $order->order_status = trim($remoteStatus);
@@ -185,14 +188,146 @@ class OmnichannelBuyerCancelMarketplaceReconcile
         return $terminal;
     }
 
-    private function fetchRemoteOrderStatus(MarketplaceChannelOrder $order): ?string
+    /**
+     * TikTok webhook type 11: the status push that follows says nothing about a request that is still open, so
+     * the order detail is read here. Only the request flag is stored; the order status keeps coming from pushes.
+     */
+    public function syncTikTokRequestFromCancellationWebhook(string $orderRef): void
+    {
+        $orderRef = trim($orderRef);
+        if ($orderRef === '') {
+            return;
+        }
+
+        $order = MarketplaceChannelOrder::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('order_ref', $orderRef)
+            ->first();
+        if ($order === null) {
+            return;
+        }
+
+        $statusKey = MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($order->order_status);
+        if ($this->statusPresenter->isTerminalCancelledStatus(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $statusKey)) {
+            return;
+        }
+
+        try {
+            $orderRow = $this->fetchRemoteOrder($order)['tiktok_order'];
+        } catch (Throwable $e) {
+            Log::warning('TikTok cancellation webhook: order detail not readable', [
+                'order_ref' => $orderRef,
+                'message' => $e->getMessage(),
+            ]);
+
+            return;
+        }
+
+        if ($orderRow === null || ! $this->storeTikTokBuyerCancelFlag($order, $orderRow)) {
+            return;
+        }
+
+        $fresh = $order->fresh();
+        if ($fresh === null) {
+            return;
+        }
+
+        $this->postSellFlagsRefresher->refreshOrder($fresh);
+        $this->workflowResolver->refreshOrder($fresh->fresh() ?? $fresh);
+
+        Log::info('TikTok cancellation webhook: buyer cancel request synced', [
+            'order_ref' => $orderRef,
+            'workflow_status' => $fresh->fresh()?->workflow_status,
+        ]);
+    }
+
+    /**
+     * The cancel id TikTok needs for approve / reject, from its own cancellation webhooks, for when the order
+     * detail does not carry one.
+     */
+    public function tiktokCancelIdFromWebhooks(string $orderRef): ?string
+    {
+        if (! Schema::hasTable('marketplace_webhook_events')) {
+            return null;
+        }
+
+        $events = MarketplaceWebhookEvent::query()
+            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
+            ->where('order_ref', trim($orderRef))
+            ->where('event_type', (string) self::TIKTOK_CANCELLATION_WEBHOOK_TYPE)
+            ->orderByDesc('received_at')
+            ->orderByDesc('id')
+            ->limit(5)
+            ->get();
+
+        foreach ($events as $event) {
+            $data = is_array($event->payload['data'] ?? null) ? $event->payload['data'] : [];
+            foreach (['cancel_id', 'cancellation_id'] as $key) {
+                $value = $data[$key] ?? null;
+                if ((is_string($value) || is_int($value)) && trim((string) $value) !== '') {
+                    return trim((string) $value);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Stores what TikTok says about the request when it differs from what Aria holds. The row carries the
+     * flag only, not the order detail: the return detector reads every stored detail as lasting evidence, and
+     * a request that was rejected must not turn into a return signal once the parcel is delivered.
+     *
+     * @param  array<string, mixed>  $orderRow
+     * @return bool True when the stored flag changed.
+     */
+    private function storeTikTokBuyerCancelFlag(MarketplaceChannelOrder $order, array $orderRow): bool
+    {
+        if (! Schema::hasTable('marketplace_webhook_events')) {
+            return false;
+        }
+
+        $requested = $this->buyerCancelEvaluator->tiktokDetailRowHasBuyerCancelRequest($orderRow);
+        if ($requested === $this->buyerCancelEvaluator->tiktokStoredBuyerCancelFlag($order)) {
+            return false;
+        }
+
+        $eventType = MarketplaceChannelOrderBuyerCancelEvaluator::TIKTOK_CANCEL_SYNC_EVENT_TYPE;
+        $orderRef = trim((string) $order->order_ref);
+        MarketplaceWebhookEvent::query()->create([
+            'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            'idempotency_key' => 'tiktok:'.$eventType.':'.$orderRef.':'.Str::uuid()->toString(),
+            'event_type' => $eventType,
+            'shop_ref' => filled($order->shop_ref) ? (string) $order->shop_ref : null,
+            'order_ref' => $orderRef,
+            // No order_status: this row is not a status push and must not count as status history.
+            'order_status' => null,
+            'signature_ok' => true,
+            'payload' => [
+                'source' => 'aria_'.$eventType,
+                'data' => [
+                    'order_id' => $orderRef,
+                    'buyer_cancel_requested' => $requested,
+                ],
+            ],
+            'received_at' => now(),
+        ]);
+
+        return true;
+    }
+
+    /**
+     * @return array{status: ?string, tiktok_order: ?array<string, mixed>}
+     */
+    private function fetchRemoteOrder(MarketplaceChannelOrder $order): array
     {
         $channel = strtolower((string) $order->channel);
         $orderRef = trim((string) $order->order_ref);
+        $none = ['status' => null, 'tiktok_order' => null];
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
             if (! $this->shopeeAdmin->isConfigured()) {
-                return null;
+                return $none;
             }
 
             $shopId = (int) ($order->shop_ref ?? 0) ?: null;
@@ -204,7 +339,7 @@ class OmnichannelBuyerCancelMarketplaceReconcile
                 ? ($list[0]['order_status'] ?? null)
                 : null;
 
-            return is_string($status) && trim($status) !== '' ? trim($status) : null;
+            return ['status' => is_string($status) && trim($status) !== '' ? trim($status) : null, 'tiktok_order' => null];
         }
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
@@ -214,11 +349,16 @@ class OmnichannelBuyerCancelMarketplaceReconcile
                 ariaWarehouseId: (int) ($order->aria_warehouse_id ?? 0) ?: null,
             );
             $row = $detail !== null ? $this->tikTokShop->extractFirstOrder($detail) : null;
-            if (is_array($row) && filled($row['status'] ?? null)) {
-                return (string) $row['status'];
+            if (is_array($row)) {
+                $status = $row['status'] ?? null;
+
+                return [
+                    'status' => filled($status) ? trim((string) $status) : null,
+                    'tiktok_order' => $row,
+                ];
             }
         }
 
-        return null;
+        return $none;
     }
 }

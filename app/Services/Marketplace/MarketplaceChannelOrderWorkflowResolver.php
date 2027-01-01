@@ -44,7 +44,11 @@ class MarketplaceChannelOrderWorkflowResolver
         ];
 
         if ($this->opsBucketColumnReady()) {
-            $patch['ops_bucket_code'] = $this->opsBucket->resolveOpsBucketCodeForOrder($order);
+            // TikTok / Tokopedia have no status for a buyer cancel request, so the tab follows the workflow.
+            $patch['ops_bucket_code'] = $workflow === MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL
+                && ! $this->opsBucket->orderOpsManuallyFinished($order)
+                ? MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL
+                : $this->opsBucket->resolveOpsBucketCodeForOrder($order);
         }
 
         return $patch;
@@ -122,6 +126,12 @@ class MarketplaceChannelOrderWorkflowResolver
         }
 
         if ($this->nativeSellPosted($order)) {
+            // A scanned parcel has its SELL within minutes and may still be on the shelf: the buyer's cancel
+            // request then still needs an answer.
+            if ($this->buyerCancelEvaluator->requestOpenBeforeShipping($order)) {
+                return MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL;
+            }
+
             return $this->workflowAfterNativeSellPosted($order);
         }
 
@@ -418,6 +428,11 @@ class MarketplaceChannelOrderWorkflowResolver
 
     private function workflowAfterNativeSellPosted(MarketplaceChannelOrder $order): string
     {
+        // A Shopee return with a posted SELL is done on Current orders: the parcel is handled on Returns.
+        if ($this->opsBucket->shopeeReturnWithPostedSell($order)) {
+            return MarketplaceChannelOrderWorkflowStatus::COMPLETED;
+        }
+
         $upper = MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($order->order_status);
         $statusKey = match (strtolower((string) $order->channel)) {
             MarketplaceWebhookRecorder::CHANNEL_SHOPEE => 'shopee',

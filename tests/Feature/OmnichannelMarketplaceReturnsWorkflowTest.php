@@ -808,6 +808,19 @@ it('lists tiktok cancel after in-transit sell on pending verification tab', func
         'marketplace_ordered_at' => now()->subDays(5),
     ]);
 
+    // TikTok had reported the parcel in transit before the cancel.
+    \App\Models\MarketplaceWebhookEvent::query()->create([
+        'channel' => MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        'idempotency_key' => 'tiktok:'.$orderRef.':IN_TRANSIT',
+        'event_type' => '1',
+        'shop_ref' => '7495540735365777507',
+        'order_ref' => $orderRef,
+        'order_status' => 'IN_TRANSIT',
+        'signature_ok' => true,
+        'payload' => ['data' => ['order_id' => $orderRef, 'order_status' => 'IN_TRANSIT']],
+        'received_at' => now()->subDay(),
+    ]);
+
     $workflow = app(OmnichannelMarketplaceReturnWorkflow::class);
     expect($workflow->hasReturnSignal($order))->toBeTrue();
 

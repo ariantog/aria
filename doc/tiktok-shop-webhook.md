@@ -23,7 +23,8 @@ Local dev needs a public tunnel — TikTok must reach the host to deliver events
 | `event_type` | Notes |
 |--------------|--------|
 | `ORDER_STATUS_CHANGE` | Primary order ingest signal; `type` in body is often `1` |
-| (optional later) `PACKAGE_UPDATE`, `CANCELLATION_STATUS_CHANGE` | Fulfillment / cancel visibility |
+| `CANCELLATION_STATUS_CHANGE` | `type` `11`. A buyer cancel request changes no order status, so Aria reads Get Order Detail on this push and stores the request flag; see `doc/omnichannel.md` ("Request Batal also after the SELL is posted"). Production receives it (seen 2026-12). |
+| (optional later) `PACKAGE_UPDATE` | Fulfillment visibility |
 
 Start with **ORDER_STATUS_CHANGE** only until ops confirms payload shape on production.
 
