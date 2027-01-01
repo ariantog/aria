@@ -76,6 +76,9 @@ final class ProcessFileLock
             while (true) {
                 $wouldBlock = 0;
                 if (@flock($handle, LOCK_EX | LOCK_NB, $wouldBlock)) {
+                    // The file's modification time tells other processes since when it is held.
+                    @touch($path);
+
                     return new self($handle, self::STATE_HELD);
                 }
 
@@ -101,6 +104,19 @@ final class ProcessFileLock
 
             return new self(null, self::STATE_UNAVAILABLE);
         }
+    }
+
+    /**
+     * Seconds since the lock was last taken; null when that cannot be read. Only meaningful while
+     * the lock is busy: it is how long the holder has been at work.
+     */
+    public static function secondsSinceAcquired(string $name): ?int
+    {
+        $path = self::pathFor($name);
+        clearstatcache(true, $path);
+        $modified = @filemtime($path);
+
+        return $modified === false ? null : max(0, time() - $modified);
     }
 
     /** This process holds the lock. */

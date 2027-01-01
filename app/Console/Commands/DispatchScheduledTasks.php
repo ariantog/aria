@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\ScheduledTask;
 use App\Services\Marketplace\OmnichannelPostShippedCronRunService;
 use App\Support\CronManager;
+use App\Support\ProcessFileLock;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -14,6 +15,12 @@ class DispatchScheduledTasks extends Command
     protected $signature = 'app:dispatch-scheduled-tasks';
 
     protected $description = 'Run due Cron Manager tasks (DB-driven frequencies)';
+
+    /**
+     * A task whose lock has been held this long is treated as hung and started again, so one stuck
+     * process cannot stop a task for good.
+     */
+    public const STUCK_AFTER_SECONDS = 3600;
 
     public function handle(): int
     {
@@ -62,9 +69,40 @@ class DispatchScheduledTasks extends Command
                 continue;
             }
 
-            Log::info('Scheduled task starting', ['command' => $task->command]);
+            // The scheduler's own mutex for this dispatcher expires after 2 minutes, so a pass that
+            // takes longer gets a second dispatcher beside it. Each task is therefore locked on its
+            // own: the second dispatcher leaves a task alone while the first is still inside it.
+            $lockName = 'scheduled-task-'.$task->id;
+            $lock = ProcessFileLock::acquire($lockName);
+
+            if ($lock->busy()) {
+                $runningFor = ProcessFileLock::secondsSinceAcquired($lockName);
+
+                if ($runningFor !== null && $runningFor < self::STUCK_AFTER_SECONDS) {
+                    Log::info('Scheduled task skipped: still running from another dispatcher pass', [
+                        'command' => $task->command,
+                        'running_for_seconds' => $runningFor,
+                    ]);
+
+                    continue;
+                }
+
+                Log::error('Scheduled task looks stuck in another process; starting it again', [
+                    'command' => $task->command,
+                    'running_for_seconds' => $runningFor,
+                ]);
+            }
 
             try {
+                // The list was loaded when this pass started. Another dispatcher may have finished
+                // this task since, or someone switched it off in Cron Manager.
+                $current = $task->fresh();
+                if ($current === null || ! $current->active || ! $this->shouldRun($current)) {
+                    continue;
+                }
+
+                Log::info('Scheduled task starting', ['command' => $task->command]);
+
                 $exitCode = $this->runManagedCommand($task->command);
 
                 if ($exitCode === self::SUCCESS) {
@@ -82,6 +120,8 @@ class DispatchScheduledTasks extends Command
                     'message' => $e->getMessage(),
                     'exception' => $e,
                 ]);
+            } finally {
+                $lock->release();
             }
         }
 
@@ -90,9 +130,9 @@ class DispatchScheduledTasks extends Command
         return self::SUCCESS;
     }
 
-  /**
-   * Run a Cron Manager command string (name only, no shell flags).
-   */
+    /**
+     * Run a Cron Manager command string (name only, no shell flags).
+     */
     private function runManagedCommand(string $command): int
     {
         $command = trim($command);
