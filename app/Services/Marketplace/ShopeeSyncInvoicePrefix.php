@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\ShopeeFlexiShop;
 use App\Models\Shopeesync;
+use App\Support\PageLookupMemo;
 use Illuminate\Support\Facades\Schema;
 
 class ShopeeSyncInvoicePrefix
@@ -28,6 +29,11 @@ class ShopeeSyncInvoicePrefix
     }
 
     public function prefixForShopId(?int $shopId): string
+    {
+        return PageLookupMemo::remember('shopee_prefix:'.(int) $shopId, fn (): string => $this->lookupPrefixForShopId($shopId));
+    }
+
+    private function lookupPrefixForShopId(?int $shopId): string
     {
         if ($shopId !== null && $shopId > 0) {
             if (Schema::hasTable('shopee_flexi_shops')) {
@@ -66,7 +72,10 @@ class ShopeeSyncInvoicePrefix
             return false;
         }
 
-        return ShopeeFlexiShop::query()->where('shop_id', $shopId)->exists();
+        return PageLookupMemo::remember(
+            'shopee_flexi_shop:'.$shopId,
+            static fn (): bool => ShopeeFlexiShop::query()->where('shop_id', $shopId)->exists(),
+        );
     }
 
     /**
@@ -120,11 +129,11 @@ class ShopeeSyncInvoicePrefix
         $fromConfig = array_keys(config('shopee_flexi.flexi_prefixes', []));
         $fromDb = [];
         if (Schema::hasTable('shopee_flexi_shops')) {
-            $fromDb = ShopeeFlexiShop::query()
+            $fromDb = PageLookupMemo::remember('shopee_flexi_prefixes', static fn (): array => ShopeeFlexiShop::query()
                 ->distinct()
                 ->pluck('invoice_prefix')
                 ->map(fn ($p) => strtoupper((string) $p))
-                ->all();
+                ->all());
         }
 
         return array_values(array_unique(array_merge(

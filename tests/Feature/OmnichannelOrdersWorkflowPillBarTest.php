@@ -21,33 +21,50 @@ it('defaults orders index to view orders without ops_bucket query param', functi
         ->assertSee('data-testid="omnichannel-orders-pill-bar"', false);
 });
 
-it('orders index runs one indexed workflow badge aggregate for two pills', function () {
-    if (! Schema::hasColumn('marketplace_channel_orders', 'workflow_status')) {
-        Artisan::call('migrate', [
-            '--path' => 'database/migrations/2026_12_24_160000_add_workflow_status_columns_to_marketplace_channel_orders.php',
-            '--force' => true,
+// ari, 2027-01-01: "only run count on unprocessed and request batal".
+it('counts only Siap Proses and Request Batal, with one query over those two', function () {
+    foreach (['READY_TO_SHIP', 'PROCESSED', 'IN_CANCEL', 'UNPAID', 'SHIPPED', 'COMPLETED', 'CANCELLED'] as $i => $status) {
+        createMarketplaceChannelOrder([
+            'channel' => 'shopee',
+            'order_ref' => 'COUNTED-'.$i,
+            'order_status' => $status,
+            'last_event_at' => now(),
+            'first_received_at' => now(),
         ]);
     }
 
-    $user = User::factory()->create();
     DB::flushQueryLog();
     DB::enableQueryLog();
+    $response = $this->actingAs(User::factory()->create())
+        ->get(route('omnichannel.orders.index'))
+        ->assertOk();
+    $counts = collect(DB::getQueryLog())->filter(fn (array $q): bool => str_contains($q['query'], 'marketplace_channel_orders')
+        && preg_match('/count\(|sum\(/i', $q['query']) === 1)->values();
+    DB::disableQueryLog();
 
-    $this->actingAs($user)
-        ->get(route('omnichannel.orders.index', ['view' => 'orders']))
-        ->assertOk()
-        ->assertSee('data-testid="omnichannel-pill-unprocessed"', false)
-        ->assertSee('data-testid="omnichannel-pill-ready_to_ship"', false);
+    // The two pills, and the total of the tab that is open.
+    expect($counts)->toHaveCount(2)
+        ->and($counts[0]['bindings'])->toBe(['unprocessed', 'request_cancel'])
+        ->and($counts[1]['bindings'])->toBe(['unprocessed']);
 
-    $badgeAggregates = collect(DB::getQueryLog())->filter(function (array $q): bool {
-        $sql = strtolower($q['query'] ?? '');
+    preg_match_all('/omnichannel-pill-count-(\w+)">([\d,]+)</', $response->getContent(), $numbers);
+    expect(array_combine($numbers[1], $numbers[2]))->toBe(['unprocessed' => '2', 'request_cancel' => '1']);
 
-        return str_contains($sql, 'marketplace_channel_orders')
-            && str_contains($sql, MarketplaceChannelOrder::COL_OPS_BUCKET_CODE)
-            && str_contains($sql, 'sum(case');
-    });
+    foreach (['all', 'unpaid', 'error', 'unprocessed', 'request_cancel', 'ready_to_ship', 'in_transit', 'completed', 'cancelled'] as $pill) {
+        $response->assertSee('data-testid="omnichannel-pill-'.$pill.'"', false);
+    }
+});
 
-    expect($badgeAggregates->count())->toBeGreaterThanOrEqual(1)->toBeLessThanOrEqual(2);
+it('has the index that the pill numbers and the tab lists read from', function () {
+    expect(Schema::hasIndex('marketplace_channel_orders', ['ops_bucket_code', 'last_event_at']))->toBeTrue();
+
+    $migration = require database_path('migrations/2027_01_01_100000_add_mco_ops_last_event_index.php');
+    $migration->up();
+    $migration->down();
+    expect(Schema::hasIndex('marketplace_channel_orders', 'mco_ops_last_ev_idx'))->toBeFalse();
+    $migration->down();
+    $migration->up();
+    expect(Schema::hasIndex('marketplace_channel_orders', 'mco_ops_last_ev_idx'))->toBeTrue();
 });
 
 it('default siap proses list excludes completed workflow_status rows', function () {
@@ -100,7 +117,7 @@ it('default siap proses list excludes completed workflow_status rows', function 
 
         return str_contains($sql, 'marketplace_channel_orders')
             && str_contains($sql, MarketplaceChannelOrder::COL_OPS_BUCKET_CODE)
-            && str_contains($sql, MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
+            && in_array(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED, $q['bindings'], true);
     });
 
     expect($listQueries->count())->toBeGreaterThanOrEqual(1);

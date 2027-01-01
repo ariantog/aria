@@ -12,6 +12,8 @@ use App\Models\WarehouseItem;
  */
 class OmnichannelPostSellBlockEvaluator
 {
+    public const REJECT_NO_LINES = 'Baris item tidak ditemukan (shadow/reservasi). Perkaya line (Shopee shadow/compare, TikTok webhook item_list, on_order reservasi, atau get_order_detail).';
+
     public function __construct(
         private OmnichannelPostSellEligibility $eligibility,
         private OmnichannelPostSellLineResolver $lineResolver,
@@ -23,9 +25,10 @@ class OmnichannelPostSellBlockEvaluator
     ) {}
 
     /**
+     * @param  bool  $allowLiveMarketplaceApi  false for page lists: use stored order lines only, never call TikTok
      * @return string|null Human-readable block reason; null = postable now
      */
-    public function primaryBlockReason(MarketplaceChannelOrder $order): ?string
+    public function primaryBlockReason(MarketplaceChannelOrder $order, bool $allowLiveMarketplaceApi = true): ?string
     {
         if (! $this->eligibility->masterEnabled()) {
             return 'Native post-sell disabled (marketplace.post_sell.enabled=false).';
@@ -71,9 +74,9 @@ class OmnichannelPostSellBlockEvaluator
             return 'Customer channel tidak ditemukan untuk gudang.';
         }
 
-        $rawLines = $this->lineResolver->linesForOrder($order);
+        $rawLines = $this->lineResolver->linesForOrder($order, allowLiveMarketplaceApi: $allowLiveMarketplaceApi);
         if ($rawLines === []) {
-            return 'Baris item tidak ditemukan (shadow/reservasi). Perkaya line (Shopee shadow/compare, TikTok webhook item_list, on_order reservasi, atau get_order_detail).';
+            return self::REJECT_NO_LINES;
         }
 
         $matched = $this->itemMatcher->match((string) $order->channel, $rawLines, (string) ($order->shop_ref ?? ''));

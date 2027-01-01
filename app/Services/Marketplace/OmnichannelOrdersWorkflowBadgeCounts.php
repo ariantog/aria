@@ -5,24 +5,28 @@ namespace App\Services\Marketplace;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Numbers on the Belum Dibayar, Siap Proses, Request Batal and Error pills.
+ * Numbers on the Siap Proses and Request Batal pills. The other pills carry no number, so opening the page
+ * counts only the orders that wait for the warehouse or for an answer.
  */
 class OmnichannelOrdersWorkflowBadgeCounts
 {
-    private const CACHE_PREFIX = 'omnichannel.workflow_badges.v3.';
+    /** Pills with a number, as ops bucket => key of the number. */
+    private const COUNTED = [
+        MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED => MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS,
+        MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL => MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL,
+    ];
 
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
-        private OmnichannelUserWarehouseScope $warehouseScope,
     ) {}
 
     /**
-     * Cached badge SUM for the orders index shell. Counts what a click on the pill lists: the pill keeps the
-     * dates the user picked, but not the 7 days "Semua" applies by itself.
+     * Counts what a click on the pill lists: the pill keeps the dates the user picked, but not the 7 days
+     * "Semua" applies by itself. Not cached: with mco_ops_last_ev_idx the count reads only the counted rows,
+     * and the number always matches the list below it.
      *
      * @param  array<string, mixed>  $filters
      * @return array<string, int>
@@ -36,162 +40,55 @@ class OmnichannelOrdersWorkflowBadgeCounts
             $filters['date_from'] = $filters['date_to'] = null;
         }
 
-        $ttl = max(15, (int) config('marketplace.dashboard_cache.workflow_badge_ttl_seconds', 60));
-        $cacheKey = self::CACHE_PREFIX.$this->indexBadgeFingerprint($filters, $viewer);
-
-        return Cache::remember($cacheKey, $ttl, function () use ($filters, $viewer, $inboxQuery): array {
-            $statsBaseQuery = $inboxQuery->ordersQueryForStats($filters, $viewer);
-
-            return $this->countBadges(
-                $statsBaseQuery,
-                (string) ($filters['channel'] ?? 'all'),
-            );
-        });
-    }
-
-    /**
-     * @param  array<string, mixed>  $filters
-     */
-    private function indexBadgeFingerprint(array $filters, ?User $viewer): string
-    {
-        $warehouseAcl = '';
-        if ($viewer !== null && ! $this->warehouseScope->seesAllWarehousesIncludingUnmapped($viewer)) {
-            $warehouseAcl = implode(',', $this->warehouseScope->allowedWarehouseIdsForUser($viewer));
-        }
-
-        return hash('xxh128', json_encode([
-            'channel' => (string) ($filters['channel'] ?? 'all'),
-            'warehouse_id' => (string) ($filters['warehouse_id'] ?? ''),
-            'shop_ref' => (string) ($filters['shop_ref'] ?? ''),
-            'order_ref' => (string) ($filters['order_ref'] ?? ''),
-            'tracking' => (string) ($filters['tracking'] ?? ''),
-            'shipping_agent' => (string) ($filters['shipping_agent'] ?? ''),
-            'awb_state' => (string) ($filters['awb_state'] ?? ''),
-            'date_from' => (string) ($filters['date_from'] ?? ''),
-            'date_to' => (string) ($filters['date_to'] ?? ''),
-            'warehouse_acl' => $warehouseAcl,
-        ], JSON_THROW_ON_ERROR));
+        return $this->countBadges(
+            $inboxQuery->ordersQueryForStats($filters, $viewer),
+            (string) ($filters['channel'] ?? 'all'),
+        );
     }
 
     /**
      * @return array{
      *     ready_to_process: int,
      *     request_cancel: int,
-     *     error: int,
-     *     unpaid: int,
-     * } keys are {@see MarketplaceChannelOrderOpsBucket::workflowBadgeCountKey()}
+     * } keys are {@see self::keyForBucket()}
      */
     public function countBadges(Builder $baseQuery, string $channelFilter = 'all'): array
     {
-        if (Schema::hasTable('marketplace_channel_orders')
-            && Schema::hasColumn('marketplace_channel_orders', MarketplaceChannelOrder::COL_OPS_BUCKET_CODE)) {
-            return $this->countBadgesByOpsBucketColumn(clone $baseQuery);
+        $column = MarketplaceChannelOrder::COL_OPS_BUCKET_CODE;
+
+        if (Schema::hasColumn('marketplace_channel_orders', $column)) {
+            $totals = (clone $baseQuery)->toBase()
+                ->whereIn($column, array_keys(self::COUNTED))
+                ->groupBy($column)
+                ->selectRaw($column.', COUNT(*) AS total')
+                ->pluck('total', $column);
+
+            return $this->mapCounted(static fn (string $bucket): int => (int) ($totals[$bucket] ?? 0));
         }
 
-        if ($this->opsBucket->usesWorkflowStatusColumn()) {
-            return $this->countBadgesByWorkflowColumn(clone $baseQuery);
-        }
-
-        return $this->countBadgesByOpsBucket(clone $baseQuery, $channelFilter);
-    }
-
-    /**
-     * @return array<string, int>
-     */
-    private function emptyCounts(): array
-    {
-        return [
-            MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS => 0,
-            MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL => 0,
-            MarketplaceChannelOrderOpsBucket::BUCKET_ERROR => 0,
-            MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID => 0,
-        ];
-    }
-
-    /**
-     * @return array<string, int>
-     */
-    private function countBadgesByOpsBucketColumn(Builder $baseQuery): array
-    {
-        $unprocessed = addslashes(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
-        $cancel = addslashes(MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL);
-        $col = MarketplaceChannelOrder::COL_OPS_BUCKET_CODE;
-        $aliasReady = MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS;
-        $aliasCancel = MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL;
-
-        $parts = [
-            "SUM(CASE WHEN {$col} = '{$unprocessed}' THEN 1 ELSE 0 END) AS {$aliasReady}",
-        ];
-
-        // Also with a posted SELL: the request still needs an answer while the parcel waits for the courier.
-        $parts[] = "SUM(CASE WHEN {$col} = '{$cancel}' THEN 1 ELSE 0 END) AS {$aliasCancel}";
-
-        $parts[] = 'SUM(CASE WHEN '.$this->opsBucket->errorTabPredicateSql().' THEN 1 ELSE 0 END) AS `'.MarketplaceChannelOrderOpsBucket::BUCKET_ERROR.'`';
-
-        // Orders that wait for payment hold their stock, so the pill says how many there are.
-        $parts[] = 'SUM(CASE WHEN '.$this->opsBucket->unpaidTabPredicateSql().' THEN 1 ELSE 0 END) AS `'.MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID.'`';
-
-        $row = $baseQuery->selectRaw(implode(', ', $parts))->toBase()->first();
-
-        return [
-            $aliasReady => (int) ($row?->{$aliasReady} ?? 0),
-            $aliasCancel => (int) ($row?->{$aliasCancel} ?? 0),
-            MarketplaceChannelOrderOpsBucket::BUCKET_ERROR => (int) ($row?->{MarketplaceChannelOrderOpsBucket::BUCKET_ERROR} ?? 0),
-            MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID => (int) ($row?->{MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID} ?? 0),
-        ];
-    }
-
-    /**
-     * @return array<string, int>
-     */
-    private function countBadgesByWorkflowColumn(Builder $baseQuery): array
-    {
-        $ready = addslashes(MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS);
-        $cancel = addslashes(MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL);
-        $col = MarketplaceChannelOrder::COL_WORKFLOW_STATUS;
-        $aliasReady = MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS;
-        $aliasCancel = MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL;
-
-        $parts = [
-            "SUM(CASE WHEN {$col} = '{$ready}' THEN 1 ELSE 0 END) AS {$aliasReady}",
-        ];
-
-        // Also with a posted SELL: the request still needs an answer while the parcel waits for the courier.
-        $parts[] = "SUM(CASE WHEN {$col} = '{$cancel}' THEN 1 ELSE 0 END) AS {$aliasCancel}";
-
-        $parts[] = 'SUM(CASE WHEN '.$this->opsBucket->errorTabPredicateSql().' THEN 1 ELSE 0 END) AS `'.MarketplaceChannelOrderOpsBucket::BUCKET_ERROR.'`';
-
-        // Orders that wait for payment hold their stock, so the pill says how many there are.
-        $parts[] = 'SUM(CASE WHEN '.$this->opsBucket->unpaidTabPredicateSql().' THEN 1 ELSE 0 END) AS `'.MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID.'`';
-
-        $row = $baseQuery->selectRaw(implode(', ', $parts))->toBase()->first();
-
-        return [
-            $aliasReady => (int) ($row?->{$aliasReady} ?? 0),
-            $aliasCancel => (int) ($row?->{$aliasCancel} ?? 0),
-            MarketplaceChannelOrderOpsBucket::BUCKET_ERROR => (int) ($row?->{MarketplaceChannelOrderOpsBucket::BUCKET_ERROR} ?? 0),
-            MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID => (int) ($row?->{MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID} ?? 0),
-        ];
-    }
-
-    /**
-     * @return array<string, int>
-     */
-    private function countBadgesByOpsBucket(Builder $baseQuery, string $channelFilter): array
-    {
-        $pairs = [
-            MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
-            MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL => MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL,
-            MarketplaceChannelOrderOpsBucket::BUCKET_ERROR => MarketplaceChannelOrderOpsBucket::BUCKET_ERROR,
-            MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID => MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID,
-        ];
-
-        $counts = $this->emptyCounts();
-
-        foreach ($pairs as $key => $bucket) {
+        return $this->mapCounted(function (string $bucket) use ($baseQuery, $channelFilter): int {
             $scoped = clone $baseQuery;
-            $this->opsBucket->applyOpsBucketFilter($scoped, $bucket, $channelFilter, true);
-            $counts[$key] = $scoped->count();
+            $this->opsBucket->applyOpsBucketFilter($scoped, $bucket, $channelFilter);
+
+            return $scoped->count();
+        });
+    }
+
+    /** Key of the number on a pill, or null when that pill has no number. */
+    public static function keyForBucket(string $opsBucket): ?string
+    {
+        return self::COUNTED[$opsBucket] ?? null;
+    }
+
+    /**
+     * @param  callable(string): int  $countForBucket
+     * @return array<string, int>
+     */
+    private function mapCounted(callable $countForBucket): array
+    {
+        $counts = [];
+        foreach (self::COUNTED as $bucket => $key) {
+            $counts[$key] = $countForBucket($bucket);
         }
 
         return $counts;

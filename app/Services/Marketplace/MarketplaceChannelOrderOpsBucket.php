@@ -474,20 +474,6 @@ class MarketplaceChannelOrderOpsBucket
             ->orderByDesc('id');
     }
 
-    /**
-     * Key for {@see OmnichannelOrdersWorkflowBadgeCounts::countBadges()} / orders pill badge HTML.
-     */
-    public static function workflowBadgeCountKey(string $opsBucket): ?string
-    {
-        return match ($opsBucket) {
-            self::BUCKET_UNPROCESSED => MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS,
-            self::BUCKET_REQUEST_CANCEL => MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL,
-            self::BUCKET_ERROR => self::BUCKET_ERROR,
-            self::BUCKET_UNPAID => self::BUCKET_UNPAID,
-            default => null,
-        };
-    }
-
     public function cardTitle(string $bucket): string
     {
         return match ($bucket) {
@@ -1119,42 +1105,12 @@ class MarketplaceChannelOrderOpsBucket
         return $this->usesWorkflowStatusColumn();
     }
 
-    /** The Error tab: its list and its number both use this, so they cannot disagree. */
+    /** The rows of the Error tab. */
     public function errorTabPredicateSql(): string
     {
         return $this->errorStatusColumnAvailable()
             ? 'error_status IS NOT NULL'.$this->opsManualFinishExcludeSqlSuffix()
             : '1 = 0';
-    }
-
-    /**
-     * The Belum Dibayar tab as one predicate, for the number on its pill. Lists the same rows as
-     * {@see applyOpsBucketFilter()} does for that tab: the tab's statuses per channel, without orders
-     * closed by Tandai selesai.
-     */
-    public function unpaidTabPredicateSql(): string
-    {
-        $perChannel = [];
-        foreach ([
-            MarketplaceWebhookRecorder::CHANNEL_SHOPEE => 'shopee',
-            MarketplaceWebhookRecorder::CHANNEL_TIKTOK => 'tiktok',
-        ] as $channel => $scope) {
-            $statuses = $this->statusesForBucket($scope, self::BUCKET_UNPAID);
-            if ($statuses === []) {
-                continue;
-            }
-            $in = implode(', ', array_map(
-                static fn (string $status): string => "'".addslashes(strtoupper($status))."'",
-                $statuses,
-            ));
-            $perChannel[] = "(channel = '{$channel}' AND ".$this->orderStatusKeySql()." IN ({$in}))";
-        }
-
-        if ($perChannel === []) {
-            return '1 = 0';
-        }
-
-        return '('.implode(' OR ', $perChannel).')'.$this->opsManualFinishExcludeSqlSuffix();
     }
 
     private function errorStatusColumnAvailable(): bool

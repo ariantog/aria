@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\PageLookupMemo;
 use Illuminate\Database\Eloquent\Model;
 
 class MarketplaceOrderShadow extends Model
@@ -56,6 +57,14 @@ class MarketplaceOrderShadow extends Model
             'jubelio_line_summary' => 'array',
             'last_event_at' => 'datetime',
         ];
+    }
+
+    public static function forOrder(string $channel, string $orderRef): ?self
+    {
+        return PageLookupMemo::remember("order_shadow:{$channel}:{$orderRef}", static fn (): ?self => self::query()
+            ->where('channel', $channel)
+            ->where('external_order_sn', $orderRef)
+            ->first());
     }
 
     public function detailLoaded(): bool

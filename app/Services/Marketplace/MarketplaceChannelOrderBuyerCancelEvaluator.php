@@ -4,7 +4,6 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceWebhookEvent;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Non-terminal marketplace cancel-in-progress vs post-AWB Request Batal (Dec 25 omnichannel flow).
@@ -132,17 +131,8 @@ class MarketplaceChannelOrderBuyerCancelEvaluator
     private function recentTikTokEvents(MarketplaceChannelOrder $order): \Illuminate\Support\Collection
     {
         $orderRef = trim((string) $order->order_ref);
-        if ($orderRef === '' || ! Schema::hasTable('marketplace_webhook_events')) {
-            return collect();
-        }
 
-        return MarketplaceWebhookEvent::query()
-            ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
-            ->where('order_ref', $orderRef)
-            ->orderByDesc('received_at')
-            ->orderByDesc('id')
-            ->limit(30)
-            ->get(['id', 'event_type', 'payload']);
+        return $orderRef === '' ? collect() : $this->tikTokPostShipReturnDetector->recentWebhookEvents($orderRef);
     }
 
     private function webhookPayloadHasBuyerCancelRequest(mixed $payload): bool

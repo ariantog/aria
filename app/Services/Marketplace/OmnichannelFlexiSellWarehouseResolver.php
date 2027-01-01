@@ -5,6 +5,7 @@ namespace App\Services\Marketplace;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\ShopeeFlexiShop;
+use App\Support\PageLookupMemo;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -69,11 +70,11 @@ class OmnichannelFlexiSellWarehouseResolver
             return [];
         }
 
-        return ShopeeFlexiShop::query()
+        return PageLookupMemo::remember('shopee_flexi_shop_refs', static fn (): array => ShopeeFlexiShop::query()
             ->where('shop_id', '>', 0)
             ->pluck('shop_id')
             ->map(static fn ($id): string => (string) (int) $id)
-            ->all();
+            ->all());
     }
 
     /**

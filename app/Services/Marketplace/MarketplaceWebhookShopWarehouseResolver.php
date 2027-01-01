@@ -7,6 +7,7 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\Shopeesync;
 use App\Models\TiktokShopSync;
+use App\Support\PageLookupMemo;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
@@ -41,6 +42,7 @@ class MarketplaceWebhookShopWarehouseResolver
         private ShopeeSyncWarehouseResolver $shopeeSyncWarehouseResolver,
         private ShopeeOrderPickupLocation $shopeeOrderPickupLocation,
     ) {}
+
     /**
      * @return array<int, string> warehouse_id => addrbook name
      */
@@ -447,12 +449,15 @@ class MarketplaceWebhookShopWarehouseResolver
 
         $warehouseId = $this->resolveAriaWarehouseIdForListRow($row);
         if ($warehouseId > 0) {
-            $name = $this->lookupPlatformWarehouseNameByAriaWarehouseId(
-                $channel,
-                $shopRef !== '' ? $shopRef : null,
-                $warehouseId,
-                $platformId,
-                $commercePlatform,
+            $name = PageLookupMemo::remember(
+                "platform_warehouse:{$channel}:{$shopRef}:{$warehouseId}:{$platformId}:{$commercePlatform}",
+                fn (): ?string => $this->lookupPlatformWarehouseNameByAriaWarehouseId(
+                    $channel,
+                    $shopRef !== '' ? $shopRef : null,
+                    $warehouseId,
+                    $platformId,
+                    $commercePlatform,
+                ),
             );
             if ($name !== null && $name !== '') {
                 return $name;

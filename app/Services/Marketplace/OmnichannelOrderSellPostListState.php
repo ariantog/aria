@@ -97,7 +97,7 @@ class OmnichannelOrderSellPostListState
         } elseif ($jubelioBlocks) {
             $state = self::STATE_JUBELIO_QUEUE;
         } else {
-            $blockReason = $this->blockEvaluator->primaryBlockReason($order);
+            $blockReason = $this->blockReasonFromStoredData($order);
             if ($blockReason === null) {
                 $state = self::STATE_ELIGIBLE;
             } elseif (OmnichannelPostSellEligibility::flexiSaleIsWaiting($blockReason)) {
@@ -137,5 +137,25 @@ class OmnichannelOrderSellPostListState
                 : null,
             'reject_reason' => $rejectReason,
         ];
+    }
+
+    /**
+     * The list never asks the marketplace. When Aria stored no lines for a TikTok order, show what the last
+     * background check, which may ask TikTok, decided.
+     */
+    private function blockReasonFromStoredData(MarketplaceChannelOrder $order): ?string
+    {
+        $reason = $this->blockEvaluator->primaryBlockReason($order, allowLiveMarketplaceApi: false);
+
+        if ($reason !== OmnichannelPostSellBlockEvaluator::REJECT_NO_LINES
+            || strtolower((string) $order->channel) !== MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            return $reason;
+        }
+
+        if ((bool) ($order->post_sell_kpi_eligible ?? false)) {
+            return null;
+        }
+
+        return filled($order->post_sell_block_reason ?? null) ? (string) $order->post_sell_block_reason : $reason;
     }
 }

@@ -11,6 +11,9 @@ use Illuminate\Support\Facades\Schema;
  */
 class OmnichannelReadyToShipClearService
 {
+    /** Kept after the first row: the orders page asks once per row, and building it is slow. */
+    private ?MarketplaceChannelOrderWorkflowResolver $workflowResolver = null;
+
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
         private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
@@ -49,7 +52,7 @@ class OmnichannelReadyToShipClearService
             return false;
         }
 
-        $workflowResolver = app(MarketplaceChannelOrderWorkflowResolver::class);
+        $workflowResolver = $this->workflowResolver ??= app(MarketplaceChannelOrderWorkflowResolver::class);
         if ($workflowResolver->columnsReady()) {
             $workflow = $workflowResolver->resolveWorkflowStatus($order);
 
