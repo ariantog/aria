@@ -6,6 +6,7 @@ use App\Jobs\EnrichMarketplaceChannelOrderJob;
 use App\Models\MarketplaceChannelOrder;
 use App\Services\Marketplace\MarketplaceChannelOrderDataCompleteness;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelOnOrderMissingReservationRepair;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Schema;
@@ -17,13 +18,16 @@ class OmnichannelEnrichChannelOrdersCommand extends Command
                             {--limit=60 : Max incomplete rows per run (serial Shopee/TikTok API; see Cron Manager description for rate limits)}
                             {--order-ref= : Single order_ref}
                             {--dispatch : Queue EnrichMarketplaceChannelOrderJob per row instead of inline API}
-                            {--sync : Run enrich inline in this process (default when --dispatch omitted)}';
+                            {--sync : Run enrich inline in this process (default when --dispatch omitted)}
+                            {--repair-limit=20 : Max open orders without any reservation to repair per run}
+                            {--skip-repair : Do not repair open orders that hold no reservation}';
 
-    protected $description = 'Fetch marketplace order detail for incomplete Shopee/TikTok channel orders (same APIs as shadow refresh / manual Refresh data).';
+    protected $description = 'Fetch marketplace order detail for incomplete Shopee/TikTok channel orders (same APIs as shadow refresh / manual Refresh data), then reserve stock for open orders that hold none.';
 
     public function handle(
         MarketplaceChannelOrderDataCompleteness $completeness,
         OmnichannelOrdersPageRefreshService $pageRefresh,
+        OmnichannelOnOrderMissingReservationRepair $missingReservationRepair,
     ): int {
         if (! Schema::hasTable('marketplace_channel_orders')) {
             $this->error('marketplace_channel_orders missing.');
@@ -64,6 +68,7 @@ class OmnichannelEnrichChannelOrdersCommand extends Command
 
         if ($incomplete->isEmpty()) {
             $this->info('No incomplete channel orders in scan window.');
+            $this->repairMissingReservations($missingReservationRepair, $orderRef);
 
             return self::SUCCESS;
         }
@@ -105,6 +110,40 @@ class OmnichannelEnrichChannelOrdersCommand extends Command
             ],
         );
 
+        $this->repairMissingReservations($missingReservationRepair, $orderRef);
+
         return $errors > 0 && $enriched === 0 ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * An open order that holds neither a reservation nor a "SKU belum link" record missed its reserve step.
+     * It counts as complete, so the pass above never returns to it: reserve it here.
+     */
+    private function repairMissingReservations(
+        OmnichannelOnOrderMissingReservationRepair $repair,
+        ?string $orderRef,
+    ): void {
+        if ($orderRef !== null || $this->option('skip-repair')) {
+            return;
+        }
+
+        try {
+            $stats = $repair->repair(max(1, (int) $this->option('repair-limit')));
+        } catch (\Throwable $e) {
+            $this->warn('Missing reservation repair failed: '.mb_substr($e->getMessage(), 0, 160));
+
+            return;
+        }
+
+        foreach ($stats['lines'] as $line) {
+            $this->line('Held no stock: '.$line);
+        }
+        $this->info(sprintf(
+            'Open orders that held no stock — checked: %d, reserved: %d, SKU belum link: %d, not repaired: %d',
+            $stats['checked'],
+            $stats['reserved'],
+            $stats['unlinked'],
+            $stats['not_repaired'],
+        ));
     }
 }

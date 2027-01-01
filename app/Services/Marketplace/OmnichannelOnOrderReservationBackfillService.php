@@ -78,70 +78,108 @@ class OmnichannelOnOrderReservationBackfillService
 
             $stats['orders_scanned']++;
 
-            if (! $this->reserveEligibility->shouldReserve($order)) {
+            $result = $this->backfillOrder($order, $execute, $fetchOrderLines);
+            if (! $result['eligible']) {
                 continue;
             }
 
             $stats['orders_eligible']++;
+            $stats['skipped_has_reservations'] += $result['skipped_has_reservations'];
 
-            $lines = $this->lineResolver->linesForOrder($order, $fetchOrderLines);
-            if ($lines === []) {
+            if (! $result['has_lines']) {
                 $stats['skipped_no_lines']++;
 
                 continue;
             }
 
-            $whId = (int) $order->aria_warehouse_id;
-            $channel = strtolower((string) $order->channel);
-            $orderRef = (string) $order->order_ref;
-
-            $linesToApply = [];
-            foreach ($lines as $line) {
-                $normalized = $this->normalizeLine($line);
-                if ((float) ($normalized['qty'] ?? 0) <= 0) {
-                    continue;
-                }
-
-                $item = $this->itemMatcher->resolveItemForOnOrderReservation($channel, $normalized);
-                if ($item !== null
-                    && $this->lineHasReservation($channel, $orderRef, $whId, (int) $item->id)) {
-                    $stats['skipped_has_reservations']++;
-
-                    continue;
-                }
-
-                $linesToApply[] = $normalized;
-            }
-
-            if ($linesToApply === []) {
+            if ($result['lines_to_apply'] === 0) {
                 continue;
             }
 
             $stats['orders_with_lines']++;
-            $stats['reservation_lines'] += count($linesToApply);
-
-            if (! $execute) {
-                continue;
-            }
-
-            if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-                $this->shopeeOnOrder->applyLines(
-                    MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-                    $orderRef,
-                    $whId,
-                    $linesToApply,
-                );
-            } elseif ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-                $this->tiktokOnOrder->applyLines(
-                    MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
-                    $orderRef,
-                    $whId,
-                    $linesToApply,
-                );
-            }
+            $stats['reservation_lines'] += $result['lines_to_apply'];
         }
 
         return $stats;
+    }
+
+    /**
+     * One order: reserve the stored lines that hold no reservation yet in the order's own gudang. A line
+     * whose SKU is not linked becomes a "SKU belum link" record instead (same applyLines path as a live push).
+     *
+     * @return array{eligible: bool, has_lines: bool, lines_to_apply: int, skipped_has_reservations: int, new_item_ids: list<int>}
+     */
+    public function backfillOrder(
+        MarketplaceChannelOrder $order,
+        bool $execute = false,
+        bool $fetchOrderLines = false,
+    ): array {
+        $result = [
+            'eligible' => false,
+            'has_lines' => false,
+            'lines_to_apply' => 0,
+            'skipped_has_reservations' => 0,
+            'new_item_ids' => [],
+        ];
+
+        if (! $this->reserveEligibility->shouldReserve($order)) {
+            return $result;
+        }
+
+        $result['eligible'] = true;
+
+        $lines = $this->lineResolver->linesForOrder($order, $fetchOrderLines);
+        if ($lines === []) {
+            return $result;
+        }
+
+        $result['has_lines'] = true;
+
+        $whId = (int) $order->aria_warehouse_id;
+        $channel = strtolower((string) $order->channel);
+        $orderRef = (string) $order->order_ref;
+
+        $linesToApply = [];
+        foreach ($lines as $line) {
+            $normalized = $this->normalizeLine($line);
+            if ((float) ($normalized['qty'] ?? 0) <= 0) {
+                continue;
+            }
+
+            $item = $this->itemMatcher->resolveItemForOnOrderReservation($channel, $normalized);
+            if ($item !== null
+                && $this->lineHasReservation($channel, $orderRef, $whId, (int) $item->id)) {
+                $result['skipped_has_reservations']++;
+
+                continue;
+            }
+
+            $linesToApply[] = $normalized;
+        }
+
+        $result['lines_to_apply'] = count($linesToApply);
+
+        if ($linesToApply === [] || ! $execute) {
+            return $result;
+        }
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+            $result['new_item_ids'] = $this->shopeeOnOrder->applyLines(
+                MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                $orderRef,
+                $whId,
+                $linesToApply,
+            );
+        } elseif ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            $result['new_item_ids'] = $this->tiktokOnOrder->applyLines(
+                MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+                $orderRef,
+                $whId,
+                $linesToApply,
+            );
+        }
+
+        return $result;
     }
 
     /**
