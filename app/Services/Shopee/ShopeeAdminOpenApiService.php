@@ -6,7 +6,6 @@ use App\Models\Setting;
 use App\Support\ShopeeAdminOAuthStore;
 use App\Support\ShopeeOAuthExpiry;
 use App\Support\ShopeeOAuthRedirect;
-use Carbon\Carbon;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -268,7 +267,9 @@ class ShopeeAdminOpenApiService
             'last_refreshed_at' => now()->toIso8601String(),
         ];
 
-        $merged = ShopeeAdminOAuthStore::mergeShopTokensAfterRefresh($oauth, $shopId, $shopTokens);
+        // Read the row again: another process may have stored another shop's new tokens during
+        // the HTTP call, and merging onto the copy read before it would put the old ones back.
+        $merged = ShopeeAdminOAuthStore::mergeShopTokensAfterRefresh($this->getOAuthPayload(), $shopId, $shopTokens);
         $merged['last_error'] = null;
         $this->persistOAuth($merged);
 
@@ -413,7 +414,7 @@ class ShopeeAdminOpenApiService
      * @return array<string, mixed>|null
      */
     /**
-     * @return array<string, mixed>|null  Decoded body; {@see order_income} lives under response.order_income
+     * @return array<string, mixed>|null Decoded body; {@see order_income} lives under response.order_income
      */
     public function getEscrowDetail(string $orderSn, ?int $shopId = null): ?array
     {

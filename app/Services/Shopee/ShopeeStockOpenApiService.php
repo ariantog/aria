@@ -2,10 +2,8 @@
 
 namespace App\Services\Shopee;
 
-use App\Models\Setting;
 use App\Support\ShopeeOAuthExpiry;
 use App\Support\ShopeeOAuthRedirect;
-use Carbon\Carbon;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -115,14 +113,12 @@ class ShopeeStockOpenApiService
             return null;
         }
 
-        $this->persistOAuth([
+        $this->persistShopTokens($shopId, [
             'access_token' => $payload['access_token'],
             'refresh_token' => $payload['refresh_token'] ?? null,
-            'shop_id' => $shopId,
             'expires_at' => now()->addSeconds(ShopeeOAuthExpiry::expireInSecondsFromPayload($payload))->toIso8601String(),
-            'last_error' => null,
             'last_refreshed_at' => now()->toIso8601String(),
-        ]);
+        ], asTopLevelShop: true);
 
         return $payload;
     }
@@ -160,12 +156,10 @@ class ShopeeStockOpenApiService
             return null;
         }
 
-        $this->persistOAuth([
+        $this->persistShopTokens($shopId, [
             'access_token' => $payload['access_token'],
             'refresh_token' => $payload['refresh_token'] ?? $refreshToken,
-            'shop_id' => $shopId,
             'expires_at' => now()->addSeconds(ShopeeOAuthExpiry::expireInSecondsFromPayload($payload))->toIso8601String(),
-            'last_error' => null,
             'last_refreshed_at' => now()->toIso8601String(),
         ]);
 

@@ -113,14 +113,12 @@ class ShopeeAdsApiService
             return null;
         }
 
-        $this->persistOAuth([
+        $this->persistShopTokens($shopId, [
             'access_token' => $payload['access_token'],
             'refresh_token' => $payload['refresh_token'] ?? null,
-            'shop_id' => $shopId,
             'expires_at' => now()->addSeconds(ShopeeOAuthExpiry::expireInSecondsFromPayload($payload))->toIso8601String(),
-            'last_error' => null,
             'last_refreshed_at' => now()->toIso8601String(),
-        ]);
+        ], asTopLevelShop: true);
 
         return $payload;
     }
@@ -158,12 +156,10 @@ class ShopeeAdsApiService
             return null;
         }
 
-        $this->persistOAuth([
+        $this->persistShopTokens($shopId, [
             'access_token' => $payload['access_token'],
             'refresh_token' => $payload['refresh_token'] ?? $refreshToken,
-            'shop_id' => $shopId,
             'expires_at' => now()->addSeconds(ShopeeOAuthExpiry::expireInSecondsFromPayload($payload))->toIso8601String(),
-            'last_error' => null,
             'last_refreshed_at' => now()->toIso8601String(),
         ]);
 
