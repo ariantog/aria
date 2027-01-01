@@ -25,11 +25,13 @@ class OmnichannelOnOrderItemsController extends Controller
             'distinct_orders' => 0,
         ];
         $warehouseOptions = [];
+        $paymentCounts = ['all' => 0, 'unpaid' => 0];
         /** @var Collection<int, string> $itemShowUrlById */
         $itemShowUrlById = collect();
 
         if ($tableReady) {
             $stats = $query->stats($filters);
+            $paymentCounts = $query->paymentCounts($filters);
             $rows = $query->paginate($filters);
             $warehouseOptions = $query->warehouseFilterOptions();
 
@@ -48,6 +50,7 @@ class OmnichannelOnOrderItemsController extends Controller
             'rows' => $rows,
             'stats' => $stats,
             'warehouseOptions' => $warehouseOptions,
+            'paymentCounts' => $paymentCounts,
             'itemShowUrlById' => $itemShowUrlById,
         ]);
     }

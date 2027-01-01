@@ -13,12 +13,16 @@ use Illuminate\Support\Facades\Schema;
  */
 class OmnichannelOnOrderItemsQuery
 {
+    /** `payment` filter value: only stock held by orders that still wait for payment. */
+    public const PAYMENT_UNPAID = 'unpaid';
+
     /**
      * @return array{
      *   channel: string,
      *   order_ref: string,
      *   sku: string,
      *   warehouse_id: int,
+     *   payment: string,
      *   per_page: int,
      * }
      */
@@ -29,8 +33,19 @@ class OmnichannelOnOrderItemsQuery
             'order_ref' => trim((string) $request->query('order_ref', '')),
             'sku' => trim((string) $request->query('sku', '')),
             'warehouse_id' => max(0, (int) $request->query('warehouse_id', 0)),
+            'payment' => strtolower(trim((string) $request->query('payment', ''))) === self::PAYMENT_UNPAID
+                ? self::PAYMENT_UNPAID
+                : '',
             'per_page' => max(5, min(100, (int) $request->query('per_page', 50))),
         ];
+    }
+
+    /**
+     * Same orders as the Belum Dibayar tab of Current orders: `UNPAID` on every channel.
+     */
+    public static function orderIsUnpaid(?string $orderStatus): bool
+    {
+        return MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($orderStatus) === 'UNPAID';
     }
 
     public function tableReady(): bool
@@ -100,6 +115,28 @@ class OmnichannelOnOrderItemsQuery
             'total_qty' => (float) ($row->total_qty ?? 0),
             'distinct_items' => (int) ($row->distinct_items ?? 0),
             'distinct_orders' => (int) ($row->distinct_orders ?? 0),
+        ];
+    }
+
+    /**
+     * Reservation rows for the pills: all, and those of orders that still wait for payment. Follows every
+     * filter except `payment` itself, so each pill shows what a click on it lists.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array{all: int, unpaid: int}
+     */
+    public function paymentCounts(array $filters): array
+    {
+        $filters['payment'] = '';
+
+        $row = $this->baseQuery($filters)
+            ->selectRaw('COUNT(*) as all_lines')
+            ->selectRaw('COALESCE(SUM(CASE WHEN '.$this->unpaidPredicateSql().' THEN 1 ELSE 0 END), 0) as unpaid_lines')
+            ->first();
+
+        return [
+            'all' => (int) ($row->all_lines ?? 0),
+            'unpaid' => (int) ($row->unpaid_lines ?? 0),
         ];
     }
 
@@ -209,5 +246,17 @@ class OmnichannelOnOrderItemsQuery
         if ($warehouseId > 0) {
             $query->where('r.warehouse_id', $warehouseId);
         }
+
+        if (($filters['payment'] ?? '') === self::PAYMENT_UNPAID) {
+            $query->whereRaw($this->unpaidPredicateSql());
+        }
+    }
+
+    /** SQL twin of {@see orderIsUnpaid()}; false for every row while the orders table is missing. */
+    private function unpaidPredicateSql(): string
+    {
+        return Schema::hasTable('marketplace_channel_orders')
+            ? "UPPER(REPLACE(TRIM(COALESCE(o.order_status, '')), ' ', '_')) = 'UNPAID'"
+            : '1 = 0';
     }
 }
