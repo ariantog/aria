@@ -6,7 +6,10 @@ use App\Models\MarketplaceChannelOrder;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * on_order reserve when ops must run AWB / pack workflow (ops buckets), not raw UNPAID.
+ * on_order reserve from the moment the marketplace holds the units for a buyer: an order that waits for
+ * payment (ari, 2027-01-01: "we need to reserve those unpaid orders") and an order ops must pack / print
+ * the AWB for. The units come back when the payment expires or the order is cancelled
+ * ({@see MarketplaceOnOrderCancelRelease}).
  */
 class MarketplaceOnOrderReserveEligibility
 {
@@ -39,6 +42,10 @@ class MarketplaceOnOrderReserveEligibility
             return false;
         }
 
+        if ($this->waitsForPayment((string) $order->channel, $status)) {
+            return true;
+        }
+
         $opsBucket = $this->opsBucket->opsBucketForOrderStatus(
             (string) $order->channel,
             $order->commerce_platform,
@@ -48,6 +55,21 @@ class MarketplaceOnOrderReserveEligibility
         );
 
         return $opsBucket === MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED;
+    }
+
+    /**
+     * Placed but not released to the seller yet: `UNPAID` (Shopee, TikTok Shop, Tokopedia) and TikTok's
+     * `ON_HOLD` (paid, inside the window in which the buyer may still cancel freely).
+     */
+    public function waitsForPayment(string $channel, ?string $orderStatus): bool
+    {
+        $status = MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($orderStatus);
+
+        return match (strtolower(trim($channel))) {
+            MarketplaceWebhookRecorder::CHANNEL_SHOPEE => $status === 'UNPAID',
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK => in_array($status, ['UNPAID', 'ON_HOLD'], true),
+            default => false,
+        };
     }
 
     private function orderAlreadyPosted(MarketplaceChannelOrder $order): bool

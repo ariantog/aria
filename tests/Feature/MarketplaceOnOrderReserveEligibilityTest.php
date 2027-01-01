@@ -15,23 +15,22 @@ beforeEach(function () {
     config(['marketplace.on_order.enabled' => true]);
 });
 
-it('eligibility allows cod unpaid and blocks plain unpaid', function () {
+it('eligibility reserves an order that waits for payment, cod or not', function () {
     $eligibility = app(MarketplaceOnOrderReserveEligibility::class);
 
-    $plain = new MarketplaceChannelOrder([
-        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'order_ref' => 'UNPAID-PLAIN',
-        'order_status' => 'UNPAID',
+    $order = fn (string $channel, string $status) => new MarketplaceChannelOrder([
+        'channel' => $channel,
+        'order_ref' => 'WAITS-'.$status,
+        'order_status' => $status,
     ]);
 
-    $cod = new MarketplaceChannelOrder([
-        'channel' => MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'order_ref' => 'UNPAID-COD',
-        'order_status' => 'UNPAID',
-    ]);
-
-    expect($eligibility->shouldReserve($plain))->toBeFalse()
-        ->and($eligibility->shouldReserve($cod, ['data' => ['status' => 'UNPAID', 'cod' => true]]))->toBeTrue();
+    expect($eligibility->shouldReserve($order('shopee', 'UNPAID')))->toBeTrue()
+        ->and($eligibility->shouldReserve($order('shopee', 'UNPAID'), ['data' => ['status' => 'UNPAID', 'cod' => true]]))->toBeTrue()
+        ->and($eligibility->shouldReserve($order('tiktok', 'UNPAID')))->toBeTrue()
+        ->and($eligibility->shouldReserve($order('tiktok', 'ON_HOLD')))->toBeTrue()
+        ->and($eligibility->shouldReserve($order('shopee', 'CANCELLED')))->toBeFalse()
+        ->and($eligibility->shouldReserve($order('tiktok', 'CANCELLED')))->toBeFalse()
+        ->and($eligibility->shouldReserve($order('shopee', 'SHIPPED')))->toBeFalse();
 });
 
 it('eligibility reserves shopee ready to ship before awb printed', function () {
@@ -60,7 +59,7 @@ it('eligibility blocks new reserve after awb printed', function () {
     expect($eligibility->shouldReserve($order))->toBeFalse();
 });
 
-it('does not reserve non-cod unpaid shopee push', function () {
+it('reserves a non-cod unpaid shopee push', function () {
     config([
         'services.shopee_push.partner_key' => 'test-partner-key',
         'services.shopee_push.verify_signature' => true,
@@ -77,7 +76,7 @@ it('does not reserve non-cod unpaid shopee push', function () {
         'shopee_warehouse_name' => 'Test WH',
     ]);
 
-    $item = Item::factory()->create(['code' => 'SKU-NO-UNPAID']);
+    $item = Item::factory()->create(['code' => 'SKU-UNPAID', 'shopee_item_id' => 77060001, 'shopee_model_id' => 77060002]);
     WarehouseItem::create([
         'warehouse_id' => $warehouse->id,
         'item_id' => $item->id,
@@ -89,9 +88,13 @@ it('does not reserve non-cod unpaid shopee push', function () {
         'data' => [
             'ordersn' => 'NONCOD-UNPAID',
             'status' => 'UNPAID',
-            'item_list' => [
-                ['model_sku' => 'SKU-NO-UNPAID', 'model_quantity_purchased' => 1, 'product_location_id' => ['IDZ']],
-            ],
+            'item_list' => [[
+                'model_sku' => 'SKU-UNPAID',
+                'item_id' => 77060001,
+                'model_id' => 77060002,
+                'model_quantity_purchased' => 1,
+                'product_location_id' => ['IDZ'],
+            ]],
         ],
         'shop_id' => 9,
         'code' => 3,
@@ -105,8 +108,11 @@ it('does not reserve non-cod unpaid shopee push', function () {
         'CONTENT_TYPE' => 'application/json',
     ], $body)->assertOk();
 
-    expect((float) WarehouseItem::query()->where('item_id', $item->id)->value('on_order'))->toBe(0.0)
-        ->and(MarketplaceOnOrderReservation::count())->toBe(0);
+    $row = WarehouseItem::query()->where('item_id', $item->id)->first();
+
+    expect((float) $row->quantity)->toBe(9.0)
+        ->and((float) $row->on_order)->toBe(1.0)
+        ->and(MarketplaceOnOrderReservation::count())->toBe(1);
 });
 
 it('does not add reservation after awb printed on processed push', function () {
