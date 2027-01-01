@@ -167,7 +167,7 @@ $omnichannelOrdersAlpineConfig = [
         <div class="flex min-w-0 flex-wrap items-center gap-1.5">
             @foreach([
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ALL, 'label' => 'Semua', 'badge' => null],
-                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID, 'label' => 'Belum Dibayar', 'badge' => null],
+                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID, 'label' => 'Belum Dibayar', 'badge' => 'fuchsia'],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, 'label' => 'Error', 'badge' => 'red'],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED, 'label' => 'Siap Proses', 'badge' => 'blue'],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL, 'label' => 'Request Batal', 'badge' => 'red'],
@@ -195,8 +195,9 @@ $omnichannelOrdersAlpineConfig = [
                     'min-w-[1.25rem] rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold leading-none',
                     'bg-blue-600 text-white' => $pill['badge'] === 'blue',
                     'bg-red-600 text-white' => $pill['badge'] === 'red',
+                    'bg-fuchsia-600 text-white' => $pill['badge'] === 'fuchsia',
                     'bg-gray-200 text-gray-800' => $pill['badge'] === 'gray',
-                ])>{{ number_format($workflowBadgeCounts[$countKey] ?? 0) }}</span>
+                ]) data-testid="omnichannel-pill-count-{{ $pill['bucket'] }}">{{ number_format($workflowBadgeCounts[$countKey] ?? 0) }}</span>
                 @endif
             </a>
             @endforeach
@@ -662,7 +663,16 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             @endphp
                             <span class="text-gray-800">{{ $orderDisplayStatus }}</span>
                             @if(filled($row->workflow_status ?? null))
-                            <span class="ml-1 inline-flex rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium text-slate-700"
+                            @php
+                                // An order that waits for payment already holds its stock: its label stands out in every tab.
+                                $rowWaitsForPayment = (string) $row->workflow_status === MarketplaceChannelOrderWorkflowStatus::UNPAID;
+                            @endphp
+                            <span @class([
+                                      'ml-1 inline-flex rounded-full px-1.5 py-0.5 text-[9px]',
+                                      'bg-fuchsia-100 font-semibold text-fuchsia-900' => $rowWaitsForPayment,
+                                      'bg-slate-100 font-medium text-slate-700' => ! $rowWaitsForPayment,
+                                  ])
+                                  @if($rowWaitsForPayment) title="Menunggu pembayaran pembeli. Stok yang dipesan order ini ada di On-order items, filter Belum dibayar." @endif
                                   data-testid="omnichannel-order-workflow-chip-{{ $row->id }}">{{ MarketplaceChannelOrderWorkflowStatus::label((string) $row->workflow_status) }}</span>
                             @endif
                             @if($opsBucketService?->shopeeReturnWithPostedSell($row))

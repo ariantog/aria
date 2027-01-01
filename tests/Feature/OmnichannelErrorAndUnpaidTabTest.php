@@ -216,6 +216,81 @@ it('lists only unpaid orders under Belum Dibayar', function (string $channel, ar
     ['tokopedia', ['TP-UNPAID']],
 ]);
 
+/** Number on the Belum Dibayar pill, read from another tab, so it is the counted one and not the list total. */
+function unpaidBadge(array $query = []): int
+{
+    cache()->flush();
+
+    return test()->actingAs(test()->user)
+        ->get(route('omnichannel.orders.index', array_merge(['ops_bucket' => 'completed'], $query)))
+        ->viewData('workflowBadgeCounts')['unpaid'];
+}
+
+// ari, 2027-01-01: unpaid orders hold their stock, so "you need unpaid pills and filter".
+it('counts the orders that wait for payment on the Belum Dibayar pill', function () {
+    tabOrder('SP-UNPAID', 'UNPAID');
+    tabOrder('SP-UNPAID-2', 'UNPAID');
+    tabOrder('SP-PAID', 'PROCESSED');
+    tabOrder('SP-EXPIRED', 'CANCELLED');
+    tabOrder('TT-UNPAID', 'UNPAID', ['channel' => 'tiktok']);
+    tabOrder('TT-HOLD', 'ON_HOLD', ['channel' => 'tiktok']);
+    tabOrder('TP-UNPAID', 'UNPAID', ['channel' => 'tiktok', 'commerce_platform' => 'TOKOPEDIA']);
+
+    expect(unpaidBadge())->toBe(4)
+        ->and(tabRefs('unpaid'))->toHaveCount(4)
+        ->and(unpaidBadge(['channel' => 'shopee']))->toBe(2)
+        ->and(unpaidBadge(['channel' => 'tiktok']))->toBe(1)
+        ->and(unpaidBadge(['channel' => 'tokopedia']))->toBe(1);
+
+    cache()->flush();
+    $this->actingAs($this->user)
+        ->get(route('omnichannel.orders.index', ['ops_bucket' => 'completed']))
+        ->assertSee('data-testid="omnichannel-pill-count-unpaid">4<', false);
+});
+
+it('takes an order off the Belum Dibayar number when it is paid, expires or is closed by hand', function () {
+    tabOrder('PAYS', 'UNPAID')->forceFill(['order_status' => 'READY_TO_SHIP'])->save();
+    tabOrder('EXPIRES', 'UNPAID')->forceFill(['order_status' => 'CANCELLED'])->save();
+    tabOrder('CLOSED', 'UNPAID')->forceFill(['ops_manually_finished_at' => now()])->save();
+    tabOrder('WAITS', 'UNPAID');
+
+    expect(unpaidBadge())->toBe(1)
+        ->and(tabRefs('unpaid'))->toBe(['WAITS']);
+});
+
+it('shows the list total on the Belum Dibayar pill while that tab is open', function () {
+    tabOrder('WAITS', 'UNPAID');
+    expect(unpaidBadge())->toBe(1);
+
+    // The counted number stays cached for a minute; the open tab must not show an older one.
+    tabOrder('WAITS-2', 'UNPAID');
+
+    $this->actingAs($this->user)
+        ->get(route('omnichannel.orders.index', ['ops_bucket' => 'unpaid']))
+        ->assertSee('data-testid="omnichannel-pill-count-unpaid">2<', false);
+});
+
+it('gives an unpaid order its own label in every tab, and the filter lists it', function () {
+    $unpaid = tabOrder('SP-UNPAID', 'UNPAID', ['marketplace_ordered_at' => now()]);
+    $paid = tabOrder('SP-PAID', 'PROCESSED', ['marketplace_ordered_at' => now()]);
+
+    $html = $this->actingAs($this->user)
+        ->get(route('omnichannel.orders.index', ['ops_bucket' => 'all']))
+        ->assertOk()
+        ->getContent();
+
+    expect($html)
+        ->toMatch('/bg-fuchsia-100[^>]*data-testid="omnichannel-order-workflow-chip-'.$unpaid->id.'">Belum dibayar</')
+        ->not->toMatch('/bg-fuchsia-100[^>]*data-testid="omnichannel-order-workflow-chip-'.$paid->id.'"/')
+        ->toContain('data-testid="omnichannel-orders-list-status-unpaid"');
+
+    $filtered = $this->actingAs($this->user)
+        ->get(route('omnichannel.orders.index', ['status' => ['unpaid']]))
+        ->assertOk();
+
+    expect(collect($filtered->viewData('rows')->items())->pluck('order_ref')->all())->toBe(['SP-UNPAID']);
+});
+
 it('moves an unpaid order on when it is paid or expires', function () {
     $order = tabOrder('PAYS', 'UNPAID');
     $order->forceFill(['order_status' => 'READY_TO_SHIP'])->save();

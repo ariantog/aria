@@ -9,11 +9,11 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Numbers on the Siap Proses, Request Batal and Error pills.
+ * Numbers on the Belum Dibayar, Siap Proses, Request Batal and Error pills.
  */
 class OmnichannelOrdersWorkflowBadgeCounts
 {
-    private const CACHE_PREFIX = 'omnichannel.workflow_badges.v2.';
+    private const CACHE_PREFIX = 'omnichannel.workflow_badges.v3.';
 
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
@@ -78,6 +78,7 @@ class OmnichannelOrdersWorkflowBadgeCounts
      *     ready_to_process: int,
      *     request_cancel: int,
      *     error: int,
+     *     unpaid: int,
      * } keys are {@see MarketplaceChannelOrderOpsBucket::workflowBadgeCountKey()}
      */
     public function countBadges(Builder $baseQuery, string $channelFilter = 'all'): array
@@ -103,6 +104,7 @@ class OmnichannelOrdersWorkflowBadgeCounts
             MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS => 0,
             MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL => 0,
             MarketplaceChannelOrderOpsBucket::BUCKET_ERROR => 0,
+            MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID => 0,
         ];
     }
 
@@ -126,12 +128,16 @@ class OmnichannelOrdersWorkflowBadgeCounts
 
         $parts[] = 'SUM(CASE WHEN '.$this->opsBucket->errorTabPredicateSql().' THEN 1 ELSE 0 END) AS `'.MarketplaceChannelOrderOpsBucket::BUCKET_ERROR.'`';
 
+        // Orders that wait for payment hold their stock, so the pill says how many there are.
+        $parts[] = 'SUM(CASE WHEN '.$this->opsBucket->unpaidTabPredicateSql().' THEN 1 ELSE 0 END) AS `'.MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID.'`';
+
         $row = $baseQuery->selectRaw(implode(', ', $parts))->toBase()->first();
 
         return [
             $aliasReady => (int) ($row?->{$aliasReady} ?? 0),
             $aliasCancel => (int) ($row?->{$aliasCancel} ?? 0),
             MarketplaceChannelOrderOpsBucket::BUCKET_ERROR => (int) ($row?->{MarketplaceChannelOrderOpsBucket::BUCKET_ERROR} ?? 0),
+            MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID => (int) ($row?->{MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID} ?? 0),
         ];
     }
 
@@ -155,12 +161,16 @@ class OmnichannelOrdersWorkflowBadgeCounts
 
         $parts[] = 'SUM(CASE WHEN '.$this->opsBucket->errorTabPredicateSql().' THEN 1 ELSE 0 END) AS `'.MarketplaceChannelOrderOpsBucket::BUCKET_ERROR.'`';
 
+        // Orders that wait for payment hold their stock, so the pill says how many there are.
+        $parts[] = 'SUM(CASE WHEN '.$this->opsBucket->unpaidTabPredicateSql().' THEN 1 ELSE 0 END) AS `'.MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID.'`';
+
         $row = $baseQuery->selectRaw(implode(', ', $parts))->toBase()->first();
 
         return [
             $aliasReady => (int) ($row?->{$aliasReady} ?? 0),
             $aliasCancel => (int) ($row?->{$aliasCancel} ?? 0),
             MarketplaceChannelOrderOpsBucket::BUCKET_ERROR => (int) ($row?->{MarketplaceChannelOrderOpsBucket::BUCKET_ERROR} ?? 0),
+            MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID => (int) ($row?->{MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID} ?? 0),
         ];
     }
 
@@ -173,6 +183,7 @@ class OmnichannelOrdersWorkflowBadgeCounts
             MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
             MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL => MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL,
             MarketplaceChannelOrderOpsBucket::BUCKET_ERROR => MarketplaceChannelOrderOpsBucket::BUCKET_ERROR,
+            MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID => MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID,
         ];
 
         $counts = $this->emptyCounts();
