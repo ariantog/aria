@@ -9,8 +9,9 @@ use App\Models\Transaction;
 use App\Services\Jubelio\JubelioOrderSyncStatus;
 use App\Services\Jubelio\JubelioResiScanService;
 use App\Services\Jubelio\JubelioSellInvoiceGuard;
-use Illuminate\Support\Facades\Schema;
+use App\Support\PageLookupMemo;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Mutual exclusion between omnichannel native SELL post and Jubelio inbound sell cron during cutover.
@@ -166,8 +167,10 @@ class MarketplaceSellPostGuard
 
     public function resolveExistingSellInvoice(MarketplaceChannelOrder $order): ?string
     {
-        foreach ($this->sellInvoiceCandidates($order) as $invoice) {
-            if ($this->sellInvoiceGuard->sellInvoiceInTransactions($invoice)) {
+        $candidates = $this->sellInvoiceCandidates($order);
+        $existing = $this->sellInvoiceGuard->sellInvoicesInTransactions($candidates);
+        foreach ($candidates as $invoice) {
+            if ($existing[trim($invoice)] ?? false) {
                 return $invoice;
             }
         }
@@ -332,7 +335,8 @@ class MarketplaceSellPostGuard
             $prefixes[] = 'TP';
         }
 
-        $invoice = Transaction::query()
+        $key = 'prefixed_sell:'.implode('+', $prefixes).':'.$orderRef;
+        $invoice = PageLookupMemo::remember($key, static fn () => Transaction::query()
             ->where('type', Transaction::TYPE_SELL)
             ->where(function ($query) use ($orderRef, $prefixes): void {
                 $query->where('invoice', $orderRef);
@@ -343,7 +347,7 @@ class MarketplaceSellPostGuard
                 }
             })
             ->orderByDesc('id')
-            ->value('invoice');
+            ->value('invoice'));
 
         return filled($invoice) ? (string) $invoice : null;
     }
@@ -378,6 +382,15 @@ class MarketplaceSellPostGuard
             $invoices,
         ))));
 
+        return PageLookupMemo::rememberMany('jubelio_blocks', $invoices, $this->lookupJubelioQueueBlocks(...));
+    }
+
+    /**
+     * @param  list<string>  $invoices
+     * @return array<string, bool>
+     */
+    private function lookupJubelioQueueBlocks(array $invoices): array
+    {
         if ($invoices === []) {
             return [];
         }
@@ -934,7 +947,7 @@ class MarketplaceSellPostGuard
                 $query->where('status', 0)
                     ->orWhere('error_type', JubelioOrderSyncStatus::ERROR_DUPLICATE);
             })
-            ->each(function (Jubelioorder $jubelioOrder) use ($invoice, $transactionId): void {
+            ->each(function (Jubelioorder $jubelioOrder) use ($invoice): void {
                 $this->finishJubelioSellOnExistingInvoice(
                     $jubelioOrder,
                     (int) $jubelioOrder->run_count,

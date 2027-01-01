@@ -68,10 +68,7 @@ class OmnichannelPostSellLineResolver
         $merged = [];
 
         if (Schema::hasTable('marketplace_order_shadows')) {
-            $shadow = MarketplaceOrderShadow::query()
-                ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
-                ->where('external_order_sn', $orderRef)
-                ->first();
+            $shadow = MarketplaceOrderShadow::forOrder(MarketplaceOrderShadow::CHANNEL_SHOPEE, $orderRef);
 
             if ($shadow !== null) {
                 if ($shadow->detailLoaded()) {
@@ -113,10 +110,7 @@ class OmnichannelPostSellLineResolver
         $merged = [];
 
         if (Schema::hasTable('marketplace_order_shadows')) {
-            $shadow = MarketplaceOrderShadow::query()
-                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
-                ->where('external_order_sn', $orderRef)
-                ->first();
+            $shadow = MarketplaceOrderShadow::forOrder(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, $orderRef);
 
             if ($shadow !== null) {
                 $this->mergePostSellLines(
@@ -902,10 +896,7 @@ class OmnichannelPostSellLineResolver
             return null;
         }
 
-        $shadow = MarketplaceOrderShadow::query()
-            ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
-            ->where('external_order_sn', $orderRef)
-            ->first();
+        $shadow = MarketplaceOrderShadow::forOrder(MarketplaceOrderShadow::CHANNEL_SHOPEE, $orderRef);
 
         if ($shadow === null) {
             return null;

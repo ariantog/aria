@@ -5,10 +5,6 @@ document.addEventListener('alpine:init', () => {
         expandedId: null,
         detailHtml: {},
         loadingKey: null,
-        warehouseById: config.warehouseById ?? {},
-        warehouseLoadingIds: config.warehouseLoadingIds ?? [],
-        warehouseLabelsUrl: config.warehouseLabelsUrl ?? '',
-        warehouseLabelsFetchInFlight: false,
         pageRows: config.pageRows ?? [],
         canReprintAwb: config.canReprintAwb ?? false,
         canMarkFinished: config.canMarkFinished ?? false,
@@ -25,7 +21,6 @@ document.addEventListener('alpine:init', () => {
             window.addEventListener('pageshow', () => {
                 this.resetAwbToolbarBusy();
             });
-            this.hydrateWarehouseLabels();
         },
         resetAwbToolbarBusy() {
             if (this.awbRequestSafetyTimer !== null) {
@@ -365,65 +360,6 @@ document.addEventListener('alpine:init', () => {
         },
         isRowExpanded(id) {
             return this.expandedId === id;
-        },
-        warehouseLabel(orderId) {
-            const key = String(orderId);
-            return this.warehouseById[key] ?? this.warehouseById[orderId] ?? null;
-        },
-        warehouseIdMatches(storedId, orderId) {
-            return Number(storedId) === Number(orderId);
-        },
-        warehousePending(orderId) {
-            return this.warehouseLoadingIds.some((id) => this.warehouseIdMatches(id, orderId));
-        },
-        clearWarehouseLoadingForIds(batchIds) {
-            const requested = new Set(batchIds.map((id) => String(id)));
-            this.warehouseLoadingIds = this.warehouseLoadingIds.filter((id) => !requested.has(String(id)));
-        },
-        warehouseAriaName(orderId) {
-            const row = this.warehouseLabel(orderId);
-            return row && row.aria_name ? row.aria_name : null;
-        },
-        warehouseUnmapped(orderId) {
-            const row = this.warehouseLabel(orderId);
-            return row ? !!row.unmapped : false;
-        },
-        async hydrateWarehouseLabels() {
-            if (this.isEventsView || this.warehouseLoadingIds.length === 0 || !this.warehouseLabelsUrl) {
-                return;
-            }
-            if (this.warehouseLabelsFetchInFlight) {
-                return;
-            }
-            const ids = this.warehouseLoadingIds.slice();
-            this.warehouseLabelsFetchInFlight = true;
-            try {
-                const res = await fetch(this.warehouseLabelsUrl, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json',
-                        'X-Requested-With': 'XMLHttpRequest',
-                        'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.getAttribute('content') ?? '',
-                    },
-                    body: JSON.stringify({ ids }),
-                });
-                if (!res.ok) {
-                    return;
-                }
-                const data = await res.json();
-                if (!data.labels || typeof data.labels !== 'object') {
-                    return;
-                }
-                for (const [id, label] of Object.entries(data.labels)) {
-                    this.warehouseById[String(id)] = label;
-                }
-                this.clearWarehouseLoadingForIds(ids);
-            } catch (e) {
-                /* keep spinners; maintainer can refresh */
-            } finally {
-                this.warehouseLabelsFetchInFlight = false;
-            }
         },
     }));
 });

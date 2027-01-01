@@ -19,6 +19,7 @@ $crumbLabel = match ($activeView) {
 @php
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus;
+use App\Services\Marketplace\OmnichannelOrdersWorkflowBadgeCounts;
 use App\Support\OmnichannelChannelOrderDetailUrl;
 use Illuminate\Support\Facades\Schema;
 $breadcrumbs = [
@@ -45,6 +46,7 @@ $workflowBadgeCounts = $workflowBadgeCounts ?? [];
 $currentOrdersUrl = route('omnichannel.orders.index', array_merge(request()->query(), ['view' => 'orders']));
 $markFinishedService = app(\App\Services\Marketplace\OmnichannelMarkOrderFinishedService::class);
 $readyToShipClearService = app(\App\Services\Marketplace\OmnichannelReadyToShipClearService::class);
+$buyerCancellationService = app(\App\Services\Marketplace\OmnichannelBuyerCancellationResponseService::class);
 $pageOrderRows = [];
 if (! $isEventsView && isset($rows) && $rows !== null) {
     foreach ($rows as $orderRow) {
@@ -97,9 +99,6 @@ $eventsTableColspan = $showShopColumn ? 10 : 9;
 
 @php
 $omnichannelOrdersAlpineConfig = [
-    'warehouseById' => $initialWarehouseLabels ?? [],
-    'warehouseLoadingIds' => $pendingWarehouseIds ?? [],
-    'warehouseLabelsUrl' => $warehouseLabelsUrl ?? '',
     'pageRows' => $pageOrderRows,
     'canReprintAwb' => $canReprintAwb ?? false,
     'canMarkFinished' => $canMarkFinished ?? false,
@@ -167,8 +166,8 @@ $omnichannelOrdersAlpineConfig = [
         <div class="flex min-w-0 flex-wrap items-center gap-1.5">
             @foreach([
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ALL, 'label' => 'Semua', 'badge' => null],
-                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID, 'label' => 'Belum Dibayar', 'badge' => 'fuchsia'],
-                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, 'label' => 'Error', 'badge' => 'red'],
+                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID, 'label' => 'Belum Dibayar', 'badge' => null],
+                ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, 'label' => 'Error', 'badge' => null],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED, 'label' => 'Siap Proses', 'badge' => 'blue'],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL, 'label' => 'Request Batal', 'badge' => 'red'],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP, 'label' => 'Siap Kirim', 'badge' => null],
@@ -179,7 +178,7 @@ $omnichannelOrdersAlpineConfig = [
             @php
                 $pillHref = route('omnichannel.orders.index', array_merge($pillQueryBase, ['ops_bucket' => $pill['bucket']]));
                 $active = $pillIsActive($pill['bucket']);
-                $countKey = MarketplaceChannelOrderOpsBucket::workflowBadgeCountKey($pill['bucket']);
+                $countKey = OmnichannelOrdersWorkflowBadgeCounts::keyForBucket($pill['bucket']);
             @endphp
             <a href="{{ $pillHref }}"
                data-testid="omnichannel-pill-{{ $pill['bucket'] }}"
@@ -195,8 +194,6 @@ $omnichannelOrdersAlpineConfig = [
                     'min-w-[1.25rem] rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold leading-none',
                     'bg-blue-600 text-white' => $pill['badge'] === 'blue',
                     'bg-red-600 text-white' => $pill['badge'] === 'red',
-                    'bg-fuchsia-600 text-white' => $pill['badge'] === 'fuchsia',
-                    'bg-gray-200 text-gray-800' => $pill['badge'] === 'gray',
                 ]) data-testid="omnichannel-pill-count-{{ $pill['bucket'] }}">{{ number_format($workflowBadgeCounts[$countKey] ?? 0) }}</span>
                 @endif
             </a>
@@ -696,7 +693,7 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             @endif
                             @endif
                             @php
-                                $buyerCancelActive = app(\App\Services\Marketplace\OmnichannelBuyerCancellationResponseService::class)->qualifies($row);
+                                $buyerCancelActive = $buyerCancellationService->qualifies($row);
                             @endphp
                             @if($buyerCancelActive)
                             <div class="mt-1.5 flex flex-wrap gap-1" data-testid="omnichannel-buyer-cancel-actions-{{ $row->id }}">

@@ -6,6 +6,7 @@ use App\Models\Jubeliosync;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceWarehouseSync;
 use App\Services\Jubelio\JubelioResiScanService;
+use App\Support\PageLookupMemo;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -95,14 +96,12 @@ class OmnichannelMarketplaceCustomerResolver
             return 0;
         }
 
-        $customerId = MarketplaceWarehouseSync::query()
+        return PageLookupMemo::remember("shop_customer:{$channelKey}:{$shopRef}", static fn (): int => (int) MarketplaceWarehouseSync::query()
             ->where('channel', $channelKey)
             ->where('shop_ref', $shopRef)
             ->where('customer_id', '>', 0)
             ->orderBy('id')
-            ->value('customer_id');
-
-        return $customerId !== null ? (int) $customerId : 0;
+            ->value('customer_id'));
     }
 
     public function nativeCustomerIdForWarehouse(int $warehouseId, ?string $channelKey = null): int
@@ -255,11 +254,11 @@ class OmnichannelMarketplaceCustomerResolver
      */
     private function jubelioSyncCandidates(int $warehouseId, ?string $marketplaceKey): Collection
     {
-        $rows = Jubeliosync::query()
+        $rows = PageLookupMemo::remember('jubelio_stores:'.$warehouseId, static fn (): Collection => Jubeliosync::query()
             ->where('warehouse_id', $warehouseId)
             ->where('customer_id', '>', 0)
             ->orderBy('id')
-            ->get();
+            ->get());
 
         if ($marketplaceKey === null) {
             return $rows;

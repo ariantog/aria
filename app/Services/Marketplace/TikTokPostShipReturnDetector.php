@@ -5,6 +5,7 @@ namespace App\Services\Marketplace;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWebhookEvent;
+use App\Support\PageLookupMemo;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -125,7 +126,7 @@ class TikTokPostShipReturnDetector
         }
 
         $newestWithDetail = null;
-        foreach ($this->recentWebhookEvents($orderRef, 30) as $event) {
+        foreach ($this->recentWebhookEvents($orderRef) as $event) {
             $payload = is_array($event->payload) ? $event->payload : [];
             $row = $this->extractOrderDetailFromPayload($payload);
             if ($row === null) {
@@ -155,7 +156,7 @@ class TikTokPostShipReturnDetector
             return false;
         }
 
-        foreach ($this->recentWebhookEvents($orderRef, 30) as $event) {
+        foreach ($this->recentWebhookEvents($orderRef) as $event) {
             $payload = is_array($event->payload) ? $event->payload : [];
             if ($this->webhookPayloadIndicatesReturn($payload)) {
                 return true;
@@ -173,21 +174,21 @@ class TikTokPostShipReturnDetector
     }
 
     /**
-     * @return \Illuminate\Support\Collection<int, MarketplaceWebhookEvent>
+     * @return \Illuminate\Support\Collection<int, MarketplaceWebhookEvent> The 30 newest, newest first.
      */
-    private function recentWebhookEvents(string $orderRef, int $limit): \Illuminate\Support\Collection
+    public function recentWebhookEvents(string $orderRef): \Illuminate\Support\Collection
     {
         if (! Schema::hasTable('marketplace_webhook_events')) {
             return collect();
         }
 
-        return MarketplaceWebhookEvent::query()
+        return PageLookupMemo::remember('tiktok_events:'.$orderRef, static fn () => MarketplaceWebhookEvent::query()
             ->where('channel', MarketplaceWebhookRecorder::CHANNEL_TIKTOK)
             ->where('order_ref', $orderRef)
             ->orderByDesc('received_at')
             ->orderByDesc('id')
-            ->limit($limit)
-            ->get();
+            ->limit(30)
+            ->get(['id', 'event_type', 'payload']));
     }
 
     /**
@@ -204,10 +205,7 @@ class TikTokPostShipReturnDetector
             return null;
         }
 
-        $shadow = MarketplaceOrderShadow::query()
-            ->where('channel', 'tiktok')
-            ->where('external_order_sn', $orderRef)
-            ->first();
+        $shadow = MarketplaceOrderShadow::forOrder('tiktok', $orderRef);
 
         if ($shadow === null || ! is_array($shadow->channel_payload)) {
             return null;

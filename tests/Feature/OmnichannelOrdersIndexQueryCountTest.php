@@ -1,8 +1,8 @@
 <?php
 
 use App\Models\OmnichannelPostSellStat;
-use App\Models\User;
 use App\Models\OmnichannelStat;
+use App\Models\User;
 use App\Services\Marketplace\OmnichannelOpsBucketStatsCache;
 use App\Services\Marketplace\OmnichannelStatsStore;
 use Illuminate\Support\Facades\Artisan;
@@ -58,23 +58,6 @@ function omnichannelOrdersIndexQueryCount(bool $warmCaches, array $query = ['vie
         $fp = app(\App\Services\Marketplace\MarketplaceWebhookInboxQuery::class);
         $request = \Illuminate\Http\Request::create('/omnichannel/orders', 'GET', $query);
         $filters = $fp->parseFilters($request);
-        Cache::put(
-            'omnichannel.workflow_badges.v1.'.hash('xxh128', json_encode([
-                'channel' => (string) ($filters['channel'] ?? 'all'),
-                'warehouse_id' => (string) ($filters['warehouse_id'] ?? ''),
-                'shop_ref' => (string) ($filters['shop_ref'] ?? ''),
-                'order_ref' => (string) ($filters['order_ref'] ?? ''),
-                'tracking' => (string) ($filters['tracking'] ?? ''),
-                'shipping_agent' => (string) ($filters['shipping_agent'] ?? ''),
-                'awb_state' => (string) ($filters['awb_state'] ?? ''),
-                'warehouse_acl' => '',
-            ], JSON_THROW_ON_ERROR)),
-            [
-                \App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS => 0,
-                \App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL => 0,
-            ],
-            90,
-        );
         $agentFp = hash('xxh128', json_encode([
             'channel' => (string) ($filters['channel'] ?? 'all'),
             'date_from' => (string) ($filters['date_from'] ?? ''),
@@ -109,24 +92,6 @@ it('default siap proses orders index query count stays bounded on cold caches', 
     $count = omnichannelOrdersIndexQueryCount(false, ['view' => 'orders']);
     expect($count)->toBeGreaterThan(0)->toBeLessThan(95);
     fwrite(STDERR, "\n[omnichannel orders index default siap proses cold] query count: {$count}\n");
-});
-
-it('default siap proses orders index reuses workflow badge cache on second load', function () {
-    Cache::flush();
-    $user = User::factory()->create();
-    app(\App\Services\PermissionGenerator::class)->generateForModule('Omnichannel');
-
-    DB::flushQueryLog();
-    DB::enableQueryLog();
-    test()->actingAs($user)->get(route('omnichannel.orders.index', ['view' => 'orders']))->assertOk();
-    $first = count(DB::getQueryLog());
-
-    DB::flushQueryLog();
-    test()->actingAs($user)->get(route('omnichannel.orders.index', ['view' => 'orders']))->assertOk();
-    $second = count(DB::getQueryLog());
-
-    expect($second)->toBeLessThan($first);
-    expect($first)->toBeGreaterThan(0);
 });
 
 it('caches distinct shipping agents for repeated orders index loads', function () {

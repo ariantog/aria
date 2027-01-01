@@ -5,6 +5,8 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\User;
+use App\Services\Marketplace\MarketplaceChannelOrderDataCompleteness;
+use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\PermissionGenerator;
 
 beforeEach(function () {
@@ -15,7 +17,7 @@ beforeEach(function () {
     ]);
 });
 
-it('hydrates warehouse labels for current orders list rows via json endpoint', function () {
+it('fills the gudang of orders from the webhooks Aria already has', function () {
     $admin = User::factory()->create();
     $warehouse = Addrbook::factory()->warehouse()->create(['name' => 'Lazy WH']);
     $shopRef = '7495540735365777507';
@@ -55,39 +57,41 @@ it('hydrates warehouse labels for current orders list rows via json endpoint', f
         'first_received_at' => now(),
     ]);
 
-    $this->actingAs($admin)
-        ->postJson(route('omnichannel.orders.warehouse-labels'), ['ids' => [$order->id]])
-        ->assertOk()
-        ->assertJsonPath('labels.'.$order->id.'.aria_name', 'Lazy WH')
-        ->assertJsonPath('labels.'.$order->id.'.platform_wh', 'TTS Hub')
-        ->assertJsonPath('labels.'.$order->id.'.unmapped', false);
+    app(MarketplaceChannelOrderWarehousePersist::class)->hydrateListPage(collect([$order]));
 
-    $order->refresh();
-    expect((int) $order->aria_warehouse_id)->toBe($warehouse->id);
+    expect((int) $order->refresh()->aria_warehouse_id)->toBe($warehouse->id);
+
+    $this->actingAs($admin)
+        ->get(route('omnichannel.orders.index', ['order_ref' => 'LAZY-WH-1']))
+        ->assertOk()
+        ->assertSee('Lazy WH')
+        ->assertSee('TTS Hub');
 });
 
-it('warehouse labels endpoint does not call marketplace detail enricher', function () {
-    $admin = User::factory()->create();
-    $shopRef = '7495540735365777507';
-    $orderRef = 'WH-LABELS-NOAPI-1';
-
+// ari, 2027-01-01: "no async".
+it('fetches nothing by itself after the page opened, and leaves an order without gudang to the cron', function () {
     $order = MarketplaceChannelOrder::query()->create([
         'channel' => 'tiktok',
-        'order_ref' => $orderRef,
-        'shop_ref' => $shopRef,
-        'order_status' => 'UNPAID',
+        'order_ref' => 'NO-GUDANG-1',
+        'shop_ref' => '7495540735365777507',
+        'order_status' => 'AWAITING_SHIPMENT',
         'last_event_at' => now(),
         'first_received_at' => now(),
     ]);
 
-    $this->mock(\App\Services\Marketplace\MarketplaceChannelOrderDetailEnricher::class, function ($mock): void {
-        $mock->shouldNotReceive('enrichOrder');
-    });
-
-    $this->actingAs($admin)
-        ->postJson(route('omnichannel.orders.warehouse-labels'), ['ids' => [$order->id]])
+    $html = $this->actingAs(User::factory()->create())
+        ->get(route('omnichannel.orders.index', ['order_ref' => 'NO-GUDANG-1']))
         ->assertOk()
-        ->assertJsonPath('labels.'.$order->id.'.aria_name', null);
+        ->getContent();
+
+    // The requests left in the page script wait for a click: Unduh AWB and Detail.
+    $script = str($html)->after("Alpine.data('omnichannelOrdersPage'")->before('</script>')->toString();
+    preg_match_all('/async (\w+)\(/', $script, $asyncFunctions);
+    expect($asyncFunctions[1])->toBe(['submitAwbDownload', 'toggleDetail'])
+        ->and(substr_count($script, 'fetch('))->toBe(2)
+        ->and(str($script)->between('init() {', 'resetAwbToolbarBusy() {')->toString())->not->toContain('submitAwbDownload')->not->toContain('toggleDetail')
+        ->and(app(MarketplaceChannelOrderDataCompleteness::class)
+            ->incompleteOrdersQuery(MarketplaceChannelOrder::query())->pluck('id')->all())->toBe([$order->id]);
 });
 
 it('shows refresh data button instead of auto warehouse hydrate on orders index', function () {

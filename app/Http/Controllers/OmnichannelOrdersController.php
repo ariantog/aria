@@ -103,6 +103,7 @@ class OmnichannelOrdersController extends Controller
         OmnichannelUserWarehouseScope $warehouseScope,
         OmnichannelOrderSellPostListState $sellPostListState,
         MarketplaceSellPostGuard $sellPostGuard,
+        JubelioSellInvoiceGuard $sellInvoiceGuard,
         MarketplaceChannelOrderDataCompleteness $dataCompleteness,
     ): View|RedirectResponse {
         $viewer = $request->user();
@@ -137,13 +138,6 @@ class OmnichannelOrdersController extends Controller
             $rows = $inboxQuery->ordersQuery($filters, $viewer)
                 ->paginate($filters['per_page'])
                 ->withQueryString();
-            foreach ([MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID] as $ownTab) {
-                if ($filters['list_status_tokens'] === [$ownTab]
-                    && blank($filters['order_ref']) && blank($filters['tracking'])) {
-                    // The badge is cached for a minute; on its own tab it must match the list below it.
-                    $workflowBadgeCountsByKey[$ownTab] = $rows->total();
-                }
-            }
             if (Schema::hasColumn('marketplace_channel_orders', 'awb_printed_by')) {
                 $rows->load('awbPrintedBy:id,username');
             }
@@ -176,27 +170,12 @@ class OmnichannelOrdersController extends Controller
         }
 
         $postSellByOrderId = [];
-        $pendingWarehouseIds = [];
-        $initialWarehouseLabels = [];
         $incompleteRefreshOrderIds = [];
         $warehouseRelocationChipsByOrderId = [];
         if ($filters['view'] === 'orders' && $rows !== null) {
             $shopResolver->primeListWebhookPayloads(
                 $warehousePersist->webhookWarehousePayloadHintsForList($rows->getCollection()),
             );
-
-            foreach ($rows as $row) {
-                $ariaName = $shopResolver->warehouseNameForListRow($row, $shopRefToWarehouse, $warehouseOptions);
-                if ($ariaName !== null) {
-                    $initialWarehouseLabels[$row->id] = [
-                        'aria_name' => $ariaName,
-                        'platform_wh' => $shopResolver->platformWarehouseLabelForListRow($row),
-                        'unmapped' => false,
-                    ];
-                } elseif ($warehousePersist->orderNeedsWarehouseHydration($row)) {
-                    $pendingWarehouseIds[] = (int) $row->id;
-                }
-            }
 
             $txnIds = $rows->pluck('posted_transaction_id')
                 ->map(fn ($id) => (int) $id)
@@ -238,9 +217,9 @@ class OmnichannelOrdersController extends Controller
                     ->all()
                 : [];
 
-            $jubelioBlocksByInvoice = $invoices !== []
-                ? $sellPostGuard->jubelioQueueBlocksNativeMap($invoices)
-                : [];
+            // One query each for the whole page; the checks per row below then answer from memory.
+            $sellInvoiceGuard->sellInvoicesInTransactions($invoices);
+            $jubelioBlocksByInvoice = $sellPostGuard->jubelioQueueBlocksNativeMap($invoices);
 
             $incompleteRefreshOrderIds = $dataCompleteness->incompleteOrderIds($rows);
 
@@ -300,10 +279,7 @@ class OmnichannelOrdersController extends Controller
             'jubelioActive' => (bool) config('services.jubelio.active'),
             'canReprintAwb' => Omnichannel::userCanReprintAwb($request->user()),
             'canMarkFinished' => Omnichannel::userCanMarkFinished($request->user()),
-            'warehouseLabelsUrl' => route('omnichannel.orders.warehouse-labels'),
             'refreshDataUrl' => route('omnichannel.orders.refresh-data'),
-            'pendingWarehouseIds' => $pendingWarehouseIds,
-            'initialWarehouseLabels' => $initialWarehouseLabels,
             'incompleteRefreshOrderIds' => $incompleteRefreshOrderIds,
             'warehouseRelocationChipsByOrderId' => $warehouseRelocationChipsByOrderId,
         ]);
@@ -458,43 +434,6 @@ class OmnichannelOrdersController extends Controller
             'warning',
             'Pull selesai tetapi tidak ada layer ingest aktif (cek MARKETPLACE_WEBHOOK_UNIFIED_STORAGE / shadow / jubelio queue).',
         );
-    }
-
-    public function warehouseLabels(
-        Request $request,
-        MarketplaceChannelOrderWarehousePersist $warehousePersist,
-        MarketplaceWebhookShopWarehouseResolver $shopResolver,
-    ): JsonResponse {
-        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
-
-        $validated = $request->validate([
-            'ids' => ['required', 'array', 'max:50'],
-            'ids.*' => ['integer', 'min:1'],
-        ]);
-
-        $ids = array_values(array_unique(array_map('intval', $validated['ids'])));
-        if ($ids === []) {
-            return response()->json(['labels' => []]);
-        }
-
-        $orders = MarketplaceChannelOrder::query()->whereIn('id', $ids)->get();
-        $warehousePersist->hydrateListPage($orders);
-
-        $shopRefToWarehouse = $shopResolver->shopRefToWarehouseMap();
-        $warehouseNames = $shopResolver->warehouseOptions();
-
-        $labels = [];
-        foreach ($orders as $order) {
-            $ariaName = $shopResolver->warehouseNameForListRow($order, $shopRefToWarehouse, $warehouseNames);
-            $unmapped = filled($order->shop_ref) && $ariaName === null;
-            $labels[(string) $order->id] = [
-                'aria_name' => $ariaName,
-                'platform_wh' => $shopResolver->platformWarehouseLabelForListRow($order),
-                'unmapped' => $unmapped,
-            ];
-        }
-
-        return response()->json(['labels' => $labels]);
     }
 
     public function show(

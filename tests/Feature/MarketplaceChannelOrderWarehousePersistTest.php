@@ -92,11 +92,7 @@ it('hydrates shopee order list row from shadow snapshot and persists warehouse f
 
     expect($index->getContent())->toContain('Gudang - Online Sambisari');
 
-    $this->actingAs($admin)
-        ->postJson(route('omnichannel.orders.warehouse-labels'), ['ids' => [$order->id]])
-        ->assertOk()
-        ->assertJsonPath('labels.'.$order->id.'.aria_name', 'Gudang - Online Sambisari')
-        ->assertJsonPath('labels.'.$order->id.'.platform_wh', 'Toko pusat');
+    app(MarketplaceChannelOrderWarehousePersist::class)->hydrateListPage(collect([$order]));
 
     $order->refresh();
     expect($order->platform_location_id)->toBe('IDZ')

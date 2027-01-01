@@ -245,7 +245,7 @@ class OmnichannelShippedOrderPoster
                 'posted' => false,
                 'skipped' => true,
                 'dry_run' => false,
-                'error' => 'Baris item tidak ditemukan (shadow/reservasi). Perkaya line (Shopee shadow/compare, TikTok webhook item_list, on_order reservasi, atau get_order_detail).',
+                'error' => OmnichannelPostSellBlockEvaluator::REJECT_NO_LINES,
             ];
         }
 
