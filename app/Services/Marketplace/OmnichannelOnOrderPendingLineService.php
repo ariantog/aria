@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\Item;
+use App\Models\ItemMarketplaceLink;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderPendingLine;
 use App\Models\MarketplaceOnOrderReservation;
@@ -156,6 +157,10 @@ class OmnichannelOnOrderPendingLineService
                     $rows[$row->id] = $row;
                 }
             }
+
+            foreach ($this->openShopeeRowsWithoutModelFor($item) as $row) {
+                $rows[$row->id] = $row;
+            }
         }
 
         $tiktokKeys = array_intersect($changedKeys, ['tiktok_shop_product_id', 'tiktok_shop_sku_id']);
@@ -175,6 +180,59 @@ class OmnichannelOnOrderPendingLineService
         }
 
         return array_values($rows);
+    }
+
+    /**
+     * Pending rows of a Shopee listing without variants (model id 0) that now resolve to this item. The
+     * item may be linked by product id only, or by a model id while the order line carried none, so the
+     * resolver decides, the same one the reserve step uses.
+     *
+     * @return list<MarketplaceOnOrderPendingLine>
+     */
+    private function openShopeeRowsWithoutModelFor(Item $item): array
+    {
+        $shopeeItemIds = [];
+        if ((int) ($item->shopee_item_id ?? 0) > 0) {
+            $shopeeItemIds[] = (int) $item->shopee_item_id;
+        }
+        if ($this->marketplaceLinkResolver->tableReady()) {
+            $linked = ItemMarketplaceLink::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                ->where('item_id', (int) $item->id)
+                ->where('shopee_item_id', '>', 0)
+                ->pluck('shopee_item_id')
+                ->map(static fn ($id): int => (int) $id)
+                ->all();
+            $shopeeItemIds = array_merge($shopeeItemIds, $linked);
+        }
+
+        $rows = [];
+        foreach (array_values(array_unique($shopeeItemIds)) as $shopeeItemId) {
+            $found = MarketplaceOnOrderPendingLine::query()
+                ->where('channel', MarketplaceWebhookRecorder::CHANNEL_SHOPEE)
+                ->where('shopee_item_id', $shopeeItemId)
+                ->where('shopee_model_id', 0)
+                ->whereNull('resolved_at')
+                ->orderBy('id')
+                ->get();
+            if ($found->isEmpty()) {
+                continue;
+            }
+
+            $resolved = $this->marketplaceLinkResolver->resolveItemForLine(
+                MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+                ['shopee_item_id' => $shopeeItemId, 'shopee_model_id' => 0],
+            );
+            if ($resolved === null || (int) $resolved->id !== (int) $item->id) {
+                continue;
+            }
+
+            foreach ($found as $row) {
+                $rows[] = $row;
+            }
+        }
+
+        return $rows;
     }
 
     private function resolveOnePendingRow(MarketplaceOnOrderPendingLine $pending, Item $item): bool
@@ -311,10 +369,8 @@ class OmnichannelOnOrderPendingLineService
     private function lineQualifiesForQueue(string $channel, array $line): bool
     {
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-            $itemId = isset($line['shopee_item_id']) ? (int) $line['shopee_item_id'] : 0;
-            $modelId = isset($line['shopee_model_id']) ? (int) $line['shopee_model_id'] : 0;
-
-            return $itemId > 0 && $modelId > 0;
+            // A listing without variants has no model id; its product id is enough to find it again.
+            return isset($line['shopee_item_id']) && (int) $line['shopee_item_id'] > 0;
         }
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {

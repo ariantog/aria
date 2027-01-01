@@ -37,6 +37,12 @@ return [
          * (app:reconcile-omnichannel-buyer-cancel, MarketplaceUnpaidOrderRecheck).
          */
         'unpaid_recheck_after_hours' => (int) env('MARKETPLACE_UNPAID_RECHECK_AFTER_HOURS', 24),
+        /**
+         * A paid order that still waits to be shipped and has had no news for this many hours is read again
+         * from the marketplace, in case the "cancelled" or "shipped" push was lost
+         * (app:reconcile-omnichannel-buyer-cancel, MarketplacePaidOrderRecheck).
+         */
+        'paid_recheck_after_hours' => (int) env('MARKETPLACE_PAID_RECHECK_AFTER_HOURS', 24),
     ],
 
     /**
