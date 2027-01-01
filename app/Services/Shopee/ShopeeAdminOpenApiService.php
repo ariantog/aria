@@ -3,6 +3,7 @@
 namespace App\Services\Shopee;
 
 use App\Models\Setting;
+use App\Support\MarketplaceOAuthRefreshLock;
 use App\Support\ShopeeAdminOAuthStore;
 use App\Support\ShopeeOAuthExpiry;
 use App\Support\ShopeeOAuthRedirect;
@@ -226,10 +227,32 @@ class ShopeeAdminOpenApiService
         return $payload;
     }
 
+    /**
+     * New access token for one shop. Only one process at a time talks to Shopee for a shop: a second
+     * caller waits and gets the token the first one stored ({@see MarketplaceOAuthRefreshLock}).
+     */
     public function refreshAccessToken(?int $shopId = null): ?string
     {
+        $shopId = $shopId ?? ShopeeAdminOAuthStore::primaryShopId($this->getOAuthPayload());
+
+        return MarketplaceOAuthRefreshLock::run(
+            'shopee-'.$shopId,
+            fn (): ?string => $this->storedAccessTokenIfFresh($shopId),
+            fn (): ?string => $this->requestTokenRefresh($shopId),
+        );
+    }
+
+    private function storedAccessTokenIfFresh(int $shopId): ?string
+    {
+        $creds = ShopeeAdminOAuthStore::credentialsForShop($this->getOAuthPayload(), $shopId);
+        $token = $creds['access_token'] ?? null;
+
+        return $token && ! ShopeeOAuthExpiry::shouldRefreshAccessToken($creds) ? (string) $token : null;
+    }
+
+    private function requestTokenRefresh(int $shopId): ?string
+    {
         $oauth = $this->getOAuthPayload();
-        $shopId = $shopId ?? ShopeeAdminOAuthStore::primaryShopId($oauth);
         $creds = ShopeeAdminOAuthStore::credentialsForShop($oauth, $shopId);
         $refreshToken = $creds['refresh_token'] ?? null;
 

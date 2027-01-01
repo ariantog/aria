@@ -2,6 +2,7 @@
 
 namespace App\Services\Shopee;
 
+use App\Support\MarketplaceOAuthRefreshLock;
 use App\Support\ShopeeOAuthExpiry;
 use App\Support\ShopeeOAuthRedirect;
 use Illuminate\Http\Client\Response;
@@ -123,7 +124,27 @@ class ShopeeStockOpenApiService
         return $payload;
     }
 
+    /**
+     * New access token for the shop ads and stock calls use. Shares the lock with the admin client,
+     * which refreshes the same tokens ({@see MarketplaceOAuthRefreshLock}).
+     */
     public function refreshAccessToken(): ?string
+    {
+        $shopId = (int) ($this->getOAuthPayload()['shop_id'] ?? 0);
+
+        return MarketplaceOAuthRefreshLock::run(
+            'shopee-'.$shopId,
+            function (): ?string {
+                $oauth = $this->getOAuthPayload();
+                $token = $oauth['access_token'] ?? null;
+
+                return $token && ! ShopeeOAuthExpiry::shouldRefreshAccessToken($oauth) ? (string) $token : null;
+            },
+            fn (): ?string => $this->requestTokenRefresh(),
+        );
+    }
+
+    private function requestTokenRefresh(): ?string
     {
         $oauth = $this->getOAuthPayload();
         $refreshToken = $oauth['refresh_token'] ?? null;
