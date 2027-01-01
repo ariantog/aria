@@ -108,6 +108,10 @@ class MarketplaceOnOrderCancelRelease
             ->get();
 
         if ($reservations->isEmpty()) {
+            // Nothing was reserved (no SKU of the order is linked): the order is over, so its
+            // "SKU belum link" records close too. Linking the SKU later must not act on it.
+            $this->closeOpenPendingLines($channel, $orderRef);
+
             return;
         }
 
@@ -135,13 +139,7 @@ class MarketplaceOnOrderCancelRelease
                 }
             }
 
-            if (Schema::hasTable('marketplace_on_order_pending_lines')) {
-                MarketplaceOnOrderPendingLine::query()
-                    ->where('channel', $channel)
-                    ->where('order_ref', $orderRef)
-                    ->whereNull('resolved_at')
-                    ->update(['resolved_at' => now()]);
-            }
+            $this->closeOpenPendingLines($channel, $orderRef);
         });
 
         foreach ($releasedByWarehouse as $whId => $ids) {
@@ -149,5 +147,18 @@ class MarketplaceOnOrderCancelRelease
         }
 
         $this->crossChannelHook->afterReleasedReservations($channel, $orderRef, $releasedByWarehouse);
+    }
+
+    private function closeOpenPendingLines(string $channel, string $orderRef): void
+    {
+        if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
+            return;
+        }
+
+        MarketplaceOnOrderPendingLine::query()
+            ->where('channel', $channel)
+            ->where('order_ref', $orderRef)
+            ->whereNull('resolved_at')
+            ->update(['resolved_at' => now()]);
     }
 }
