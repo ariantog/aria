@@ -207,7 +207,10 @@ the Jubelio order poster above.
 **permanent** (the former switch "Order masuk mengurangi qty gudang" / `on_order_moves_qty` was removed;
 a stored value is ignored and there is no revert command). A new marketplace order moves its units from
 `warehouse_item.quantity` to `on_order` on arrival (qty 10, order 2 → qty 8, on_order 2) and gives
-them back on cancel before courier pickup. An order that left the warehouse ("Sudah diserahkan kurir", or
+them back on cancel before courier pickup. "On arrival" includes an order that still **waits for payment**
+(`UNPAID`, TikTok `ON_HOLD`; ari, 2027-01-01): it reserves like a paid order and gives the units back when
+the payment expires. Do not go back to reserving only after payment. Details: `doc/omnichannel.md`
+("Unpaid orders reserve stock"). An order that left the warehouse ("Sudah diserahkan kurir", or
 the marketplace reported shipped / completed) **keeps** its reservation until its SELL posts; after that its
 units come back only through Returns → Verify. An AWB scan alone does not count as left on a cancel: the
 reservation is freed, or an automatic RETURN undoes the posted SELL (`MarketplaceCancelBeforePickup`).
