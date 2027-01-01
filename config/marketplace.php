@@ -31,6 +31,12 @@ return [
             env('MARKETPLACE_ON_ORDER_CROSS_CHANNEL_LISTING_SYNC', false),
             FILTER_VALIDATE_BOOLEAN
         ),
+        /**
+         * An unpaid order reserves stock on arrival. One that has had no news for this many hours is read
+         * again from the marketplace, in case the "payment expired" or "paid" push was missed
+         * (app:reconcile-omnichannel-buyer-cancel, MarketplaceUnpaidOrderRecheck).
+         */
+        'unpaid_recheck_after_hours' => (int) env('MARKETPLACE_UNPAID_RECHECK_AFTER_HOURS', 24),
     ],
 
     /**

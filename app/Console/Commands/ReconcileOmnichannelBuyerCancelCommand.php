@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Services\Marketplace\MarketplaceUnpaidOrderRecheck;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelBuyerCancelMarketplaceReconcile;
 use Illuminate\Console\Command;
@@ -12,12 +13,15 @@ class ReconcileOmnichannelBuyerCancelCommand extends Command
     protected $signature = 'app:reconcile-omnichannel-buyer-cancel
                             {--channel= : shopee atau tiktok}
                             {--order-ref= : Satu order_ref}
-                            {--limit=40 : Maks kandidat tanpa --order-ref}';
+                            {--limit=40 : Maks kandidat tanpa --order-ref}
+                            {--skip-unpaid : Lewati cek ulang order Belum Dibayar yang lama tanpa kabar}';
 
-    protected $description = 'Sinkronkan Request Batal ke status Dibatalkan bila marketplace sudah terminal cancelled';
+    protected $description = 'Sinkronkan Request Batal ke status Dibatalkan bila marketplace sudah terminal cancelled; cek ulang order Belum Dibayar yang lama tanpa kabar';
 
-    public function handle(OmnichannelBuyerCancelMarketplaceReconcile $reconcile): int
-    {
+    public function handle(
+        OmnichannelBuyerCancelMarketplaceReconcile $reconcile,
+        MarketplaceUnpaidOrderRecheck $unpaidRecheck,
+    ): int {
         if (! Schema::hasTable('marketplace_channel_orders')) {
             $this->warn('Tabel marketplace_channel_orders belum ada.');
 
@@ -82,6 +86,22 @@ class ReconcileOmnichannelBuyerCancelCommand extends Command
         }
 
         $this->info("Selesai — dipindai: {$scanned}, disinkronkan terminal cancel: {$reconciled}");
+
+        if (! $this->option('skip-unpaid')) {
+            // Unpaid orders hold stock: one that went quiet is read again, so a missed push cannot keep its units.
+            $unpaid = $unpaidRecheck->recheck($limit);
+            foreach ($unpaid['lines'] as $line) {
+                $this->line('Belum dibayar '.$line);
+            }
+            $this->info(sprintf(
+                'Belum dibayar tanpa kabar > %d jam — dicek: %d, batal (stok kembali): %d, sudah dibayar: %d, masih belum dibayar: %d',
+                $unpaidRecheck->afterHours(),
+                $unpaid['checked'],
+                $unpaid['cancelled'],
+                $unpaid['paid'],
+                $unpaid['still_unpaid'],
+            ));
+        }
 
         return self::SUCCESS;
     }

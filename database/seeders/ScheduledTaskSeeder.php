@@ -320,7 +320,7 @@ class ScheduledTaskSeeder extends Seeder
                 'name' => 'Omnichannel reconcile buyer cancel vs marketplace',
                 'frequency' => 'everyThirtyMinutes',
                 'active' => true,
-                'description' => 'Polls Shopee/TikTok get_order_detail for Request Batal rows (IN_CANCEL / request_cancel workflow) and aligns Aria to Dibatalkan + releases on_order when marketplace is already terminal cancelled — no Terima pembatalan click required.',
+                'description' => 'Polls Shopee/TikTok get_order_detail for Request Batal rows (IN_CANCEL / request_cancel workflow) and aligns Aria to Dibatalkan + releases on_order when marketplace is already terminal cancelled — no Terima pembatalan click required. Also reads again unpaid orders that had no push for 24 hours, so a missed "payment expired" push cannot keep their stock reserved.',
             ]
         );
 
