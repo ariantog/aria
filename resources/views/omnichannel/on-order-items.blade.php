@@ -9,6 +9,10 @@ $breadcrumbs = [
 ];
 $th = 'px-2 py-2 text-[10px] font-semibold tracking-wide text-gray-500 uppercase';
 $td = 'px-2 py-2 align-top text-sm';
+$paymentUnpaid = \App\Services\Marketplace\OmnichannelOnOrderItemsQuery::PAYMENT_UNPAID;
+$paymentCounts = $paymentCounts ?? ['all' => 0, 'unpaid' => 0];
+$pillQueryBase = array_filter(request()->query(), fn ($v) => $v !== null && $v !== '');
+unset($pillQueryBase['payment'], $pillQueryBase['page']);
 @endphp
 
 <div class="flex flex-col gap-4 p-2 sm:gap-6 sm:p-4" data-testid="omnichannel-on-order-items-page">
@@ -64,6 +68,13 @@ $td = 'px-2 py-2 align-top text-sm';
                 </select>
             </label>
             @endif
+            <label class="flex min-w-[9rem] flex-col gap-0.5">
+                <span class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Pembayaran</span>
+                <select name="payment" class="{{ $formControlClassSm }}" data-testid="omnichannel-on-order-items-filter-payment">
+                    <option value="" @selected(($filters['payment'] ?? '') === '')>Semua</option>
+                    <option value="{{ $paymentUnpaid }}" @selected(($filters['payment'] ?? '') === $paymentUnpaid)>Belum dibayar</option>
+                </select>
+            </label>
             <button type="submit" class="h-9 rounded-lg bg-blue-700 px-4 text-sm font-medium text-white hover:bg-blue-800" data-testid="omnichannel-on-order-items-filter-submit">Filter</button>
             <a href="{{ route('omnichannel.on-order-items.index') }}" class="h-9 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">Reset</a>
         </form>
@@ -73,6 +84,35 @@ $td = 'px-2 py-2 align-top text-sm';
     @if(!$tableReady)
     <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-6 text-sm text-amber-900">Tabel <code>marketplace_on_order_reservations</code> belum tersedia — jalankan migrasi.</div>
     @else
+    <div class="flex flex-wrap items-center gap-1.5" data-testid="omnichannel-on-order-items-pill-bar">
+        @foreach([
+            ['payment' => '', 'label' => 'Semua', 'count' => $paymentCounts['all'], 'badge' => 'gray'],
+            ['payment' => $paymentUnpaid, 'label' => 'Belum Dibayar', 'count' => $paymentCounts['unpaid'], 'badge' => 'fuchsia'],
+        ] as $pill)
+        @php
+            $pillActive = ($filters['payment'] ?? '') === $pill['payment'];
+            $pillHref = route('omnichannel.on-order-items.index', array_merge(
+                $pillQueryBase,
+                $pill['payment'] !== '' ? ['payment' => $pill['payment']] : [],
+            ));
+        @endphp
+        <a href="{{ $pillHref }}"
+           data-testid="omnichannel-on-order-items-pill-{{ $pill['payment'] !== '' ? $pill['payment'] : 'all' }}"
+           @class([
+               'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
+               'border-gray-900 bg-gray-900 text-white' => $pillActive,
+               'border-gray-200 bg-white text-gray-700 hover:bg-gray-50' => ! $pillActive,
+           ])>
+            <span>{{ $pill['label'] }}</span>
+            <span @class([
+                'min-w-[1.25rem] rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold leading-none',
+                'bg-fuchsia-600 text-white' => $pill['badge'] === 'fuchsia',
+                'bg-gray-200 text-gray-800' => $pill['badge'] === 'gray',
+            ]) data-testid="omnichannel-on-order-items-pill-count-{{ $pill['payment'] !== '' ? $pill['payment'] : 'all' }}">{{ number_format($pill['count']) }}</span>
+        </a>
+        @endforeach
+        <span class="text-[10px] text-gray-500">Belum Dibayar: stok yang dipesan order yang masih menunggu pembayaran. Stok itu kembali sendiri bila pembayaran kedaluwarsa atau order dibatalkan.</span>
+    </div>
     <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div class="rounded-lg border border-gray-200 bg-white p-3 shadow-sm">
             <p class="text-[10px] font-semibold uppercase text-gray-500">Baris reservasi</p>
@@ -145,7 +185,14 @@ $td = 'px-2 py-2 align-top text-sm';
                     <td class="{{ $td }}">{{ $channelLabel }}</td>
                     <td class="{{ $td }} font-mono text-xs text-gray-700">{{ $row->shop_ref ?: '—' }}</td>
                     <td class="{{ $td }} text-sm text-gray-800">{{ $whLabel ?: '—' }}</td>
-                    <td class="{{ $td }} text-xs text-gray-600">{{ $row->order_status ?: '—' }}</td>
+                    <td class="{{ $td }} text-xs text-gray-600">
+                        {{ ($row->order_status ?? null) ?: '—' }}
+                        @if(\App\Services\Marketplace\OmnichannelOnOrderItemsQuery::orderIsUnpaid($row->order_status ?? null))
+                        <span class="ml-1 inline-flex rounded-full bg-fuchsia-100 px-1.5 py-0.5 text-[9px] font-semibold text-fuchsia-900"
+                              title="Menunggu pembayaran pembeli. Stok ini kembali sendiri bila pembayaran kedaluwarsa."
+                              data-testid="omnichannel-on-order-items-unpaid-chip">Belum dibayar</span>
+                        @endif
+                    </td>
                     <td class="{{ $td }} text-xs text-gray-500 whitespace-nowrap">{{ $row->updated_at ? \Illuminate\Support\Carbon::parse($row->updated_at)->format('Y-m-d H:i') : '—' }}</td>
                 </tr>
                 @empty

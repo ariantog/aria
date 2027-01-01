@@ -9,6 +9,7 @@ use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelOnOrderItemsQuery;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+
 use function Pest\Laravel\actingAs;
 
 beforeEach(function () {
@@ -187,4 +188,103 @@ it('still lists stale reservation rows for posted channel orders', function () {
         ->assertOk()
         ->assertSee('ORD-STALE-POSTED')
         ->assertSee('6');
+});
+
+/**
+ * ari, 2027-01-01: an order that waits for payment holds its stock, so "you also need user to be able to see
+ * unpaid orders, you need unpaid pills and filter".
+ */
+describe('stock held by orders that still wait for payment', function () {
+    beforeEach(function () {
+        if (! Schema::hasTable('marketplace_channel_orders')) {
+            $this->markTestSkipped('marketplace_channel_orders missing');
+        }
+
+        $this->user = User::factory()->create(['id' => 1]);
+        $this->warehouse = Addrbook::factory()->warehouse()->create(['name' => 'WH Unpaid Test']);
+        $this->shirt = Item::factory()->create(['code' => 'ONORD-PAY-SHIRT', 'name' => 'Pay Shirt']);
+        $this->cap = Item::factory()->create(['code' => 'ONORD-PAY-CAP', 'name' => 'Pay Cap']);
+
+        $reserve = function (string $channel, string $orderRef, Item $item, float $qty, ?string $status): void {
+            MarketplaceOnOrderReservation::query()->create([
+                'channel' => $channel,
+                'order_ref' => $orderRef,
+                'warehouse_id' => $this->warehouse->id,
+                'item_id' => $item->id,
+                'qty' => $qty,
+            ]);
+            if ($status !== null) {
+                createMarketplaceChannelOrder([
+                    'channel' => $channel,
+                    'order_ref' => $orderRef,
+                    'shop_ref' => '1001',
+                    'order_status' => $status,
+                    'aria_warehouse_id' => $this->warehouse->id,
+                    'last_event_at' => now(),
+                    'first_received_at' => now(),
+                ]);
+            }
+        };
+
+        $reserve('shopee', 'PAY-SP-UNPAID', $this->shirt, 2, 'UNPAID');
+        $reserve('tiktok', 'PAY-TT-UNPAID', $this->shirt, 1, 'UNPAID');
+        $reserve('shopee', 'PAY-SP-PAID', $this->cap, 5, 'READY_TO_SHIP');
+        $reserve('tiktok', 'PAY-TT-HOLD', $this->cap, 1, 'ON_HOLD');
+        $reserve('shopee', 'PAY-SP-NO-ORDER', $this->cap, 1, null);
+    });
+
+    it('counts them on a Belum Dibayar pill and labels their rows', function () {
+        $html = actingAs($this->user)
+            ->get(route('omnichannel.on-order-items.index'))
+            ->assertOk()
+            ->assertSee('data-testid="omnichannel-on-order-items-pill-count-all">5<', false)
+            ->assertSee('data-testid="omnichannel-on-order-items-pill-count-unpaid">2<', false)
+            ->assertSee('PAY-SP-PAID')
+            ->getContent();
+
+        expect(substr_count($html, 'data-testid="omnichannel-on-order-items-unpaid-chip"'))->toBe(2);
+    });
+
+    it('lists only their stock with the Belum dibayar filter', function () {
+        $response = actingAs($this->user)
+            ->get(route('omnichannel.on-order-items.index', ['payment' => 'unpaid']))
+            ->assertOk()
+            ->assertSee('PAY-SP-UNPAID')
+            ->assertSee('PAY-TT-UNPAID')
+            ->assertDontSee('PAY-SP-PAID')
+            ->assertDontSee('PAY-TT-HOLD')
+            ->assertDontSee('PAY-SP-NO-ORDER')
+            // The pills keep their numbers while one of them is chosen.
+            ->assertSee('data-testid="omnichannel-on-order-items-pill-count-all">5<', false)
+            ->assertSee('data-testid="omnichannel-on-order-items-pill-count-unpaid">2<', false);
+
+        expect($response->viewData('stats'))->toMatchArray([
+            'reservation_lines' => 2,
+            'total_qty' => 3.0,
+            'distinct_items' => 1,
+            'distinct_orders' => 2,
+        ]);
+    });
+
+    it('keeps the other filters when a pill is chosen, and counts with them', function () {
+        $response = actingAs($this->user)
+            ->get(route('omnichannel.on-order-items.index', ['channel' => 'shopee', 'payment' => 'unpaid']))
+            ->assertOk()
+            ->assertSee('PAY-SP-UNPAID')
+            ->assertDontSee('PAY-TT-UNPAID')
+            ->assertSee('data-testid="omnichannel-on-order-items-pill-count-all">3<', false)
+            ->assertSee('data-testid="omnichannel-on-order-items-pill-count-unpaid">1<', false);
+
+        expect($response->getContent())
+            ->toContain(e(route('omnichannel.on-order-items.index', ['channel' => 'shopee'])).'"')
+            ->toContain(e(route('omnichannel.on-order-items.index', ['channel' => 'shopee', 'payment' => 'unpaid'])).'"');
+    });
+
+    it('ignores any other value of the payment filter', function () {
+        actingAs($this->user)
+            ->get(route('omnichannel.on-order-items.index', ['payment' => 'paid']))
+            ->assertOk()
+            ->assertSee('PAY-SP-PAID')
+            ->assertSee('PAY-SP-UNPAID');
+    });
 });
