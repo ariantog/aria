@@ -310,7 +310,7 @@ class ScheduledTaskSeeder extends Seeder
                 'name' => 'Omnichannel enrich channel orders',
                 'frequency' => 'everyFiveMinutes',
                 'active' => true,
-                'description' => 'Loads Shopee/TikTok order detail for incomplete marketplace_channel_orders (same APIs as shadow refresh and Ambil data). Serial inline API (~1–2 min/order); default --limit=60 per 5 min tick — raise only if Shopee/TikTok rate limits stay healthy; optional --dispatch to queue jobs when app:process-queue workers are active.',
+                'description' => 'Loads Shopee/TikTok order detail for incomplete marketplace_channel_orders (same APIs as shadow refresh and Ambil data). Serial inline API (~1–2 min/order); default --limit=60 per 5 min tick — raise only if Shopee/TikTok rate limits stay healthy; optional --dispatch to queue jobs when app:process-queue workers are active. Each run also reserves stock for open orders that hold neither a reservation nor a "SKU belum link" record (--repair-limit=20).',
             ]
         );
 
@@ -320,7 +320,7 @@ class ScheduledTaskSeeder extends Seeder
                 'name' => 'Omnichannel reconcile buyer cancel vs marketplace',
                 'frequency' => 'everyThirtyMinutes',
                 'active' => true,
-                'description' => 'Polls Shopee/TikTok get_order_detail for Request Batal rows (IN_CANCEL / request_cancel workflow) and aligns Aria to Dibatalkan + releases on_order when marketplace is already terminal cancelled — no Terima pembatalan click required. Also reads again unpaid orders that had no push for 24 hours, so a missed "payment expired" push cannot keep their stock reserved.',
+                'description' => 'Polls Shopee/TikTok get_order_detail for Request Batal rows (IN_CANCEL / request_cancel workflow) and aligns Aria to Dibatalkan + releases on_order when marketplace is already terminal cancelled — no Terima pembatalan click required. Also reads again unpaid orders that had no push for 24 hours, so a missed "payment expired" push cannot keep their stock reserved, and paid orders that still wait to ship after 24 hours without a push, so a lost cancel or shipped push is caught.',
             ]
         );
 
