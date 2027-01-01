@@ -44,6 +44,9 @@ final class MarketplaceChannelOrderWorkflowStatus
 
     public const ERROR_ENRICH_FAILED = 'enrich_failed';
 
+    /** The order's marketplace location has no Aria gudang, so nothing can be reserved or posted for it. */
+    public const ERROR_NO_WAREHOUSE = 'no_warehouse';
+
     public const ERROR_AWB_FAILED = 'awb_failed';
 
     public const ERROR_POST_FAILED = 'post_failed';
@@ -77,6 +80,7 @@ final class MarketplaceChannelOrderWorkflowStatus
             self::ERROR_UNLINKED_ITEM => 'SKU belum link',
             self::ERROR_STOCK_SHORTAGE => 'Stok kurang',
             self::ERROR_ENRICH_FAILED => 'Enrich gagal',
+            self::ERROR_NO_WAREHOUSE => 'Gudang belum dipetakan',
             self::ERROR_AWB_FAILED => 'Gagal AWB',
             self::ERROR_POST_FAILED => 'Gagal post',
             self::ERROR_NOT_SCANNED => 'Belum scan',

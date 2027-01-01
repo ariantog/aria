@@ -237,6 +237,11 @@ class MarketplaceChannelOrderWorkflowResolver
             return null;
         }
 
+        $noWarehouse = $this->missingWarehouseSummary($order);
+        if ($noWarehouse !== '') {
+            return $this->error(MarketplaceChannelOrderWorkflowStatus::ERROR_NO_WAREHOUSE, $noWarehouse);
+        }
+
         $pending = $this->openPendingLineSummary($order);
         if ($pending !== '') {
             return $this->error(MarketplaceChannelOrderWorkflowStatus::ERROR_UNLINKED_ITEM, $pending);
@@ -361,6 +366,40 @@ class MarketplaceChannelOrderWorkflowResolver
         return 'Stok kurang: '.implode(', ', $labels);
     }
 
+    /**
+     * The order detail was read and the order still has no gudang: its marketplace location is not mapped.
+     * Such an order reserves nothing and cannot post, and nothing else says so. Before the first detail
+     * read the gudang is simply not known yet, and a failed read shows as "Enrich gagal".
+     */
+    private function missingWarehouseSummary(MarketplaceChannelOrder $order): string
+    {
+        if ((int) ($order->aria_warehouse_id ?? 0) > 0 || blank($order->detail_enriched_at ?? null)) {
+            return '';
+        }
+
+        if (! in_array(strtolower((string) $order->channel), [
+            MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        ], true)) {
+            return '';
+        }
+
+        // FLEXI export shops take their gudang from the FLEXI setup, not from a location map.
+        if (app(OmnichannelFlexiSellWarehouseResolver::class)->isFlexiExportOrder($order)) {
+            return '';
+        }
+
+        $location = trim((string) ($order->platform_location_id ?? ''));
+        if ($location === '') {
+            $location = trim((string) ($order->platform_warehouse_id ?? ''));
+        }
+
+        $what = $location !== '' ? 'lokasi marketplace '.$location : 'lokasi order di marketplace';
+
+        return 'Gudang belum dipetakan: '.$what.' belum terhubung ke gudang Aria.'
+            .' Petakan di Omnichannel → Settings → Warehouse mapping; stok lalu direservasi otomatis.';
+    }
+
     private function openPendingLineSummary(MarketplaceChannelOrder $order): string
     {
         if (! Schema::hasTable('marketplace_on_order_pending_lines')) {
@@ -384,6 +423,12 @@ class MarketplaceChannelOrderWorkflowResolver
             $sku = trim((string) ($row->seller_sku ?? ''));
             if ($sku === '') {
                 $sku = trim((string) ($row->tiktok_shop_sku_id ?? $row->shopee_model_id ?? ''));
+            }
+            if ($sku === '' && (int) ($row->shopee_item_id ?? 0) > 0) {
+                // Shopee listing without variants and without a seller SKU: the product id is all there is.
+                $sku = (int) ($row->shopee_model_id ?? 0) > 0
+                    ? 'model_id '.(int) $row->shopee_model_id
+                    : 'item_id '.(int) $row->shopee_item_id;
             }
             if ($sku !== '') {
                 $labels[] = $sku;
