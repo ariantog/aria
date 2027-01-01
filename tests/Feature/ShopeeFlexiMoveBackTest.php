@@ -11,6 +11,7 @@ use App\Models\Setting;
 use App\Models\ShopeeFlexiShop;
 use App\Models\Shopeesync;
 use App\Models\Transaction;
+use App\Models\TransactionDetail;
 use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
@@ -403,4 +404,81 @@ it('lists stuck orders first and only moves back the ones that never left', func
         ->expectsOutputToContain('EXECUTE — dikembalikan: 0 · sudah keluar gudang: 1')
         ->assertSuccessful();
     expect(flexiBackQty($this))->toBe([6.0, 4.0]);
+});
+
+/** A MOVE out of the FLEXI gudang typed in by staff, with the same FLEXI-STG number (production, 23 December 2026). */
+function flexiBackByHand($test, string $sn, float $units, ?Addrbook $from = null, ?Addrbook $to = null): void
+{
+    $from ??= $test->flexi;
+    $to ??= $test->pickup;
+    $move = Transaction::factory()->create([
+        'type' => Transaction::TYPE_MOVE, 'invoice' => 'FLEXI-STG-'.$sn, 'sender_id' => $from->id, 'receiver_id' => $to->id,
+    ]);
+    TransactionDetail::query()->create([
+        'transaction_id' => $move->id, 'date' => $move->date, 'transaction_type' => Transaction::TYPE_MOVE,
+        'sender_id' => $from->id, 'receiver_id' => $to->id, 'item_id' => $test->item->id,
+        'quantity' => $units, 'price' => 50000, 'discount' => 0, 'total' => $units * 50000,
+    ]);
+    foreach ([[$from, -$units], [$to, $units]] as [$warehouse, $change]) {
+        WarehouseItem::query()->where('warehouse_id', $warehouse->id)->where('item_id', $test->item->id)->increment('quantity', $change);
+    }
+}
+
+it('leaves an order alone whose units staff already moved back by hand', function () {
+    foreach (['HAND1', 'OTHER1'] as $sn) {
+        flexiBackPush($this, $sn, 'READY_TO_SHIP');
+        flexiBackMinta($sn);
+    }
+    MarketplaceChannelOrder::query()->where('order_ref', 'HAND1')->update(['order_status' => 'CANCELLED']);
+    flexiBackByHand($this, 'HAND1', 2);
+    expect(flexiBackQty($this))->toBe([8.0, 2.0]);
+
+    // The 2 units left in the FLEXI gudang belong to OTHER1.
+    $this->artisan('omnichannel:flexi-move-back-cancelled', ['--execute' => true])
+        ->expectsOutputToContain('EXECUTE — dikembalikan: 0 · sudah keluar gudang: 0 · gagal / stok kurang: 0')
+        ->assertSuccessful();
+    flexiBackVerify($this, 'HAND1');
+
+    expect(flexiBackQty($this))->toBe([8.0, 2.0])
+        ->and(flexiBackMoves('HAND1'))->toBe(0)
+        ->and(app(ShopeeFlexiStagingMoveBack::class)->canBringBackOnVerify(flexiBackOrder('HAND1')))->toBeFalse();
+});
+
+it('does not move units back again when the cancel push comes after a move back by hand', function () {
+    foreach (['HAND2', 'OTHER2'] as $sn) {
+        flexiBackPush($this, $sn, 'READY_TO_SHIP');
+        flexiBackMinta($sn);
+    }
+    flexiBackByHand($this, 'HAND2', 2);
+
+    flexiBackPush($this, 'HAND2', 'CANCELLED');
+
+    expect(flexiBackQty($this))->toBe([8.0, 2.0])
+        ->and(flexiBackMoves('HAND2'))->toBe(0);
+});
+
+it('moves back only the units that staff left in the flexi gudang', function () {
+    flexiBackPush($this, 'HAND3', 'READY_TO_SHIP');
+    flexiBackMinta('HAND3');
+    flexiBackByHand($this, 'HAND3', 1);
+    expect(flexiBackQty($this))->toBe([9.0, 1.0]);
+
+    flexiBackPush($this, 'HAND3', 'CANCELLED');
+
+    $back = Transaction::query()->where('invoice', 'FLEXI-BACK-HAND3')->sole();
+    expect(flexiBackQty($this))->toBe([10.0, 0.0])
+        ->and((float) TransactionDetail::query()->where('transaction_id', $back->id)->sole()->quantity)->toBe(1.0);
+});
+
+it('still moves units back when staff moved them out and in again by hand', function () {
+    flexiBackPush($this, 'HAND4', 'READY_TO_SHIP');
+    flexiBackMinta('HAND4');
+    flexiBackByHand($this, 'HAND4', 2);
+    flexiBackByHand($this, 'HAND4', 2, $this->pickup, $this->flexi);
+    expect(flexiBackQty($this))->toBe([8.0, 2.0]);
+
+    flexiBackPush($this, 'HAND4', 'CANCELLED');
+
+    expect(flexiBackQty($this))->toBe([10.0, 0.0])
+        ->and(flexiBackMoves('HAND4'))->toBe(1);
 });

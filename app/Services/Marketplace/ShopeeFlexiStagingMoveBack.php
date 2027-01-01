@@ -21,6 +21,9 @@ use Throwable;
  *
  * Always the exact lines of the order's own FLEXI-STG-* MOVE, posted once as FLEXI-BACK-*. Never
  * touches on_order. Keyed on the MOVE, not on shop_ref: the unified row may carry either shop.
+ *
+ * Staff also bring units back by hand, as a MOVE out of the FLEXI gudang with the same FLEXI-STG-* number.
+ * Those units are back already: {@see linesOf} leaves them out, or another order's units would be taken.
  */
 class ShopeeFlexiStagingMoveBack
 {
@@ -56,7 +59,8 @@ class ShopeeFlexiStagingMoveBack
     }
 
     /**
-     * The order's own MOVE into the FLEXI gudang while its units are still there: not moved back, not sold.
+     * The order's own MOVE into the FLEXI gudang while its units are still there: not moved back (by Aria or
+     * by hand), not sold.
      */
     public function openMove(MarketplaceChannelOrder $order): ?Transaction
     {
@@ -71,7 +75,10 @@ class ShopeeFlexiStagingMoveBack
             ->orderBy('id')
             ->first();
 
-        if ($move === null || self::movedBack($orderRef) || $this->sellPostGuard->nativeAlreadyPosted($order)) {
+        if ($move === null
+            || self::movedBack($orderRef)
+            || $this->sellPostGuard->nativeAlreadyPosted($order)
+            || $this->linesOf($move) === []) {
             return null;
         }
 
@@ -277,23 +284,66 @@ class ShopeeFlexiStagingMoveBack
     }
 
     /**
+     * The MOVE's lines that are still in the FLEXI gudang, so without the units staff moved out by hand.
+     *
      * @return list<array{itemId: int, quantity: float, price: float, subtotal: float}>
      */
     private function linesOf(Transaction $move): array
     {
-        return TransactionDetail::query()
-            ->where('transaction_id', $move->id)
-            ->orderBy('id')
-            ->get()
-            ->map(static fn (TransactionDetail $detail): array => [
-                'itemId' => (int) $detail->item_id,
-                'quantity' => (float) $detail->quantity,
-                'price' => (float) $detail->price,
-                'subtotal' => (float) $detail->total,
-            ])
-            ->filter(static fn (array $line): bool => $line['itemId'] > 0 && $line['quantity'] > 0)
-            ->values()
-            ->all();
+        $movedOut = $this->movedOutByHand($move);
+        $lines = [];
+
+        foreach (TransactionDetail::query()->where('transaction_id', $move->id)->orderBy('id')->get() as $detail) {
+            $itemId = (int) $detail->item_id;
+            $moved = (float) $detail->quantity;
+            if ($itemId <= 0 || $moved <= 0) {
+                continue;
+            }
+
+            $gone = min($moved, max(0.0, $movedOut[$itemId] ?? 0.0));
+            if ($gone > 0) {
+                $movedOut[$itemId] -= $gone;
+            }
+            if ($moved > $gone) {
+                $lines[] = [
+                    'itemId' => $itemId,
+                    'quantity' => $moved - $gone,
+                    'price' => (float) $detail->price,
+                    'subtotal' => (float) $detail->total * ($moved - $gone) / $moved,
+                ];
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Net units per item that other MOVEs with this order's FLEXI-STG-* number took out of the FLEXI gudang
+     * (a hand-typed MOVE back in counts against one out).
+     *
+     * @return array<int, float>
+     */
+    private function movedOutByHand(Transaction $move): array
+    {
+        $flexiId = (int) $move->receiver_id;
+        $moves = Transaction::query()
+            ->where('type', Transaction::TYPE_MOVE)
+            ->where('invoice', $move->invoice)
+            ->whereKeyNot($move->id)
+            ->where(fn ($query) => $query->where('sender_id', $flexiId)->orWhere('receiver_id', $flexiId))
+            ->pluck('sender_id', 'id');
+        if ($moves->isEmpty()) {
+            return [];
+        }
+
+        $movedOut = [];
+        foreach (TransactionDetail::query()->whereIn('transaction_id', $moves->keys())->get() as $detail) {
+            $itemId = (int) $detail->item_id;
+            $sign = (int) $moves[$detail->transaction_id] === $flexiId ? 1 : -1;
+            $movedOut[$itemId] = ($movedOut[$itemId] ?? 0.0) + $sign * (float) $detail->quantity;
+        }
+
+        return $movedOut;
     }
 
     /**
