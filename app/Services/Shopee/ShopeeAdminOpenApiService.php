@@ -3,10 +3,10 @@
 namespace App\Services\Shopee;
 
 use App\Models\Setting;
+use App\Support\MarketplaceOAuthRefreshLock;
 use App\Support\ShopeeAdminOAuthStore;
 use App\Support\ShopeeOAuthExpiry;
 use App\Support\ShopeeOAuthRedirect;
-use Carbon\Carbon;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -227,10 +227,32 @@ class ShopeeAdminOpenApiService
         return $payload;
     }
 
+    /**
+     * New access token for one shop. Only one process at a time talks to Shopee for a shop: a second
+     * caller waits and gets the token the first one stored ({@see MarketplaceOAuthRefreshLock}).
+     */
     public function refreshAccessToken(?int $shopId = null): ?string
     {
+        $shopId = $shopId ?? ShopeeAdminOAuthStore::primaryShopId($this->getOAuthPayload());
+
+        return MarketplaceOAuthRefreshLock::run(
+            'shopee-'.$shopId,
+            fn (): ?string => $this->storedAccessTokenIfFresh($shopId),
+            fn (): ?string => $this->requestTokenRefresh($shopId),
+        );
+    }
+
+    private function storedAccessTokenIfFresh(int $shopId): ?string
+    {
+        $creds = ShopeeAdminOAuthStore::credentialsForShop($this->getOAuthPayload(), $shopId);
+        $token = $creds['access_token'] ?? null;
+
+        return $token && ! ShopeeOAuthExpiry::shouldRefreshAccessToken($creds) ? (string) $token : null;
+    }
+
+    private function requestTokenRefresh(int $shopId): ?string
+    {
         $oauth = $this->getOAuthPayload();
-        $shopId = $shopId ?? ShopeeAdminOAuthStore::primaryShopId($oauth);
         $creds = ShopeeAdminOAuthStore::credentialsForShop($oauth, $shopId);
         $refreshToken = $creds['refresh_token'] ?? null;
 
@@ -268,7 +290,9 @@ class ShopeeAdminOpenApiService
             'last_refreshed_at' => now()->toIso8601String(),
         ];
 
-        $merged = ShopeeAdminOAuthStore::mergeShopTokensAfterRefresh($oauth, $shopId, $shopTokens);
+        // Read the row again: another process may have stored another shop's new tokens during
+        // the HTTP call, and merging onto the copy read before it would put the old ones back.
+        $merged = ShopeeAdminOAuthStore::mergeShopTokensAfterRefresh($this->getOAuthPayload(), $shopId, $shopTokens);
         $merged['last_error'] = null;
         $this->persistOAuth($merged);
 
@@ -413,7 +437,7 @@ class ShopeeAdminOpenApiService
      * @return array<string, mixed>|null
      */
     /**
-     * @return array<string, mixed>|null  Decoded body; {@see order_income} lives under response.order_income
+     * @return array<string, mixed>|null Decoded body; {@see order_income} lives under response.order_income
      */
     public function getEscrowDetail(string $orderSn, ?int $shopId = null): ?array
     {

@@ -3,6 +3,7 @@
 namespace App\Services\TikTokShop;
 
 use App\Models\Setting;
+use App\Support\MarketplaceOAuthRefreshLock;
 use App\Support\TikTokShopOAuthExpiry;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -107,7 +108,25 @@ class TikTokShopOAuthService
         return $data;
     }
 
+    /**
+     * New access token. Only one process at a time talks to TikTok: a second caller waits and gets
+     * the token the first one stored ({@see MarketplaceOAuthRefreshLock}).
+     */
     public function refreshAccessToken(): ?string
+    {
+        return MarketplaceOAuthRefreshLock::run(
+            'tiktok-shop',
+            function (): ?string {
+                $oauth = $this->getOAuthPayload();
+                $token = $oauth['access_token'] ?? null;
+
+                return $token && ! TikTokShopOAuthExpiry::shouldRefreshAccessToken($oauth) ? (string) $token : null;
+            },
+            fn (): ?string => $this->requestTokenRefresh(),
+        );
+    }
+
+    private function requestTokenRefresh(): ?string
     {
         $oauth = $this->getOAuthPayload();
         $refreshToken = $oauth['refresh_token'] ?? null;

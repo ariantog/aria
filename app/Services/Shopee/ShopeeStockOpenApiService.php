@@ -2,10 +2,9 @@
 
 namespace App\Services\Shopee;
 
-use App\Models\Setting;
+use App\Support\MarketplaceOAuthRefreshLock;
 use App\Support\ShopeeOAuthExpiry;
 use App\Support\ShopeeOAuthRedirect;
-use Carbon\Carbon;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -115,19 +114,37 @@ class ShopeeStockOpenApiService
             return null;
         }
 
-        $this->persistOAuth([
+        $this->persistShopTokens($shopId, [
             'access_token' => $payload['access_token'],
             'refresh_token' => $payload['refresh_token'] ?? null,
-            'shop_id' => $shopId,
             'expires_at' => now()->addSeconds(ShopeeOAuthExpiry::expireInSecondsFromPayload($payload))->toIso8601String(),
-            'last_error' => null,
             'last_refreshed_at' => now()->toIso8601String(),
-        ]);
+        ], asTopLevelShop: true);
 
         return $payload;
     }
 
+    /**
+     * New access token for the shop ads and stock calls use. Shares the lock with the admin client,
+     * which refreshes the same tokens ({@see MarketplaceOAuthRefreshLock}).
+     */
     public function refreshAccessToken(): ?string
+    {
+        $shopId = (int) ($this->getOAuthPayload()['shop_id'] ?? 0);
+
+        return MarketplaceOAuthRefreshLock::run(
+            'shopee-'.$shopId,
+            function (): ?string {
+                $oauth = $this->getOAuthPayload();
+                $token = $oauth['access_token'] ?? null;
+
+                return $token && ! ShopeeOAuthExpiry::shouldRefreshAccessToken($oauth) ? (string) $token : null;
+            },
+            fn (): ?string => $this->requestTokenRefresh(),
+        );
+    }
+
+    private function requestTokenRefresh(): ?string
     {
         $oauth = $this->getOAuthPayload();
         $refreshToken = $oauth['refresh_token'] ?? null;
@@ -160,12 +177,10 @@ class ShopeeStockOpenApiService
             return null;
         }
 
-        $this->persistOAuth([
+        $this->persistShopTokens($shopId, [
             'access_token' => $payload['access_token'],
             'refresh_token' => $payload['refresh_token'] ?? $refreshToken,
-            'shop_id' => $shopId,
             'expires_at' => now()->addSeconds(ShopeeOAuthExpiry::expireInSecondsFromPayload($payload))->toIso8601String(),
-            'last_error' => null,
             'last_refreshed_at' => now()->toIso8601String(),
         ]);
 

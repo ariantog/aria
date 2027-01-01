@@ -548,6 +548,19 @@ SELECT COUNT(*) FROM marketplace_order_shadows;
 
 Verified pushes log **`Shopee push accepted`** with `code`, `ordersn`, and `shadow_stub_upserted` (true when stub row written).
 
+## Two processes at the same moment (do not regress)
+
+Webhook jobs, crons and page requests run side by side, and two pushes for one order are normal. Found on 2027-01-01 with real parallel processes on MariaDB; each rule has a regression test.
+
+| Rule | Where | What went wrong before |
+|------|-------|------------------------|
+| Reserved units go back to `warehouse_item.quantity` **once** | `MarketplaceOnOrderQtyMover::giveBack()` reads the ledger row again after the `warehouse_item` lock and gives nothing back when the row is gone | Two processes released the same cancelled order: each gave the units back (quantity 8 became 12 instead of 10). Test: `MarketplaceOnOrderConcurrentReleaseTest` |
+| The settings row `shopee_admin_oauth` holds **every** authorised shop under `shops`; a writer merges, it never replaces the row | `UsesShopeeAdminOAuth::persistShopTokens()` (ads + stock clients), `ShopeeAdminOAuthStore::mergeShopAuthorization()` (admin client) | A token refresh from the ads or stock client stored one flat shop and erased the FLEXI shop's tokens. Test: `ShopeeOAuthSharedTokenStoreTest` |
+| One token refresh at a time per shop (Shopee and TikTok) | `MarketplaceOAuthRefreshLock` around every `refreshAccessToken()`; a second caller waits up to 10 s and uses the token the first one stored | Two callers sent the same refresh token; the loser's error write could put the used refresh token back over the new one. Test: `MarketplaceOAuthRefreshLockTest` |
+| A Cron Manager task never runs twice at once | `app:dispatch-scheduled-tasks` takes a lock per task and reads the task again before it starts it | The scheduler's mutex for the dispatcher expires after 2 minutes, so a longer pass got a second dispatcher that started the same tasks again. A lock held for over an hour counts as hung and the task is started again. Test: `ScheduledTaskDispatcherOverlapTest` |
+
+Locks are `App\Support\ProcessFileLock` (flock on a file under `storage/framework/cache/process-locks/`): the operating system frees them when the process ends, so nothing is left behind after a crash, and when lock files cannot be used the code runs without a lock as it did before. They work between processes on **one** server; a second app server would need a shared lock.
+
 ## Later phases
 
 - TikTok / Tokopedia channels on same table
