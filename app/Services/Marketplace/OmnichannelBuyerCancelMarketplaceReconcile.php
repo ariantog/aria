@@ -113,10 +113,18 @@ class OmnichannelBuyerCancelMarketplaceReconcile
     /**
      * Refresh marketplace order_status on the channel order and release on_order when terminal cancelled.
      *
+     * @param  list<string>  $keepAriaStatusFor  Marketplace statuses that are no news for the caller: when the
+     *                                           marketplace answers one of them, Aria's own status stays. Aria
+     *                                           moves an order on by itself after an AWB
+     *                                           ({@see MarketplaceChannelOrderAwbPromoter}), so its status can
+     *                                           be one step ahead of the marketplace's.
      * @return bool True when marketplace status is terminal cancelled after sync.
      */
-    public function syncOrderFromMarketplace(MarketplaceChannelOrder $order, string $logContext = 'sync'): bool
-    {
+    public function syncOrderFromMarketplace(
+        MarketplaceChannelOrder $order,
+        string $logContext = 'sync',
+        array $keepAriaStatusFor = [],
+    ): bool {
         $channel = strtolower((string) $order->channel);
         $orderRef = trim((string) $order->order_ref);
         if ($orderRef === '') {
@@ -158,7 +166,7 @@ class OmnichannelBuyerCancelMarketplaceReconcile
             $this->storeTikTokBuyerCancelFlag($order, $remote['tiktok_order']);
         }
 
-        if ($remoteKey !== $statusBefore) {
+        if ($remoteKey !== $statusBefore && ! in_array($remoteKey, $keepAriaStatusFor, true)) {
             $order->order_status = trim($remoteStatus);
             $order->saveQuietly();
         }

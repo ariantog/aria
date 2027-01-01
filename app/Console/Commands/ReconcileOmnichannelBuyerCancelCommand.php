@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Services\Marketplace\MarketplacePaidOrderRecheck;
 use App\Services\Marketplace\MarketplaceUnpaidOrderRecheck;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelBuyerCancelMarketplaceReconcile;
@@ -14,13 +15,15 @@ class ReconcileOmnichannelBuyerCancelCommand extends Command
                             {--channel= : shopee atau tiktok}
                             {--order-ref= : Satu order_ref}
                             {--limit=40 : Maks kandidat tanpa --order-ref}
-                            {--skip-unpaid : Lewati cek ulang order Belum Dibayar yang lama tanpa kabar}';
+                            {--skip-unpaid : Lewati cek ulang order Belum Dibayar yang lama tanpa kabar}
+                            {--skip-paid : Lewati cek ulang order sudah dibayar yang lama menunggu kirim tanpa kabar}';
 
-    protected $description = 'Sinkronkan Request Batal ke status Dibatalkan bila marketplace sudah terminal cancelled; cek ulang order Belum Dibayar yang lama tanpa kabar';
+    protected $description = 'Sinkronkan Request Batal ke status Dibatalkan bila marketplace sudah terminal cancelled; cek ulang order Belum Dibayar dan order menunggu kirim yang lama tanpa kabar';
 
     public function handle(
         OmnichannelBuyerCancelMarketplaceReconcile $reconcile,
         MarketplaceUnpaidOrderRecheck $unpaidRecheck,
+        MarketplacePaidOrderRecheck $paidRecheck,
     ): int {
         if (! Schema::hasTable('marketplace_channel_orders')) {
             $this->warn('Tabel marketplace_channel_orders belum ada.');
@@ -100,6 +103,23 @@ class ReconcileOmnichannelBuyerCancelCommand extends Command
                 $unpaid['cancelled'],
                 $unpaid['paid'],
                 $unpaid['still_unpaid'],
+            ));
+        }
+
+        if (! $this->option('skip-paid')) {
+            // A paid order that waits to ship hears about a cancel or a pickup only through a push. One that
+            // went quiet is read again, so a lost push cannot keep its units reserved.
+            $paid = $paidRecheck->recheck($limit);
+            foreach ($paid['lines'] as $line) {
+                $this->line('Menunggu kirim '.$line);
+            }
+            $this->info(sprintf(
+                'Menunggu kirim tanpa kabar > %d jam — dicek: %d, batal (stok kembali): %d, status disamakan: %d, masih menunggu: %d',
+                $paidRecheck->afterHours(),
+                $paid['checked'],
+                $paid['cancelled'],
+                $paid['moved'],
+                $paid['unchanged'],
             ));
         }
 
