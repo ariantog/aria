@@ -7,12 +7,18 @@ use App\Models\MarketplaceOrderShadow;
 use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus as Status;
+use App\Services\Marketplace\OmnichannelMarkOrderFinishedService as Finish;
+use App\Services\Marketplace\OmnichannelOrderFinishWarning as FinishWarning;
 use App\Services\Marketplace\OmnichannelOrderRowNextStep as NextStep;
 use App\Services\PermissionGenerator;
 
 /**
  * ari, 2027-01-02: "can you come up with easier to read ui?", then picked "A, with a next-step button":
  * one line per order, one status, one problem, one main button, and the long text behind an arrow.
+ *
+ * Later that day: "add another button under the next step ... which basically skips everything, and mark the
+ * order done, but create a warning dialog making sure either: 1. order is cancelled 2. sell and/or return
+ * exists", and "all should have the same columns, except for error tab" (item count and amount as columns).
  */
 beforeEach(function () {
     app(PermissionGenerator::class)->generateForModule('Omnichannel');
@@ -65,6 +71,22 @@ function rowLayoutPage(array $query): string
         ->getContent();
 }
 
+/**
+ * What the page hands to its script: the rows with their flags, and the texts of the "Tandai selesai" warning.
+ *
+ * @return array<string, mixed>
+ */
+function rowLayoutPageConfig(string $html): array
+{
+    $open = "omnichannelOrdersPage(JSON.parse('";
+    $start = strpos($html, $open);
+    expect($start)->not->toBeFalse();
+    $start += strlen($open);
+    $literal = substr($html, $start, strpos($html, "'))", $start) - $start);
+
+    return json_decode(json_decode('"'.$literal.'"'), true);
+}
+
 /** The HTML of one order: its row and the strip that opens under it. */
 function rowLayoutHtml(string $html, MarketplaceChannelOrder $order): string
 {
@@ -115,10 +137,11 @@ it('shows one status, one problem and one main button on a row of the Error tab'
         ->toContain('Pertama diterima')
         ->toContain('data-testid="omnichannel-order-info-toggle-'.$left->id.'"')
         ->toContain('data-testid="omnichannel-order-expand-'.$left->id.'"')
-        // "Tandai selesai" stays one click away, but it is not the button the row leads with.
+        // "Tandai selesai" is on the row once: under the button the row leads with, not behind the arrow.
         ->and(substr_count($row, 'data-testid="omnichannel-order-finish-'.$left->id.'"'))->toBe(1)
         ->and(strpos($row, 'omnichannel-order-finish-'.$left->id))
-        ->toBeGreaterThan(strpos($row, 'data-testid="omnichannel-order-info-'.$left->id.'"'));
+        ->toBeGreaterThan(strpos($row, 'omnichannel-order-next-step-button-'.$left->id))
+        ->toBeLessThan(strpos($row, 'data-testid="omnichannel-order-info-'.$left->id.'"'));
 });
 
 it('offers Minta AWB lagi on a failed AWB and leads with Tandai selesai when nothing else helps', function () {
@@ -195,6 +218,8 @@ it('has the same columns in every tab, and only the Error tab swaps the two numb
         ->toContain('data-testid="omnichannel-order-error-chip-'.$left->id.'">Belum scan</span>')
         ->not->toContain('omnichannel-order-error-message-'.$left->id)
         ->toContain('data-testid="omnichannel-order-next-step-button-'.$left->id.'">Sudah diserahkan kurir</button>')
+        // "Tandai selesai" follows the problem into every tab, not only the Error tab.
+        ->toContain('data-testid="omnichannel-order-finish-'.$left->id.'"')
         ->toContain('Rp 99,000');
 
     $error = rowLayoutPage(['ops_bucket' => 'error']);
@@ -205,4 +230,85 @@ it('has the same columns in every tab, and only the Error tab swaps the two numb
         // The two numbers stay on the row, under the order number.
         ->toContain('2 barang')
         ->toContain('Rp 99,000');
+});
+
+it('words the Tandai selesai warning from what Aria knows: cancelled, or a SELL and/or return', function () {
+    expect(FinishWarning::state(Finish::MODE_CLOSE, true, false, false))->toBe(FinishWarning::OK)
+        ->and(FinishWarning::state(Finish::MODE_CLOSE, false, true, false))->toBe(FinishWarning::OK)
+        // A return without a SELL Aria can find still counts: "sell and/or return exists".
+        ->and(FinishWarning::state(Finish::MODE_WITHOUT_SELL, false, false, true))->toBe(FinishWarning::OK)
+        // Not shipped and nothing recorded: the marketplace is asked, as the server does.
+        ->and(FinishWarning::state(Finish::MODE_CHECK, false, false, false))->toBe(FinishWarning::ASK)
+        ->and(FinishWarning::state(Finish::MODE_CHECK, false, true, false))->toBe(FinishWarning::OK)
+        // It left and nothing is recorded: the strong warning, also when it was cancelled afterwards.
+        ->and(FinishWarning::state(Finish::MODE_WITHOUT_SELL, false, false, false))->toBe(FinishWarning::WITHOUT_SELL)
+        ->and(FinishWarning::state(Finish::MODE_WITHOUT_SELL, true, false, false))->toBe(FinishWarning::WITHOUT_SELL_CANCELLED);
+
+    $texts = FinishWarning::texts();
+    expect(array_keys($texts))
+        ->toBe([FinishWarning::OK, FinishWarning::ASK, FinishWarning::WITHOUT_SELL, FinishWarning::WITHOUT_SELL_CANCELLED])
+        ->and($texts[FinishWarning::OK]['danger'])->toBeFalse()
+        ->and($texts[FinishWarning::ASK]['danger'])->toBeFalse()
+        ->and($texts[FinishWarning::WITHOUT_SELL]['danger'])->toBeTrue()
+        ->and($texts[FinishWarning::WITHOUT_SELL]['confirm'])->toBe('Tetap tutup tanpa SELL')
+        ->and($texts[FinishWarning::WITHOUT_SELL_CANCELLED]['danger'])->toBeTrue();
+});
+
+it('gives the page one warning dialog and each row what the dialog shows', function () {
+    $left = rowLayoutOrder('ROW-WARN-LEFT', 'SHIPPED');
+    $waiting = rowLayoutOrder('ROW-WARN-WAIT', 'READY_TO_SHIP');
+    $cancelled = rowLayoutOrder('ROW-WARN-CANCEL', 'CANCELLED');
+    MarketplaceChannelOrder::query()->whereKey([$waiting->id, $cancelled->id])->update([
+        'error_status' => Status::ERROR_STOCK_SHORTAGE,
+        'error_message' => 'Stok kurang: ROW-SKU (pesan 2, tersedia 1)',
+    ]);
+
+    $html = rowLayoutPage(['ops_bucket' => 'error']);
+    $config = rowLayoutPageConfig($html);
+    $rows = collect($config['pageRows'])->keyBy('order_ref');
+
+    expect($html)
+        ->toContain('data-testid="omnichannel-finish-dialog"')
+        ->toContain('1. Order sudah batal')
+        ->toContain('2. SELL dan/atau retur sudah ada')
+        ->toContain('data-testid="omnichannel-finish-dialog-confirm"')
+        ->and(substr_count($html, 'data-testid="omnichannel-finish-dialog"'))->toBe(1)
+        ->and($config['finishWarningTexts'])->toBe(FinishWarning::texts())
+        // Shipped, nothing recorded: closing it loses the sale.
+        ->and($rows['ROW-WARN-LEFT'])->toMatchArray([
+            'finish_mode' => Finish::MODE_WITHOUT_SELL, 'finish_warning' => FinishWarning::WITHOUT_SELL,
+            'cancelled' => false, 'has_sell' => false, 'has_return' => false,
+        ])
+        // Not shipped: Aria asks the marketplace before it closes anything.
+        ->and($rows['ROW-WARN-WAIT'])->toMatchArray([
+            'finish_mode' => Finish::MODE_CHECK, 'finish_warning' => FinishWarning::ASK, 'cancelled' => false,
+        ])
+        // Cancelled: the first check holds, the order closes at once.
+        ->and($rows['ROW-WARN-CANCEL'])->toMatchArray([
+            'finish_mode' => Finish::MODE_CLOSE, 'finish_warning' => FinishWarning::OK, 'cancelled' => true,
+        ]);
+
+    // Every row of the tab has the button, and it opens the dialog instead of asking with a browser prompt.
+    foreach ([$left, $waiting, $cancelled] as $order) {
+        expect(rowLayoutHtml($html, $order))
+            ->toContain('data-testid="omnichannel-order-finish-'.$order->id.'"')
+            ->toContain("finishOneOrder('shopee', '".$order->order_ref."')");
+    }
+});
+
+it('marks a posted return on the row for the warning and leaves the dialog out for users who may not close', function () {
+    $returned = rowLayoutOrder('ROW-WARN-RETURN', 'SHIPPED');
+    MarketplaceChannelOrder::query()->whereKey($returned->id)->update(['posted_return_transaction_id' => 987654]);
+
+    $rows = collect(rowLayoutPageConfig(rowLayoutPage(['ops_bucket' => 'error']))['pageRows'])->keyBy('order_ref');
+    expect($rows['ROW-WARN-RETURN'])->toMatchArray(['has_return' => true, 'finish_warning' => FinishWarning::OK]);
+
+    $viewer = User::factory()->create();
+    $viewer->givePermissionTo('omnichannel-orders');
+    $html = test()->actingAs($viewer)
+        ->get(route('omnichannel.orders.index', ['ops_bucket' => 'error']))
+        ->assertOk()
+        ->getContent();
+    expect($html)->not->toContain('data-testid="omnichannel-finish-dialog"')
+        ->not->toContain('omnichannel-order-finish-'.$returned->id);
 });

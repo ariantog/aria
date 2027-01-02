@@ -284,7 +284,8 @@ class OmnichannelMarkOrderFinishedService
             && ! MarketplaceOrderShippedEvidence::statusIsShipped((string) $order->channel, $order->order_status);
     }
 
-    private function isCancelled(MarketplaceChannelOrder $order): bool
+    /** Cancelled at the marketplace, as far as Aria knows. Also read by the warning on the orders list. */
+    public function isCancelled(MarketplaceChannelOrder $order): bool
     {
         return in_array($this->normalizeOrderStatus((string) $order->order_status), ['CANCEL', 'CANCELED', 'CANCELLED'], true);
     }

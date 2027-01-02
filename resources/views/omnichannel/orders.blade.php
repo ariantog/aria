@@ -21,6 +21,7 @@ use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus;
 use App\Services\Marketplace\MarketplaceOrderShippedEvidence;
 use App\Services\Marketplace\MarketplaceOrderStatusCheck;
+use App\Services\Marketplace\OmnichannelOrderFinishWarning;
 use App\Services\Marketplace\OmnichannelOrderRowNextStep;
 use App\Services\Marketplace\OmnichannelOrdersWorkflowBadgeCounts;
 use App\Support\OmnichannelChannelOrderDetailUrl;
@@ -53,7 +54,7 @@ $buyerCancellationService = app(\App\Services\Marketplace\OmnichannelBuyerCancel
 $pageOrderRows = [];
 // Per row, what its own buttons may do: the same answers the toolbar buttons use, so nothing is asked twice.
 $rowActionFlags = [];
-// Rows with their own "Tandai selesai" button: everything in the Error tab, and old orders in any other tab.
+// Rows with their own "Tandai selesai" button, in every tab: orders with an error, and old orders that are still open.
 $finishButtonRowIds = [];
 $statusStaleBefore = now()->subDays(7);
 $isErrorTab = in_array(MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, $filters['list_status_tokens'] ?? [], true);
@@ -61,7 +62,7 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
     foreach ($rows as $orderRow) {
         $markFinishedEligible = ($canMarkFinished ?? false) && $markFinishedService->canMarkFinished($orderRow);
         if ($markFinishedEligible
-            && (($isErrorTab && filled($orderRow->error_status ?? null)) || $markFinishedService->qualifiesForOldOrderFinish($orderRow))) {
+            && (filled($orderRow->error_status ?? null) || $markFinishedService->qualifiesForOldOrderFinish($orderRow))) {
             $finishButtonRowIds[(int) $orderRow->id] = true;
         }
         $pageOrderRows[] = [
@@ -82,10 +83,17 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
             'ops_bucket_code' => (string) ($orderRow->ops_bucket_code ?? ''),
             'mark_finished_eligible' => $markFinishedEligible,
             'finish_mode' => $markFinishedEligible ? $markFinishedService->finishMode($orderRow) : null,
+            // For the warning before "Tandai selesai": all three are on the row or already worked out for the SELL column.
+            'cancelled' => $markFinishedService->isCancelled($orderRow),
+            'has_sell' => (bool) (($postSellByOrderId ?? [])[$orderRow->id]['posted'] ?? false),
+            'has_return' => (int) ($orderRow->posted_return_transaction_id ?? 0) > 0,
             'ops_manually_finished' => filled($orderRow->ops_manually_finished_at ?? null),
             'status_checkable' => MarketplaceOrderStatusCheck::isOpen($orderRow),
         ];
         $pageOrderRow = $pageOrderRows[array_key_last($pageOrderRows)];
+        $pageOrderRows[array_key_last($pageOrderRows)]['finish_warning'] = $markFinishedEligible
+            ? OmnichannelOrderFinishWarning::state($pageOrderRow['finish_mode'], $pageOrderRow['cancelled'], $pageOrderRow['has_sell'], $pageOrderRow['has_return'])
+            : null;
         $rowActionFlags[(int) $orderRow->id] = [
             'handoff' => $pageOrderRow['courier_handoff_eligible'],
             'awb_requestable' => ($canReprintAwb ?? false) || ! $pageOrderRow['awb_printed'],
@@ -144,6 +152,7 @@ $omnichannelOrdersAlpineConfig = [
     'canReprintAwb' => $canReprintAwb ?? false,
     'canMarkFinished' => $canMarkFinished ?? false,
     'isEventsView' => $isEventsView,
+    'finishWarningTexts' => OmnichannelOrderFinishWarning::texts(),
 ];
 @endphp
 
@@ -754,7 +763,9 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             (bool) ($rowFlags['awb_requestable'] ?? false),
                             $rowFinishOffered,
                         );
-                        $rowFinishInStrip = $rowFinishOffered && ($rowNextStep['action'] ?? null) !== OmnichannelOrderRowNextStep::FINISH;
+                        // "Tandai selesai" is always on the row: as its main button when nothing else applies, otherwise under it.
+                        $rowFinishUnderStep = $rowFinishOffered && ($rowNextStep['action'] ?? null) !== OmnichannelOrderRowNextStep::FINISH;
+                        $rowQuietButtonClass = 'rounded-md border border-gray-200 bg-white px-2 py-0.5 text-[10px] font-medium text-gray-600 hover:bg-gray-50 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50';
                         $rowPrimaryButtonClass = 'rounded-md border border-indigo-600 bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50';
                         $rowSecondaryButtonClass = 'rounded-md border border-gray-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50';
                         $rowInfoLabelClass = 'text-[10px] font-semibold uppercase tracking-wide text-gray-500';
@@ -1030,6 +1041,16 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                     class="{{ $rowNextStep['primary'] ? $rowPrimaryButtonClass : $rowSecondaryButtonClass }}"
                                     data-testid="omnichannel-order-next-step-button-{{ $row->id }}">{{ $rowNextStep['label'] }}</button>
                             @endif
+                            @if($rowFinishUnderStep)
+                            <div class="mt-1">
+                                <button type="button"
+                                        @click="finishOneOrder(@js($row->channel), @js($row->order_ref))"
+                                        :disabled="markingOrderFinished"
+                                        class="{{ $rowQuietButtonClass }}"
+                                        title="Lewati semua langkah dan tandai order ini selesai. Aria bertanya dulu."
+                                        data-testid="omnichannel-order-finish-{{ $row->id }}">Tandai selesai</button>
+                            </div>
+                            @endif
                         </td>
                     </tr>
                     {{-- What the row no longer shows: all of it is already loaded with the row, so opening costs no request. --}}
@@ -1100,13 +1121,6 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                             title="Tanya marketplace apa status order ini sekarang"
                                             data-testid="omnichannel-order-refresh-status-{{ $row->id }}">Ambil status terbaru</button>
                                     @endif
-                                    @if($rowFinishInStrip)
-                                    <button type="button"
-                                            @click="finishOneOrder(@js($row->channel), @js($row->order_ref))"
-                                            :disabled="markingOrderFinished"
-                                            class="{{ $rowSecondaryButtonClass }}"
-                                            data-testid="omnichannel-order-finish-{{ $row->id }}">Tandai selesai</button>
-                                    @endif
                                 </div>
                             </div>
                         </td>
@@ -1131,6 +1145,58 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
             {{ $rows->links() }}
         </div>
         @endif
+    </div>
+    @endif
+
+    @if(! $isEventsView && ($canMarkFinished ?? false))
+    {{-- One dialog for the page: "Tandai selesai" on a row opens it for that order. --}}
+    <div x-show="finishDialogOpen()" x-cloak
+         class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+         @click.self="closeFinishDialog()"
+         @keydown.escape.window="closeFinishDialog()"
+         data-testid="omnichannel-finish-dialog">
+        <div class="w-full max-w-lg rounded-xl border border-gray-200 bg-white p-5 shadow-xl"
+             role="dialog" aria-modal="true" aria-labelledby="omnichannel-finish-dialog-title">
+            <h2 id="omnichannel-finish-dialog-title" class="text-base font-semibold text-gray-900">
+                Tandai selesai: order <span class="break-all" x-text="finishDialogOrderRef()" data-testid="omnichannel-finish-dialog-order"></span>
+            </h2>
+            <p class="mt-1 text-sm text-gray-600">
+                Semua langkah dilewati dan order dianggap selesai. Aria tidak memposting SELL atau retur.
+            </p>
+            <p class="mt-4 text-[10px] font-semibold uppercase tracking-wide text-gray-500">Pastikan salah satu ini benar</p>
+            <ul class="mt-1.5 space-y-1.5 text-sm">
+                <li class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
+                    :class="finishDialogCheckClass(finishDialogCancelled())"
+                    data-testid="omnichannel-finish-dialog-check-cancelled">
+                    <span>1. Order sudah batal</span>
+                    <span class="shrink-0 text-xs font-semibold" x-text="finishDialogCancelledText()"></span>
+                </li>
+                <li class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
+                    :class="finishDialogCheckClass(finishDialogRecorded())"
+                    data-testid="omnichannel-finish-dialog-check-recorded">
+                    <span>2. SELL dan/atau retur sudah ada</span>
+                    <span class="shrink-0 text-xs font-semibold" x-text="finishDialogRecordedText()"></span>
+                </li>
+            </ul>
+            <p class="mt-3 rounded-lg border px-3 py-2 text-sm leading-snug"
+               :class="finishDialogNoteClass()"
+               x-text="finishDialogText().note"
+               data-testid="omnichannel-finish-dialog-note"></p>
+            <div class="mt-4 flex flex-wrap justify-end gap-2">
+                <button type="button"
+                        x-ref="finishDialogCancel"
+                        @click="closeFinishDialog()"
+                        class="h-9 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-800 hover:bg-gray-50"
+                        data-testid="omnichannel-finish-dialog-cancel">Batal</button>
+                <button type="button"
+                        @click="confirmFinishDialog()"
+                        :disabled="markingOrderFinished"
+                        class="h-9 rounded-lg px-4 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+                        :class="finishDialogConfirmClass()"
+                        x-text="finishDialogText().confirm"
+                        data-testid="omnichannel-finish-dialog-confirm"></button>
+            </div>
+        </div>
     </div>
     @endif
 </div>
