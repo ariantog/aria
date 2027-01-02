@@ -10,6 +10,7 @@ use App\Models\TiktokShopSync;
 use App\Services\Marketplace\Contracts\MissedPushChannelReconciler;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
@@ -117,15 +118,19 @@ class TikTokMissedPushReconcileService implements MissedPushChannelReconciler
         return $result;
     }
 
+    /**
+     * Dates read from a stored gap row are CarbonImmutable (Date::use in AppServiceProvider), dates built
+     * from a marketplace timestamp are Carbon: accept both.
+     */
     private function recordReconciledIngest(
         string $shopRef,
         string $orderRef,
         ?string $orderStatusAtDetect,
-        ?Carbon $platformCreatedAt,
-        ?Carbon $platformUpdateAt,
+        ?CarbonInterface $platformCreatedAt,
+        ?CarbonInterface $platformUpdateAt,
         ?string $ingestVia = null,
         ?int $missedPushGapId = null,
-        ?Carbon $detectedAt = null,
+        ?CarbonInterface $detectedAt = null,
     ): void {
         $run = MarketplaceMissedPushReconcileRunHolder::current();
 
