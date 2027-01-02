@@ -80,7 +80,7 @@ php artisan marketplace:reconcile-missed-orders
 | Status of the missing order | What happens |
 |-----------------------------|--------------|
 | `UNPAID`, `ON_HOLD`, `AWAITING_SHIPMENT`, `AWAITING_COLLECTION` | Brought in; reserves like any new order (quantity → on_order) |
-| `PARTIALLY_SHIPPING`, `IN_TRANSIT`, `DELIVERED`, `COMPLETED` | Brought in; **no reservation** (the parcel left without Aria). It shows in the Error tab as **Belum scan**; **Sudah diserahkan kurir** lets the SELL post |
+| `PARTIALLY_SHIPPING`, `IN_TRANSIT`, `DELIVERED`, `COMPLETED` | Brought in; **no reservation** (the parcel left without Aria). The cron posts its SELL at its next tick (ari, 2027-01-02: a SELL is only stopped by a cancel before the parcel left); it is in the Error tab only for a real block, such as short stock |
 | `CANCELLED` (`missed_push_reconcile.tiktok.ignored_statuses`) | Not brought in, no gap: it holds no stock and needs no work |
 
 - **Never twice:** the order row and the reservation are unique per order, and a second run finds the

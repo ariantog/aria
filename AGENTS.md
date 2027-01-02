@@ -205,6 +205,20 @@ back the "Lewat 30 hari" error. A SELL for an order from a month that is closed 
 is posted (`OmnichannelSellTransactionDate`). Regression test: `OmnichannelPostSellNoAgeLimitTest`. Details:
 `doc/omnichannel.md` ("No age limit on a SELL").
 
+### Do NOT hold back the SELL of an order that left the gudang
+
+ari's rule (2027-01-02): "sell should not be blocked, unless if it's cancelled before leaving the warehouse".
+An order left when its AWB was scanned, **Sudah diserahkan kurir** was clicked, or the marketplace reports a
+shipped-or-later status; any one is enough (`MarketplaceChannelOrderWorkflowResolver::orderLeftWarehouseForSellPosting()`)
+and `omnichannel:post-shipped-orders` then posts the SELL by itself. Do not require Unduh AWB in Aria, a scan
+or a click again, and do not bring back the "Belum scan", "Belum unduh AWB" or "Belum ada SELL" errors. A
+cancelled order gets a SELL only when it left before the cancel (handoff, or the marketplace ever reported it
+shipped; a scan alone does not count) and the cron posts that one too. Real blocks stay visible in the Error
+tab: gudang not mapped, SKU not linked, short stock; a FLEXI SELL still waits for Shopee's rupiah amount.
+The guards against a second SELL (`MarketplaceSellPostGuard`) run before this rule and must stay there.
+Regression test: `OmnichannelSellAfterLeavingWarehouseTest`. Details: `doc/omnichannel.md` ("A SELL is only
+stopped by a cancel before the parcel left").
+
 ### Do NOT delete or rebuild `warehouse_item` stock
 
 Per-warehouse quantities live in **`warehouse_item`** and change **only through completed transaction
