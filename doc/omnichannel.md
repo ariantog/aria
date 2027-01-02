@@ -448,6 +448,8 @@ Jubelio remains the default posting path for Indonesia Shopee. Shopee **Order St
 
 Order detail (Shopee + TikTok): `/omnichannel/shopee/{ordersn}`, `/omnichannel/tiktok/{orderRef}` — shared `channel-order-show` layout; **Ambil data terbaru** forces a new marketplace API fetch.
 
+**Link back from a transaction:** the transaction detail page (`/transactions/{id}`, "Internal" column, "Omnichannel order") links a SELL, its RETURN and the FLEXI moves of an order to that order's page. `TransactionMarketplaceOrderLink` reads the order number from the invoice (`SP-` / FLEXI prefix, `TT-` / `TP-` with or without the `-{jubelio store id}` suffix, `RT-` / `SR-` for a return, `FLEXI-STG-` / `FLEXI-BACK-` for a move, or the bare order number) and looks it up on the unique `(channel, order_ref)` key. It does **not** use `posted_transaction_id`: that column is cleared when the order expects another store suffix, and it has no index. No link is shown when Aria holds no such order or the user lacks `omnichannel-orders`.
+
 ## Requirements
 
 - `SHOPEE_PUSH_*` + verified callback
