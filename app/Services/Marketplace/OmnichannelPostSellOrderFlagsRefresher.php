@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderMove;
 use App\Models\MarketplaceOnOrderPendingLine;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
@@ -494,12 +495,18 @@ class OmnichannelPostSellOrderFlagsRefresher
                             foreach ($reservations as $reservation) {
                                 $whId = (int) $reservation->warehouse_id;
                                 if ($remainingQty <= 0) {
-                                    $reservation->delete();
+                                    MarketplaceOnOrderMoveHistory::within(
+                                        MarketplaceOnOrderMove::REASON_LINK_CHANGED,
+                                        fn () => $reservation->delete(),
+                                    );
                                     if ($whId > 0) {
                                         $releasedByWarehouse[$whId][] = (int) $item->id;
                                     }
                                 } else {
-                                    $reservation->update(['qty' => $remainingQty]);
+                                    MarketplaceOnOrderMoveHistory::within(
+                                        MarketplaceOnOrderMove::REASON_LINK_CHANGED,
+                                        fn () => $reservation->update(['qty' => $remainingQty]),
+                                    );
                                 }
                                 if ($whId > 0 && $ledgerSync->ready()) {
                                     $ledgerSync->syncPair($whId, (int) $item->id);

@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\Addrbook;
 use App\Models\Item;
+use App\Models\MarketplaceOnOrderMove;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\WarehouseItem;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +23,9 @@ use Illuminate\Support\Facades\Schema;
  *
  * warehouse_item.on_order is still assigned from the ledger by {@see MarketplaceOnOrderLedgerSync};
  * this class never writes on_order. items.qty (cached total) follows every move.
+ *
+ * Every take and give-back also writes one line of history ({@see MarketplaceOnOrderMoveHistory}),
+ * in the same transaction and under the same locks. The history decides nothing.
  *
  * Called from the {@see MarketplaceOnOrderReservation} model events, so every create / qty change /
  * delete of a ledger row goes through here.
@@ -197,6 +201,20 @@ class MarketplaceOnOrderQtyMover
             $result['quantity_after'] = $quantityBefore - $take;
             $result['moved_after'] = round($current['moved'] + $take, 2);
 
+            app(MarketplaceOnOrderMoveHistory::class)->record(
+                $reservation,
+                $warehouseId,
+                $itemId,
+                $take,
+                $quantityBefore,
+                $result['quantity_after'],
+                $current['moved'],
+                $result['moved_after'],
+                $reservation->wasRecentlyCreated
+                    ? MarketplaceOnOrderMove::REASON_RESERVED
+                    : MarketplaceOnOrderMove::REASON_TOPPED_UP,
+            );
+
             return $result;
         });
     }
@@ -247,9 +265,22 @@ class MarketplaceOnOrderQtyMover
                 return 0.0;
             }
 
-            WarehouseItem::applyDelta($warehouseId, $itemId, $give);
+            $stockRow = WarehouseItem::applyDelta($warehouseId, $itemId, $give);
             $this->adjustItemCachedQty($itemId, $give);
             $this->writeMoved($reservation, $moved - $give);
+
+            $quantityAfter = (float) $stockRow->quantity;
+            app(MarketplaceOnOrderMoveHistory::class)->record(
+                $reservation,
+                $warehouseId,
+                $itemId,
+                -$give,
+                $quantityAfter - $give,
+                $quantityAfter,
+                $moved,
+                round($moved - $give, 2),
+                MarketplaceOnOrderMove::REASON_RELEASED,
+            );
 
             return $give;
         });

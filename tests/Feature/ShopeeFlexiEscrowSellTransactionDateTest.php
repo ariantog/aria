@@ -202,6 +202,11 @@ it('uses indonesia domestic completed received date not marketplace order date',
 });
 
 it('posts flexi auto sell with domestic completed date on transaction row', function () {
+    // The dates below are fixed, so the clock is too: the day after the order completed. An order older than
+    // marketplace.post_sell.max_age_days without its own MOVE is not posted automatically, and on the real
+    // clock this order crossed that limit on 2027-01-03.
+    $this->travelTo(Carbon::parse('2026-12-10 10:00:00'));
+
     $orderRef = 'DATE-AUTO-001';
     $orderPlacedAt = Carbon::parse('2026-12-03');
     $domesticCompletedAt = Carbon::parse('2026-12-09 09:00:00');

@@ -32,6 +32,9 @@ class OmnichannelOnOrderQtyCheckCommand extends Command
             $result['rows_checked'],
             $result['units_moved'],
         ));
+        $this->line(($result['history_ready'] ?? false)
+            ? sprintf('Riwayat on_order: %d baris (14 hari terakhir) dicocokkan dengan reservasi.', $result['history_lines_checked'] ?? 0)
+            : 'Riwayat on_order: tabel belum dipasang, tidak diperiksa.');
 
         if ($result['notes'] !== []) {
             $this->line('Catatan (bukan masalah konversi):');
@@ -79,6 +82,8 @@ class OmnichannelOnOrderQtyCheckCommand extends Command
             'moved_more_than_on_order' => sprintf('Σ qty_moved %s > on_order %s', $p['moved_sum'] ?? '?', $p['on_order'] ?? '?'),
             'reservation_not_in_order_warehouse' => sprintf('reservasi di gudang #%s, order di gudang #%s → omnichannel:reconcile-on-order --backfill-reservations --execute', $p['warehouse_id'] ?? '?', $p['order_warehouse_id'] ?? '?'),
             'negative_quantity' => 'quantity '.($p['quantity'] ?? '?'),
+            'history_no_line' => sprintf('menahan %s unit tanpa baris riwayat → omnichannel:on-order-history-start --execute', $p['qty_moved'] ?? '?'),
+            'history_gap', 'history_line_units', 'history_differs_from_reservation' => 'riwayat tidak cocok: '.($p['detail'] ?? ''),
             default => (string) ($p['detail'] ?? ''),
         };
     }

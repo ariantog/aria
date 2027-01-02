@@ -10,8 +10,8 @@ use App\Models\Item;
 use App\Models\ItemGroup;
 use App\Models\Report;
 use App\Models\ShopeeStock;
-use App\Models\TikTokShop;
 use App\Models\Tag;
+use App\Models\TikTokShop;
 use App\Models\Transaction;
 use App\Models\TransactionDetail;
 use App\Services\ItemAvailabilityService;
@@ -281,6 +281,11 @@ class ItemsController extends Controller
             'shopeeWarehouseStockUrl' => $shopeeWarehouseStockUrl,
             'linkListingLabels' => $linkListingEnricher->labelsForItem($item),
             'canViewCost' => Gate::check(Item::getPermissions()['cost-view']),
+            // Null until the history table is installed (the card is then left out).
+            'onOrderHistory' => app(\App\Services\Marketplace\MarketplaceOnOrderMoveHistory::class)->pageForItem(
+                (int) $item->id,
+                \App\Models\Omnichannel::userCanOrders(auth()->user()),
+            ),
         ]);
     }
 

@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderMove;
 use App\Models\MarketplaceOnOrderPendingLine;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Services\WarehouseOnOrderService;
@@ -130,7 +131,10 @@ class MarketplaceOnOrderCancelRelease
                 if ($whId > 0 && $itemId > 0) {
                     $releasedByWarehouse[$whId][] = $itemId;
                 }
-                $reservation->delete();
+                MarketplaceOnOrderMoveHistory::within(
+                    MarketplaceOnOrderMove::REASON_CANCELLED,
+                    fn () => $reservation->delete(),
+                );
             }
 
             if ($this->ledgerSync->ready()) {

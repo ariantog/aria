@@ -2,6 +2,7 @@
 
 namespace App\Services\Marketplace;
 
+use App\Models\MarketplaceOnOrderMove;
 use App\Models\MarketplaceOnOrderReservation;
 
 /**
@@ -63,7 +64,10 @@ class MarketplaceOnOrderPartialCancelReducer
                 continue;
             }
 
-            $reservation->update(['qty' => $incoming]);
+            MarketplaceOnOrderMoveHistory::within(
+                MarketplaceOnOrderMove::REASON_PARTIAL_CANCEL,
+                fn () => $reservation->update(['qty' => $incoming]),
+            );
             $changed[] = [
                 'warehouse_id' => $warehouseId,
                 'item_id' => (int) $reservation->item_id,

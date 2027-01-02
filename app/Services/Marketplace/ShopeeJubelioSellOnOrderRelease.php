@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\Jubelioorder;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderMove;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\Transaction;
 use App\Services\WarehouseOnOrderService;
@@ -45,6 +46,7 @@ class ShopeeJubelioSellOnOrderRelease
                 $warehouseId,
                 $itemId,
                 $deductQty,
+                (int) $transaction->getKey(),
             );
             if ($this->ledgerSync->ready()) {
                 $this->ledgerSync->syncPair($warehouseId, $itemId);
@@ -58,6 +60,7 @@ class ShopeeJubelioSellOnOrderRelease
             $warehouseId,
             $itemId,
             $deductQty,
+            (int) $transaction->getKey(),
         );
 
         if ($consumed > 0) {
@@ -198,6 +201,7 @@ class ShopeeJubelioSellOnOrderRelease
         int $warehouseId,
         int $itemId,
         float $consumedQty,
+        ?int $transactionId = null,
     ): float {
         if ($consumedQty <= 0 || ! Schema::hasTable('marketplace_on_order_reservations')) {
             return 0.0;
@@ -222,13 +226,20 @@ class ShopeeJubelioSellOnOrderRelease
         $ledgerQty = (float) $reservation->qty;
         $apply = min($consumedQty, $ledgerQty);
 
-        if ($apply >= $ledgerQty - 0.0001) {
-            $reservation->delete();
+        // History: these units go back to quantity because the SELL deducts them in this same posting.
+        MarketplaceOnOrderMoveHistory::within(
+            MarketplaceOnOrderMove::REASON_SOLD,
+            function () use ($reservation, $apply, $ledgerQty): void {
+                if ($apply >= $ledgerQty - 0.0001) {
+                    $reservation->delete();
 
-            return $apply;
-        }
+                    return;
+                }
 
-        $reservation->update(['qty' => $ledgerQty - $apply]);
+                $reservation->update(['qty' => $ledgerQty - $apply]);
+            },
+            $transactionId,
+        );
 
         return $apply;
     }

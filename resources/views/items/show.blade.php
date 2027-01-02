@@ -464,6 +464,11 @@ $showDualChannelStockMismatch = $hasShopeeStock && ! empty($jubelioByWarehouse);
             </div>
         </div>
     </div>
+
+    {{-- Shown for items that are sold on a marketplace (or were: they have history). --}}
+    @if(($onOrderHistory ?? null) !== null && ($onOrderHistory->total() > 0 || $item->marketplaceLinks->isNotEmpty()))
+        @include('items.partials.on-order-history', ['history' => $onOrderHistory])
+    @endif
 </div>
 @endsection
 
