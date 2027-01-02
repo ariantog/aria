@@ -120,6 +120,8 @@ class MarketplaceWebhookStatusPresenter
         if ($channel === self::CHANNEL_TIKTOK) {
             return match ($type) {
                 '1' => 'Order status',
+                '11' => 'Pembatalan',
+                '12' => 'Retur',
                 default => $type !== '' ? 'Type '.$type : '—',
             };
         }

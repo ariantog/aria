@@ -29,7 +29,13 @@ $statusPresenter ??= app(\App\Services\Marketplace\MarketplaceWebhookStatusPrese
                 <td class="py-1 pr-2">
                     <span title="code {{ $ev['event_type'] ?? '—' }}">{{ $eventLabel }}</span>
                 </td>
-                <td class="py-1 pr-2">{{ $statusPresenter->displayStatus($channel, $ev['order_status'] ?? null) }}</td>
+                <td class="py-1 pr-2">
+                    @if(filled($ev['return_status'] ?? null))
+                    <span title="{{ $ev['return_status'] }}">{{ \App\Services\Marketplace\TikTokOrderReturnNotices::statusLabel($ev['return_status']) }}</span>
+                    @else
+                    {{ $statusPresenter->displayStatus($channel, $ev['order_status'] ?? null) }}
+                    @endif
+                </td>
                 <td class="py-1 text-center">{{ ($ev['signature_ok'] ?? false) ? '✓' : '✗' }}</td>
             </tr>
             @endforeach

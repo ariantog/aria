@@ -7,6 +7,7 @@ use App\Models\TikTokShopWebhookInbox;
 use App\Services\Marketplace\MarketplaceTikTokCommercePlatformEnricher;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelBuyerCancelMarketplaceReconcile;
+use App\Services\Marketplace\TikTokOrderReturnNotices;
 use App\Services\Marketplace\TikTokShopWebhookOnOrderApplicator;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -81,6 +82,11 @@ class PersistTikTokShopWebhookInboxJob implements ShouldQueue
                 && filled($orderId)) {
                 app(OmnichannelBuyerCancelMarketplaceReconcile::class)
                     ->syncTikTokRequestFromCancellationWebhook($orderId);
+            }
+
+            // A return after delivery changes no order status either: TikTok reports it only in this webhook.
+            if ($eventType === TikTokOrderReturnNotices::WEBHOOK_TYPE) {
+                app(TikTokOrderReturnNotices::class)->recordFromWebhookPayload($this->payload);
             }
 
             if (filled($orderId)) {

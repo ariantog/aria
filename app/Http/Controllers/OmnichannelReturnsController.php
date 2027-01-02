@@ -24,6 +24,7 @@ use App\Services\Marketplace\OmnichannelReturnVerifyPartialVisibility;
 use App\Services\Marketplace\OmnichannelReturnVerifyPostFollowUp;
 use App\Services\Marketplace\OmnichannelReturnWorkflowStatusFilter;
 use App\Services\Marketplace\OmnichannelUserWarehouseScope;
+use App\Services\Marketplace\TikTokOrderReturnNotices;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -78,6 +79,8 @@ class OmnichannelReturnsController extends Controller
         $manualSellPrefill = app(OmnichannelChannelOrderManualSellPrefillService::class);
         $canReturnTransaction = Transaction::userCanAccessType($request->user(), 'return');
         $manualSellOfferByOrderId = [];
+        $marketplaceReturnByOrderId = [];
+        $returnNotices = app(TikTokOrderReturnNotices::class);
         $sellExistsByOrderId = [];
         $returnSubmittedByOrderId = [];
         $showVerifyPartialByOrderId = [];
@@ -108,6 +111,10 @@ class OmnichannelReturnsController extends Controller
             $lineExclusionsReady = $lineExclusions->columnReady();
             $listingTargets = app(MarketplaceListingPushTargetResolver::class);
             $targetsByWarehouseId = [];
+
+            // One query for the page: the return TikTok reported for each order (shown in "Status platform").
+            $returnNotices->primeForOrders($rows);
+            $marketplaceReturnByOrderId = $returnNotices->displayForOrders($rows);
 
             $existingReturnByOrderId = $reconciler->detectExistingReturnTransactionIdsForOrders($rows);
             $verifyColumnsReady = $workflow->verifyColumnsReady();
@@ -297,6 +304,7 @@ class OmnichannelReturnsController extends Controller
             'requiresCompletedReturnConfirmByOrderId' => $requiresCompletedReturnConfirmByOrderId,
             'passesReturnGateForVerifyByOrderId' => $passesReturnGateForVerifyByOrderId,
             'canDismissWithoutSellByOrderId' => $canDismissWithoutSellByOrderId,
+            'marketplaceReturnByOrderId' => $marketplaceReturnByOrderId,
         ]);
     }
 
@@ -606,5 +614,21 @@ class OmnichannelReturnsController extends Controller
         }
 
         return back()->with('success', 'Return '.$marketplaceChannelOrder->order_ref.' di-skip dari antrian.');
+    }
+
+    public function undismiss(
+        Request $request,
+        MarketplaceChannelOrder $marketplaceChannelOrder,
+        OmnichannelReturnQueueReconciler $reconciler,
+    ): RedirectResponse {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        try {
+            $reconciler->undismiss($marketplaceChannelOrder);
+        } catch (\Throwable $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', 'Skip dibatalkan — return '.$marketplaceChannelOrder->order_ref.' kembali ke antrian.');
     }
 }

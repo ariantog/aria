@@ -183,6 +183,46 @@ $apiDetail = $detail['api_detail'] ?? null;
         </dl>
     </div>
     @endif
+    @php $marketplaceReturn = $detail['marketplace_return'] ?? null; @endphp
+    @if(is_array($marketplaceReturn))
+    <div @class([
+             'rounded-lg border p-3',
+             'border-amber-200 bg-amber-50' => $marketplaceReturn['brings_goods_back'] ?? false,
+             'border-gray-200 bg-white' => ! ($marketplaceReturn['brings_goods_back'] ?? false),
+         ])
+         data-testid="omnichannel-order-marketplace-return">
+        <p class="text-[10px] font-semibold uppercase text-gray-500">Retur pembeli</p>
+        <dl class="mt-2 grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-2">
+            <div>
+                <dt class="text-gray-500">Status retur di marketplace</dt>
+                <dd class="font-medium text-gray-900" title="{{ $marketplaceReturn['status'] ?? '—' }}"
+                    data-testid="omnichannel-order-marketplace-return-status">
+                    {{ $marketplaceReturn['status_label'] ?? '—' }}
+                    @if(! empty($marketplaceReturn['updated_at']))
+                    <span class="font-normal text-gray-500">· {{ $marketplaceReturn['updated_at'] }}</span>
+                    @endif
+                </dd>
+            </div>
+            <div>
+                <dt class="text-gray-500">Jenis</dt>
+                <dd class="font-medium text-gray-900">{{ $marketplaceReturn['type_label'] ?? '—' }}</dd>
+            </div>
+            <div class="sm:col-span-2">
+                <dt class="text-gray-500">Di Aria</dt>
+                <dd>
+                    <span class="font-medium text-gray-900">{{ $marketplaceReturn['aria_label'] ?? '—' }}</span>
+                    @if(! empty($marketplaceReturn['returns_url']))
+                    · <a href="{{ $marketplaceReturn['returns_url'] }}" class="font-medium text-blue-700 hover:underline"
+                         data-testid="omnichannel-order-marketplace-return-link">Buka di Returns</a>
+                    @endif
+                    @if($marketplaceReturn['brings_goods_back'] ?? false)
+                    <span class="block text-gray-600">SELL dan stok tidak berubah sampai barang diterima dan di-Verify di halaman Returns.</span>
+                    @endif
+                </dd>
+            </div>
+        </dl>
+    </div>
+    @endif
     @php $sellPost = $detail['sell_post'] ?? null; @endphp
     @if(($detail['on_order_pending_open_count'] ?? 0) > 0)
     <p class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900"
