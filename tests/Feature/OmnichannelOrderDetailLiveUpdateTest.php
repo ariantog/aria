@@ -1,7 +1,6 @@
 <?php
 
 use App\Jobs\EnrichMarketplaceChannelOrderJob;
-use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\Omnichannel;
 use App\Models\User;
@@ -163,9 +162,10 @@ it('shopee refresh succeeds when channel order exists without shadow row', funct
     ]);
 
     $this->mock(OmnichannelOrdersPageRefreshService::class, function ($mock) use ($order): void {
-        $mock->shouldReceive('refreshOne')
+        $mock->shouldReceive('refreshOneForUser')
             ->once()
-            ->withArgs(fn ($arg) => $arg->id === $order->id);
+            ->withArgs(fn ($arg) => $arg->id === $order->id)
+            ->andReturn(['success', 'Detail order diperbarui.']);
     });
 
     $this->actingAs($user)

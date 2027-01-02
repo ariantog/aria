@@ -50,6 +50,7 @@ $buyerCancellationService = app(\App\Services\Marketplace\OmnichannelBuyerCancel
 $pageOrderRows = [];
 if (! $isEventsView && isset($rows) && $rows !== null) {
     foreach ($rows as $orderRow) {
+        $markFinishedEligible = ($canMarkFinished ?? false) && $markFinishedService->canMarkFinished($orderRow);
         $pageOrderRows[] = [
             'channel' => (string) $orderRow->channel,
             'order_ref' => (string) $orderRow->order_ref,
@@ -66,7 +67,8 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
             'legacy_courier_handoff_eligible' => $readyToShipClearService->qualifiesForLegacyCourierHandoff($orderRow),
             'commerce_platform' => strtoupper(trim((string) ($orderRow->commerce_platform ?? ''))),
             'ops_bucket_code' => (string) ($orderRow->ops_bucket_code ?? ''),
-            'mark_finished_eligible' => $markFinishedService->canMarkFinished($orderRow),
+            'mark_finished_eligible' => $markFinishedEligible,
+            'finish_mode' => $markFinishedEligible ? $markFinishedService->finishMode($orderRow) : null,
             'ops_manually_finished' => filled($orderRow->ops_manually_finished_at ?? null),
         ];
     }
@@ -398,18 +400,38 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
             <div class="border-t border-gray-200 pt-2" data-testid="omnichannel-mark-finished-toolbar">
                 <p class="mb-2 text-xs text-gray-600">
                     <span class="font-medium text-gray-800">Tutup manual</span>
-                    — retur/batal tanpa alur native (mis. Shopee TO_RETURN); tidak memposting stok.
+                    — bersihkan error atau order lama yang tidak perlu dicek lagi, satu atau banyak sekaligus. Tidak memposting SELL / retur.
+                    Order yang belum dikirim dicek dulu ke marketplace: kalau sudah batal, error hilang dan stoknya kembali; kalau masih aktif, order tidak ditutup.
                 </p>
                 <form method="post"
                       action="{{ route('omnichannel.orders.bulk-mark-finished') }}"
                       x-ref="markOrderFinishedForm">
                     @csrf
+                    <div x-show="finishWithoutSellCount() > 0"
+                         x-cloak
+                         class="mb-2 max-w-3xl rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+                         data-testid="omnichannel-finish-without-sell-warning">
+                        <p>
+                            <strong><span x-text="finishWithoutSellCount()"></span> order terpilih belum punya SELL.</strong>
+                            Kalau barangnya sudah keluar, jangan ditutup: klik <strong>Sudah diserahkan kurir</strong> supaya SELL diposting otomatis (order batal: <strong>Buat Transaksi Manual</strong> di halaman order).
+                        </p>
+                        <label class="mt-1.5 flex items-start gap-2">
+                            <input type="checkbox"
+                                   name="without_sell"
+                                   value="1"
+                                   x-model="finishWithoutSell"
+                                   :disabled="finishWithoutSellCount() === 0"
+                                   class="mt-0.5 h-4 w-4 rounded border-gray-300"
+                                   data-testid="omnichannel-finish-without-sell-checkbox">
+                            <span><strong>Tutup tanpa SELL.</strong> Penjualannya tidak akan tercatat otomatis, dan unitnya tetap di on order.</span>
+                        </label>
+                    </div>
                     <button type="button"
                             @click="submitMarkOrderFinished($event)"
                             class="{{ $formControlClassSm }} border-gray-600 bg-gray-700 px-3 font-semibold text-white hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-50"
                             data-testid="omnichannel-mark-finished-button"
                             :disabled="selectedCount() === 0 || markingOrderFinished"
-                            title="Status retur yang memblokir antrian — tanpa posting RETURN">
+                            title="Bersihkan error / order lama dari daftar, tanpa posting SELL / RETURN">
                         <span x-show="markingOrderFinished" x-cloak>Memproses…</span>
                         <span x-show="!markingOrderFinished" x-cloak>Tandai selesai</span>
                     </button>
@@ -693,6 +715,13 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             @if(in_array(MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, $listStatusTokens, true) && filled($row->error_message ?? null))
                             <div class="mt-1 max-w-xs text-[10px] leading-snug text-amber-900"
                                  data-testid="omnichannel-order-error-message-{{ $row->id }}">{{ $row->error_message }}</div>
+                            @endif
+                            @if(($canMarkFinished ?? false) && in_array(MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, $listStatusTokens, true) && blank($row->ops_manually_finished_at ?? null))
+                            <button type="button"
+                                    @click="finishOneOrder(@js($row->channel), @js($row->order_ref))"
+                                    :disabled="markingOrderFinished"
+                                    class="mt-1 rounded-md border border-gray-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                    data-testid="omnichannel-order-finish-{{ $row->id }}">Tandai selesai</button>
                             @endif
                             @endif
                             @php

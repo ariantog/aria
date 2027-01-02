@@ -33,6 +33,8 @@ use App\Services\Marketplace\OmnichannelBulkAwbPdfDownloader;
 use App\Services\Marketplace\OmnichannelBuyerCancellationResponseService;
 use App\Services\Marketplace\OmnichannelBuyerCancelMarketplaceReconcile;
 use App\Services\Marketplace\OmnichannelChannelOrderManualSellPrefillService;
+use App\Services\Marketplace\OmnichannelFinishStillOpenException;
+use App\Services\Marketplace\OmnichannelFinishWithoutSellException;
 use App\Services\Marketplace\OmnichannelJubelioCutoverGate;
 use App\Services\Marketplace\OmnichannelMarketplaceApiJsonService;
 use App\Services\Marketplace\OmnichannelMarkOrderFinishedService;
@@ -79,6 +81,9 @@ use ZipArchive;
 
 class OmnichannelOrdersController extends Controller
 {
+    /** One bulk "Tandai selesai" stops asking the marketplace after this long (web requests end at about 30 s). */
+    private const MARK_FINISHED_MARKETPLACE_SECONDS = 20;
+
     public function stockPostPanelPanduanPdf(Request $request, OmnichannelStockPostPanelGuidePdfService $pdf): Response
     {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
@@ -994,6 +999,7 @@ class OmnichannelOrdersController extends Controller
 
         $validated = $request->validate([
             'note' => ['nullable', 'string', 'max:255'],
+            'without_sell' => ['nullable', 'boolean'],
         ]);
 
         $storageChannel = $this->resolveStorageChannel($urlChannel);
@@ -1009,10 +1015,11 @@ class OmnichannelOrdersController extends Controller
         }
 
         try {
-            $markFinishedService->markFinished(
+            $result = $markFinishedService->markFinished(
                 $request->user(),
                 $order,
                 $validated['note'] ?? null,
+                $request->boolean('without_sell'),
             );
         } catch (\InvalidArgumentException $e) {
             return $this->redirectToOrderShow($urlChannel, $orderRef)
@@ -1020,7 +1027,9 @@ class OmnichannelOrdersController extends Controller
         }
 
         return $this->redirectToOrderShow($urlChannel, $orderRef)
-            ->with('success', 'Order ditandai selesai (tanpa posting retur).');
+            ->with('success', $result === OmnichannelMarkOrderFinishedService::RESULT_CANCELLED
+                ? 'Order ternyata sudah batal di marketplace: dipindah ke Dibatalkan, error hilang dan stok yang dipesan dikembalikan.'
+                : 'Order ditandai selesai (tanpa posting SELL / retur).');
     }
 
     public function bulkMarkOrderFinished(
@@ -1039,12 +1048,13 @@ class OmnichannelOrdersController extends Controller
             'rows.*.order_ref' => ['required', 'string', 'max:64'],
             'rows.*.shop_ref' => ['nullable', 'string', 'max:64'],
             'note' => ['nullable', 'string', 'max:255'],
+            'without_sell' => ['nullable', 'boolean'],
         ]);
+        $withoutSell = $request->boolean('without_sell');
 
-        $successRefs = [];
         $skippedLines = [];
         $notFoundRefs = [];
-
+        $orders = [];
         foreach ($validated['rows'] as $row) {
             $channel = strtolower(trim((string) $row['channel']));
             $orderRef = trim((string) $row['order_ref']);
@@ -1058,10 +1068,8 @@ class OmnichannelOrdersController extends Controller
                 continue;
             }
 
-            $storageChannel = $this->resolveStorageChannel($channel);
-
             $order = MarketplaceChannelOrder::query()
-                ->where('channel', $storageChannel)
+                ->where('channel', $this->resolveStorageChannel($channel))
                 ->where('order_ref', $orderRef)
                 ->first();
 
@@ -1071,37 +1079,81 @@ class OmnichannelOrdersController extends Controller
                 continue;
             }
 
+            $orders[] = $order;
+        }
+
+        // An order Aria still waits for costs a marketplace call, so those come last and stop in time.
+        [$slow, $fast] = collect($orders)->partition(
+            fn (MarketplaceChannelOrder $order): bool => $markFinishedService->asksMarketplace($order),
+        );
+        $deadline = microtime(true) + self::MARK_FINISHED_MARKETPLACE_SECONDS;
+
+        $successRefs = [];
+        $cancelledRefs = [];
+        $withoutSellRefs = [];
+        $stillOpenLines = [];
+        $noAnswerRefs = [];
+        $notReachedRefs = [];
+        foreach ($fast->values()->concat($slow) as $position => $order) {
+            $orderRef = (string) $order->order_ref;
+            if ($position >= $fast->count() && microtime(true) > $deadline) {
+                $notReachedRefs[] = $orderRef;
+
+                continue;
+            }
+
             try {
-                $markFinishedService->markFinished(
+                $result = $markFinishedService->markFinished(
                     $request->user(),
                     $order,
                     $validated['note'] ?? null,
+                    $withoutSell,
                 );
-                $successRefs[] = $orderRef;
+                if ($result === OmnichannelMarkOrderFinishedService::RESULT_CANCELLED) {
+                    $cancelledRefs[] = $orderRef;
+                } else {
+                    $successRefs[] = $orderRef;
+                }
+            } catch (OmnichannelFinishWithoutSellException) {
+                $withoutSellRefs[] = $orderRef;
+            } catch (OmnichannelFinishStillOpenException $e) {
+                if ($e->marketplaceStatus === null) {
+                    $noAnswerRefs[] = $orderRef;
+                } else {
+                    $stillOpenLines[] = "{$orderRef} ({$e->marketplaceStatus})";
+                }
             } catch (\InvalidArgumentException $e) {
                 $skippedLines[] = "{$orderRef}: {$e->getMessage()}";
             }
         }
 
-        if ($successRefs === [] && $skippedLines === [] && $notFoundRefs === []) {
+        if ($orders === [] && $skippedLines === [] && $notFoundRefs === []) {
             return redirect()->back()->with('error', 'Tidak ada baris order yang valid dipilih.');
         }
 
+        $success = array_filter([
+            $successRefs === [] ? null : count($successRefs).' order ditandai selesai: '.implode(', ', $successRefs),
+            $cancelledRefs === [] ? null : count($cancelledRefs).' order ternyata sudah batal di marketplace (error hilang, stok yang dipesan dikembalikan): '
+                .implode(', ', $cancelledRefs),
+        ]);
         $response = redirect()->back();
-
-        if ($successRefs !== []) {
-            $response->with(
-                'success',
-                count($successRefs).' order ditandai selesai: '.implode(', ', $successRefs),
-            );
+        if ($success !== []) {
+            $response->with('success', implode(' · ', $success));
         }
 
-        if ($skippedLines !== []) {
-            $response->with('warning', implode(' · ', $skippedLines));
-        }
-
-        if ($notFoundRefs !== []) {
-            $response->with('warning', 'Tidak ditemukan: '.implode(', ', $notFoundRefs));
+        foreach (array_filter([
+            $withoutSellRefs === [] ? null : count($withoutSellRefs).' order belum ditutup karena belum ada SELL di Aria: '
+                .implode(', ', $withoutSellRefs).'. '.OmnichannelFinishWithoutSellException::WHAT_TO_DO,
+            $stillOpenLines === [] ? null : count($stillOpenLines).' order belum ditutup karena masih aktif di marketplace: '
+                .implode(', ', $stillOpenLines).'. Selesaikan errornya supaya order bisa dikirim.',
+            $noAnswerRefs === [] ? null : count($noAnswerRefs).' order belum ditutup karena marketplace tidak menjawab: '
+                .implode(', ', $noAnswerRefs).'. Coba lagi beberapa menit lagi.',
+            $notReachedRefs === [] ? null : count($notReachedRefs).' order belum sempat dicek ke marketplace: '
+                .implode(', ', $notReachedRefs).'. Klik Tandai selesai lagi untuk sisanya.',
+            $skippedLines === [] ? null : implode(' · ', $skippedLines),
+            $notFoundRefs === [] ? null : 'Tidak ditemukan: '.implode(', ', $notFoundRefs),
+        ]) as $warning) {
+            $this->addWarningFlash($warning);
         }
 
         return $response;
@@ -1241,10 +1293,9 @@ class OmnichannelOrdersController extends Controller
                 ->with('error', 'Order tidak ditemukan.');
         }
 
-        $pageRefresh->refreshOne($order);
+        [$flash, $message] = $pageRefresh->refreshOneForUser($order);
 
-        return $this->redirectToOrderShow($urlChannel, $orderRef)
-            ->with('success', 'Detail order diperbarui dari API marketplace.');
+        return $this->redirectToOrderShow($urlChannel, $orderRef)->with($flash, $message);
     }
 
     /**

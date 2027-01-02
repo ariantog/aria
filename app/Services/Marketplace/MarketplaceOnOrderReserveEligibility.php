@@ -24,7 +24,7 @@ class MarketplaceOnOrderReserveEligibility
      */
     public function shouldReserve(MarketplaceChannelOrder $order, ?array $webhookOrDetailPayload = null): bool
     {
-        if ($this->orderAlreadyPosted($order)) {
+        if ($this->orderAlreadyPosted($order) || $this->opsBucket->orderOpsManuallyFinished($order)) {
             return false;
         }
 

@@ -92,6 +92,36 @@ class OmnichannelOrdersPageRefreshService
     }
 
     /**
+     * "Ambil data terbaru" on one order, with a message that says what it changed. "Diperbarui" alone looked
+     * like nothing happened (ari, 2027-01-02), also when the marketplace had not answered.
+     *
+     * @return array{0: 'success'|'error', 1: string} flash key and text
+     */
+    public function refreshOneForUser(MarketplaceChannelOrder $order): array
+    {
+        $before = strtoupper(trim((string) $order->order_status));
+        $hadError = filled($order->error_status ?? null);
+
+        $this->refreshOne($order);
+
+        $order = $order->fresh() ?? $order;
+        if (filled($order->detail_enrich_error ?? null)) {
+            return ['error', 'Marketplace tidak memberi data order ini, jadi tidak ada yang berubah: '.$order->detail_enrich_error];
+        }
+
+        $after = strtoupper(trim((string) $order->order_status));
+        $message = 'Detail order diperbarui dari API marketplace. '
+            .($after === $before ? "Status tetap {$after}." : "Status berubah: {$before} → {$after}.");
+        if ($hadError) {
+            $message .= blank($order->error_status ?? null)
+                ? ' Error sudah hilang.'
+                : ' Masih di tab Error: '.(MarketplaceChannelOrderWorkflowStatus::errorLabel((string) $order->error_status) ?? $order->error_status).'.';
+        }
+
+        return ['success', $message];
+    }
+
+    /**
      * After shadow/API writes: sync live status, recompute ops flags (no enrich queue — avoids sync-queue recursion).
      */
     public function finishRefreshPipeline(MarketplaceChannelOrder $order): void

@@ -14,12 +14,14 @@ document.addEventListener('alpine:init', () => {
         awbMarkingReady: false,
         awbClearingReadyToShip: false,
         markingOrderFinished: false,
+        finishWithoutSell: false,
         awbRequestSafetyTimer: null,
         selected: {},
         init() {
             this.resetAwbToolbarBusy();
             window.addEventListener('pageshow', () => {
                 this.resetAwbToolbarBusy();
+                this.finishWithoutSell = false;
             });
         },
         resetAwbToolbarBusy() {
@@ -40,7 +42,7 @@ document.addEventListener('alpine:init', () => {
             return !!row.courier_handoff_eligible;
         },
         rowBulkSelectable(row) {
-            return this.rowAwbSelectable(row) || this.rowCourierHandoffEligible(row);
+            return this.rowAwbSelectable(row) || this.rowCourierHandoffEligible(row) || this.rowMarkFinishedEligible(row);
         },
         rowAwbDownloadable(row) {
             if (!row || !row.awb_ready) {
@@ -63,6 +65,9 @@ document.addEventListener('alpine:init', () => {
             if (this.rowCourierHandoffEligible(row)) {
                 return 'AWB sudah dicetak — masih bisa tandai diserahkan kurir';
             }
+            if (this.rowMarkFinishedEligible(row)) {
+                return 'AWB sudah dicetak — masih bisa tandai selesai';
+            }
 
             return 'AWB sudah dicetak — hubungi admin untuk cetak ulang';
         },
@@ -74,6 +79,10 @@ document.addEventListener('alpine:init', () => {
         },
         rowMarkFinishedEligible(row) {
             return this.canMarkFinished && row.mark_finished_eligible && !row.ops_manually_finished;
+        },
+        finishWithoutSellCount() {
+            return Object.values(this.selected)
+                .filter((row) => this.rowMarkFinishedEligible(row) && row.finish_mode === 'without_sell').length;
         },
         rowKey(channel, orderRef) {
             return channel + ':' + orderRef;
@@ -305,20 +314,66 @@ document.addEventListener('alpine:init', () => {
                 return;
             }
             const rows = Object.values(this.selected);
-            const notEligible = rows.filter((row) => !this.rowMarkFinishedEligible(row));
-            if (notEligible.length > 0) {
-                const ok = confirm(
-                    notEligible.length + ' order tidak memenuhi syarat tandai selesai — akan dilewati. Lanjut?',
+            const eligible = rows.filter((row) => this.rowMarkFinishedEligible(row));
+            const withoutSell = this.finishWithoutSellCount();
+            const toCheck = eligible.filter((row) => row.finish_mode === 'check').length;
+            const closing = eligible.length - toCheck - (this.finishWithoutSell ? 0 : withoutSell);
+            if (closing + toCheck === 0) {
+                alert(
+                    withoutSell > 0
+                        ? 'Order terpilih belum punya SELL. Klik Sudah diserahkan kurir kalau barangnya sudah keluar, atau centang "Tutup tanpa SELL".'
+                        : 'Order terpilih tidak memenuhi syarat tandai selesai.',
                 );
-                if (!ok) {
-                    return;
-                }
+                return;
             }
-            if (!confirm('Tandai terpilih selesai tanpa posting retur dan keluarkan dari antrian aktif?')) {
+            const lines = ['Tandai ' + (closing + toCheck) + ' order selesai? Tidak ada SELL / retur yang diposting.'];
+            if (this.finishWithoutSell && withoutSell > 0) {
+                lines.push(withoutSell + ' order ditutup TANPA SELL: penjualannya tidak akan tercatat otomatis.');
+            }
+            if (toCheck > 0) {
+                lines.push(toCheck + ' order belum dikirim: dicek dulu ke marketplace, hanya hilang kalau sudah batal.');
+            }
+            const skipped = rows.length - closing - toCheck;
+            if (skipped > 0) {
+                lines.push(skipped + ' order lain dilewati (belum punya SELL atau tidak memenuhi syarat).');
+            }
+            if (!confirm(lines.join('\n\n'))) {
                 return;
             }
             this.markingOrderFinished = true;
             form.submit();
+        },
+        finishOneOrder(channel, orderRef) {
+            const row = this.rowFromPage(channel, orderRef);
+            const form = this.$refs.markOrderFinishedForm;
+            if (!row || !form || !this.rowMarkFinishedEligible(row)) {
+                return;
+            }
+            const withoutSell = row.finish_mode === 'without_sell';
+            let question = 'Tandai order ' + orderRef + ' selesai? Tidak ada SELL / retur yang diposting.';
+            if (withoutSell) {
+                question = 'Order ' + orderRef + ' belum punya SELL. Kalau barangnya sudah keluar, klik Batal lalu pakai tombol Sudah diserahkan kurir supaya SELL diposting otomatis.'
+                    + '\n\nTetap tutup TANPA SELL? Penjualannya tidak akan tercatat otomatis.';
+            } else if (row.finish_mode === 'check') {
+                question = 'Order ' + orderRef + ' belum dikirim. Aria cek dulu ke marketplace: kalau sudah batal, error hilang dan stoknya kembali; kalau masih aktif, order tidak ditutup. Lanjut?';
+            }
+            if (!confirm(question)) {
+                return;
+            }
+            this.selected = { [this.selectionKey(row)]: row };
+            this.finishWithoutSell = false;
+            this.appendAwbRowsToForm(form);
+            if (withoutSell) {
+                const input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = 'without_sell';
+                input.value = '1';
+                input.setAttribute('data-awb-dynamic', '1');
+                form.appendChild(input);
+            }
+            this.markingOrderFinished = true;
+            // After the next paint, so that a ticked "Tutup tanpa SELL" of the toolbar is not sent along.
+            this.$nextTick(() => form.submit());
         },
         async toggleDetail(channel, orderRef, url) {
             const key = this.rowKey(channel, orderRef);

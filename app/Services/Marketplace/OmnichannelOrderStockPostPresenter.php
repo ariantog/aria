@@ -40,8 +40,10 @@ class OmnichannelOrderStockPostPresenter
      *     listing_buffer: int,
      *     order_fix_actions: list<array{id: string, label: string, url: string, style: string, description?: string}>,
      *     can_mark_finished: bool,
+     *     finish_mode: string|null,
      *     mark_finished_url: ?string,
      *     ops_manually_finished_at: ?string,
+     *     ops_manually_finished_note: ?string,
      *     reconcile_ready: bool,
      *     can_on_order_ops: bool,
      *     tools_on_order_url: ?string,
@@ -61,8 +63,10 @@ class OmnichannelOrderStockPostPresenter
             'listing_buffer' => 0,
             'order_fix_actions' => [],
             'can_mark_finished' => false,
+            'finish_mode' => null,
             'mark_finished_url' => null,
             'ops_manually_finished_at' => null,
+            'ops_manually_finished_note' => null,
             'reconcile_ready' => false,
             'can_on_order_ops' => false,
             'tools_on_order_url' => null,
@@ -121,6 +125,7 @@ class OmnichannelOrderStockPostPresenter
         }
 
         $urlChannel = $urlChannelLower;
+        $canMarkFinished = $this->markFinishedService->canMarkFinished($order);
         $opsFinishedAt = $order->ops_manually_finished_at;
         $opsFinishedAtIso = $opsFinishedAt !== null ? $opsFinishedAt->toIso8601String() : null;
 
@@ -136,12 +141,16 @@ class OmnichannelOrderStockPostPresenter
             'lines' => $lines,
             'listing_buffer' => $listingBuffer,
             'order_fix_actions' => $this->fixActions->forOrder($order, $blockReason, $lines, $viewer),
-            'can_mark_finished' => $this->markFinishedService->canMarkFinished($order),
+            'can_mark_finished' => $canMarkFinished,
+            'finish_mode' => $canMarkFinished ? $this->markFinishedService->finishMode($order) : null,
             'mark_finished_url' => route('omnichannel.orders.mark-finished', [
                 'channel' => $urlChannel,
                 'orderRef' => (string) $order->order_ref,
             ]),
             'ops_manually_finished_at' => $opsFinishedAtIso,
+            'ops_manually_finished_note' => filled($order->ops_manually_finished_note ?? null)
+                ? (string) $order->ops_manually_finished_note
+                : null,
             'reconcile_ready' => $reconcileReady,
             'can_on_order_ops' => $canOnOrderOps,
             'tools_on_order_url' => Omnichannel::userCanTools($viewer)

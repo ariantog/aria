@@ -15,7 +15,9 @@ use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus as Status;
 use App\Services\Marketplace\MarketplaceOrderErrorSweep;
 use App\Services\Marketplace\OmnichannelAwbScanService;
 use App\Services\Marketplace\OmnichannelMarkOrderFinishedService;
+use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
+use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use App\Services\PermissionGenerator;
 
 /**
@@ -143,7 +145,7 @@ it('takes an order out of the tab once its problem is solved', function () {
     expect(tabRefs('error'))->toBe(['HANDOFF', 'OLD']);
 
     app(OmnichannelMarkOrderFinishedService::class)
-        ->markFinished($this->user, MarketplaceChannelOrder::query()->where('order_ref', 'OLD')->sole());
+        ->markFinished($this->user, MarketplaceChannelOrder::query()->where('order_ref', 'OLD')->sole(), withoutSell: true);
     expect(tabRefs('error'))->toBe(['HANDOFF']);
 
     // Handed over: now it is the cron's turn, and after the cron it is sold.
@@ -153,6 +155,100 @@ it('takes an order out of the tab once its problem is solved', function () {
     $this->artisan('omnichannel:post-shipped-orders')->assertSuccessful();
     expect((int) MarketplaceChannelOrder::query()->where('order_ref', 'HANDOFF')->value('posted_transaction_id'))->toBeGreaterThan(0)
         ->and(tabRefs('error'))->toBe([]);
+});
+
+/** @param list<string> $refs */
+function bulkFinish(array $refs, array $extra = []): \Illuminate\Testing\TestResponse
+{
+    return test()->actingAs(test()->user)->post(route('omnichannel.orders.bulk-mark-finished'), array_merge([
+        'rows' => array_map(fn (string $ref): array => ['channel' => 'shopee', 'order_ref' => $ref], $refs),
+    ], $extra))->assertRedirect();
+}
+
+it('closes an order without a sale only when somebody says so, and moves no stock', function () {
+    tabOrder('GONE', 'SHIPPED');
+    tabOrder('DONE', 'COMPLETED');
+    MarketplaceOnOrderReservation::query()->create([
+        'channel' => 'shopee', 'order_ref' => 'GONE', 'warehouse_id' => $this->warehouse->id, 'item_id' => $this->item->id, 'qty' => 1,
+    ]);
+    $stock = fn (): array => WarehouseItem::query()->where('item_id', $this->item->id)->sole()->only(['quantity', 'on_order']);
+    $before = $stock();
+
+    // One unwarned click used to hide every missing sale on the page.
+    bulkFinish(['GONE', 'DONE'])->assertSessionMissing('success');
+    expect(session('warning'))->toContain('2 order belum ditutup karena belum ada SELL di Aria: GONE, DONE')
+        ->toContain('Sudah diserahkan kurir')
+        ->and(tabRefs('error'))->toBe(['DONE', 'GONE']);
+
+    bulkFinish(['GONE', 'DONE'], ['without_sell' => '1', 'note' => 'Barang sampel'])->assertSessionHas('success');
+    $closed = MarketplaceChannelOrder::query()->where('order_ref', 'GONE')->sole();
+    expect(tabRefs('error'))->toBe([])
+        ->and(errorPillCount())->toBe(0)
+        ->and($closed->ops_manually_finished_by)->toBe($this->user->id)
+        ->and($closed->ops_manually_finished_note)->toBe('Ditutup tanpa SELL. Barang sampel')
+        ->and($stock())->toEqual($before)
+        ->and(MarketplaceOnOrderReservation::query()->where('order_ref', 'GONE')->count())->toBe(1);
+
+    // Closed by mistake: the sale can still be posted from the order page.
+    app(OmnichannelReadyToShipClearService::class)->clear($this->user, $closed);
+    expect(app(OmnichannelPostSellEligibility::class)->canOfferManualPost($closed->fresh()))->toBeTrue()
+        ->and(app(OmnichannelShippedOrderPoster::class)->postOrder($closed->fresh())['posted'])->toBeTrue();
+});
+
+it('closes an order that has a sale without a question, next to one that has none', function () {
+    $sold = tabOrder('SOLD', 'SHIPPED');
+    Transaction::factory()->create(['type' => Transaction::TYPE_SELL, 'invoice' => $sold->expected_sell_invoice]);
+    tabOrder('UNSOLD', 'SHIPPED');
+    // A stored error that nobody refreshed since the sale was typed in.
+    MarketplaceChannelOrder::query()->whereKey($sold->id)->update(['error_status' => Status::ERROR_NOT_SCANNED]);
+
+    $rows = collect($this->actingAs($this->user)
+        ->get(route('omnichannel.orders.index', ['ops_bucket' => 'error']))
+        ->assertOk()
+        ->assertSee('Tutup tanpa SELL.')
+        ->viewData('rows')->items())->keyBy('order_ref');
+    $service = app(OmnichannelMarkOrderFinishedService::class);
+    expect($service->canMarkFinished($rows['SOLD']))->toBeTrue()
+        ->and($service->hasSell($rows['SOLD']))->toBeTrue()
+        ->and($service->canMarkFinished($rows['UNSOLD']))->toBeTrue()
+        ->and($service->hasSell($rows['UNSOLD']))->toBeFalse();
+
+    bulkFinish(['SOLD', 'UNSOLD'])->assertSessionHas('success', '1 order ditandai selesai: SOLD');
+    expect(session('warning'))->toContain('UNSOLD')->not->toContain('SOLD, UNSOLD')
+        ->and(tabRefs('error'))->toBe(['UNSOLD'])
+        ->and($sold->fresh()->ops_manually_finished_note)->toBeNull();
+});
+
+it('offers Tandai selesai on every row of the tab, and only there asks about a missing sale', function () {
+    tabOrder('LEFT', 'SHIPPED');
+    $waiting = tabOrder('WAITING', 'READY_TO_SHIP');
+    tabOrder('NOT-LISTED', 'READY_TO_SHIP');
+    MarketplaceChannelOrder::query()->whereKey($waiting->id)->update(['error_status' => Status::ERROR_AWB_FAILED]);
+
+    $html = $this->actingAs($this->user)->get(route('omnichannel.orders.index', ['ops_bucket' => 'error']))->assertOk()->getContent();
+    $service = app(OmnichannelMarkOrderFinishedService::class);
+    $mode = fn (string $ref): string => $service->finishMode(MarketplaceChannelOrder::query()->where('order_ref', $ref)->sole());
+    expect(preg_match_all('/data-testid="omnichannel-order-finish-\d+"/', $html))->toBe(2)
+        ->and($mode('LEFT'))->toBe(OmnichannelMarkOrderFinishedService::MODE_WITHOUT_SELL)
+        ->and($mode('WAITING'))->toBe(OmnichannelMarkOrderFinishedService::MODE_CHECK)
+        ->and($service->canMarkFinished(MarketplaceChannelOrder::query()->where('order_ref', 'NOT-LISTED')->sole()))->toBeFalse();
+});
+
+it('asks for the same confirmation on the order page and shows the note afterwards', function () {
+    tabOrder('PAGE', 'SHIPPED');
+    $show = route('omnichannel.orders.show', ['channel' => 'shopee', 'orderRef' => 'PAGE']);
+    $finish = route('omnichannel.orders.mark-finished', ['channel' => 'shopee', 'orderRef' => 'PAGE']);
+
+    $this->actingAs($this->user)->get($show)->assertOk()
+        ->assertSee('data-testid="omnichannel-order-finish-without-sell-warning"', false)
+        ->assertSee('data-testid="omnichannel-order-clear-ready-to-ship"', false);
+
+    $this->post($finish)->assertSessionHas('error');
+    expect(tabRefs('error'))->toBe(['PAGE']);
+
+    $this->post($finish, ['without_sell' => '1'])->assertSessionHas('success');
+    expect(tabRefs('error'))->toBe([]);
+    $this->get($show)->assertOk()->assertSee('Ditutup tanpa SELL.');
 });
 
 it('catches stock that arrives without anybody saving the order, and gives no error to an order that turns 30 days old', function () {

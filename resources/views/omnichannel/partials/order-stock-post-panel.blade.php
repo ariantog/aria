@@ -254,14 +254,32 @@ $canMarkFinished = $canMarkFinished ?? false;
        data-testid="omnichannel-order-ops-manually-finished-badge">
         <span class="font-medium">Ditandai selesai</span> oleh ops
         <span class="text-green-800">({{ $stockPost['ops_manually_finished_at'] }})</span>
+        @if(!empty($stockPost['ops_manually_finished_note']))
+        <span data-testid="omnichannel-order-ops-manually-finished-note">{{ $stockPost['ops_manually_finished_note'] }}</span>
+        @endif
     </p>
     @elseif($canMarkFinished && !empty($stockPost['can_mark_finished']) && !empty($stockPost['mark_finished_url']))
     <div class="mt-3 border-t border-gray-100 pt-3 dark:border-gray-700"
          data-testid="omnichannel-order-mark-finished-actions">
         <form method="POST"
               action="{{ $stockPost['mark_finished_url'] }}"
-              onsubmit="return confirm('Tandai order ini selesai? Ini menutup antrian error native post tanpa posting retur.')">
+              onsubmit="return confirm('{{ ($stockPost['finish_mode'] ?? null) === 'without_sell' ? 'Tutup order ini TANPA SELL? Penjualannya tidak akan tercatat otomatis.' : 'Tandai order ini selesai? Tidak ada SELL / retur yang diposting.' }}')">
             @csrf
+            @if(($stockPost['finish_mode'] ?? null) === 'check')
+            <p class="mb-2 max-w-md text-[11px] text-gray-600" data-testid="omnichannel-order-finish-check-hint">Order ini belum dikirim. Aria cek dulu ke marketplace: kalau sudah batal, error hilang dan stoknya kembali; kalau masih aktif, order tidak ditutup.</p>
+            @endif
+            @if(($stockPost['finish_mode'] ?? null) === 'without_sell')
+            <div class="mb-2 max-w-md rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-950"
+                 data-testid="omnichannel-order-finish-without-sell-warning">
+                <p><strong>Order ini belum punya SELL.</strong> Kalau barangnya sudah keluar, jangan ditutup: klik <strong>Sudah diserahkan kurir</strong> supaya SELL diposting otomatis (order batal: <strong>Buat Transaksi Manual</strong>).</p>
+                <label class="mt-1 flex items-start gap-1.5">
+                    <input type="checkbox" name="without_sell" value="1" required
+                           class="mt-0.5 h-3.5 w-3.5 rounded border-gray-300"
+                           data-testid="omnichannel-order-finish-without-sell-checkbox">
+                    <span><strong>Tutup tanpa SELL.</strong> Penjualannya tidak akan tercatat otomatis, dan unitnya tetap di on order.</span>
+                </label>
+            </div>
+            @endif
             <label class="block text-[10px] text-gray-600" for="omnichannel-mark-finished-note">Catatan ops (opsional)</label>
             <input type="text"
                    name="note"

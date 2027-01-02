@@ -393,6 +393,30 @@ describe('unpaid order that went quiet (missed push)', function () {
         expect($recheck->recheck(40)['checked'])->toBe(1);
     });
 
+    it('also asks about an order that has been quiet for more than 30 days, after the recent ones and once a day', function () {
+        $order = unpaidOrder('QUIET');
+        $order->forceFill(['last_event_at' => now()->subDays(37)])->saveQuietly();
+        $recent = $order->replicate()->fill(['order_ref' => 'RECENT', 'last_event_at' => now()->subHours(30)]);
+        $recent->saveQuietly();
+        $remoteStatus = 'UNPAID';
+        unpaidFakeShopeeDetail($remoteStatus, 'QUIET');
+        $recheck = app(MarketplaceUnpaidOrderRecheck::class);
+
+        expect($recheck->recheck(1)['lines'][0])->toContain('RECENT')
+            ->and($recheck->recheck(1)['lines'][0])->toContain('QUIET');
+
+        $recent->delete();
+        $this->travel(3)->hours();
+        expect($recheck->recheck(40)['checked'])->toBe(0);
+
+        $this->travelBack();
+        Cache::flush();
+        $remoteStatus = 'CANCELLED';
+        expect($recheck->recheck(40)['cancelled'])->toBe(1)
+            ->and(unpaidStock())->toBe([10.0, 0.0, 0])
+            ->and(unpaidOrder('QUIET')->order_status)->toBe('CANCELLED');
+    });
+
     it('does not ask about an order that is still inside its payment time, or with --skip-unpaid', function () {
         Http::fake();
         unpaidOrder('QUIET')->forceFill(['last_event_at' => now()->subHours(3)])->saveQuietly();

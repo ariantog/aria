@@ -196,7 +196,7 @@ return [
      * Native marketplace RETURN posting (cancelled / buyer-return statuses; requires linked SELL).
      */
     /**
-     * Manual ops "Tandai selesai" on Current orders (no native RETURN post).
+     * Statuses "Tandai selesai" closes outside the Error tab (no native RETURN post).
      */
     'ops_manual_finish' => [
         'shopee_statuses' => ['TO_RETURN'],
