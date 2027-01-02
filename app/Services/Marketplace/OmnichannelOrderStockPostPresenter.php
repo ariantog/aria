@@ -77,8 +77,11 @@ class OmnichannelOrderStockPostPresenter
 
         $warehouseId = $this->flexiSellWarehouseResolver->resolveSellWarehouseId($order);
         $warehouseName = null;
+        $warehouseUrl = null;
         if ($warehouseId > 0) {
-            $warehouseName = Addrbook::query()->whereKey($warehouseId)->value('name');
+            $warehouse = Addrbook::query()->find($warehouseId);
+            $warehouseName = $warehouse?->name;
+            $warehouseUrl = $warehouse?->transactionsUrl();
         }
 
         $blockReason = $this->resolvePostSellBlockReason($order);
@@ -128,6 +131,7 @@ class OmnichannelOrderStockPostPresenter
             'warehouse' => [
                 'id' => $warehouseId,
                 'name' => $warehouseName !== null ? (string) $warehouseName : null,
+                'url' => $warehouseUrl,
             ],
             'lines' => $lines,
             'listing_buffer' => $listingBuffer,
@@ -311,10 +315,10 @@ class OmnichannelOrderStockPostPresenter
 
         $marketplaceSku = strtoupper(trim((string) ($rawLine['sku'] ?? '')));
         $itemCodeUrl = null;
-        if ($itemCode !== null && $itemCode !== '') {
-            $itemCodeUrl = $item !== null
-                ? $item->catalogIndexSearchUrl()
-                : Item::catalogIndexSearchUrlForCode($itemCode);
+        if ($item !== null) {
+            $itemCodeUrl = $item->showUrl();
+        } elseif ($itemCode !== null && $itemCode !== '') {
+            $itemCodeUrl = Item::catalogIndexSearchUrlForCode($itemCode);
         } elseif ($marketplaceSku !== '') {
             $itemCodeUrl = Item::catalogIndexSearchUrlForCode($marketplaceSku, null, true);
         }

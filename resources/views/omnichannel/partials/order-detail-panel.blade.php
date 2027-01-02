@@ -167,7 +167,11 @@ $apiDetail = $detail['api_detail'] ?? null;
             <div>
                 <dt class="text-gray-500">Aria gudang</dt>
                 <dd class="font-medium text-gray-900">
-                    @if(!empty($warehouse['aria_name']))
+                    @if(!empty($warehouse['aria_name']) && !empty($warehouse['aria_warehouse_url']))
+                    <a href="{{ $warehouse['aria_warehouse_url'] }}"
+                       class="text-blue-700 hover:underline"
+                       data-testid="omnichannel-order-warehouse-link">{{ $warehouse['aria_name'] }}</a>
+                    @elseif(!empty($warehouse['aria_name']))
                     {{ $warehouse['aria_name'] }}
                     @elseif(!empty($warehouse['unmapped']))
                     <span class="text-gray-500">Not mapped</span>
@@ -338,7 +342,15 @@ $apiDetail = $detail['api_detail'] ?? null;
             <tbody>
                 @foreach(array_slice($tiktokLines, 0, 50) as $line)
                 <tr class="border-b border-gray-50">
-                    <td class="py-1 pr-2 font-mono text-[11px]">{{ $line['sku'] ?? '—' }}</td>
+                    <td class="py-1 pr-2 font-mono text-[11px]">
+                        @if(!empty($line['item_url']))
+                        <a href="{{ $line['item_url'] }}"
+                           class="text-blue-700 hover:underline"
+                           data-testid="omnichannel-order-line-item-link">{{ $line['sku'] ?? '—' }}</a>
+                        @else
+                        {{ $line['sku'] ?? '—' }}
+                        @endif
+                    </td>
                     <td class="py-1 text-right font-mono text-[11px]">{{ $line['qty'] ?? '—' }}</td>
                 </tr>
                 @endforeach
@@ -370,8 +382,23 @@ $apiDetail = $detail['api_detail'] ?? null;
         @if(!empty($shadow['line_summary']) && is_array($shadow['line_summary']))
         <p class="mt-2 text-[10px] font-semibold uppercase text-gray-500">Line summary (Shopee)</p>
         <ul class="mt-1 list-inside list-disc text-gray-600">
-            @foreach(array_slice($shadow['line_summary'], 0, 8) as $line)
-            <li>{{ is_array($line) ? json_encode($line, JSON_UNESCAPED_UNICODE) : $line }}</li>
+            @foreach(array_slice(($shadow['line_summary']['lines'] ?? $shadow['line_summary']), 0, 8) as $line)
+            <li>
+                @if(is_array($line))
+                    @if(!empty($line['item_url']))
+                    <a href="{{ $line['item_url'] }}"
+                       class="font-mono text-blue-700 hover:underline"
+                       data-testid="omnichannel-order-line-item-link">{{ $line['sku'] ?? $line['item_code'] ?? '—' }}</a>
+                    @else
+                    <span class="font-mono">{{ $line['sku'] ?? $line['item_code'] ?? json_encode($line, JSON_UNESCAPED_UNICODE) }}</span>
+                    @endif
+                    @if(isset($line['qty']))
+                    <span class="text-gray-500"> × {{ $line['qty'] }}</span>
+                    @endif
+                @else
+                    {{ $line }}
+                @endif
+            </li>
             @endforeach
         </ul>
         @endif
