@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderMove;
 use App\Models\MarketplaceOnOrderReservation;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -75,7 +76,10 @@ class OmnichannelOnOrderStaleReservationRelease
                     'warehouse_id' => (int) $reservation->warehouse_id,
                     'item_id' => (int) $reservation->item_id,
                 ];
-                $reservation->delete();
+                MarketplaceOnOrderMoveHistory::within(
+                    MarketplaceOnOrderMove::REASON_FINISHED,
+                    fn () => $reservation->delete(),
+                );
                 $rowsDeleted++;
             }
 

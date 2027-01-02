@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderMove;
 use App\Models\MarketplaceOnOrderReservation;
 
 /**
@@ -62,7 +63,10 @@ class MarketplaceOnOrderReservationWarehouseMove
         }
 
         $fromWarehouseId = (int) $elsewhere->warehouse_id;
-        $elsewhere->update(['warehouse_id' => $warehouseId]);
+        MarketplaceOnOrderMoveHistory::within(
+            MarketplaceOnOrderMove::REASON_WAREHOUSE_CHANGED,
+            fn () => $elsewhere->update(['warehouse_id' => $warehouseId]),
+        );
 
         return [
             ['warehouse_id' => $fromWarehouseId, 'item_id' => $itemId],

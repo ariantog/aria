@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderMove;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Services\WarehouseOnOrderService;
 use Illuminate\Support\Facades\DB;
@@ -59,7 +60,10 @@ class MarketplaceOnOrderCompletedRelease
                     'item_id' => (int) $reservation->item_id,
                 ];
                 if ($delete) {
-                    $reservation->delete();
+                    MarketplaceOnOrderMoveHistory::within(
+                        MarketplaceOnOrderMove::REASON_FINISHED,
+                        fn () => $reservation->delete(),
+                    );
                 }
             }
 

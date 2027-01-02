@@ -224,6 +224,8 @@ class OmnichannelOnOrderQtyConversionService
                 'units_moved' => 0.0,
                 'problems' => [['type' => 'column_missing', 'detail' => 'qty_moved column missing — run php artisan migrate.']],
                 'notes' => [],
+                'history_ready' => false,
+                'history_lines_checked' => 0,
             ];
         }
 
@@ -331,12 +333,20 @@ class OmnichannelOnOrderQtyConversionService
             }
         }
 
+        // 4. The history agrees with the reservations (only once the history table is installed).
+        $history = app(MarketplaceOnOrderMoveHistory::class)->check($warehouseId, $itemId);
+        foreach ($history['problems'] as $problem) {
+            $problems[] = $problem;
+        }
+
         return [
             'ok' => $problems === [],
             'rows_checked' => $rowsChecked,
             'units_moved' => round($unitsMoved, 2),
             'problems' => $problems,
             'notes' => $notes,
+            'history_ready' => $history['ready'],
+            'history_lines_checked' => $history['lines_checked'],
         ];
     }
 

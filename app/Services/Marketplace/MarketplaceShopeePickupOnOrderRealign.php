@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderMove;
 use App\Models\MarketplaceOnOrderReservation;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -161,7 +162,7 @@ class MarketplaceShopeePickupOnOrderRealign
 
         $movedItemIds = [];
 
-        DB::transaction(function () use ($stale, $fromWarehouseId, $toWarehouseId, $orderRef, &$movedItemIds): void {
+        $realign = function () use ($stale, $fromWarehouseId, $toWarehouseId, $orderRef, &$movedItemIds): void {
             foreach ($stale as $reservation) {
                 $qty = (float) $reservation->qty;
                 $itemId = (int) $reservation->item_id;
@@ -200,7 +201,12 @@ class MarketplaceShopeePickupOnOrderRealign
                     $this->ledgerSync->syncPair($toWarehouseId, (int) $itemId);
                 }
             }
-        });
+        };
+
+        MarketplaceOnOrderMoveHistory::within(
+            MarketplaceOnOrderMove::REASON_WAREHOUSE_CHANGED,
+            fn () => DB::transaction($realign),
+        );
 
         return array_values(array_unique(array_map('intval', $movedItemIds)));
     }

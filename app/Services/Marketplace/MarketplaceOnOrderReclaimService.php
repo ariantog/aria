@@ -5,6 +5,7 @@ namespace App\Services\Marketplace;
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderMove;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceWebhookEvent;
 use App\Models\OmnichannelSetting;
@@ -234,13 +235,16 @@ class MarketplaceOnOrderReclaimService
 
             $taken = 0.0;
             foreach ($planned['lines'] as $line) {
-                $reservation = MarketplaceOnOrderReservation::query()->create([
-                    'channel' => strtolower((string) $order->channel),
-                    'order_ref' => (string) $order->order_ref,
-                    'warehouse_id' => (int) $order->aria_warehouse_id,
-                    'item_id' => $line['item_id'],
-                    'qty' => $line['qty'],
-                ]);
+                $reservation = MarketplaceOnOrderMoveHistory::within(
+                    MarketplaceOnOrderMove::REASON_CORRECTION,
+                    fn () => MarketplaceOnOrderReservation::query()->create([
+                        'channel' => strtolower((string) $order->channel),
+                        'order_ref' => (string) $order->order_ref,
+                        'warehouse_id' => (int) $order->aria_warehouse_id,
+                        'item_id' => $line['item_id'],
+                        'qty' => $line['qty'],
+                    ]),
+                );
                 $taken += (float) $reservation->fresh()->qty_moved;
                 $this->ledgerSync->syncPair((int) $order->aria_warehouse_id, $line['item_id']);
             }
