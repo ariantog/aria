@@ -67,9 +67,9 @@ class OmnichannelReturnCancelledBeforePickupCommand extends Command
                         $result = $execute ? $beforePickup->afterCancel($order) : null;
                         $failed += $result !== null && ! $result['posted'] ? 1 : 0;
                         $status = match (true) {
-                            $result === null => 'SELL #'.$sell->id.': RETURN akan diposting',
+                            $result === null => 'SELL #'.$sell->id.': RETURN akan diposting, kecuali marketplace mencatat kurir sudah mengambil paket',
                             $result['posted'] => 'RETURN diposting',
-                            default => 'Gagal: '.$result['error'],
+                            default => 'Tidak diposting: '.$result['error'],
                         };
                         $lines = TransactionDetail::query()->where('transaction_id', $sell->id)->get(['item_id', 'quantity as qty']);
                     } else {

@@ -4,8 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceWebhookEvent;
-use App\Services\Shopee\ShopeeAdminOpenApiService;
-use App\Services\TikTokShop\TikTokShopOpenApiService;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -24,12 +23,12 @@ class OmnichannelBuyerCancelMarketplaceReconcile
         private MarketplaceChannelOrderBuyerCancelEvaluator $buyerCancelEvaluator,
         private MarketplaceChannelOrderWorkflowResolver $workflowResolver,
         private OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
-        private ShopeeAdminOpenApiService $shopeeAdmin,
-        private TikTokShopOpenApiService $tikTokShop,
+        private MarketplaceRemoteOrderReader $remoteOrderReader,
         private MarketplaceOnOrderCancelRelease $onOrderCancelRelease,
         private MarketplaceWebhookStatusPresenter $statusPresenter,
         private ShopeeFlexiStagingMoveBack $flexiMoveBack,
         private MarketplaceCancelBeforePickup $cancelBeforePickup,
+        private MarketplaceOrderShippedEvidence $shippedEvidence,
     ) {}
 
     public function qualifiesForReconcile(MarketplaceChannelOrder $order): bool
@@ -169,6 +168,11 @@ class OmnichannelBuyerCancelMarketplaceReconcile
             $this->storeTikTokBuyerCancelFlag($order, $remote['tiktok_order']);
         }
 
+        // A cancel that Aria has to ask for means that a push was lost, so the "shipped" push may be lost too.
+        if ($terminal && $remote['picked_up_at'] !== null) {
+            $this->shippedEvidence->rememberPickup($order, $remote['picked_up_at']);
+        }
+
         if ($remoteKey !== $statusBefore && ! in_array($remoteKey, $keepAriaStatusFor, true)) {
             $order->order_status = trim($remoteStatus);
             $order->saveQuietly();
@@ -186,7 +190,7 @@ class OmnichannelBuyerCancelMarketplaceReconcile
         if ($terminal) {
             $this->onOrderCancelRelease->releaseForOrder($channel, $orderRef, $statusBefore);
             $this->flexiMoveBack->afterCancel($fresh->fresh() ?? $fresh, $statusBefore);
-            $this->cancelBeforePickup->afterCancel($fresh->fresh() ?? $fresh, $statusBefore);
+            $this->cancelBeforePickup->afterCancel($fresh->fresh() ?? $fresh, $statusBefore, pickupChecked: true);
 
             Log::info('Omnichannel buyer cancel marketplace '.$logContext.' applied', [
                 'channel' => $channel,
@@ -225,7 +229,7 @@ class OmnichannelBuyerCancelMarketplaceReconcile
         }
 
         try {
-            $orderRow = $this->fetchRemoteOrder($order)['tiktok_order'];
+            $orderRow = $this->remoteOrderReader->read($order)['tiktok_order'];
         } catch (Throwable $e) {
             Log::warning('TikTok cancellation webhook: order detail not readable', [
                 'order_ref' => $orderRef,
@@ -356,12 +360,12 @@ class OmnichannelBuyerCancelMarketplaceReconcile
     /**
      * Marketplace unreachable: no status, so the order stays as it is and the next click or cron run tries again.
      *
-     * @return array{status: ?string, tiktok_order: ?array<string, mixed>}
+     * @return array{answered: bool, status: ?string, tiktok_order: ?array<string, mixed>, picked_up_at: ?CarbonImmutable}
      */
     private function tryFetchRemoteOrder(MarketplaceChannelOrder $order): array
     {
         try {
-            return $this->fetchRemoteOrder($order);
+            return $this->remoteOrderReader->read($order);
         } catch (Throwable $e) {
             Log::warning('Omnichannel buyer cancel marketplace status not readable', [
                 'channel' => $order->channel,
@@ -369,53 +373,7 @@ class OmnichannelBuyerCancelMarketplaceReconcile
                 'message' => $e->getMessage(),
             ]);
 
-            return ['status' => null, 'tiktok_order' => null];
+            return MarketplaceRemoteOrderReader::NO_ANSWER;
         }
-    }
-
-    /**
-     * @return array{status: ?string, tiktok_order: ?array<string, mixed>}
-     */
-    private function fetchRemoteOrder(MarketplaceChannelOrder $order): array
-    {
-        $channel = strtolower((string) $order->channel);
-        $orderRef = trim((string) $order->order_ref);
-        $none = ['status' => null, 'tiktok_order' => null];
-
-        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-            if (! $this->shopeeAdmin->isConfigured()) {
-                return $none;
-            }
-
-            $shopId = (int) ($order->shop_ref ?? 0) ?: null;
-            $payload = $this->shopeeAdmin->getOrderDetail($orderRef, $shopId, 'order_status');
-            $list = is_array($payload)
-                ? ($payload['response']['order_list'] ?? $payload['order_list'] ?? null)
-                : null;
-            $status = is_array($list) && isset($list[0]) && is_array($list[0])
-                ? ($list[0]['order_status'] ?? null)
-                : null;
-
-            return ['status' => is_string($status) && trim($status) !== '' ? trim($status) : null, 'tiktok_order' => null];
-        }
-
-        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            $detail = $this->tikTokShop->getOrderDetail(
-                $orderRef,
-                shopRef: $order->shop_ref,
-                ariaWarehouseId: (int) ($order->aria_warehouse_id ?? 0) ?: null,
-            );
-            $row = $detail !== null ? $this->tikTokShop->extractFirstOrder($detail) : null;
-            if (is_array($row)) {
-                $status = $row['status'] ?? null;
-
-                return [
-                    'status' => filled($status) ? trim((string) $status) : null,
-                    'tiktok_order' => $row,
-                ];
-            }
-        }
-
-        return $none;
     }
 }

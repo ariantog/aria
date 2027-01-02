@@ -140,6 +140,9 @@ class MarketplaceOrderStatusCheck
     {
         $bucket = $this->opsBucket->resolveOpsBucketCodeForOrder($order);
         $tab = $bucket === null ? '' : 'Ada di '.$this->opsBucket->cardTitle($bucket).'.';
+        if (($order->return_queue_status ?? null) === OmnichannelMarketplaceReturnWorkflow::STATUS_PENDING_VERIFICATION) {
+            $tab = trim($tab.' Menunggu di halaman Retur.');
+        }
         if (blank($order->error_status ?? null)) {
             return $tab;
         }

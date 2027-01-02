@@ -76,7 +76,7 @@ it('reconciles shopee in_cancel to cancelled and releases on_order when api retu
     $this->mock(ShopeeAdminOpenApiService::class, function ($mock) use ($orderRef): void {
         $mock->shouldReceive('isConfigured')->andReturn(true);
         $mock->shouldReceive('getOrderDetail')
-            ->with($orderRef, 76610113, 'order_status')
+            ->with($orderRef, 76610113, 'order_status,pickup_done_time')
             ->andReturn([
                 'response' => [
                     'order_list' => [
