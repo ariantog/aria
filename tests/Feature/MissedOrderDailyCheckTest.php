@@ -356,6 +356,10 @@ it('only lists the missing orders with --detect-only, and the page can bring one
 });
 
 it('reports a marketplace that does not answer, and Cron Manager does not start the daily task again', function () {
+    // A daily task is due again once the day changes. Fix the clock at noon, so that the one-minute step
+    // below cannot cross midnight (this test failed on a run that started at 23:59 WIB).
+    $this->travelTo(now()->setTime(12, 0));
+
     $this->api->searchFails = true;
 
     // By hand the failure shows in the exit code.
