@@ -164,3 +164,45 @@ it('keeps a row without a problem quiet: no Masalah column, no button, a plain S
         ->toContain('>Belum ada</span>')
         ->not->toContain('>Blocked<');
 });
+
+it('has the same columns in every tab, and only the Error tab swaps the two numbers for Masalah', function () {
+    $fresh = rowLayoutOrder('ROW-NUMBERS', 'PROCESSED', ['order_line_qty_total' => 3, 'order_payment_received' => 128750]);
+    $left = rowLayoutOrder('ROW-ERR', 'SHIPPED', ['order_line_qty_total' => 2, 'order_payment_received' => 99000]);
+    expect($left->error_status)->toBe(Status::ERROR_NOT_SCANNED);
+
+    $columns = function (string $html): array {
+        $head = substr($html, strpos($html, 'data-testid="omnichannel-orders-table"'));
+        preg_match_all('/<th[^>]*>(.*?)<\/th>/s', substr($head, 0, strpos($head, '</thead>')), $cells);
+
+        return array_values(array_filter(array_map(fn ($cell) => trim(preg_replace('/\s+/', ' ', strip_tags($cell))), $cells[1])));
+    };
+
+    // A page without any problem and a page with one: the same columns, in the same order.
+    $quiet = rowLayoutPage(['order_ref' => 'ROW-NUMBERS']);
+    $withProblem = rowLayoutPage(['order_ref' => 'ROW-ERR']);
+    expect($columns($quiet))
+        ->toBe(['Order', 'Status', 'Qty barang', 'Bayar pembeli', 'AWB / Kurir', 'SELL', 'Gudang', 'Langkah berikutnya'])
+        ->and($columns($withProblem))->toBe($columns($quiet))
+        ->and(rowLayoutHtml($quiet, $fresh))
+        ->toContain('data-testid="omnichannel-order-line-qty-'.$fresh->id.'"')
+        ->toContain('Rp 128,750')
+        // As a column, not also as a line under the order number.
+        ->not->toContain('3 barang');
+
+    // Outside the Error tab the problem is a chip under the status; the button still names the next step.
+    $row = rowLayoutHtml($withProblem, $left);
+    expect($row)
+        ->toContain('data-testid="omnichannel-order-error-chip-'.$left->id.'">Belum scan</span>')
+        ->not->toContain('omnichannel-order-error-message-'.$left->id)
+        ->toContain('data-testid="omnichannel-order-next-step-button-'.$left->id.'">Sudah diserahkan kurir</button>')
+        ->toContain('Rp 99,000');
+
+    $error = rowLayoutPage(['ops_bucket' => 'error']);
+    expect($columns($error))
+        ->toBe(['Order', 'Status', 'Masalah', 'AWB / Kurir', 'SELL', 'Gudang', 'Langkah berikutnya'])
+        ->and(rowLayoutHtml($error, $left))
+        ->toContain('data-testid="omnichannel-order-error-message-'.$left->id.'"')
+        // The two numbers stay on the row, under the order number.
+        ->toContain('2 barang')
+        ->toContain('Rp 99,000');
+});

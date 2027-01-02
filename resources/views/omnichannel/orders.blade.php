@@ -53,7 +53,6 @@ $buyerCancellationService = app(\App\Services\Marketplace\OmnichannelBuyerCancel
 $pageOrderRows = [];
 // Per row, what its own buttons may do: the same answers the toolbar buttons use, so nothing is asked twice.
 $rowActionFlags = [];
-$pageHasErrorRows = false;
 // Rows with their own "Tandai selesai" button: everything in the Error tab, and old orders in any other tab.
 $finishButtonRowIds = [];
 $statusStaleBefore = now()->subDays(7);
@@ -65,7 +64,6 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
             && (($isErrorTab && filled($orderRow->error_status ?? null)) || $markFinishedService->qualifiesForOldOrderFinish($orderRow))) {
             $finishButtonRowIds[(int) $orderRow->id] = true;
         }
-        $pageHasErrorRows = $pageHasErrorRows || filled($orderRow->error_status ?? null);
         $pageOrderRows[] = [
             'channel' => (string) $orderRow->channel,
             'order_ref' => (string) $orderRow->order_ref,
@@ -112,8 +110,12 @@ $showShopColumn = $showShopColumn ?? ($shopOptions->count() > 1 && blank($filter
 $showListQtyPaymentColumns = ! $isEventsView
     && Schema::hasColumn('marketplace_channel_orders', 'order_line_qty_total')
     && Schema::hasColumn('marketplace_channel_orders', 'order_payment_received');
-// Checkbox, Order, Status, AWB / Kurir, SELL, Gudang, Langkah berikutnya; plus Masalah and Shop when shown.
-$ordersTableColspan = 7 + ($pageHasErrorRows ? 1 : 0) + ($showShopColumn ? 1 : 0);
+// Every tab has the same columns (ari, 2027-01-02): checkbox, Order, Status, Qty barang, Bayar pembeli, AWB / Kurir,
+// SELL, Shop, Gudang, Langkah berikutnya. Only the Error tab differs: it swaps the two numbers for Masalah, because
+// there the explanation is what staff read, and keeps the numbers under the order number.
+$showProblemColumn = $isErrorTab;
+$showQtyPaymentColumns = $showListQtyPaymentColumns && ! $isErrorTab;
+$ordersTableColspan = 7 + ($showProblemColumn ? 1 : 0) + ($showQtyPaymentColumns ? 2 : 0) + ($showShopColumn ? 1 : 0);
 // Tab names an order can be in once it is past "Siap proses": when the marketplace is already there, the row says so.
 $laterStageTitles = [];
 foreach ([
@@ -642,8 +644,12 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                         </th>
                         <th class="{{ $th }} w-52">Order</th>
                         <th class="{{ $th }} w-36">Status</th>
-                        @if($pageHasErrorRows)
-                        <th class="{{ $th }} {{ $isErrorTab ? '' : 'w-36' }}">Masalah</th>
+                        @if($showProblemColumn)
+                        <th class="{{ $th }}">Masalah</th>
+                        @endif
+                        @if($showQtyPaymentColumns)
+                        <th class="{{ $th }} w-20 text-right" data-testid="omnichannel-orders-qty-header">Qty barang</th>
+                        <th class="{{ $th }} w-28 text-right" data-testid="omnichannel-orders-payment-header">Bayar pembeli</th>
                         @endif
                         <th class="{{ $th }} w-44">AWB @if($showShippingAgentColumn)<span data-testid="omnichannel-orders-kurir-header">/ Kurir</span>@endif</th>
                         <th class="{{ $th }} w-28">SELL</th>
@@ -791,7 +797,7 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                     <div class="text-[10px] leading-snug text-gray-500">
                                         {{ $channelLabel }}@if($row->marketplace_ordered_at) · <span title="Tanggal order di marketplace (bukan waktu webhook Aria)">{{ $row->marketplace_ordered_at->format('d/m/Y') }}</span>@endif
                                     </div>
-                                    @if($showListQtyPaymentColumns && (($row->order_line_qty_total ?? null) !== null || ($row->order_payment_received ?? null) !== null))
+                                    @if($showListQtyPaymentColumns && ! $showQtyPaymentColumns && (($row->order_line_qty_total ?? null) !== null || ($row->order_payment_received ?? null) !== null))
                                     <div class="text-[10px] leading-snug text-gray-600">
                                         @if(($row->order_line_qty_total ?? null) !== null)
                                         <span class="tabular-nums" title="Qty barang" data-testid="omnichannel-order-line-qty-{{ $row->id }}">{{ (int) $row->order_line_qty_total }} barang</span>
@@ -824,6 +830,14 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                  title="Langkah AWB di Siap proses"
                                  data-testid="omnichannel-order-ops-chip-{{ $row->id }}">{{ $rowSubStageLabel }}</div>
                             @endif
+                            @if(! $showProblemColumn && filled($row->error_status ?? null))
+                            {{-- Outside the Error tab the problem is a chip under the status; its text is behind the arrow. --}}
+                            <div>
+                                <span class="inline-flex rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950"
+                                      title="{{ $row->error_message ?? '' }}"
+                                      data-testid="omnichannel-order-error-chip-{{ $row->id }}">{{ MarketplaceChannelOrderWorkflowStatus::errorLabel((string) $row->error_status) }}</span>
+                            </div>
+                            @endif
                             @if($statusHeardAt !== null)
                             <div @class([
                                      'text-[10px] leading-snug',
@@ -836,17 +850,31 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             <div class="text-[10px] leading-snug text-gray-500" title="Update terakhir dari marketplace">per {{ $row->last_event_at->format('d/m/Y H:i') }}</div>
                             @endif
                         </td>
-                        @if($pageHasErrorRows)
+                        @if($showProblemColumn)
                         <td class="{{ $td }}">
                             @if(filled($row->error_status ?? null))
                             <span class="inline-flex rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950"
                                   title="{{ $row->error_message ?? '' }}"
                                   data-testid="omnichannel-order-error-chip-{{ $row->id }}">{{ MarketplaceChannelOrderWorkflowStatus::errorLabel((string) $row->error_status) }}</span>
-                            @if($isErrorTab && $rowErrorMessage !== '')
+                            @if($rowErrorMessage !== '')
                             <div class="mt-0.5 max-w-2xl line-clamp-2 text-[10px] leading-snug text-amber-900"
                                  title="{{ $rowErrorMessage }}"
                                  data-testid="omnichannel-order-error-message-{{ $row->id }}">{{ $rowErrorMessage }}</div>
                             @endif
+                            @endif
+                        </td>
+                        @endif
+                        @if($showQtyPaymentColumns)
+                        <td class="{{ $td }} text-right text-[11px] tabular-nums text-gray-800"
+                            data-testid="omnichannel-order-line-qty-{{ $row->id }}">
+                            {{ ($row->order_line_qty_total ?? null) !== null ? (int) $row->order_line_qty_total : '—' }}
+                        </td>
+                        <td class="{{ $td }} whitespace-nowrap text-right text-[11px] tabular-nums text-gray-800"
+                            data-testid="omnichannel-order-payment-received-{{ $row->id }}">
+                            @if(($row->order_payment_received ?? null) !== null)
+                            {{ format_table_currency((float) $row->order_payment_received, 'Rp ', 0) }}
+                            @else
+                            —
                             @endif
                         </td>
                         @endif
