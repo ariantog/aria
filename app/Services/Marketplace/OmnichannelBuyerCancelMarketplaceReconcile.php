@@ -155,19 +155,7 @@ class OmnichannelBuyerCancelMarketplaceReconcile
 
         $statusBefore = MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($order->order_status);
 
-        try {
-            $remote = $this->fetchRemoteOrder($order);
-        } catch (Throwable $e) {
-            // Marketplace unreachable: keep the order as it is, the next click or cron run tries again.
-            Log::warning('Omnichannel buyer cancel marketplace status not readable', [
-                'channel' => $channel,
-                'order_ref' => $orderRef,
-                'message' => $e->getMessage(),
-            ]);
-
-            return $unread;
-        }
-
+        $remote = $this->tryFetchRemoteOrder($order);
         $remoteStatus = $remote['status'];
         if ($remoteStatus === null || $remoteStatus === '') {
             return $unread;
@@ -185,6 +173,7 @@ class OmnichannelBuyerCancelMarketplaceReconcile
             $order->order_status = trim($remoteStatus);
             $order->saveQuietly();
         }
+        $this->rememberReadTime($order);
 
         $fresh = $order->fresh();
         if ($fresh === null) {
@@ -337,6 +326,51 @@ class OmnichannelBuyerCancelMarketplaceReconcile
         ]);
 
         return true;
+    }
+
+    /** The marketplace's own status of this order, null when it gives no answer. Saves nothing. */
+    public function readStatus(MarketplaceChannelOrder $order): ?string
+    {
+        $status = trim((string) $this->tryFetchRemoteOrder($order)['status']);
+
+        return $status === '' ? null : MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($status);
+    }
+
+    /**
+     * The orders page shows when the marketplace was last heard ({@see MarketplaceChannelOrder::lastHeardAt()}).
+     * An order whose detail was never loaded stays that way: an empty time is what makes the enrich job load it.
+     */
+    private function rememberReadTime(MarketplaceChannelOrder $order): void
+    {
+        if (! Schema::hasColumn('marketplace_channel_orders', 'detail_enriched_at')) {
+            return;
+        }
+
+        MarketplaceChannelOrder::query()
+            ->whereKey($order->id)
+            ->whereNotNull('detail_enriched_at')
+            ->toBase()
+            ->update(['detail_enriched_at' => now()]);
+    }
+
+    /**
+     * Marketplace unreachable: no status, so the order stays as it is and the next click or cron run tries again.
+     *
+     * @return array{status: ?string, tiktok_order: ?array<string, mixed>}
+     */
+    private function tryFetchRemoteOrder(MarketplaceChannelOrder $order): array
+    {
+        try {
+            return $this->fetchRemoteOrder($order);
+        } catch (Throwable $e) {
+            Log::warning('Omnichannel buyer cancel marketplace status not readable', [
+                'channel' => $order->channel,
+                'order_ref' => $order->order_ref,
+                'message' => $e->getMessage(),
+            ]);
+
+            return ['status' => null, 'tiktok_order' => null];
+        }
     }
 
     /**

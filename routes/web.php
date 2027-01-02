@@ -249,6 +249,8 @@ Route::middleware(['auth', 'verified', 'active', 'enforce.readonly'])->group(fun
         ->name('omnichannel.orders.mark-finished');
     Route::post('omnichannel/orders/mark-finished', [App\Http\Controllers\OmnichannelOrdersController::class, 'bulkMarkOrderFinished'])
         ->name('omnichannel.orders.bulk-mark-finished');
+    Route::post('omnichannel/orders/refresh-status', [App\Http\Controllers\OmnichannelOrdersController::class, 'refreshOrderStatuses'])
+        ->name('omnichannel.orders.refresh-status');
     Route::post('omnichannel/orders/refresh-data', [App\Http\Controllers\OmnichannelOrdersController::class, 'refreshPageData'])
         ->name('omnichannel.orders.refresh-data');
     Route::post('omnichannel/orders/missed-push/{gap}/ingest', [App\Http\Controllers\OmnichannelOrdersController::class, 'ingestMissedPush'])

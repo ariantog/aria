@@ -227,6 +227,43 @@ it('keeps the reservation of an order the marketplace still shows as waiting, an
         ->and(lpShelf($this->a))->toBe('10/0');
 });
 
+it('goes on asking about a paid order that went quiet long ago, once a day and after the recent ones', function () {
+    lpPush('LPOLD', 'READY_TO_SHIP');
+    $this->travel(35)->days();
+    lpPush('LPRECENT', 'READY_TO_SHIP');
+    $this->travel(25)->hours();
+
+    $this->remoteStatus = 'CANCELLED';
+    $this->artisan('app:reconcile-omnichannel-buyer-cancel --limit=1')->assertSuccessful();
+    expect(lpOrder('LPRECENT')->order_status)->toBe('CANCELLED')
+        ->and(lpOrder('LPOLD')->order_status)->toBe('READY_TO_SHIP');
+
+    $this->remoteStatus = 'READY_TO_SHIP';
+    $this->artisan('app:reconcile-omnichannel-buyer-cancel --limit=1')->assertSuccessful();
+    $this->remoteStatus = 'CANCELLED';
+    $this->travel(MarketplacePaidOrderRecheck::ASK_AGAIN_AFTER_HOURS + 1)->hours();
+    $this->artisan('app:reconcile-omnichannel-buyer-cancel --limit=1')->assertSuccessful();
+    expect(lpOrder('LPOLD')->order_status)->toBe('READY_TO_SHIP');
+
+    $this->travel(MarketplacePaidOrderRecheck::ASK_AGAIN_AFTER_HOURS_WHEN_OLD)->hours();
+    $this->artisan('app:reconcile-omnichannel-buyer-cancel --limit=1')->assertSuccessful();
+    expect(lpOrder('LPOLD')->order_status)->toBe('CANCELLED')
+        ->and(lpShelf($this->a))->toBe('10/0');
+});
+
+it('reads a Shopee order again whose stored status belongs to no tab', function () {
+    lpPush('LPINVALID', 'READY_TO_SHIP');
+    lpOrder('LPINVALID')->forceFill(['order_status' => 'FULFILLMENT:LOGISTICS_INVALID', 'ops_bucket_code' => null])->saveQuietly();
+    $this->remoteStatus = 'CANCELLED';
+
+    $this->artisan('omnichannel:refresh-open-orders --execute --channel=shopee')
+        ->expectsOutputToContain('FULFILLMENT:LOGISTICS_INVALID')
+        ->assertSuccessful();
+
+    expect(lpOrder('LPINVALID')->only(['order_status', 'ops_bucket_code']))->toBe(['order_status' => 'CANCELLED', 'ops_bucket_code' => 'cancelled'])
+        ->and(lpShelf($this->a))->toBe('10/0');
+});
+
 it('moves a paid order on when the shipped push was lost, and keeps its units reserved', function () {
     lpPush('LPMISSSHIPPED', 'READY_TO_SHIP');
 

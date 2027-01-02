@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -24,11 +25,13 @@ class MarketplacePaidOrderRecheck
 
     public const RESULT_UNCHANGED = 'unchanged';
 
-    /** Older orders are left alone: one that still waits to ship a month after its last news needs a person. */
-    public const MAX_AGE_DAYS = 30;
-
     /** An order the marketplace still shows as waiting is not asked about again for this long. */
     public const ASK_AGAIN_AFTER_HOURS = 6;
+
+    /** Without news for this many days: still asked about, but after the others and only once a day. */
+    public const OLD_AFTER_DAYS = 30;
+
+    public const ASK_AGAIN_AFTER_HOURS_WHEN_OLD = 24;
 
     /** @var array<string, list<string>> Paid, not yet handed to the courier as far as the marketplace says. */
     public const WAITING_STATUSES = [
@@ -51,7 +54,7 @@ class MarketplacePaidOrderRecheck
     }
 
     /**
-     * Oldest first. `last_event_at` is the last push Aria received for the order, so an order that moved on
+     * Oldest first, at any age. `last_event_at` is the last push Aria received for the order, so an order that moved on
      * in the normal way never shows up here.
      *
      * @return Builder<MarketplaceChannelOrder>
@@ -67,7 +70,6 @@ class MarketplacePaidOrderRecheck
                 }
             })
             ->where('last_event_at', '<=', now()->subHours($this->afterHours()))
-            ->where('last_event_at', '>=', now()->subDays(self::MAX_AGE_DAYS))
             ->orderBy('last_event_at')
             ->orderBy('id');
     }
@@ -80,7 +82,7 @@ class MarketplacePaidOrderRecheck
         $stats = ['checked' => 0, 'cancelled' => 0, 'moved' => 0, 'unchanged' => 0, 'lines' => []];
         $limit = max(1, $limit);
 
-        foreach ($this->candidateOrdersQuery()->limit(self::SCAN_CAP)->get() as $order) {
+        foreach ($this->candidateOrders() as $order) {
             if ($stats['checked'] >= $limit) {
                 break;
             }
@@ -115,6 +117,20 @@ class MarketplacePaidOrderRecheck
         return $stats;
     }
 
+    /**
+     * Recent orders before old ones, so a pile of old orders the marketplace no longer answers for cannot
+     * use up a run.
+     *
+     * @return Collection<int, MarketplaceChannelOrder>
+     */
+    private function candidateOrders(): Collection
+    {
+        $oldBefore = now()->subDays(self::OLD_AFTER_DAYS);
+
+        return $this->candidateOrdersQuery()->where('last_event_at', '>=', $oldBefore)->limit(self::SCAN_CAP)->get()
+            ->concat($this->candidateOrdersQuery()->where('last_event_at', '<', $oldBefore)->limit(self::SCAN_CAP)->get());
+    }
+
     public function recheckOrder(MarketplaceChannelOrder $order): string
     {
         $channel = strtolower((string) $order->channel);
@@ -136,7 +152,12 @@ class MarketplacePaidOrderRecheck
 
         if ($statusNow === $statusBefore) {
             // Still waiting at the marketplace, or the marketplace did not answer: ask again later.
-            Cache::put($this->askedRecentlyKey($order), true, now()->addHours(self::ASK_AGAIN_AFTER_HOURS));
+            $old = $order->last_event_at?->lt(now()->subDays(self::OLD_AFTER_DAYS)) ?? false;
+            Cache::put(
+                $this->askedRecentlyKey($order),
+                true,
+                now()->addHours($old ? self::ASK_AGAIN_AFTER_HOURS_WHEN_OLD : self::ASK_AGAIN_AFTER_HOURS),
+            );
 
             return self::RESULT_UNCHANGED;
         }

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -125,6 +126,15 @@ class MarketplaceChannelOrder extends Model
             'order_line_qty_total' => 'integer',
             'order_payment_received' => 'decimal:2',
         ];
+    }
+
+    /**
+     * When the marketplace last told Aria something about this order: its last push, or the last time Aria
+     * read the order. The status on the orders page is as old as this.
+     */
+    public function lastHeardAt(): ?CarbonInterface
+    {
+        return collect([$this->last_event_at, $this->detail_enriched_at])->filter()->max();
     }
 
     public function returnDismissedBy(): BelongsTo

@@ -19,6 +19,7 @@ $crumbLabel = match ($activeView) {
 @php
 use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus;
+use App\Services\Marketplace\MarketplaceOrderStatusCheck;
 use App\Services\Marketplace\OmnichannelOrdersWorkflowBadgeCounts;
 use App\Support\OmnichannelChannelOrderDetailUrl;
 use Illuminate\Support\Facades\Schema;
@@ -48,9 +49,17 @@ $markFinishedService = app(\App\Services\Marketplace\OmnichannelMarkOrderFinishe
 $readyToShipClearService = app(\App\Services\Marketplace\OmnichannelReadyToShipClearService::class);
 $buyerCancellationService = app(\App\Services\Marketplace\OmnichannelBuyerCancellationResponseService::class);
 $pageOrderRows = [];
+// Rows with their own "Tandai selesai" button: everything in the Error tab, and old orders in any other tab.
+$finishButtonRowIds = [];
+$statusStaleBefore = now()->subDays(7);
+$isErrorTab = in_array(MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, $filters['list_status_tokens'] ?? [], true);
 if (! $isEventsView && isset($rows) && $rows !== null) {
     foreach ($rows as $orderRow) {
         $markFinishedEligible = ($canMarkFinished ?? false) && $markFinishedService->canMarkFinished($orderRow);
+        if ($markFinishedEligible
+            && (($isErrorTab && filled($orderRow->error_status ?? null)) || $markFinishedService->qualifiesForOldOrderFinish($orderRow))) {
+            $finishButtonRowIds[(int) $orderRow->id] = true;
+        }
         $pageOrderRows[] = [
             'channel' => (string) $orderRow->channel,
             'order_ref' => (string) $orderRow->order_ref,
@@ -70,6 +79,7 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
             'mark_finished_eligible' => $markFinishedEligible,
             'finish_mode' => $markFinishedEligible ? $markFinishedService->finishMode($orderRow) : null,
             'ops_manually_finished' => filled($orderRow->ops_manually_finished_at ?? null),
+            'status_checkable' => MarketplaceOrderStatusCheck::isOpen($orderRow),
         ];
     }
 }
@@ -301,6 +311,9 @@ $omnichannelOrdersAlpineConfig = [
     @if(session('success'))
     <div class="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-900" data-testid="omnichannel-awb-flash-success">{{ session('success') }}</div>
     @endif
+    @if(session('orderStatusResults'))
+    @include('omnichannel.partials.order-status-results', ['results' => session('orderStatusResults')])
+    @endif
     @if(session('cancelRejectReasonChoice'))
     @include('omnichannel.partials.cancel-reject-reason', ['choice' => session('cancelRejectReasonChoice')])
     @endif
@@ -393,6 +406,25 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             title="Shopee / TikTok / Tokopedia — tandai diserahkan kurir (tanpa syarat AWB)">
                         <span x-show="awbClearingReadyToShip" x-cloak>Memproses…</span>
                         <span x-show="!awbClearingReadyToShip" x-cloak>Sudah diserahkan kurir</span>
+                    </button>
+                </form>
+            </div>
+            <div class="border-t border-gray-200 pt-2" data-testid="omnichannel-refresh-status-toolbar">
+                <p class="mb-2 text-xs text-gray-600">
+                    <span class="font-medium text-gray-800">Status dari marketplace</span>
+                    — tanya Shopee / TikTok / Tokopedia apa status order terpilih sekarang. Hasilnya tampil per order. Order yang sudah batal langsung pindah ke Dibatalkan dan stoknya kembali.
+                </p>
+                <form method="post"
+                      action="{{ route('omnichannel.orders.refresh-status') }}"
+                      x-ref="refreshStatusForm">
+                    @csrf
+                    <button type="button"
+                            @click="submitRefreshStatus($event)"
+                            class="{{ $formControlClassSm }} border-indigo-600 bg-white px-3 font-semibold text-indigo-700 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            data-testid="omnichannel-refresh-status-button"
+                            :disabled="statusCheckableSelectedCount() === 0 || refreshingStatus">
+                        <span x-show="refreshingStatus" x-cloak>Mengecek…</span>
+                        <span x-show="!refreshingStatus" x-cloak>Ambil status terbaru</span>
                     </button>
                 </form>
             </div>
@@ -684,6 +716,19 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                 $orderOpsBucketLabel = $opsBucketService?->rowOpsBucketChipLabel($row);
                             @endphp
                             <span class="text-gray-800">{{ $orderDisplayStatus }}</span>
+                            @php
+                                // A status is only as good as its date: an order that went quiet may be long cancelled.
+                                $statusHeardAt = MarketplaceOrderStatusCheck::isOpen($row) ? $row->lastHeardAt() : null;
+                            @endphp
+                            @if($statusHeardAt !== null)
+                            <div @class([
+                                     'text-[10px] leading-snug',
+                                     'text-gray-500' => $statusHeardAt->gte($statusStaleBefore),
+                                     'font-semibold text-amber-800' => $statusHeardAt->lt($statusStaleBefore),
+                                 ])
+                                 title="Terakhir kali marketplace memberi kabar tentang order ini. Pilih order lalu klik Ambil status terbaru untuk menanyakan lagi."
+                                 data-testid="omnichannel-order-status-heard-{{ $row->id }}">per {{ $statusHeardAt->format('d/m/Y H:i') }}@if($statusHeardAt->lt($statusStaleBefore)) · {{ (int) $statusHeardAt->diffInDays(now()) }} hari lalu @endif</div>
+                            @endif
                             @if(filled($row->workflow_status ?? null))
                             @php
                                 // An order that waits for payment already holds its stock: its label stands out in every tab.
@@ -716,13 +761,13 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             <div class="mt-1 max-w-xs text-[10px] leading-snug text-amber-900"
                                  data-testid="omnichannel-order-error-message-{{ $row->id }}">{{ $row->error_message }}</div>
                             @endif
-                            @if(($canMarkFinished ?? false) && in_array(MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, $listStatusTokens, true) && blank($row->ops_manually_finished_at ?? null))
+                            @endif
+                            @if(isset($finishButtonRowIds[(int) $row->id]))
                             <button type="button"
                                     @click="finishOneOrder(@js($row->channel), @js($row->order_ref))"
                                     :disabled="markingOrderFinished"
                                     class="mt-1 rounded-md border border-gray-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
                                     data-testid="omnichannel-order-finish-{{ $row->id }}">Tandai selesai</button>
-                            @endif
                             @endif
                             @php
                                 $buyerCancelActive = $buyerCancellationService->qualifies($row);

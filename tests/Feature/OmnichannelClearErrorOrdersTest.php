@@ -232,3 +232,92 @@ it('says what Ambil data terbaru changed, or that the marketplace did not answer
     $click()->assertSessionHas('success', 'Detail order diperbarui dari API marketplace. Status berubah: UNPAID → CANCELLED. Error sudah hilang.');
     expect(clearErrorTab())->toBe([]);
 });
+
+/*
+ * ari, 2027-01-02: "is it possible to repopulate the status? ... if user can somehow know the status of the
+ * order, it will make decision making easier".
+ */
+
+it('lists what the marketplace says about every unfinished order, and saves it only with --execute', function () {
+    foreach (['GONE', 'EMPTY', 'PAID', 'SILENT', 'DONE'] as $ref) {
+        clearOrder($ref, 'UNPAID');
+    }
+    // Two kinds of orders that no tab shows: saved without a status, and saved before its tab existed.
+    clearFind('EMPTY')->forceFill(['order_status' => null, 'ops_bucket_code' => null])->saveQuietly();
+    clearFind('SILENT')->forceFill(['ops_bucket_code' => null])->saveQuietly();
+    clearFind('DONE')->forceFill(['order_status' => 'COMPLETED'])->saveQuietly();
+    $this->tiktok->statuses = ['GONE' => 'CANCELLED', 'EMPTY' => 'CANCELLED', 'PAID' => 'AWAITING_SHIPMENT', 'DONE' => 'CANCELLED'];
+    $rows = fn (): array => MarketplaceChannelOrder::query()->orderBy('id')->get()->map->getAttributes()->all();
+    $before = $rows();
+    $this->tiktok->calls = 0;
+
+    $this->artisan('omnichannel:refresh-open-orders')
+        ->expectsOutputToContain('Status akan disamakan (3)')
+        ->expectsOutputToContain('Marketplace tidak menjawab, status dibiarkan (1)')
+        ->expectsOutputToContain('Belum ada yang diubah')
+        ->assertSuccessful();
+    expect($rows())->toBe($before)
+        ->and($this->tiktok->calls)->toBe(4)
+        ->and(clearStock())->toBe([5.0, 5.0]);
+
+    $this->artisan('omnichannel:refresh-open-orders --execute')
+        ->expectsOutputToContain('Dicek: 4, status berubah: 3, tidak berubah: 0, tidak dijawab: 1, gagal: 0')
+        ->assertSuccessful();
+    expect(clearFind('GONE')->workflow_status)->toBe(Status::CANCELLED)
+        ->and(clearFind('EMPTY')->ops_bucket_code)->toBe('cancelled')
+        ->and(clearFind('PAID')->order_status)->toBe('AWAITING_SHIPMENT')
+        ->and(clearFind('SILENT')->only(['order_status', 'ops_bucket_code']))->toBe(['order_status' => 'UNPAID', 'ops_bucket_code' => 'unpaid'])
+        ->and(clearStock())->toBe([7.0, 3.0]);
+});
+
+it('gets the latest status of a selected group and says per order what changed', function () {
+    clearOrder('GONE', 'UNPAID');
+    clearOrder('SAME', 'UNPAID');
+    clearOrder('SILENT', 'UNPAID');
+    foreach (['GONE', 'SAME', 'SILENT'] as $ref) {
+        clearFind($ref)->forceFill(['detail_enriched_at' => now()->subDays(37)])->saveQuietly();
+    }
+    $this->tiktok->statuses = ['GONE' => 'CANCELLED', 'SAME' => 'UNPAID'];
+    $tab = route('omnichannel.orders.index', ['ops_bucket' => 'error']);
+
+    $page = $this->actingAs($this->admin)->from($tab)->followingRedirects()->post(route('omnichannel.orders.refresh-status'), [
+        'rows' => array_map(fn (string $ref): array => ['channel' => 'tiktok', 'order_ref' => $ref], ['GONE', 'SAME', 'SILENT']),
+    ])->assertOk();
+
+    $page->assertSee('Status dari marketplace: 1 batal, 1 tidak berubah, 1 tidak dijawab marketplace')
+        ->assertSeeInOrder([
+            'UNPAID → CANCELLED', 'Batal di marketplace. 1 unit kembali ke stok.', 'Ada di Dibatalkan.',
+        ])
+        ->assertSee('Ada di Belum dibayar. Error: Stok kurang.')
+        ->assertSee('Marketplace tidak menjawab, status tidak diubah.');
+    expect(clearErrorTab())->toBe(['SAME', 'SILENT'])
+        ->and(clearStock())->toBe([8.0, 2.0]);
+
+    // The row shows how old its status is: SAME was read just now, SILENT was last heard 37 days ago.
+    $page->assertSee('per '.now()->format('d/m/Y H:i'))
+        ->assertSee('per '.clearFind('SILENT')->last_event_at->format('d/m/Y H:i').' · 37 hari lalu');
+});
+
+it('offers Tandai selesai for an old order without an error, in every tab', function () {
+    WarehouseItem::query()->update(['quantity' => 50]);
+    foreach (['OLD' => 37, 'YOUNG' => 3] as $ref => $days) {
+        $this->tiktok->statuses[$ref] = 'UNPAID';
+        clearPush($ref, 'UNPAID');
+        clearFind($ref)->forceFill(['aria_warehouse_id' => $this->warehouse->id, 'commerce_platform' => 'TOKOPEDIA'])->save();
+        clearPush($ref, 'UNPAID');
+        $at = now()->subDays($days);
+        clearFind($ref)->forceFill(['marketplace_ordered_at' => $at, 'first_received_at' => $at, 'last_event_at' => $at])->save();
+        expect(clearFind($ref)->error_status)->toBeNull();
+    }
+
+    $this->actingAs($this->admin)->get(route('omnichannel.orders.index', ['ops_bucket' => 'unpaid']))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-order-finish-'.clearFind('OLD')->id.'"', false)
+        ->assertDontSee('data-testid="omnichannel-order-finish-'.clearFind('YOUNG')->id.'"', false);
+
+    $this->tiktok->statuses = ['OLD' => 'CANCELLED', 'YOUNG' => 'CANCELLED'];
+    clearClick(['OLD', 'YOUNG']);
+    expect(session('success'))->toContain('1 order ternyata sudah batal di marketplace')
+        ->and(clearFind('OLD')->workflow_status)->toBe(Status::CANCELLED)
+        ->and(clearFind('YOUNG')->order_status)->toBe('UNPAID');
+});

@@ -14,6 +14,7 @@ document.addEventListener('alpine:init', () => {
         awbMarkingReady: false,
         awbClearingReadyToShip: false,
         markingOrderFinished: false,
+        refreshingStatus: false,
         finishWithoutSell: false,
         awbRequestSafetyTimer: null,
         selected: {},
@@ -34,6 +35,7 @@ document.addEventListener('alpine:init', () => {
             this.awbMarkingReady = false;
             this.awbClearingReadyToShip = false;
             this.markingOrderFinished = false;
+            this.refreshingStatus = false;
         },
         rowAwbSelectable(row) {
             return this.canReprintAwb || !row.awb_printed;
@@ -42,7 +44,14 @@ document.addEventListener('alpine:init', () => {
             return !!row.courier_handoff_eligible;
         },
         rowBulkSelectable(row) {
-            return this.rowAwbSelectable(row) || this.rowCourierHandoffEligible(row) || this.rowMarkFinishedEligible(row);
+            return this.rowAwbSelectable(row) || this.rowCourierHandoffEligible(row) || this.rowMarkFinishedEligible(row)
+                || this.rowStatusCheckable(row);
+        },
+        rowStatusCheckable(row) {
+            return !!row.status_checkable;
+        },
+        statusCheckableSelectedCount() {
+            return Object.values(this.selected).filter((row) => this.rowStatusCheckable(row)).length;
         },
         rowAwbDownloadable(row) {
             if (!row || !row.awb_ready) {
@@ -67,6 +76,9 @@ document.addEventListener('alpine:init', () => {
             }
             if (this.rowMarkFinishedEligible(row)) {
                 return 'AWB sudah dicetak — masih bisa tandai selesai';
+            }
+            if (this.rowStatusCheckable(row)) {
+                return 'AWB sudah dicetak — masih bisa ambil status terbaru';
             }
 
             return 'AWB sudah dicetak — hubungi admin untuk cetak ulang';
@@ -305,6 +317,15 @@ document.addEventListener('alpine:init', () => {
                 return;
             }
             this.awbClearingReadyToShip = true;
+            form.submit();
+        },
+        submitRefreshStatus(e) {
+            e.preventDefault();
+            const form = this.$refs.refreshStatusForm;
+            if (!form || !this.appendAwbRowsToForm(form, (row) => this.rowStatusCheckable(row))) {
+                return;
+            }
+            this.refreshingStatus = true;
             form.submit();
         },
         submitMarkOrderFinished(e) {
