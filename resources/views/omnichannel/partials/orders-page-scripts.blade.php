@@ -17,6 +17,8 @@ document.addEventListener('alpine:init', () => {
         markingOrderFinished: false,
         refreshingStatus: false,
         finishWithoutSell: false,
+        finishWarningTexts: config.finishWarningTexts ?? {},
+        finishDialogRow: null,
         awbRequestSafetyTimer: null,
         selected: {},
         init() {
@@ -24,6 +26,7 @@ document.addEventListener('alpine:init', () => {
             window.addEventListener('pageshow', () => {
                 this.resetAwbToolbarBusy();
                 this.finishWithoutSell = false;
+                this.finishDialogRow = null;
             });
         },
         resetAwbToolbarBusy() {
@@ -365,27 +368,78 @@ document.addEventListener('alpine:init', () => {
             this.markingOrderFinished = true;
             form.submit();
         },
+        // "Tandai selesai" on one row: opens the warning first, confirmFinishDialog() sends the order.
         finishOneOrder(channel, orderRef) {
             const row = this.rowFromPage(channel, orderRef);
-            const form = this.$refs.markOrderFinishedForm;
-            if (!row || !form || !this.rowMarkFinishedEligible(row)) {
+            if (!row || !this.$refs.markOrderFinishedForm || !this.rowMarkFinishedEligible(row) || this.markingOrderFinished) {
                 return;
             }
-            const withoutSell = row.finish_mode === 'without_sell';
-            let question = 'Tandai order ' + orderRef + ' selesai? Tidak ada SELL / retur yang diposting.';
-            if (withoutSell) {
-                question = 'Order ' + orderRef + ' belum punya SELL. Kalau barangnya sudah keluar, klik Batal lalu pakai tombol Sudah diserahkan kurir supaya SELL diposting otomatis.'
-                    + '\n\nTetap tutup TANPA SELL? Penjualannya tidak akan tercatat otomatis.';
-            } else if (row.finish_mode === 'check') {
-                question = 'Order ' + orderRef + ' belum dikirim. Aria cek dulu ke marketplace: kalau sudah batal, error hilang dan stoknya kembali; kalau masih aktif, order tidak ditutup. Lanjut?';
+            this.finishDialogRow = row;
+            // Enter on a freshly opened dialog must not close the order.
+            this.$nextTick(() => {
+                if (this.$refs.finishDialogCancel) {
+                    this.$refs.finishDialogCancel.focus();
+                }
+            });
+        },
+        finishDialogOpen() {
+            return this.finishDialogRow !== null;
+        },
+        closeFinishDialog() {
+            if (!this.markingOrderFinished) {
+                this.finishDialogRow = null;
             }
-            if (!confirm(question)) {
+        },
+        finishDialogOrderRef() {
+            return this.finishDialogRow ? this.finishDialogRow.order_ref : '';
+        },
+        finishDialogCancelled() {
+            return !!(this.finishDialogRow && this.finishDialogRow.cancelled);
+        },
+        finishDialogRecorded() {
+            return !!(this.finishDialogRow && (this.finishDialogRow.has_sell || this.finishDialogRow.has_return));
+        },
+        finishDialogCancelledText() {
+            return this.finishDialogCancelled() ? 'Ya, sudah batal' : 'Belum batal di Aria';
+        },
+        finishDialogRecordedText() {
+            const row = this.finishDialogRow;
+            if (!row || (!row.has_sell && !row.has_return)) {
+                return 'Belum ada di Aria';
+            }
+            if (row.has_sell && row.has_return) {
+                return 'Ya, SELL dan retur ada';
+            }
+            return row.has_sell ? 'Ya, SELL ada' : 'Ya, retur ada';
+        },
+        finishDialogCheckClass(met) {
+            return met ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-gray-200 bg-white text-gray-600';
+        },
+        // What the server will do with this order, worded by OmnichannelOrderFinishWarning.
+        finishDialogText() {
+            const state = this.finishDialogRow ? this.finishDialogRow.finish_warning : null;
+            return this.finishWarningTexts[state] || this.finishWarningTexts.ok || { note: '', confirm: 'Tandai selesai', danger: false };
+        },
+        finishDialogNoteClass() {
+            const state = this.finishDialogRow ? this.finishDialogRow.finish_warning : null;
+            if (this.finishDialogText().danger) {
+                return 'border-red-200 bg-red-50 text-red-900';
+            }
+            return state === 'ask' ? 'border-amber-200 bg-amber-50 text-amber-950' : 'border-emerald-200 bg-emerald-50 text-emerald-900';
+        },
+        finishDialogConfirmClass() {
+            return this.finishDialogText().danger ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-700 hover:bg-blue-800';
+        },
+        confirmFinishDialog() {
+            const row = this.finishDialogRow;
+            const form = this.$refs.markOrderFinishedForm;
+            if (!row || !form || this.markingOrderFinished) {
                 return;
             }
             this.selected = { [this.selectionKey(row)]: row };
             this.finishWithoutSell = false;
             this.appendAwbRowsToForm(form);
-            if (withoutSell) {
+            if (row.finish_mode === 'without_sell') {
                 const input = document.createElement('input');
                 input.type = 'hidden';
                 input.name = 'without_sell';

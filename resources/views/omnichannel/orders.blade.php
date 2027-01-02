@@ -21,6 +21,7 @@ use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus;
 use App\Services\Marketplace\MarketplaceOrderShippedEvidence;
 use App\Services\Marketplace\MarketplaceOrderStatusCheck;
+use App\Services\Marketplace\OmnichannelOrderFinishWarning;
 use App\Services\Marketplace\OmnichannelOrderRowNextStep;
 use App\Services\Marketplace\OmnichannelOrdersWorkflowBadgeCounts;
 use App\Support\OmnichannelChannelOrderDetailUrl;
@@ -53,8 +54,7 @@ $buyerCancellationService = app(\App\Services\Marketplace\OmnichannelBuyerCancel
 $pageOrderRows = [];
 // Per row, what its own buttons may do: the same answers the toolbar buttons use, so nothing is asked twice.
 $rowActionFlags = [];
-$pageHasErrorRows = false;
-// Rows with their own "Tandai selesai" button: everything in the Error tab, and old orders in any other tab.
+// Rows with their own "Tandai selesai" button, in every tab: orders with an error, and old orders that are still open.
 $finishButtonRowIds = [];
 $statusStaleBefore = now()->subDays(7);
 $isErrorTab = in_array(MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, $filters['list_status_tokens'] ?? [], true);
@@ -62,10 +62,9 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
     foreach ($rows as $orderRow) {
         $markFinishedEligible = ($canMarkFinished ?? false) && $markFinishedService->canMarkFinished($orderRow);
         if ($markFinishedEligible
-            && (($isErrorTab && filled($orderRow->error_status ?? null)) || $markFinishedService->qualifiesForOldOrderFinish($orderRow))) {
+            && (filled($orderRow->error_status ?? null) || $markFinishedService->qualifiesForOldOrderFinish($orderRow))) {
             $finishButtonRowIds[(int) $orderRow->id] = true;
         }
-        $pageHasErrorRows = $pageHasErrorRows || filled($orderRow->error_status ?? null);
         $pageOrderRows[] = [
             'channel' => (string) $orderRow->channel,
             'order_ref' => (string) $orderRow->order_ref,
@@ -84,10 +83,17 @@ if (! $isEventsView && isset($rows) && $rows !== null) {
             'ops_bucket_code' => (string) ($orderRow->ops_bucket_code ?? ''),
             'mark_finished_eligible' => $markFinishedEligible,
             'finish_mode' => $markFinishedEligible ? $markFinishedService->finishMode($orderRow) : null,
+            // For the warning before "Tandai selesai": all three are on the row or already worked out for the SELL column.
+            'cancelled' => $markFinishedService->isCancelled($orderRow),
+            'has_sell' => (bool) (($postSellByOrderId ?? [])[$orderRow->id]['posted'] ?? false),
+            'has_return' => (int) ($orderRow->posted_return_transaction_id ?? 0) > 0,
             'ops_manually_finished' => filled($orderRow->ops_manually_finished_at ?? null),
             'status_checkable' => MarketplaceOrderStatusCheck::isOpen($orderRow),
         ];
         $pageOrderRow = $pageOrderRows[array_key_last($pageOrderRows)];
+        $pageOrderRows[array_key_last($pageOrderRows)]['finish_warning'] = $markFinishedEligible
+            ? OmnichannelOrderFinishWarning::state($pageOrderRow['finish_mode'], $pageOrderRow['cancelled'], $pageOrderRow['has_sell'], $pageOrderRow['has_return'])
+            : null;
         $rowActionFlags[(int) $orderRow->id] = [
             'handoff' => $pageOrderRow['courier_handoff_eligible'],
             'awb_requestable' => ($canReprintAwb ?? false) || ! $pageOrderRow['awb_printed'],
@@ -112,8 +118,12 @@ $showShopColumn = $showShopColumn ?? ($shopOptions->count() > 1 && blank($filter
 $showListQtyPaymentColumns = ! $isEventsView
     && Schema::hasColumn('marketplace_channel_orders', 'order_line_qty_total')
     && Schema::hasColumn('marketplace_channel_orders', 'order_payment_received');
-// Checkbox, Order, Status, AWB / Kurir, SELL, Gudang, Langkah berikutnya; plus Masalah and Shop when shown.
-$ordersTableColspan = 7 + ($pageHasErrorRows ? 1 : 0) + ($showShopColumn ? 1 : 0);
+// Every tab has the same columns (ari, 2027-01-02): checkbox, Order, Status, Qty barang, Bayar pembeli, AWB / Kurir,
+// SELL, Shop, Gudang, Langkah berikutnya. Only the Error tab differs: it swaps the two numbers for Masalah, because
+// there the explanation is what staff read, and keeps the numbers under the order number.
+$showProblemColumn = $isErrorTab;
+$showQtyPaymentColumns = $showListQtyPaymentColumns && ! $isErrorTab;
+$ordersTableColspan = 7 + ($showProblemColumn ? 1 : 0) + ($showQtyPaymentColumns ? 2 : 0) + ($showShopColumn ? 1 : 0);
 // Tab names an order can be in once it is past "Siap proses": when the marketplace is already there, the row says so.
 $laterStageTitles = [];
 foreach ([
@@ -142,6 +152,7 @@ $omnichannelOrdersAlpineConfig = [
     'canReprintAwb' => $canReprintAwb ?? false,
     'canMarkFinished' => $canMarkFinished ?? false,
     'isEventsView' => $isEventsView,
+    'finishWarningTexts' => OmnichannelOrderFinishWarning::texts(),
 ];
 @endphp
 
@@ -642,8 +653,12 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                         </th>
                         <th class="{{ $th }} w-52">Order</th>
                         <th class="{{ $th }} w-36">Status</th>
-                        @if($pageHasErrorRows)
-                        <th class="{{ $th }} {{ $isErrorTab ? '' : 'w-36' }}">Masalah</th>
+                        @if($showProblemColumn)
+                        <th class="{{ $th }}">Masalah</th>
+                        @endif
+                        @if($showQtyPaymentColumns)
+                        <th class="{{ $th }} w-20 text-right" data-testid="omnichannel-orders-qty-header">Qty barang</th>
+                        <th class="{{ $th }} w-28 text-right" data-testid="omnichannel-orders-payment-header">Bayar pembeli</th>
                         @endif
                         <th class="{{ $th }} w-44">AWB @if($showShippingAgentColumn)<span data-testid="omnichannel-orders-kurir-header">/ Kurir</span>@endif</th>
                         <th class="{{ $th }} w-28">SELL</th>
@@ -748,7 +763,9 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             (bool) ($rowFlags['awb_requestable'] ?? false),
                             $rowFinishOffered,
                         );
-                        $rowFinishInStrip = $rowFinishOffered && ($rowNextStep['action'] ?? null) !== OmnichannelOrderRowNextStep::FINISH;
+                        // "Tandai selesai" is always on the row: as its main button when nothing else applies, otherwise under it.
+                        $rowFinishUnderStep = $rowFinishOffered && ($rowNextStep['action'] ?? null) !== OmnichannelOrderRowNextStep::FINISH;
+                        $rowQuietButtonClass = 'rounded-md border border-gray-200 bg-white px-2 py-0.5 text-[10px] font-medium text-gray-600 hover:bg-gray-50 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50';
                         $rowPrimaryButtonClass = 'rounded-md border border-indigo-600 bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50';
                         $rowSecondaryButtonClass = 'rounded-md border border-gray-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50';
                         $rowInfoLabelClass = 'text-[10px] font-semibold uppercase tracking-wide text-gray-500';
@@ -791,7 +808,7 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                     <div class="text-[10px] leading-snug text-gray-500">
                                         {{ $channelLabel }}@if($row->marketplace_ordered_at) · <span title="Tanggal order di marketplace (bukan waktu webhook Aria)">{{ $row->marketplace_ordered_at->format('d/m/Y') }}</span>@endif
                                     </div>
-                                    @if($showListQtyPaymentColumns && (($row->order_line_qty_total ?? null) !== null || ($row->order_payment_received ?? null) !== null))
+                                    @if($showListQtyPaymentColumns && ! $showQtyPaymentColumns && (($row->order_line_qty_total ?? null) !== null || ($row->order_payment_received ?? null) !== null))
                                     <div class="text-[10px] leading-snug text-gray-600">
                                         @if(($row->order_line_qty_total ?? null) !== null)
                                         <span class="tabular-nums" title="Qty barang" data-testid="omnichannel-order-line-qty-{{ $row->id }}">{{ (int) $row->order_line_qty_total }} barang</span>
@@ -824,6 +841,14 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                  title="Langkah AWB di Siap proses"
                                  data-testid="omnichannel-order-ops-chip-{{ $row->id }}">{{ $rowSubStageLabel }}</div>
                             @endif
+                            @if(! $showProblemColumn && filled($row->error_status ?? null))
+                            {{-- Outside the Error tab the problem is a chip under the status; its text is behind the arrow. --}}
+                            <div>
+                                <span class="inline-flex rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950"
+                                      title="{{ $row->error_message ?? '' }}"
+                                      data-testid="omnichannel-order-error-chip-{{ $row->id }}">{{ MarketplaceChannelOrderWorkflowStatus::errorLabel((string) $row->error_status) }}</span>
+                            </div>
+                            @endif
                             @if($statusHeardAt !== null)
                             <div @class([
                                      'text-[10px] leading-snug',
@@ -836,17 +861,31 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                             <div class="text-[10px] leading-snug text-gray-500" title="Update terakhir dari marketplace">per {{ $row->last_event_at->format('d/m/Y H:i') }}</div>
                             @endif
                         </td>
-                        @if($pageHasErrorRows)
+                        @if($showProblemColumn)
                         <td class="{{ $td }}">
                             @if(filled($row->error_status ?? null))
                             <span class="inline-flex rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950"
                                   title="{{ $row->error_message ?? '' }}"
                                   data-testid="omnichannel-order-error-chip-{{ $row->id }}">{{ MarketplaceChannelOrderWorkflowStatus::errorLabel((string) $row->error_status) }}</span>
-                            @if($isErrorTab && $rowErrorMessage !== '')
+                            @if($rowErrorMessage !== '')
                             <div class="mt-0.5 max-w-2xl line-clamp-2 text-[10px] leading-snug text-amber-900"
                                  title="{{ $rowErrorMessage }}"
                                  data-testid="omnichannel-order-error-message-{{ $row->id }}">{{ $rowErrorMessage }}</div>
                             @endif
+                            @endif
+                        </td>
+                        @endif
+                        @if($showQtyPaymentColumns)
+                        <td class="{{ $td }} text-right text-[11px] tabular-nums text-gray-800"
+                            data-testid="omnichannel-order-line-qty-{{ $row->id }}">
+                            {{ ($row->order_line_qty_total ?? null) !== null ? (int) $row->order_line_qty_total : '—' }}
+                        </td>
+                        <td class="{{ $td }} whitespace-nowrap text-right text-[11px] tabular-nums text-gray-800"
+                            data-testid="omnichannel-order-payment-received-{{ $row->id }}">
+                            @if(($row->order_payment_received ?? null) !== null)
+                            {{ format_table_currency((float) $row->order_payment_received, 'Rp ', 0) }}
+                            @else
+                            —
                             @endif
                         </td>
                         @endif
@@ -1002,6 +1041,16 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                     class="{{ $rowNextStep['primary'] ? $rowPrimaryButtonClass : $rowSecondaryButtonClass }}"
                                     data-testid="omnichannel-order-next-step-button-{{ $row->id }}">{{ $rowNextStep['label'] }}</button>
                             @endif
+                            @if($rowFinishUnderStep)
+                            <div class="mt-1">
+                                <button type="button"
+                                        @click="finishOneOrder(@js($row->channel), @js($row->order_ref))"
+                                        :disabled="markingOrderFinished"
+                                        class="{{ $rowQuietButtonClass }}"
+                                        title="Lewati semua langkah dan tandai order ini selesai. Aria bertanya dulu."
+                                        data-testid="omnichannel-order-finish-{{ $row->id }}">Tandai selesai</button>
+                            </div>
+                            @endif
                         </td>
                     </tr>
                     {{-- What the row no longer shows: all of it is already loaded with the row, so opening costs no request. --}}
@@ -1072,13 +1121,6 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                             title="Tanya marketplace apa status order ini sekarang"
                                             data-testid="omnichannel-order-refresh-status-{{ $row->id }}">Ambil status terbaru</button>
                                     @endif
-                                    @if($rowFinishInStrip)
-                                    <button type="button"
-                                            @click="finishOneOrder(@js($row->channel), @js($row->order_ref))"
-                                            :disabled="markingOrderFinished"
-                                            class="{{ $rowSecondaryButtonClass }}"
-                                            data-testid="omnichannel-order-finish-{{ $row->id }}">Tandai selesai</button>
-                                    @endif
                                 </div>
                             </div>
                         </td>
@@ -1103,6 +1145,58 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
             {{ $rows->links() }}
         </div>
         @endif
+    </div>
+    @endif
+
+    @if(! $isEventsView && ($canMarkFinished ?? false))
+    {{-- One dialog for the page: "Tandai selesai" on a row opens it for that order. --}}
+    <div x-show="finishDialogOpen()" x-cloak
+         class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+         @click.self="closeFinishDialog()"
+         @keydown.escape.window="closeFinishDialog()"
+         data-testid="omnichannel-finish-dialog">
+        <div class="w-full max-w-lg rounded-xl border border-gray-200 bg-white p-5 shadow-xl"
+             role="dialog" aria-modal="true" aria-labelledby="omnichannel-finish-dialog-title">
+            <h2 id="omnichannel-finish-dialog-title" class="text-base font-semibold text-gray-900">
+                Tandai selesai: order <span class="break-all" x-text="finishDialogOrderRef()" data-testid="omnichannel-finish-dialog-order"></span>
+            </h2>
+            <p class="mt-1 text-sm text-gray-600">
+                Semua langkah dilewati dan order dianggap selesai. Aria tidak memposting SELL atau retur.
+            </p>
+            <p class="mt-4 text-[10px] font-semibold uppercase tracking-wide text-gray-500">Pastikan salah satu ini benar</p>
+            <ul class="mt-1.5 space-y-1.5 text-sm">
+                <li class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
+                    :class="finishDialogCheckClass(finishDialogCancelled())"
+                    data-testid="omnichannel-finish-dialog-check-cancelled">
+                    <span>1. Order sudah batal</span>
+                    <span class="shrink-0 text-xs font-semibold" x-text="finishDialogCancelledText()"></span>
+                </li>
+                <li class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
+                    :class="finishDialogCheckClass(finishDialogRecorded())"
+                    data-testid="omnichannel-finish-dialog-check-recorded">
+                    <span>2. SELL dan/atau retur sudah ada</span>
+                    <span class="shrink-0 text-xs font-semibold" x-text="finishDialogRecordedText()"></span>
+                </li>
+            </ul>
+            <p class="mt-3 rounded-lg border px-3 py-2 text-sm leading-snug"
+               :class="finishDialogNoteClass()"
+               x-text="finishDialogText().note"
+               data-testid="omnichannel-finish-dialog-note"></p>
+            <div class="mt-4 flex flex-wrap justify-end gap-2">
+                <button type="button"
+                        x-ref="finishDialogCancel"
+                        @click="closeFinishDialog()"
+                        class="h-9 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-800 hover:bg-gray-50"
+                        data-testid="omnichannel-finish-dialog-cancel">Batal</button>
+                <button type="button"
+                        @click="confirmFinishDialog()"
+                        :disabled="markingOrderFinished"
+                        class="h-9 rounded-lg px-4 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+                        :class="finishDialogConfirmClass()"
+                        x-text="finishDialogText().confirm"
+                        data-testid="omnichannel-finish-dialog-confirm"></button>
+            </div>
+        </div>
     </div>
     @endif
 </div>

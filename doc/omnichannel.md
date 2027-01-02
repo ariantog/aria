@@ -67,7 +67,7 @@ An order is here when somebody has to do something, and leaves when that is done
 
 Any SELL (cron, button or typed in) and **Tandai selesai** always take the order out. Not an error: an order in Siap Kirim that waits for the cron (at any age), and a FLEXI order on **Menunggu**. The last three reasons (`MarketplaceOrderMissingSell`) only explain; the cron still posts from Siap Kirim alone. There is no "Lewat 30 hari" any more, see [No age limit on a SELL](#no-age-limit-on-a-sell).
 
-**Tandai selesai** clears an error by hand (ari, 2027-01-02: "user will need a button to clear the old error, either individually or group"). It is on every row of this tab (behind the row's arrow when the row has a better next step, see [How an order row reads](#how-an-order-row-reads)), in the toolbar for the selected rows, and on the order page. An order of more than 30 days that is still unfinished has the button in every tab, also without an error (an old unpaid order that is not short on stock has none). (Permission `omnichannel-orders-mark-finished`, `OmnichannelMarkOrderFinishedService`, which decides again on the server). It never posts a SELL or RETURN. What it does depends on the order (`finishMode()`):
+**Tandai selesai** clears an error by hand (ari, 2027-01-02: "user will need a button to clear the old error, either individually or group"). It is on every row with an error, in this tab and in any other (under the row's main button, and it opens a warning first, see [How an order row reads](#how-an-order-row-reads)), in the toolbar for the selected rows, and on the order page. An order of more than 30 days that is still unfinished has the button in every tab, also without an error (an old unpaid order that is not short on stock has none). (Permission `omnichannel-orders-mark-finished`, `OmnichannelMarkOrderFinishedService`, which decides again on the server). It never posts a SELL or RETURN. What it does depends on the order (`finishMode()`):
 
 - **Not shipped as far as Aria knows** (unpaid, or waiting to be packed): the marketplace is asked first, because the usual cause is a cancel whose push never arrived (Tokopedia 587454985465398280, UNPAID in Aria since 29 November, CANCELLED at TikTok). Cancelled: the order moves to **Dibatalkan**, the error is gone and the units go back, the same steps as a cancel push. Still open: **not** closed, with any tick, because a buyer waits for it. No answer: refused, unless the order is more than 30 days old; then it is closed and the units go back. A group asks the marketplace for at most 20 seconds per click and says which orders are left.
 - **Left the gudang without a SELL** (shipped, completed, cancelled after shipping, scanned, handed to the courier): refused until the user ticks **Tutup tanpa SELL** or confirms the same question on the row (`without_sell=1`). After closing, nothing reminds anybody of the missing SELL, and on 2027-01-02 none of the 265 orders in the tab had one. The right click for a parcel that left is **Sudah diserahkan kurir**. The reservation stays, because only a SELL uses it up. An order that turns out to have left only when the marketplace is asked gets this question on the next click.
@@ -102,27 +102,45 @@ ari's rule (2027-01-02): "if the order is not marked as completed, either return
 
 ### How an order row reads
 
-ari (2027-01-02, with a screenshot of the Error tab where three orders filled the screen): "can you come up with easier to read ui?", then picked "one line per order, with a next-step button". A row of **Current orders** therefore says each thing once:
+ari (2027-01-02, with a screenshot of the Error tab where three orders filled the screen): "can you come up with easier to read ui?", then picked "one line per order, with a next-step button". Later that day: "all should have the same columns, except for error tab", and "add another button under the next step ... which basically skips everything, and mark the order done, but create a warning dialog making sure either: 1. order is cancelled 2. sell and/or return exists". A row of **Current orders** therefore says each thing once:
 
 | Column | Shows |
 |--------|-------|
-| **Order** | Arrow, order number (link to the order page), channel and order date, and the item count and buyer payment when the order has them |
-| **Status** | **One** label in the words of the tabs (Belum dibayar, Siap proses, Siap kirim, Dalam pengiriman, Selesai, Dibatalkan, Request batal), then "per dd/mm/yyyy" (when the marketplace was last heard, amber after 7 days for an open order). The raw marketplace status (`SHIPPED`, `IN_TRANSIT`) is behind the arrow. An order the marketplace already reports as shipped (`MarketplaceOrderShippedEvidence::statusIsShipped`) reads **Dalam pengiriman** or **Selesai** even while Aria still keeps it in Siap Proses for the scan; the arrow then shows "Tahap di Aria" |
-| **Masalah** | The error chip, and on the Error tab two lines of its message. The column is left out when no row of the page has an error |
-| **AWB / Kurir**, **SELL**, **Shop**, **Gudang** | As before. A SELL that cannot post yet reads **Belum ada**; the reason is behind the arrow and no longer repeats the Masalah text |
-| **Langkah berikutnya** | **One** button, chosen by `OmnichannelOrderRowNextStep::for()` from the row's error |
+| **Order** | Arrow, order number (link to the order page), channel and order date |
+| **Status** | **One** label in the words of the tabs (Belum dibayar, Siap proses, Siap kirim, Dalam pengiriman, Selesai, Dibatalkan, Request batal), then "per dd/mm/yyyy" (when the marketplace was last heard, amber after 7 days for an open order). The raw marketplace status (`SHIPPED`, `IN_TRANSIT`) is behind the arrow. An order the marketplace already reports as shipped (`MarketplaceOrderShippedEvidence::statusIsShipped`) reads **Dalam pengiriman** or **Selesai** even while Aria still keeps it in Siap Proses for the scan; the arrow then shows "Tahap di Aria". An order with an error carries its chip here, under the label |
+| **Qty barang**, **Bayar pembeli** | Item count and what the buyer paid, a dash while the order detail is not stored yet |
+| **AWB / Kurir**, **SELL**, **Shop**, **Gudang** | As before. A SELL that cannot post yet reads **Belum ada**; the reason is behind the arrow |
+| **Langkah berikutnya** | **One** main button, chosen by `OmnichannelOrderRowNextStep::for()` from the row's error, and under it **Tandai selesai** where the order may be closed |
 
-| Error | Button | What it does |
-|-------|--------|--------------|
+**Every tab has these columns, in this order** (Semua, Belum Dibayar, Siap Proses, Request Batal, Siap Kirim, Dalam Pengiriman, Selesai, Dibatalkan, a search). Do not add or drop a column for one tab or for what the rows of a page happen to contain. The one exception is the **Error** tab: there **Masalah** (the chip and two lines of its message) takes the place of the two number columns, and the numbers sit under the order number.
+
+| Error | Main button | What it does |
+|-------|-------------|--------------|
 | Belum scan, Belum unduh AWB | **Sudah diserahkan kurir** | Asks once, then sends this one order through the toolbar's form (`bulk-clear-ready-to-ship`). Only when the order may be handed over (`courier_handoff_eligible`) |
 | Gagal AWB | **Minta AWB lagi** | Sends this one order through the toolbar's Minta AWB form |
 | SKU belum link, Stok kurang | **Link SKU**, **Cek stok** | Opens the row's Detail panel |
 | Gudang belum dipetakan, Enrich gagal, Gagal post, Belum ada SELL | **Buka detail** | Opens the row's Detail panel |
-| None of these apply | **Tandai selesai** | Only where the page offers it for the order (`$finishButtonRowIds`) |
+| None of these apply | **Tandai selesai** | Only where the page offers it for the order (`$finishButtonRowIds`: an error, or an open order of more than 30 days) |
 
-A buyer's cancel request keeps **Terima pembatalan** / **Tolak pembatalan** in this column. The button never posts a SELL: **Sudah diserahkan kurir** moves the order to Siap Kirim and the cron posts from there, as before.
+A buyer's cancel request keeps **Terima pembatalan** / **Tolak pembatalan** in this column. The main button never posts a SELL: **Sudah diserahkan kurir** moves the order to Siap Kirim and the cron posts from there, as before.
 
-The **arrow** opens a strip under the row with the full error message, why the SELL waits, the raw marketplace status, the three times (order, last update, first received) and the buttons **Detail lengkap**, **Ambil status terbaru** and, when it is not the row's main button, **Tandai selesai**. The strip is printed with the page: opening it asks the server nothing. Only **Detail lengkap** (and the three buttons that open it) loads the Detail panel.
+**Tandai selesai on a row** skips every step and closes the order; it never posts a SELL or RETURN. It is on every row in `$finishButtonRowIds`, as the main button when nothing else applies and otherwise as a small button under it. A click opens **one warning dialog** (no browser prompt) that shows the two things that make closing safe, each with what Aria knows about this order:
+
+1. **Order sudah batal** (the stored status is a cancel, `OmnichannelMarkOrderFinishedService::isCancelled`).
+2. **SELL dan/atau retur sudah ada** (the SELL column of the row says posted or linked; `posted_return_transaction_id` is set).
+
+Below them the dialog says what the click will do (`OmnichannelOrderFinishWarning::state()`, texts in `texts()`):
+
+| State | When | Dialog | Sent |
+|-------|------|--------|------|
+| `ok` | One of the two holds, or the server closes the order at once (`finishMode()` = `close`) | Green: safe to close. Button **Tandai selesai** | The order |
+| `ask` | Neither holds and the parcel has not left (`finishMode()` = `check`, no SELL) | Amber: Aria asks the marketplace first; cancelled there: the order moves to Dibatalkan and its units return; still active: not closed. Button **Cek marketplace, lalu tutup** | The order |
+| `without_sell` | Neither holds and the parcel left | Red: the sale will not be recorded; use **Sudah diserahkan kurir** instead. Button **Tetap tutup tanpa SELL** | The order with `without_sell=1` |
+| `without_sell_cancelled` | Cancelled after the parcel left, no SELL or RETURN | Red: the sale will not be recorded; type it in with **Buat Transaksi Manual**. Button **Tetap tutup tanpa SELL** | The order with `without_sell=1` |
+
+The dialog only words what `OmnichannelMarkOrderFinishedService` does (see [Error tab](#error-tab)): the server decides again, and a live order that has not shipped is still never closed. **Batal**, Escape and a click outside close the dialog without sending anything; the focus starts on **Batal**. The toolbar's **Tandai selesai** for a group keeps its own tick box and question.
+
+The **arrow** opens a strip under the row with the full error message, why the SELL waits, the raw marketplace status, the three times (order, last update, first received) and the buttons **Detail lengkap** and **Ambil status terbaru**. The strip is printed with the page: opening it asks the server nothing. Only **Detail lengkap** (and the three main buttons that open it) loads the Detail panel.
 
 Rules for a change here: every value comes from what the row already carries (`$row`, `$postSellRow`, `$pageOrderRows`), so the numbers in [What opening the orders page costs](#what-opening-the-orders-page-costs) stay; the row buttons reuse the toolbar's forms and server checks and add no route; a new error reason gets its button in `OmnichannelOrderRowNextStep`. Regression: `OmnichannelOrdersRowLayoutTest`.
 

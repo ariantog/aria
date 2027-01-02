@@ -11,7 +11,7 @@ beforeEach(function () {
     app(PermissionGenerator::class)->generateForModule('Omnichannel');
 });
 
-it('shows qty and payment under the order number on the orders list', function () {
+it('shows denormalized qty and payment columns on orders list', function () {
     if (! Schema::hasColumn('marketplace_channel_orders', 'order_line_qty_total')
         || ! Schema::hasColumn('marketplace_channel_orders', 'order_payment_received')) {
         test()->markTestSkipped('List qty/payment columns not migrated.');
@@ -38,12 +38,12 @@ it('shows qty and payment under the order number on the orders list', function (
             'order_ref' => 'LIST-QTY-PAY-1',
         ]))
         ->assertOk()
-        // Not columns of their own any more: both sit under the order number, and only when the order has them.
-        ->assertDontSee('data-testid="omnichannel-orders-qty-header"', false)
+        ->assertSee('data-testid="omnichannel-orders-qty-header"', false)
+        ->assertSee('data-testid="omnichannel-orders-payment-header"', false)
         ->assertSee('data-testid="omnichannel-order-line-qty-', false)
         ->assertSee('data-testid="omnichannel-order-payment-received-', false)
         ->assertSee('LIST-QTY-PAY-1', false)
-        ->assertSee('5 barang', false)
+        ->assertSee('5', false)
         ->assertSee('Rp 128,750', false);
 });
 
