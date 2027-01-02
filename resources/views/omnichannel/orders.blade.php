@@ -202,7 +202,8 @@ $omnichannelOrdersAlpineConfig = [
             array_merge(request()->query(), ['view' => 'orders']),
             fn ($v) => $v !== null && $v !== '',
         );
-        // Another tab starts at its first page: page 7 of a tab with 300 orders does not exist in one with 22.
+        // A tab link starts at the first page (ari, 2027-01-02): page 7 of a tab with 300 orders does not
+        // exist once the tab has 22, and the list then shows nothing under "Total 22".
         unset($pillQueryBase['ops_bucket'], $pillQueryBase['sell_post'], $pillQueryBase['status'], $pillQueryBase['page']);
         $pillActiveBucket = $activeOpsBucket;
         // Waiting for the scan usually lasts a day: the number turns amber once an order has waited longer.

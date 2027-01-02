@@ -157,15 +157,6 @@ class OmnichannelOrdersController extends Controller
                 ->withQueryString();
         }
 
-        // A list that got shorter while the user was on a later page (ari, 2027-01-02: page 7 of the Error
-        // tab after "Cek ulang error" left 22 orders) showed "Total 22" above "Tidak ada data". Go to the
-        // last page that exists, and keep the message of the action that made the list shorter.
-        if ($rows !== null && $rows->currentPage() > $rows->lastPage()) {
-            $request->session()->reflash();
-
-            return redirect()->to($rows->url($rows->lastPage()));
-        }
-
         $channelForShops = $filters['channel'] === 'all' ? null : $filters['channel'];
         if ($channelForShops === 'tokopedia') {
             $channelForShops = 'tiktok';
