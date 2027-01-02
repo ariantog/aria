@@ -859,16 +859,14 @@ it('does not set item_links_url or standalone link when Shopee line is already l
     );
 });
 
-it('exposes catalog index search url on presenter line for matched SKU', function () {
+it('exposes item show url on presenter line for matched SKU', function () {
     ['item' => $item, 'order' => $order] = seedStockPanelFixture(['order_ref' => 'STOCK-PANEL-SKU-URL']);
 
     $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'tiktok');
     $line = $presented['lines'][0];
 
-    $expected = $item->catalogIndexSearchUrl();
-    expect($line['item_code_url'])->toBe($expected)
-        ->and($expected)->toContain('search=')
-        ->and($expected)->toContain('STOCK-PANEL-SKU');
+    $expected = $item->showUrl();
+    expect($line['item_code_url'])->toBe($expected);
 
     $html = $this->actingAs(stockPanelUser())
         ->get(route('omnichannel.tiktok.show', $order->order_ref))
@@ -879,7 +877,7 @@ it('exposes catalog index search url on presenter line for matched SKU', functio
     expect($html)->toContain(e($expected));
 });
 
-it('routes asset lancar matched SKU to assetlancar index search', function () {
+it('routes asset lancar matched SKU to asset lancar show url', function () {
     $warehouse = Addrbook::factory()->warehouse()->create();
     $customer = Addrbook::factory()->customer()->create();
     $item = Item::factory()->create([
@@ -930,7 +928,7 @@ it('routes asset lancar matched SKU to assetlancar index search', function () {
     $presented = app(OmnichannelOrderStockPostPresenter::class)->forOrder($order->fresh(), 'tiktok');
     $line = $presented['lines'][0];
 
-    $expected = route('assetlancar.index', ['search' => 'BAG-16-08-BLACK']);
+    $expected = $item->showUrl();
     expect($line['item_code_url'])->toBe($expected);
 
     $html = $this->actingAs(stockPanelUser())
@@ -939,8 +937,7 @@ it('routes asset lancar matched SKU to assetlancar index search', function () {
         ->assertSee('data-testid="omnichannel-order-stock-post-sku-link"', false)
         ->getContent();
 
-    expect($html)->toContain(e($expected))
-        ->and($html)->not->toContain('/items?'.'search=BAG');
+    expect($html)->toContain(e($expected));
 });
 
 it('links unmatched marketplace sku to items index search while keeping item links fix', function () {

@@ -66,7 +66,14 @@ $canMarkFinished = $canMarkFinished ?? false;
 
   @if(!empty($stockPost['warehouse']['name']))
     <p class="mt-2 text-[11px] text-gray-600">
-        Gudang: <strong>{{ $stockPost['warehouse']['name'] }}</strong>
+        Gudang:
+        @if(!empty($stockPost['warehouse']['url']))
+        <a href="{{ $stockPost['warehouse']['url'] }}"
+           class="font-semibold text-blue-700 hover:underline"
+           data-testid="omnichannel-order-stock-post-warehouse-link">{{ $stockPost['warehouse']['name'] }}</a>
+        @else
+        <strong>{{ $stockPost['warehouse']['name'] }}</strong>
+        @endif
         <span class="text-gray-400">(#{{ $stockPost['warehouse']['id'] ?? '—' }})</span>
     </p>
     @endif

@@ -2,6 +2,8 @@
 
 namespace App\Services\Marketplace;
 
+use App\Models\Addrbook;
+use App\Models\Item;
 use App\Models\Jubelioorder;
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceChannelOrderAwbPrint;
@@ -125,6 +127,8 @@ class OmnichannelOrderDetailReader
             if ($lineSummary === [] && $channelOrder !== null) {
                 $lineSummary = $this->postSellLineResolver->persistedLinesForOrder($channelOrder);
             }
+
+            $lineSummary = $this->enrichPostSellLinesWithItemUrls($lineSummary);
         }
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK && $commercePlatform === null) {
@@ -141,13 +145,18 @@ class OmnichannelOrderDetailReader
                 ->first();
 
             if ($shadowModel !== null) {
+                $shadowLineSummary = $shadowModel->line_summary;
+                if (is_array($shadowLineSummary) && is_array($shadowLineSummary['lines'] ?? null)) {
+                    $shadowLineSummary['lines'] = $this->enrichPostSellLinesWithItemUrls($shadowLineSummary['lines']);
+                }
+
                 $shadow = [
                     'id' => $shadowModel->id,
                     'compare_status' => $shadowModel->compare_status,
                     'line_compare_status' => $shadowModel->line_compare_status,
                     'channel_status' => $shadowModel->channel_status,
                     'compare_note' => $shadowModel->compare_note,
-                    'line_summary' => $shadowModel->line_summary,
+                    'line_summary' => $shadowLineSummary,
                     'jubelio_line_summary' => $shadowModel->jubelio_line_summary,
                     'detail_loaded' => $shadowModel->detailLoaded(),
                 ];
@@ -157,7 +166,13 @@ class OmnichannelOrderDetailReader
 
         $jubelioOrder = $this->resolveJubelioOrder($channel, $orderRef, $shadowModel);
 
-        $warehouse = $this->resolveWarehouseForDetail($channel, $channelOrder, $webhookEvents, $shadowModel);
+        $warehouse = $this->attachAriaWarehouseUrl(
+            $this->resolveWarehouseForDetail($channel, $channelOrder, $webhookEvents, $shadowModel),
+            $channel,
+            $channelOrder,
+            $webhookEvents,
+            $shadowModel,
+        );
         $warehouseRelocation = $this->warehouseRelocation->displayForOrder($channelOrder);
         $trackingDisplay = $this->resolveTrackingForDetail(
             $channel,
@@ -268,6 +283,116 @@ class OmnichannelOrderDetailReader
             $this->shopWarehouseResolver->shopRefToWarehouseMap(),
             $this->shopWarehouseResolver->warehouseOptions(),
         );
+    }
+
+    /**
+     * @param  array{aria_name: ?string, platform_label: ?string, unmapped: bool}  $warehouse
+     * @param  list<array<string, mixed>>  $webhookEvents
+     * @return array{aria_name: ?string, platform_label: ?string, unmapped: bool, aria_warehouse_id?: int, aria_warehouse_url?: string}
+     */
+    protected function attachAriaWarehouseUrl(
+        array $warehouse,
+        string $channel,
+        ?MarketplaceChannelOrder $channelOrder,
+        array $webhookEvents,
+        ?MarketplaceOrderShadow $shadow,
+    ): array {
+        if ($channelOrder !== null) {
+            $warehouseId = $this->shopWarehouseResolver->resolveAriaWarehouseIdForListRow(
+                $channelOrder,
+                $this->shopWarehouseResolver->shopRefToWarehouseMap(),
+            );
+        } else {
+            $shopRef = null;
+            if ($shadow !== null && $shadow->shop_id !== null && (int) $shadow->shop_id > 0) {
+                $shopRef = (string) $shadow->shop_id;
+            }
+            if ($shopRef === null) {
+                foreach ($webhookEvents as $event) {
+                    if (filled($event['shop_ref'] ?? null)) {
+                        $shopRef = (string) $event['shop_ref'];
+                        break;
+                    }
+                }
+            }
+            $row = (object) [
+                'channel' => $channel,
+                'shop_ref' => $shopRef,
+            ];
+            $warehouseId = $this->shopWarehouseResolver->resolveAriaWarehouseIdForListRow(
+                $row,
+                $this->shopWarehouseResolver->shopRefToWarehouseMap(),
+            );
+        }
+
+        if ($warehouseId <= 0) {
+            return $warehouse;
+        }
+
+        $addrbook = Addrbook::query()->find($warehouseId);
+        if ($addrbook === null) {
+            return $warehouse;
+        }
+
+        return array_merge($warehouse, [
+            'aria_warehouse_id' => $warehouseId,
+            'aria_warehouse_url' => $addrbook->transactionsUrl(),
+        ]);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $lines
+     * @return list<array<string, mixed>>
+     */
+    protected function enrichPostSellLinesWithItemUrls(array $lines): array
+    {
+        if ($lines === []) {
+            return [];
+        }
+
+        $itemIds = [];
+        foreach ($lines as $line) {
+            if (! is_array($line)) {
+                continue;
+            }
+            $itemId = (int) ($line['item_id'] ?? 0);
+            if ($itemId > 0) {
+                $itemIds[] = $itemId;
+            }
+        }
+
+        $itemsById = $itemIds === []
+            ? collect()
+            : Item::query()->whereIn('id', array_values(array_unique($itemIds)))->get()->keyBy('id');
+
+        $enriched = [];
+        foreach ($lines as $line) {
+            if (! is_array($line)) {
+                $enriched[] = $line;
+
+                continue;
+            }
+
+            $item = null;
+            $itemId = (int) ($line['item_id'] ?? 0);
+            if ($itemId > 0) {
+                $item = $itemsById->get($itemId);
+            }
+            if ($item === null) {
+                $sku = trim((string) ($line['sku'] ?? ''));
+                if ($sku !== '') {
+                    $item = Item::findBySkuOrName($sku);
+                }
+            }
+            if ($item !== null) {
+                $line['item_id'] = $item->id;
+                $line['item_url'] = $item->showUrl();
+            }
+
+            $enriched[] = $line;
+        }
+
+        return $enriched;
     }
 
     /**
