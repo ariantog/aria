@@ -273,6 +273,19 @@ $omnichannelOrdersAlpineConfig = [
             @endforeach
         </div>
         <div class="flex shrink-0 flex-wrap items-center gap-2 text-xs text-gray-600">
+            @if($isErrorTab)
+            {{-- The cron does this check every few minutes; the button is for a user who sees an order here that is no error any more. --}}
+            <form method="post"
+                  action="{{ route('omnichannel.orders.recheck-errors') }}"
+                  onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Mengecek…';"
+                  data-testid="omnichannel-recheck-errors-form">
+                @csrf
+                <button type="submit"
+                        class="rounded-lg border border-indigo-600 bg-white px-2.5 py-1.5 font-semibold text-indigo-700 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        title="Cek lagi semua order di tab Error. Order yang sudah tidak bermasalah keluar dari tab ini. Tidak memposting SELL dan tidak mengubah stok."
+                        data-testid="omnichannel-recheck-errors-button">Cek ulang error</button>
+            </form>
+            @endif
             <a href="{{ $eventsViewUrl }}"
                class="rounded-lg border border-gray-200 px-2.5 py-1.5 font-medium text-gray-700 hover:bg-gray-50"
                data-testid="omnichannel-orders-webhook-events-link">Webhook events</a>

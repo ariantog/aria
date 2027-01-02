@@ -219,6 +219,20 @@ The guards against a second SELL (`MarketplaceSellPostGuard`) run before this ru
 Regression test: `OmnichannelSellAfterLeavingWarehouseTest`. Details: `doc/omnichannel.md` ("A SELL is only
 stopped by a cancel before the parcel left").
 
+### Do NOT let a wrong error stay in the omnichannel Error tab
+
+ari (2027-01-02), with over 300 orders in the tab that were no error any more: "a tool that actually checks
+those errors, find the actual non-error orders that are wrongly posted as error and corrects it" and "prevent
+this from happening again". `MarketplaceOrderErrorSweep` keeps the stored reasons true: every
+`omnichannel:post-shipped-orders` run looks at the **whole** tab again (not the next 100 orders), staff have
+the **Cek ulang error** button on the Error tab (they have no command line), and the maintainer has
+`omnichannel:refresh-order-errors`. None of them posts a SELL or moves stock. When a change retires an error
+reason, add it to `MarketplaceOrderErrorSweep::RETIRED_REASONS`: those are deleted for the whole table in one
+statement at the next cron run, so nothing has to be run after a deploy. Keep the run inside
+`MemoizedSchemaBuilder::during()`; without it one order costs several hundred schema queries on MySQL and the
+time limit is reached after a few dozen orders. Regression test: `OmnichannelErrorRecheckTest`. Details:
+`doc/omnichannel.md` ("The tab corrects itself").
+
 ### Do NOT delete or rebuild `warehouse_item` stock
 
 Per-warehouse quantities live in **`warehouse_item`** and change **only through completed transaction
