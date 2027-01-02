@@ -10,6 +10,7 @@ use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWebhookEvent;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
+use App\Support\PageLookupMemo;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -35,15 +36,32 @@ class OmnichannelPostSellLineResolver
         $channel = strtolower((string) $order->channel);
         $orderRef = trim((string) $order->order_ref);
 
-        if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-            return $this->linesForShopee($orderRef, $includeOnOrderFallbacks);
-        }
+        // A list page asks for the same order's lines several times per row (return lines, stock push
+        // buttons, partial return, manual sale): read them once while that page renders.
+        $memoKey = 'order_lines:'.$channel.':'.$orderRef.':'.(int) $order->id
+            .':'.(int) $allowLiveMarketplaceApi.':'.(int) $includeOnOrderFallbacks;
 
-        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            return $this->linesForTikTok($order, $allowLiveMarketplaceApi, $includeOnOrderFallbacks);
-        }
+        return PageLookupMemo::remember($memoKey, function () use ($order, $channel, $orderRef, $allowLiveMarketplaceApi, $includeOnOrderFallbacks): array {
+            if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+                return $this->linesForShopee($orderRef, $includeOnOrderFallbacks);
+            }
 
-        return [];
+            if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+                return $this->linesForTikTok($order, $allowLiveMarketplaceApi, $includeOnOrderFallbacks);
+            }
+
+            return [];
+        });
+    }
+
+    /**
+     * Whether {@see linesForOrder()} with the live option would ask the marketplace for this order's lines.
+     * A list page that reads stored lines only uses it to tell "no lines" from "not asked yet".
+     */
+    public function liveLinesPossible(MarketplaceChannelOrder $order): bool
+    {
+        return strtolower((string) $order->channel) === MarketplaceWebhookRecorder::CHANNEL_TIKTOK
+            && (bool) config('marketplace.post_sell.fetch_tiktok_lines_on_post', true);
     }
 
     /**
@@ -882,9 +900,11 @@ class OmnichannelPostSellLineResolver
 
         $sku = trim((string) ($line['sku'] ?? ''));
         if ($sku !== '') {
-            $bySku = Item::findBySku($sku);
+            return PageLookupMemo::remember('item_id_by_sku:'.$sku, static function () use ($sku): int {
+                $bySku = Item::findBySku($sku);
 
-            return $bySku !== null ? (int) $bySku->id : 0;
+                return $bySku !== null ? (int) $bySku->id : 0;
+            });
         }
 
         return 0;

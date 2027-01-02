@@ -129,16 +129,18 @@ class OmnichannelReturnsListFilters
             $query->getQuery()->orders = null;
             $query->reorder();
 
+            // Sorted and cut to 50 here, not in SQL: with ORDER BY + LIMIT the database walks the
+            // shipping_agent index over every order instead of reading only the orders on this page.
             return $query
                 ->whereNotNull('shipping_agent')
                 ->where('shipping_agent', '!=', '')
                 ->select('shipping_agent')
                 ->distinct()
-                ->orderBy('shipping_agent')
-                ->limit(50)
                 ->pluck('shipping_agent')
                 ->map(fn ($v) => (string) $v)
                 ->filter()
+                ->sort()
+                ->take(50)
                 ->values()
                 ->all();
         });

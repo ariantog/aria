@@ -18,6 +18,9 @@ use Illuminate\Support\Facades\Schema;
  */
 class MarketplaceSellPostGuard
 {
+    /** {@see PageLookupMemo} group: transactions.id => the SELL row, or null. */
+    private const MEMO_POSTED_SELL = 'posted_sell_txn';
+
     public function __construct(
         private JubelioSellInvoiceGuard $sellInvoiceGuard,
         private ShopeeSyncInvoicePrefix $shopeeInvoicePrefix,
@@ -63,10 +66,7 @@ class MarketplaceSellPostGuard
             return null;
         }
 
-        $transaction = Transaction::query()
-            ->whereKey($postedId)
-            ->where('type', Transaction::TYPE_SELL)
-            ->first();
+        $transaction = $this->postedSellTransaction($postedId);
 
         if ($transaction === null) {
             return null;
@@ -98,6 +98,54 @@ class MarketplaceSellPostGuard
         }
 
         return null;
+    }
+
+    /**
+     * The SELL a posted_transaction_id points at; null when that row is gone or is not a SELL.
+     */
+    public function postedSellTransaction(int $postedId): ?Transaction
+    {
+        if ($postedId <= 0) {
+            return null;
+        }
+
+        return PageLookupMemo::remember(self::MEMO_POSTED_SELL.':'.$postedId, static fn (): ?Transaction => Transaction::query()
+            ->whereKey($postedId)
+            ->where('type', Transaction::TYPE_SELL)
+            ->first());
+    }
+
+    /**
+     * For a list page: reads the posted SELL of all its orders in one query, so
+     * {@see postedSellTransaction()} asks nothing more while the page renders.
+     *
+     * @param  iterable<MarketplaceChannelOrder>  $orders
+     */
+    public function primePostedSellTransactions(iterable $orders): void
+    {
+        if (! PageLookupMemo::active()) {
+            return;
+        }
+
+        $ids = [];
+        foreach ($orders as $order) {
+            $postedId = (int) ($order->posted_transaction_id ?? 0);
+            if ($postedId > 0) {
+                $ids[$postedId] = null;
+            }
+        }
+        if ($ids === []) {
+            return;
+        }
+
+        $found = Transaction::query()
+            ->whereIn('id', array_keys($ids))
+            ->where('type', Transaction::TYPE_SELL)
+            ->get()
+            ->keyBy('id')
+            ->all();
+
+        PageLookupMemo::prime(self::MEMO_POSTED_SELL, $found + $ids);
     }
 
     /**

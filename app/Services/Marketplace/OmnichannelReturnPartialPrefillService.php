@@ -29,7 +29,12 @@ class OmnichannelReturnPartialPrefillService
         private OmnichannelReturnMarketplaceQtyAligner $returnQtyAligner,
     ) {}
 
-    public function rejectReason(MarketplaceChannelOrder $order): ?string
+    /**
+     * @param  bool  $allowLiveMarketplaceApi  false on the Returns list: a list never calls the marketplace, so
+     *                                         the lines come from stored data (or the linked sale). The click
+     *                                         itself ({@see build()}) still checks with the marketplace.
+     */
+    public function rejectReason(MarketplaceChannelOrder $order, bool $allowLiveMarketplaceApi = true): ?string
     {
         $status = $this->workflow->workflowStatus($order);
         if (in_array($status, [
@@ -66,7 +71,7 @@ class OmnichannelReturnPartialPrefillService
             return 'Customer channel tidak ditemukan untuk gudang.';
         }
 
-        $matched = $this->resolveMatchedItems($order);
+        $matched = $this->resolveMatchedItems($order, $allowLiveMarketplaceApi);
         if ($matched['error'] !== null) {
             return $matched['error'];
         }
@@ -271,9 +276,9 @@ class OmnichannelReturnPartialPrefillService
     /**
      * @return array{error: ?string, items: list<array<string, mixed>>}
      */
-    private function resolveMatchedItems(MarketplaceChannelOrder $order): array
+    private function resolveMatchedItems(MarketplaceChannelOrder $order, bool $allowLiveMarketplaceApi = true): array
     {
-        $rawLines = $this->lineResolver->linesForOrder($order);
+        $rawLines = $this->lineResolver->linesForOrder($order, $allowLiveMarketplaceApi);
         if ($rawLines !== []) {
             $matched = $this->itemMatcher->match((string) $order->channel, $rawLines, (string) ($order->shop_ref ?? ''));
             if ($matched['error'] !== null) {

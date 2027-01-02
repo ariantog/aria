@@ -75,10 +75,7 @@ class ShopeePostShipReturnDetector
             return null;
         }
 
-        $shadow = MarketplaceOrderShadow::query()
-            ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
-            ->where('external_order_sn', $orderRef)
-            ->first();
+        $shadow = MarketplaceOrderShadow::forOrder(MarketplaceOrderShadow::CHANNEL_SHOPEE, $orderRef);
 
         if ($shadow === null || ! is_array($shadow->channel_payload)) {
             return null;
