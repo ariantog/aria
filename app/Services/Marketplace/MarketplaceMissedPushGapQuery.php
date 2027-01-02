@@ -16,9 +16,9 @@ class MarketplaceMissedPushGapQuery
      */
     public function parseFilters(Request $request): array
     {
-        $channel = strtolower(trim((string) $request->query('channel', 'shopee')));
+        $channel = strtolower(trim((string) $request->query('channel', 'all')));
         if (! in_array($channel, ['all', 'shopee', 'tiktok'], true)) {
-            $channel = 'shopee';
+            $channel = 'all';
         }
 
         $dateTo = $this->parseDate($request->query('date_to'), Carbon::now()->endOfDay());
@@ -68,7 +68,7 @@ class MarketplaceMissedPushGapQuery
             ->orderByDesc('detected_at')
             ->orderByDesc('id');
 
-        $this->applyChannel($query, $filters['channel'] ?? 'shopee');
+        $this->applyChannel($query, $filters['channel'] ?? 'all');
         $this->applyDateRange($query, $filters);
         $this->applyShopRef($query, $filters['shop_ref'] ?? null);
         $this->applyOrderRef($query, $filters['order_ref'] ?? null);

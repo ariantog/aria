@@ -21,6 +21,7 @@ use App\Services\Marketplace\MarketplaceChannelOrderOpsBucket;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehouseRelocation;
 use App\Services\Marketplace\MarketplaceMissedPushGapQuery;
+use App\Services\Marketplace\MarketplaceMissedPushReconcileService;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\MarketplaceShopeePickupOnOrderRealign;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
@@ -59,6 +60,7 @@ use App\Services\Marketplace\ShopeeShippingParameterSnapshot;
 use App\Services\Marketplace\ShopeeSyncInvoicePrefix;
 use App\Services\Marketplace\Support\OmnichannelAwbUnduhException;
 use App\Services\Marketplace\TikTokCancelRejectReasonRequired;
+use App\Services\Marketplace\TikTokMissedPushReconcileService;
 use App\Services\Omnichannel\OmnichannelOrderErrorsGuidePdfService;
 use App\Services\Omnichannel\OmnichannelStockPostPanelGuidePdfService;
 use App\Services\Shopee\ShopeeShippingDocumentService;
@@ -369,6 +371,7 @@ class OmnichannelOrdersController extends Controller
         Request $request,
         MarketplaceMissedPushGapQuery $missedPushQuery,
         MarketplaceWebhookShopWarehouseResolver $shopResolver,
+        MarketplaceMissedPushReconcileService $missedPushReconcile,
     ): View {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -394,6 +397,8 @@ class OmnichannelOrdersController extends Controller
             'rows' => $rows,
             'missedPushTableExists' => $missedPushTableExists,
             'shopeeLastReconcileByShop' => $missedPushQuery->shopeeLastReconcileByShop(),
+            'lastRun' => $missedPushReconcile->lastRun(),
+            'reconcileEnabled' => (bool) config('marketplace.missed_push_reconcile.enabled', false),
             'shopOptions' => $shopOptions,
             'showShopFilter' => $showShopFilter,
         ]);
@@ -403,6 +408,7 @@ class OmnichannelOrdersController extends Controller
         Request $request,
         int $gap,
         ShopeeMissedPushReconcileService $reconcile,
+        TikTokMissedPushReconcileService $tikTokReconcile,
     ): RedirectResponse {
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
@@ -411,7 +417,10 @@ class OmnichannelOrdersController extends Controller
         }
 
         $row = MarketplaceMissedPushGap::query()->find($gap);
-        if ($row === null || $row->channel !== MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
+        if ($row === null || ! in_array($row->channel, [
+            MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+        ], true)) {
             return back()->with('error', 'Gap tidak ditemukan atau channel belum didukung untuk ingest manual.');
         }
 
@@ -419,13 +428,24 @@ class OmnichannelOrdersController extends Controller
             return back()->with('warning', "Order {$row->order_ref} sudah di-ingest.");
         }
 
-        $result = $reconcile->ingestGap($row);
+        $result = $row->channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK
+            ? $tikTokReconcile->ingestGap($row)
+            : $reconcile->ingestGap($row);
 
         if (($result['error'] ?? null) !== null) {
             return back()->with('error', $result['error']);
         }
 
-        if ($result['ingested'] ?? false) {
+        $ingested = (bool) ($result['ingested'] ?? false);
+        if ($ingested && $row->channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            // TikTok reports "ingested" for its legacy inbox row too; the gap closes once the order is listed.
+            $ingested = MarketplaceChannelOrder::query()
+                ->where('channel', $row->channel)
+                ->where('order_ref', $row->order_ref)
+                ->exists();
+        }
+
+        if ($ingested) {
             $row->forceFill(['ingested_at' => now()])->save();
 
             return back()->with('success', "Order {$row->order_ref} di-ingest ke unified storage.");
