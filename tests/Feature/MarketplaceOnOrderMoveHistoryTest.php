@@ -459,6 +459,46 @@ it('shows on the item page what all orders held in the warehouse, before and aft
     ]);
 });
 
+it('keeps the held numbers in step when purchases, moves and other sales change the warehouse qty between two lines', function () {
+    ['warehouse' => $warehouse, 'item' => $item] = historyStock(10);
+    $other = Addrbook::factory()->warehouse()->create(['name' => 'Gudang Lain']);
+    $shelf = fn (Addrbook $wh) => WarehouseItem::query()->where('warehouse_id', $wh->id)->where('item_id', $item->id);
+
+    historyReserve($warehouse, $item, 'HIST-MIX-A', 1);
+
+    // Not marketplace orders, so no history line: a purchase of 16, a sale of 3 to a walk-in customer and a
+    // move of 4 to another warehouse. Transaction posting changes qty only (the rows are changed directly here).
+    $shelf($warehouse)->increment('quantity', 16);
+    $shelf($warehouse)->decrement('quantity', 3);
+    $shelf($warehouse)->decrement('quantity', 4);
+    WarehouseItem::create(['warehouse_id' => $other->id, 'item_id' => $item->id, 'quantity' => 4, 'on_order' => 0]);
+
+    historyReserve($warehouse, $item, 'HIST-MIX-B', 2);
+    app(MarketplaceOnOrderCancelRelease::class)->releaseForOrder(MarketplaceWebhookRecorder::CHANNEL_TIKTOK, 'HIST-MIX-A');
+
+    // Each line is true for its own moment, but the qty of one line does not follow on from the line before.
+    expect(array_column(historyLines(), 'quantity'))->toBe(['10 > 9', '18 > 16', '16 > 17']);
+
+    // What the page reads in, units held by orders, follows on line by line whatever else moved.
+    $page = app(MarketplaceOnOrderMoveHistory::class)->pageForItem($item->id, false);
+    expect($page->getCollection()->map(fn (MarketplaceOnOrderMove $line): string => sprintf(
+        '%s %s: %s > %s',
+        $line->order_ref,
+        $line->reason,
+        (float) $line->stock_held_before,
+        (float) $line->stock_held_after,
+    ))->all())->toBe([
+        'HIST-MIX-A cancelled: 3 > 2',
+        'HIST-MIX-B reserved: 1 > 3',
+        'HIST-MIX-A reserved: 0 > 1',
+    ]);
+
+    // And the check has nothing to say about it.
+    app(MarketplaceOnOrderLedgerSync::class)->syncPair((int) $warehouse->id, (int) $item->id);
+    expect(app(MarketplaceOnOrderMoveHistory::class)->check()['problems'])->toBe([]);
+    $this->artisan('omnichannel:on-order-qty-check')->assertSuccessful();
+});
+
 it('renders the history card on the item detail page with links to the order and the sale', function () {
     $user = User::factory()->create();
     expect($user->is_superadmin)->toBeTrue();
@@ -479,7 +519,13 @@ it('renders the history card on the item detail page with links to the order and
         ->assertSee(route('transactions.show', $sell->id))
         ->assertSee(route('omnichannel.tiktok.show', ['orderRef' => 'HISTPAGESELL']))
         ->assertSee('Gudang Riwayat')
-        ->assertSee('Automatic');
+        ->assertSee('Automatic')
+        // The card reads in units held by orders. Warehouse qty is there, but hidden until asked for.
+        ->assertSee('Only marketplace orders are listed.')
+        ->assertSee('/items/'.$item->id.'/transactions', false)
+        ->assertSee('data-testid="item-on-order-history-qty-toggle"', false)
+        ->assertSee('x-show="showQty" x-cloak data-testid="item-on-order-history-qty"', false)
+        ->assertSeeInOrder(['−2', 'sold', '2 → 0', '+2', 'taken', '0 → 2'], false);
 });
 
 it('leaves the history card out for an item that is not sold on a marketplace', function () {
