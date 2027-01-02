@@ -22,6 +22,7 @@ use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehouseRelocation;
 use App\Services\Marketplace\MarketplaceMissedPushGapQuery;
 use App\Services\Marketplace\MarketplaceMissedPushReconcileService;
+use App\Services\Marketplace\MarketplaceOrderErrorSweep;
 use App\Services\Marketplace\MarketplaceOrderStatusCheck;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\MarketplaceShopeePickupOnOrderRealign;
@@ -383,6 +384,36 @@ class OmnichannelOrdersController extends Controller
         }
 
         return redirect()->back()->with('orderStatusResults', $results);
+    }
+
+    /**
+     * "Cek ulang error" on the Error tab: looks again at every order in the tab and takes out the ones that
+     * are no error any more (ari, 2027-01-02). The same check the post-shipped cron does every run, for a
+     * user who does not want to wait for it. Never posts a SELL, moves stock or closes an order.
+     */
+    public function recheckErrorOrders(Request $request, MarketplaceOrderErrorSweep $sweep): RedirectResponse
+    {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        $result = $sweep->recheckErrorTab(self::WEB_MARKETPLACE_SECONDS);
+
+        $message = sprintf(
+            'Cek ulang error: %s order dicek, %s keluar dari tab Error, %s masih error.',
+            number_format($result['checked']),
+            number_format($result['left_tab']),
+            number_format($result['in_tab']),
+        );
+        if ($result['left_tab'] > 0) {
+            $message .= ' Order yang sudah keluar gudang dan tidak ada masalah lagi diposting SELL-nya otomatis dalam beberapa menit.';
+        }
+        if ($result['not_reached'] > 0) {
+            $message .= sprintf(
+                ' %s order belum sempat dicek: klik Cek ulang error lagi.',
+                number_format($result['not_reached']),
+            );
+        }
+
+        return redirect()->back()->with('success', $message);
     }
 
     public function exportSiapProses(
