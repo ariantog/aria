@@ -77,29 +77,38 @@ class MarketplaceMissedPushReconcileService
             default => [$this->shopee, $this->tiktok],
         };
 
+        $scheduled = app(OmnichannelPostShippedCronRunService::class)->runningFromScheduledDispatcher();
+        MarketplaceMissedPushReconcileRunHolder::set(
+            $ingestGaps ? MarketplaceMissedPushReconcileRunContext::start($scheduled) : null,
+        );
+
         $results = [];
-        foreach ($reconcilers as $reconciler) {
-            if (! $reconciler->enabled()) {
-                continue;
+        try {
+            foreach ($reconcilers as $reconciler) {
+                if (! $reconciler->enabled()) {
+                    continue;
+                }
+
+                $startedAt = microtime(true);
+
+                // One marketplace that does not answer must not stop the check of the other.
+                try {
+                    $result = $reconciler->reconcile($onlyShopRef, $days, $ingestGaps);
+                } catch (Throwable $e) {
+                    Log::warning('Missed-push reconcile crashed for one channel', [
+                        'channel' => $reconciler->channel(),
+                        'message' => $e->getMessage(),
+                    ]);
+
+                    $result = self::emptySummary();
+                    $result['errors'][] = ucfirst($reconciler->channel()).': '.$e->getMessage();
+                }
+
+                $result['seconds'] = round(microtime(true) - $startedAt, 1);
+                $results[$reconciler->channel()] = $result;
             }
-
-            $startedAt = microtime(true);
-
-            // One marketplace that does not answer must not stop the check of the other.
-            try {
-                $result = $reconciler->reconcile($onlyShopRef, $days, $ingestGaps);
-            } catch (Throwable $e) {
-                Log::warning('Missed-push reconcile crashed for one channel', [
-                    'channel' => $reconciler->channel(),
-                    'message' => $e->getMessage(),
-                ]);
-
-                $result = self::emptySummary();
-                $result['errors'][] = ucfirst($reconciler->channel()).': '.$e->getMessage();
-            }
-
-            $result['seconds'] = round(microtime(true) - $startedAt, 1);
-            $results[$reconciler->channel()] = $result;
+        } finally {
+            MarketplaceMissedPushReconcileRunHolder::set(null);
         }
 
         return $results;

@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceMissedPushGap;
+use App\Models\MarketplaceReconciledOrder;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\ShopeeFlexiShop;
 use App\Models\Shopeesync;
@@ -26,6 +27,7 @@ class ShopeeMissedPushReconcileService implements MissedPushChannelReconciler
     public function __construct(
         private ShopeeAdminOpenApiService $shopeeApi,
         private ShopeeOrderPollService $poll,
+        private MarketplaceReconciledOrderRecorder $reconciledRecorder,
     ) {}
 
     public function channel(): string
@@ -160,6 +162,10 @@ class ShopeeMissedPushReconcileService implements MissedPushChannelReconciler
                 $platformUpdateAt = $updateTime !== null && $updateTime > 0
                     ? Carbon::createFromTimestamp($updateTime, config('app.timezone'))
                     : null;
+                $createTime = isset($row['create_time']) ? (int) $row['create_time'] : null;
+                $platformCreatedAt = $createTime !== null && $createTime > 0
+                    ? Carbon::createFromTimestamp($createTime, config('app.timezone'))
+                    : null;
 
                 if ($this->queueGap($shopRef, $orderSn, $status, $platformUpdateAt)) {
                     $summary['gaps_queued']++;
@@ -182,6 +188,13 @@ class ShopeeMissedPushReconcileService implements MissedPushChannelReconciler
                         $found['outcome'] = 'gagal';
                     } elseif ($ingest['ingested'] && $this->orderExistsInAria($orderSn)) {
                         $this->markGapIngested($orderSn);
+                        $this->recordReconciledIngest(
+                            $shopRef,
+                            $orderSn,
+                            $status,
+                            $platformCreatedAt,
+                            $platformUpdateAt,
+                        );
                         $summary['ingested']++;
                         $found['outcome'] = 'ingest';
                     }
@@ -261,11 +274,52 @@ class ShopeeMissedPushReconcileService implements MissedPushChannelReconciler
         $shopId = (int) $gap->shop_ref;
         $orderSn = (string) $gap->order_ref;
 
-        return $this->poll->pullAndIngestOrder(
+        $result = $this->poll->pullAndIngestOrder(
             $shopId,
             $orderSn,
             $gap->order_status,
             $gap->platform_update_at?->getTimestamp(),
+        );
+
+        if (($result['ingested'] ?? false) && $this->orderExistsInAria($orderSn)) {
+            $this->recordReconciledIngest(
+                (string) $gap->shop_ref,
+                $orderSn,
+                $gap->order_status,
+                null,
+                $gap->platform_update_at,
+                MarketplaceReconciledOrder::INGEST_VIA_MANUAL,
+                $gap->id,
+                $gap->detected_at,
+            );
+        }
+
+        return $result;
+    }
+
+    private function recordReconciledIngest(
+        string $shopRef,
+        string $orderRef,
+        ?string $orderStatusAtDetect,
+        ?Carbon $platformCreatedAt,
+        ?Carbon $platformUpdateAt,
+        ?string $ingestVia = null,
+        ?int $missedPushGapId = null,
+        ?Carbon $detectedAt = null,
+    ): void {
+        $run = MarketplaceMissedPushReconcileRunHolder::current();
+
+        $this->reconciledRecorder->recordSuccessfulIngest(
+            channel: MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+            shopRef: $shopRef,
+            orderRef: $orderRef,
+            ingestVia: $ingestVia ?? $run?->ingestVia ?? MarketplaceReconciledOrder::INGEST_VIA_CLI,
+            platformCreatedAt: $platformCreatedAt,
+            platformUpdateAt: $platformUpdateAt,
+            orderStatusAtDetect: $orderStatusAtDetect,
+            detectedAt: $detectedAt,
+            missedPushGapId: $missedPushGapId,
+            reconcileRunId: $run?->runId,
         );
     }
 

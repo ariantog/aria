@@ -2,6 +2,7 @@
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceMissedPushGap;
+use App\Models\MarketplaceReconciledOrder;
 use App\Models\Setting;
 use App\Models\Shopeesync;
 use App\Models\User;
@@ -75,7 +76,7 @@ it('skips ingest when marketplace_channel_orders already has the order (anti-joi
                 'more' => false,
                 'order_list' => [
                     ['order_sn' => 'KNOWN-ORDER-001', 'order_status' => 'PROCESSED', 'update_time' => 1_700_000_000],
-                    ['order_sn' => 'MISSING-ORDER-002', 'order_status' => 'PROCESSED', 'update_time' => 1_700_000_100],
+                    ['order_sn' => 'MISSING-ORDER-002', 'order_status' => 'PROCESSED', 'update_time' => 1_700_000_100, 'create_time' => 1_699_990_000],
                 ],
             ],
         ]),
@@ -102,6 +103,17 @@ it('skips ingest when marketplace_channel_orders already has the order (anti-joi
     expect(MarketplaceChannelOrder::query()->where('order_ref', 'MISSING-ORDER-002')->exists())->toBeTrue();
     expect(MarketplaceMissedPushGap::query()->where('order_ref', 'MISSING-ORDER-002')->whereNotNull('ingested_at')->exists())->toBeTrue();
     expect(MarketplaceMissedPushGap::query()->where('order_ref', 'KNOWN-ORDER-001')->exists())->toBeFalse();
+
+    if (! Schema::hasTable('marketplace_reconciled_orders')) {
+        return;
+    }
+
+    $audit = MarketplaceReconciledOrder::query()->where('order_ref', 'MISSING-ORDER-002')->first();
+    expect($audit)->not->toBeNull()
+        ->and($audit->channel)->toBe('shopee')
+        ->and($audit->platform_created_at)->not->toBeNull()
+        ->and($audit->aria_order_first_received_at)->not->toBeNull()
+        ->and($audit->ingest_via)->toBeIn(['cli', 'scheduled']);
 });
 
 it('runs reconcile manually without env feature flags', function () {
@@ -121,6 +133,28 @@ it('runs reconcile manually without env feature flags', function () {
     $this->artisan('marketplace:reconcile-missed-orders --channel=shopee')
         ->assertSuccessful()
         ->expectsOutputToContain('[shopee]');
+});
+
+it('renders reconciled orders tab when audit rows exist', function () {
+    if (! Schema::hasTable('marketplace_reconciled_orders')) {
+        $this->markTestSkipped('marketplace_reconciled_orders missing');
+    }
+
+    MarketplaceReconciledOrder::query()->create([
+        'channel' => 'shopee',
+        'shop_ref' => '5555',
+        'order_ref' => 'RECONCILED-001',
+        'order_status_at_detect' => 'PROCESSED',
+        'detected_at' => now()->subHour(),
+        'ingested_at' => now(),
+        'ingest_via' => MarketplaceReconciledOrder::INGEST_VIA_CLI,
+    ]);
+
+    $this->actingAs($this->admin)
+        ->get(route('omnichannel.missed-push.index', ['queue' => 'reconciled']))
+        ->assertOk()
+        ->assertSee('data-testid="omnichannel-missed-push-reconciled-table"', false)
+        ->assertSee('RECONCILED-001', false);
 });
 
 it('renders missed push reconcile queue view', function () {

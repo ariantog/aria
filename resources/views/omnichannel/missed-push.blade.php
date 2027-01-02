@@ -11,9 +11,19 @@ $breadcrumbs = [
 $th = 'px-2 py-2 text-[10px] font-semibold uppercase tracking-wide text-gray-500';
 $td = 'px-2 py-2 align-top text-xs text-gray-800';
 $hasActiveFilters = collect(request()->query())
-    ->only(['channel', 'date_from', 'date_to', 'order_ref', 'shop_ref', 'per_page'])
-    ->filter(fn ($value) => $value !== null && $value !== '')
+    ->only(['channel', 'date_from', 'date_to', 'order_ref', 'shop_ref', 'per_page', 'queue'])
+    ->filter(fn ($value) => $value !== null && $value !== '' && $value !== 'open')
     ->isNotEmpty();
+$activeQueue = $filters['queue'] ?? 'open';
+$tabQuery = fn (string $queue): array => array_filter([
+    'queue' => $queue !== 'open' ? $queue : null,
+    'channel' => request()->query('channel'),
+    'date_from' => request()->query('date_from'),
+    'date_to' => request()->query('date_to'),
+    'shop_ref' => request()->query('shop_ref'),
+    'order_ref' => request()->query('order_ref'),
+    'per_page' => request()->query('per_page'),
+], fn ($v) => $v !== null && $v !== '');
 @endphp
 
 <div class="flex flex-col gap-4 p-2 sm:gap-6 sm:p-4" data-testid="omnichannel-missed-push-page">
@@ -29,6 +39,15 @@ $hasActiveFilters = collect(request()->query())
             ·
             <a href="{{ route('omnichannel.orders.index', ['view' => 'orders']) }}" class="text-blue-700 hover:underline">Current orders</a>
         </p>
+    </div>
+
+    <div class="flex flex-wrap gap-2" data-testid="omnichannel-missed-push-queue-tabs">
+        <a href="{{ route('omnichannel.missed-push.index', $tabQuery('open')) }}"
+           class="rounded-lg px-3 py-1.5 text-sm font-medium {{ $activeQueue === 'open' ? 'bg-blue-700 text-white' : 'border border-gray-300 bg-white text-gray-700 hover:bg-gray-50' }}"
+           data-testid="omnichannel-missed-push-tab-open">Gap terbuka</a>
+        <a href="{{ route('omnichannel.missed-push.index', $tabQuery('reconciled')) }}"
+           class="rounded-lg px-3 py-1.5 text-sm font-medium {{ $activeQueue === 'reconciled' ? 'bg-blue-700 text-white' : 'border border-gray-300 bg-white text-gray-700 hover:bg-gray-50' }}"
+           data-testid="omnichannel-missed-push-tab-reconciled">Sudah di-reconcile</a>
     </div>
 
     @include('omnichannel.partials.missed-push-filters', [
@@ -111,7 +130,60 @@ $hasActiveFilters = collect(request()->query())
         @endif
     </div>
 
-    @if(! ($missedPushTableExists ?? false))
+    @if($activeQueue === 'reconciled')
+        @if(! ($reconciledTableExists ?? false))
+        <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-6 text-sm text-amber-900" data-testid="omnichannel-missed-push-reconciled-missing-migration">
+            <p class="font-medium">Tabel audit reconcile belum ada</p>
+            <pre class="mt-2 overflow-x-auto rounded-md bg-white/80 px-3 py-2 font-mono text-xs text-gray-800">php artisan migrate --path=database/migrations/2027_01_02_120000_install_marketplace_reconciled_orders_table.php</pre>
+        </div>
+        @elseif($reconciledRows === null || $reconciledRows->isEmpty())
+        <div class="rounded-lg border border-gray-200 bg-white px-4 py-8 text-center text-sm text-gray-600 shadow-sm dark:border-gray-700 dark:bg-gray-800/50 dark:text-gray-300" data-testid="omnichannel-missed-push-reconciled-empty">
+            Belum ada order yang di-reconcile untuk filter ini.
+        </div>
+        @else
+        <div class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800/50">
+            <div class="border-b border-gray-100 px-3 py-2 text-xs text-gray-500">
+                {{ number_format($reconciledRows->total()) }} order di-reconcile — halaman {{ $reconciledRows->currentPage() }} / {{ $reconciledRows->lastPage() }}
+                · <code>marketplace_reconciled_orders</code>
+            </div>
+            <div class="min-w-0 overflow-x-auto">
+                <table class="w-full min-w-[48rem] text-left" data-testid="omnichannel-missed-push-reconciled-table">
+                    <thead class="border-b border-gray-200 bg-gray-50">
+                        <tr>
+                            <th class="{{ $th }} w-24">ingested</th>
+                            <th class="{{ $th }} w-24">channel</th>
+                            <th class="{{ $th }} w-24">shop</th>
+                            <th class="{{ $th }}">order_ref</th>
+                            <th class="{{ $th }} w-28">platform buat</th>
+                            <th class="{{ $th }} w-28">Aria terima</th>
+                            <th class="{{ $th }} w-28">detected</th>
+                            <th class="{{ $th }} w-24">via</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100">
+                        @foreach($reconciledRows as $row)
+                        <tr class="hover:bg-gray-50/80" data-testid="omnichannel-missed-push-reconciled-row-{{ $row->id }}">
+                            <td class="{{ $td }} whitespace-nowrap text-gray-600">{{ $row->ingested_at?->format('Y-m-d H:i') ?? '—' }}</td>
+                            <td class="{{ $td }}">{{ $row->channel === 'tiktok' ? 'TikTok / Tokopedia' : ucfirst($row->channel) }}</td>
+                            <td class="{{ $td }} font-mono text-[11px]">{{ $row->shop_ref ?? '—' }}</td>
+                            <td class="{{ $td }} font-mono text-[11px] break-all">{{ $row->order_ref }}</td>
+                            <td class="{{ $td }} whitespace-nowrap text-gray-600">{{ $row->platform_created_at?->format('Y-m-d H:i') ?? '—' }}</td>
+                            <td class="{{ $td }} whitespace-nowrap text-gray-600">{{ $row->aria_order_first_received_at?->format('Y-m-d H:i') ?? '—' }}</td>
+                            <td class="{{ $td }} whitespace-nowrap text-gray-600">{{ $row->detected_at?->format('Y-m-d H:i') ?? '—' }}</td>
+                            <td class="{{ $td }} text-[11px]">{{ match($row->ingest_via) { 'scheduled' => 'cron', 'cli' => 'CLI', 'manual' => 'manual', default => $row->ingest_via } }}</td>
+                        </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+            @if($reconciledRows->hasPages())
+            <div class="border-t border-gray-100 px-3 py-3">
+                {{ $reconciledRows->links() }}
+            </div>
+            @endif
+        </div>
+        @endif
+    @elseif(! ($missedPushTableExists ?? false))
     <div class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-6 text-sm text-amber-900" data-testid="omnichannel-missed-push-missing-migration">
         <p class="font-medium">Tabel belum ada</p>
         <p class="mt-1">Jalankan migrasi:</p>
