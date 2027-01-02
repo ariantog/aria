@@ -14,7 +14,7 @@ Options: `--channel=shopee`, `--dry-run`, `--limit=N` (per-iteration batch size)
 
 **`--drain` or `--max-per-run`:** Maintainer backlog mode — drains until the queue is empty or `post_sell.max_per_run` (default **500**, or the explicit `--max-per-run`) is hit.
 
-Batch candidates match **Eligible** scope: shipped gate, mapped gudang, rolling window, no existing SELL invoice, no pending **non-native** Jubelio SELL queue row (native-prefix pending rows ignored after cutover) — not merely oldest unposted blocked rows. CLI totals aggregate all iterations; when `posted=0` and rows were skipped, a per-reason skip breakdown is shown.
+Batch candidates match **Eligible** scope: shipped gate, mapped gudang, no existing SELL invoice, no pending **non-native** Jubelio SELL queue row (native-prefix pending rows ignored after cutover) — not merely oldest unposted blocked rows. CLI totals aggregate all iterations; when `posted=0` and rows were skipped, a per-reason skip breakdown is shown.
 
 **RETURN stock (ops):** **Omnichannel → Returns → Verify** only (always posts RETURN when eligible). CLI `--returns` is **dry-run shadow only**; RETURN cron row is **deprecated**.
 
@@ -28,7 +28,9 @@ Registered in Cron Manager as **Omnichannel post shipped marketplace sells** (`e
 | `OMNICHANNEL_POST_SELL_DRY_RUN` | `false` | **Ignored when POST_SELLS=true** — scheduled cron posts live. Maintainer shadow: `omnichannel:post-shipped-orders --dry-run`. |
 | `OMNICHANNEL_POST_SELL_MAX_PER_RUN` | `500` | Maintainer `--drain` / high-volume cap |
 
-Batch size, rolling window, and channels live in `config/marketplace.php` (`post_sell.max_age_days`, `batch_size`, `channels` — default `shopee` + `tiktok`).
+Batch size and channels live in `config/marketplace.php` (`post_sell.batch_size`, `channels` — default `shopee` + `tiktok`).
+
+**No age limit (ari, 2027-01-02):** an order without a SELL stays a candidate until it is sold, returned or cancelled. `post_sell.max_age_days` (30) no longer stops a post; it is only the window of the dashboard cards below and of a few maintenance scans. A SELL for an order from a month that is closed for entry is dated the day it is posted. Details: `doc/omnichannel.md` ("No age limit on a SELL").
 
 **Tokopedia ingress:** rows use `marketplace_channel_orders.channel = tiktok` with `commerce_platform = TOKOPEDIA`. Posting, eligibility allowlist, and item match all use the **TikTok** path (`tiktok` channel string), not Jubelio `jubelio_item_id`.
 
@@ -91,7 +93,7 @@ Maintainer checklist for production-like validation (dry-run → limited live �
 
 | Card | Meaning |
 |------|---------|
-| Native SELL posted | Rows with `posted_transaction_id > 0` in the rolling window and post-sell gate |
+| Native SELL posted | Rows with `posted_transaction_id > 0` in the last `post_sell.max_age_days` days (the cards count recent orders only; the cron also posts older ones) and post-sell gate |
 | Eligible to post | In-window, shipped gate, not posted — `OmnichannelPostSellBlockEvaluator::primaryBlockReason()` is **null** (cron can post now: lines, linked SKUs, stock, channel customer). |
 | Post errors | Same scope, not posted, `post_sell_kpi_error` / blocked list — block reason set (missing lines, unlinked SKU, insufficient stock, duplicate invoice with stale flags, etc.). Ops must fix before native cron posts. |
 | Jubelio sell pending | Secondary when `JUBELIO_ACTIVE` — legacy queue `status = 0` |
@@ -151,7 +153,7 @@ At the start of each `jubelio:order-jubelio-to-aria` run, a bounded reconcile pa
 
 Shadow: `php artisan omnichannel:post-shipped-orders --returns --dry-run`. **No batch live posting.**
 
-Return channels and `require_physical_verify` (default `true`) are in `config/marketplace.php` → `post_return`. Marketplace returns have **no rolling age window** (unlike native SELL `post_sell.max_age_days`). Full ops flow: `doc/omnichannel-marketplace-returns.md`.
+Return channels and `require_physical_verify` (default `true`) are in `config/marketplace.php` → `post_return`. Marketplace returns have **no rolling age window**, and since January 2027 neither has native SELL posting. Full ops flow: `doc/omnichannel-marketplace-returns.md`.
 
 ### Physical verify (Shopee / TikTok / Tokopedia)
 

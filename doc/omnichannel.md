@@ -63,12 +63,23 @@ An order is here when somebody has to do something, and leaves when that is done
 | Gagal post | `post_failed` | Another post block, e.g. gudang not mapped | The block is fixed |
 | Belum scan | `not_scanned` | Shipped or completed, no SELL, AWB never scanned | Scan (Shopee also Unduh) or **Sudah diserahkan kurir** |
 | Belum unduh AWB | `not_downloaded` | Shopee: scanned, but AWB never downloaded in Aria | Unduh or **Sudah diserahkan kurir** |
-| Lewat 30 hari | `too_old` | Left the gudang, no SELL, older than `post_sell.max_age_days`: the cron no longer posts it | SELL typed in by hand, or **Tandai selesai** |
 | Belum ada SELL | `sell_missing` | Cancelled after shipping, SELL still owed | **Buat Transaksi Manual** on the order page |
 
-Any SELL (cron, button or typed in) and **Tandai selesai** always take the order out. Not an error: an order in Siap Kirim that waits for the cron, and a FLEXI order on **Menunggu**. The last four reasons (`MarketplaceOrderMissingSell`) only explain; the cron still posts from Siap Kirim alone.
+Any SELL (cron, button or typed in) and **Tandai selesai** always take the order out. Not an error: an order in Siap Kirim that waits for the cron (at any age), and a FLEXI order on **Menunggu**. The last three reasons (`MarketplaceOrderMissingSell`) only explain; the cron still posts from Siap Kirim alone. There is no "Lewat 30 hari" any more, see [No age limit on a SELL](#no-age-limit-on-a-sell).
 
-`error_status` is stored when an order is saved. Stock that arrives and orders that turn 30 days old save nothing, so every `omnichannel:post-shipped-orders` cron tick also looks again at the next 100 orders that are in the tab or left the gudang without a SELL (`MarketplaceOrderErrorSweep`). `php artisan omnichannel:refresh-order-errors` does all of them at once and prints the number per reason; run it once after deploying this change. Neither posts a SELL nor moves stock.
+`error_status` is stored when an order is saved. Stock that arrives saves nothing, so every `omnichannel:post-shipped-orders` cron tick also looks again at the next 100 orders that are in the tab or left the gudang without a SELL (`MarketplaceOrderErrorSweep`). `php artisan omnichannel:refresh-order-errors` does all of them at once and prints the number per reason; run it once after deploying this change. Neither posts a SELL nor moves stock.
+
+### No age limit on a SELL
+
+ari's rule (2027-01-02): "if the order is not marked as completed, either returned, cancelled, or sold, then aria cron should still try to create the sell transaction". Until then an order older than 30 days (`marketplace.post_sell.max_age_days`) was never posted: it sat in the Error tab as "Lewat 30 hari" and needed a SELL typed in by hand.
+
+- **The cron, the post button, Buat Transaksi Manual and the SELL that Returns → Verify posts first** take an order of any age. What decides is unchanged: Siap Kirim (Unduh + scan, or **Sudah diserahkan kurir**), a mapped gudang, linked SKUs, stock, no SELL yet, not closed with **Tandai selesai**, not cancelled before it left.
+- An old order in the Error tab shows its real reason (**Belum scan**, **Stok kurang**, ...). Fix it and the next cron tick posts the order; `MarketplaceOrderErrorSweep` has no age limit either.
+- **Already sold orders stay untouched.** A SELL is found by invoice before anything posts (`MarketplaceSellPostGuard::resolveExistingSellInvoice`): the native number, every Shopee prefix, and for TikTok / Tokopedia `TT-{ref}` / `TP-{ref}` with **any** Jubelio store suffix (TikTok 587541035296589319 has `TT-…-18695` while the order expects `-32327`). A SELL typed in under an invoice that does not contain the order number in one of these shapes cannot be found, at any age: close such an order with **Tandai selesai**.
+- **Date of a late SELL (`OmnichannelSellTransactionDate`).** The order's date, as before. When that date lies before the first day of last month, which is closed for entry (`BookClosingService`, the rule the transaction form applies to a SELL typed in by hand), the SELL is dated the day it is posted and its notes say `order YYYY-MM-DD, diposting terlambat`. The manual sale form opens with the same date.
+- **What `post_sell.max_age_days` still does** (it is not a posting limit): the window of the dashboard numbers (`OmnichannelPostSellStatsScope::constrainRollingWindow`), the border after which a FLEXI order needs its own MOVE, how long an unscanned order the marketplace already shipped stays listed in Siap Proses, and the look-back of the text searches after a SKU link change.
+- Not changed: the rechecks of orders that still wait for payment or shipping (`MarketplaceUnpaidOrderRecheck`, `MarketplacePaidOrderRecheck`) and the repair of an open order that holds no stock stop asking after 30 days. They never decided whether a SELL posts.
+- Do not put an age limit back on the candidate list (`OmnichannelShippedOrderPoster::candidateQuery`), on `OmnichannelPostSellEligibility::rejectReason()` or on `OmnichannelPostSellStatsScope::orderInScope()`. Regression: `OmnichannelPostSellNoAgeLimitTest`.
 
 ### What opening the orders page costs
 
