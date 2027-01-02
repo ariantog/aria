@@ -64,10 +64,6 @@ return [
      * Does not replay status churn for orders already in Aria.
      */
     'missed_push_reconcile' => [
-        'enabled' => filter_var(
-            env('MARKETPLACE_MISSED_PUSH_RECONCILE_ENABLED', false),
-            FILTER_VALIDATE_BOOLEAN
-        ),
         'days' => 14,
         'max_days' => 30,
         // Orders brought in per marketplace in one run; the rest wait for the next run (keeps the cron pass short).
@@ -86,10 +82,6 @@ return [
          * compared; a missing one is brought in whatever its status, except the ignored ones.
          */
         'tiktok' => [
-            'enabled' => filter_var(
-                env('MARKETPLACE_MISSED_PUSH_RECONCILE_TIKTOK_ENABLED', true),
-                FILTER_VALIDATE_BOOLEAN
-            ),
             // A cancelled order Aria never had holds no stock and needs no work.
             'ignored_statuses' => ['CANCELLED'],
             // An order placed a moment ago may still have its webhook on the way.

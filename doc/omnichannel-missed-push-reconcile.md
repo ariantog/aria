@@ -18,9 +18,10 @@ php artisan marketplace:reconcile-missed-orders
   [--channel=all|shopee|tiktok] [--shop-id=] [--days=] [--max-ingest=] [--detect-only]
 ```
 
-- **Feature flag:** `MARKETPLACE_MISSED_PUSH_RECONCILE_ENABLED` (`config/marketplace.php` →
-  `missed_push_reconcile.enabled`). TikTok / Tokopedia alone can be switched off with
-  `MARKETPLACE_MISSED_PUSH_RECONCILE_TIKTOK_ENABLED=false`.
+- **On/off (scheduled runs):** Cron Manager → task `marketplace:reconcile-missed-orders` → **Active**.
+  No env flag. Shopee, TikTok Shop, and Tokopedia run together when the task runs.
+- **Manual runs:** `php artisan marketplace:reconcile-missed-orders` works without Cron Manager;
+  use `--channel=` to limit to one marketplace.
 - **Default channel is `all`** (Shopee, then TikTok Shop with Tokopedia). `--channel=tiktok` covers
   both TikTok Shop and Tokopedia; there is no separate Tokopedia run.
 - **Window:** `missed_push_reconcile.days` (14), at most `missed_push_reconcile.max_days` (30).

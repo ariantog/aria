@@ -106,8 +106,8 @@ $hasActiveFilters = collect(request()->query())
         (Shopee, TikTok Shop dan Tokopedia). Manual: <code class="text-xs">php artisan marketplace:reconcile-missed-orders</code>;
         tambahkan <code class="text-xs">--detect-only</code> untuk hanya melihat daftarnya.
         @else
-        Pengecekan belum aktif: set <code>MARKETPLACE_MISSED_PUSH_RECONCILE_ENABLED=true</code> dan aktifkan tugas
-        <code class="text-xs">marketplace:reconcile-missed-orders</code> di Cron Manager.
+        Pengecekan belum aktif: aktifkan tugas
+        <code class="text-xs">marketplace:reconcile-missed-orders</code> di Cron Manager (saklar <strong>Aktif</strong>).
         @endif
     </div>
 

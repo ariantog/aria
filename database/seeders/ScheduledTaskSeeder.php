@@ -290,7 +290,7 @@ class ScheduledTaskSeeder extends Seeder
                 'name' => 'Marketplace reconcile missed push orders',
                 'frequency' => 'daily',
                 'active' => false,
-                'description' => 'Daily comparison of Aria with the order lists of Shopee (every mapped shop and FLEXI shop) and TikTok Shop / Tokopedia; records gaps and ingests orders missing from marketplace_channel_orders. Set MARKETPLACE_MISSED_PUSH_RECONCILE_ENABLED=true and activate this task in Cron Manager for daily detect + ingest.',
+                'description' => 'Daily comparison of Aria with the order lists of Shopee (every mapped shop and FLEXI shop) and TikTok Shop / Tokopedia; records gaps and ingests orders missing from marketplace_channel_orders. Activate this task in Cron Manager for daily detect + ingest.',
             ]
         );
 

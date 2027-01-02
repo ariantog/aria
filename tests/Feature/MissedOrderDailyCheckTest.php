@@ -120,7 +120,6 @@ beforeEach(function () {
         'tiktok_shop.enrich_commerce_platform' => true,
         'marketplace.webhook.unified_storage' => true,
         'marketplace.on_order.enabled' => true,
-        'marketplace.missed_push_reconcile.enabled' => true,
         'services.shopee_push.shadow_enabled' => false,
         'services.shopee_push.precreate_jubelio_queue' => false,
     ]);
@@ -386,14 +385,28 @@ it('reports a marketplace that does not answer, and Cron Manager does not start 
         ->and($lastRun['tiktok']['errors'][0])->toContain('Get Order List gagal');
 });
 
-it('can be switched off for TikTok alone', function () {
-    config(['marketplace.missed_push_reconcile.tiktok.enabled' => false]);
+it('does not run reconcile via dispatcher when Cron Manager task is inactive', function () {
     $this->api->add('MO-OFF', 'AWAITING_SHIPMENT');
 
-    $this->artisan('marketplace:reconcile-missed-orders')->assertSuccessful();
+    ScheduledTask::query()->updateOrCreate(
+        ['command' => 'marketplace:reconcile-missed-orders'],
+        [
+            'name' => 'Marketplace reconcile missed push orders',
+            'frequency' => 'daily',
+            'active' => false,
+            'description' => 'test',
+        ],
+    );
+
+    $this->artisan('app:dispatch-scheduled-tasks')->assertSuccessful();
 
     expect($this->api->searchCalls)->toBe([])
         ->and(moOrder('MO-OFF'))->toBeNull();
+
+    $this->artisan('marketplace:reconcile-missed-orders --channel=tiktok')
+        ->assertSuccessful();
+
+    expect($this->api->searchCalls)->not->toBeEmpty();
 });
 
 it('asks TikTok for the order list the way the Open API expects', function () {
