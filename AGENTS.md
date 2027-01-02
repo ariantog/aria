@@ -371,7 +371,7 @@ not "modernize" or refactor Alpine style:
 
 ## Omnichannel UI (forms & filters)
 
-**Ops queue buckets (Siap proses → Siap kirim):** Shopee, TikTok Shop, and Tokopedia share the linear five-step model — see **`doc/omnichannel.md`** (Current orders ops buckets); do not add a separate pre-ship “Perlu cetak AWB” stat tab.
+**Ops queue buckets (Siap proses → Siap kirim):** Shopee, TikTok Shop, and Tokopedia share the linear five-step model — see **`doc/omnichannel.md`** (Current orders ops buckets). The **Perlu Scan** pill (ari, 2027-01-02) is a view of the scan-pending rows of Siap Proses (`ops_bucket=need_awb_print`), not a stored bucket: those orders stay in Siap Proses and never become errors by waiting. Do not add another pre-ship tab or store `need_awb_print` as an `ops_bucket_code`.
 
 Omnichannel Blade pages share one layout vocabulary — match **`resources/views/omnichannel/orders.blade.php`**, **`omnichannel/partials/orders-filters.blade.php`**, **`omnichannel/returns.blade.php`**, and **`omnichannel/settings.blade.php`** when adding or editing Omnichannel UI (not Jubelio / transaction forms).
 
