@@ -299,6 +299,9 @@ $omnichannelOrdersAlpineConfig = [
     @if(session('success'))
     <div class="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-900" data-testid="omnichannel-awb-flash-success">{{ session('success') }}</div>
     @endif
+    @if(session('cancelRejectReasonChoice'))
+    @include('omnichannel.partials.cancel-reject-reason', ['choice' => session('cancelRejectReasonChoice')])
+    @endif
 
     @php
     $missingTable = match (true) {

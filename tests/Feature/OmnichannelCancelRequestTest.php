@@ -59,7 +59,7 @@ class CancelRequestFakeTikTokApi extends TikTokShopOpenApiService
         return true;
     }
 
-    public function rejectBuyerCancellation(string $shopCipher, string $cancellationId): bool
+    public function rejectBuyerCancellation(string $shopCipher, string $cancellationId, string $rejectReason): bool
     {
         $this->requested = false;
 
