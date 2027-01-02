@@ -3,9 +3,11 @@
     $defaultOpen = $defaultOpen ?? true;
     $perPage = (int) ($filters['per_page'] ?? request()->query('per_page', 50));
     $hasActiveFilters = collect(request()->query())
-        ->only(['channel', 'date_from', 'date_to', 'order_ref', 'shop_ref', 'per_page'])
-        ->filter(fn ($value) => $value !== null && $value !== '')
+        ->only(['channel', 'date_from', 'date_to', 'order_ref', 'shop_ref', 'per_page', 'queue'])
+        ->filter(fn ($value) => $value !== null && $value !== '' && $value !== 'open')
         ->isNotEmpty();
+    $queue = $filters['queue'] ?? 'open';
+    $dateFieldLabel = $queue === 'reconciled' ? 'ingested_at' : 'detected_at';
 @endphp
 
 <div class="rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800/50" data-testid="omnichannel-missed-push-filters" x-data="{ showFilters: {{ $defaultOpen ? 'true' : 'false' }} }">
@@ -23,6 +25,7 @@
     </div>
     <div x-show="showFilters" x-cloak class="p-3">
         <form method="get" action="{{ route('omnichannel.missed-push.index') }}" class="flex flex-wrap items-end gap-2">
+            <input type="hidden" name="queue" value="{{ $queue }}">
             <div class="flex flex-col gap-1">
                 <label for="channel" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Channel</label>
                 <select name="channel" id="channel" class="{{ $formControlClassSm }}">
@@ -32,12 +35,12 @@
                 </select>
             </div>
             <div class="flex flex-col gap-1">
-                <label for="date_from" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Detected from</label>
+                <label for="date_from" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">{{ $queue === 'reconciled' ? 'Ingested from' : 'Detected from' }}</label>
                 <input type="date" name="date_from" id="date_from" value="{{ $filters['date_from']->format('Y-m-d') }}"
                        class="{{ $formControlClassSm }}">
             </div>
             <div class="flex flex-col gap-1">
-                <label for="date_to" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Detected to</label>
+                <label for="date_to" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">{{ $queue === 'reconciled' ? 'Ingested to' : 'Detected to' }}</label>
                 <input type="date" name="date_to" id="date_to" value="{{ $filters['date_to']->format('Y-m-d') }}"
                        class="{{ $formControlClassSm }}">
             </div>
@@ -67,11 +70,12 @@
             </div>
             <div class="flex gap-2">
                 <button type="submit" class="rounded-lg bg-blue-700 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-800">Filter</button>
-                <a href="{{ route('omnichannel.missed-push.index') }}" class="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">Reset</a>
+                <a href="{{ route('omnichannel.missed-push.index', ['queue' => $queue]) }}" class="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">Reset</a>
             </div>
         </form>
         <p class="mt-2 text-[10px] text-gray-500 dark:text-gray-400">
-            Rentang tanggal memfilter <span class="font-medium">detected_at</span> pada baris gap. Order ref: partial match; mengisi ini mengabaikan filter tanggal.
+            Rentang tanggal memfilter <span class="font-medium">{{ $dateFieldLabel }}</span>.
+            Order ref: partial match.
         </p>
     </div>
 </div>

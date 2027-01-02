@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceMissedPushGap;
+use App\Models\MarketplaceReconciledOrder;
 use App\Models\Shopeesync;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -47,6 +48,11 @@ class MarketplaceMissedPushGapQuery
 
         $perPage = min(max((int) $request->query('per_page', 50), 10), 100);
 
+        $queue = strtolower(trim((string) $request->query('queue', 'open')));
+        if (! in_array($queue, ['open', 'reconciled'], true)) {
+            $queue = 'open';
+        }
+
         return [
             'channel' => $channel,
             'date_from' => $dateFrom,
@@ -54,6 +60,7 @@ class MarketplaceMissedPushGapQuery
             'shop_ref' => $shopRef,
             'order_ref' => $orderRef,
             'per_page' => $perPage,
+            'queue' => $queue,
         ];
     }
 
@@ -70,6 +77,24 @@ class MarketplaceMissedPushGapQuery
 
         $this->applyChannel($query, $filters['channel'] ?? 'all');
         $this->applyDateRange($query, $filters);
+        $this->applyShopRef($query, $filters['shop_ref'] ?? null);
+        $this->applyOrderRef($query, $filters['order_ref'] ?? null);
+
+        return $query;
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return Builder<MarketplaceReconciledOrder>
+     */
+    public function reconciledOrdersQuery(array $filters): Builder
+    {
+        $query = MarketplaceReconciledOrder::query()
+            ->orderByDesc('ingested_at')
+            ->orderByDesc('id');
+
+        $this->applyChannel($query, $filters['channel'] ?? 'all', 'channel');
+        $this->applyDateRange($query, $filters, 'ingested_at');
         $this->applyShopRef($query, $filters['shop_ref'] ?? null);
         $this->applyOrderRef($query, $filters['order_ref'] ?? null);
 
@@ -103,22 +128,22 @@ class MarketplaceMissedPushGapQuery
     /**
      * @param  Builder<MarketplaceMissedPushGap>  $query
      */
-    private function applyChannel(Builder $query, string $channel): void
+    private function applyChannel(Builder $query, string $channel, string $column = 'channel'): void
     {
         if ($channel === 'all') {
             return;
         }
 
-        $query->where('channel', $channel);
+        $query->where($column, $channel);
     }
 
     /**
-     * @param  Builder<MarketplaceMissedPushGap>  $query
+     * @param  Builder<MarketplaceMissedPushGap>|Builder<MarketplaceReconciledOrder>  $query
      * @param  array<string, mixed>  $filters
      */
-    private function applyDateRange(Builder $query, array $filters): void
+    private function applyDateRange(Builder $query, array $filters, string $column = 'detected_at'): void
     {
-        $query->whereBetween('detected_at', [$filters['date_from'], $filters['date_to']]);
+        $query->whereBetween($column, [$filters['date_from'], $filters['date_to']]);
     }
 
     /**
