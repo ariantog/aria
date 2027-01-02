@@ -22,7 +22,8 @@ it('defaults orders index to view orders without ops_bucket query param', functi
 });
 
 // ari, 2027-01-01: "only run count on unprocessed and request batal"; 2027-01-02, for the Error pill:
-// "yes, add the counter, because the omni page is fast now".
+// "yes, add the counter, because the omni page is fast now"; later that day ari picked "Own tab, with a 1-day
+// mark" for the orders that wait for the scan, which gives the Perlu Scan pill its number.
 it('counts only Siap Proses, Perlu Scan, Request Batal and Error, with two queries', function () {
     foreach (['READY_TO_SHIP', 'PROCESSED', 'IN_CANCEL', 'UNPAID', 'SHIPPED', 'COMPLETED', 'CANCELLED'] as $i => $status) {
         createMarketplaceChannelOrder([

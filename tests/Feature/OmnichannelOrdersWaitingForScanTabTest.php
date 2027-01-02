@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * ari, 2027-01-02: "i'm wondering if belum scan should have its own tab? instead of throwing it into the error
  * tab, it will bloat the error number, usually belum scan only lasts a day. if it lasts more than 1 day, then
- * user should investigate".
+ * user should investigate". On the card that followed, ari picked "Own tab, with a 1-day mark".
  *
  * The "Perlu Scan" pill lists the orders that wait for the AWB scan. They are never errors, they stay in Siap
  * Proses too, and each row says how long it has waited: amber after a day.
