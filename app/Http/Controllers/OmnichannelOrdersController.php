@@ -58,6 +58,7 @@ use App\Services\Marketplace\ShopeeOrderShadowRecorder;
 use App\Services\Marketplace\ShopeeShippingParameterSnapshot;
 use App\Services\Marketplace\ShopeeSyncInvoicePrefix;
 use App\Services\Marketplace\Support\OmnichannelAwbUnduhException;
+use App\Services\Marketplace\TikTokCancelRejectReasonRequired;
 use App\Services\Omnichannel\OmnichannelOrderErrorsGuidePdfService;
 use App\Services\Omnichannel\OmnichannelStockPostPanelGuidePdfService;
 use App\Services\Shopee\ShopeeShippingDocumentService;
@@ -844,9 +845,17 @@ class OmnichannelOrdersController extends Controller
                 $message = $cancellationResponse->accept($request->user(), $order)
                     ?? 'Pembatalan pembeli diterima. Order diperbarui dari marketplace.';
             } else {
-                $message = $cancellationResponse->reject($request->user(), $order)
+                $reason = $request->validate(['reject_reason' => ['nullable', 'string', 'max:255']])['reject_reason'] ?? null;
+                $message = $cancellationResponse->reject($request->user(), $order, $reason)
                     ?? 'Pembatalan pembeli ditolak. Lanjutkan proses kirim di marketplace jika perlu.';
             }
+        } catch (TikTokCancelRejectReasonRequired $e) {
+            return redirect()->back()->with('cancelRejectReasonChoice', [
+                'channel' => $urlChannel,
+                'order_ref' => $order->order_ref,
+                'message' => $e->getMessage(),
+                'reasons' => $e->reasons,
+            ]);
         } catch (\InvalidArgumentException $e) {
             return redirect()->back()->with('error', $e->getMessage());
         }

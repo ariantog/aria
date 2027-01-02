@@ -798,7 +798,7 @@ class TikTokShopOpenApiService
      * @param  array<string, string>  $extraQuery
      * @return array<string, mixed>|null
      */
-    protected function liveSignedPost(string $path, array $extraQuery, array $body): ?array
+    protected function liveSignedPost(string $path, array $extraQuery, ?array $body): ?array
     {
         return $this->liveSignedRequest('POST', $path, $extraQuery, $body);
     }
@@ -856,14 +856,10 @@ class TikTokShopOpenApiService
                     'x-tts-access-token' => $accessToken,
                 ]);
 
-            if (strtoupper($method) === 'POST' && ($bodyJson === null || $bodyJson === '')) {
-                throw new \RuntimeException('TikTok Open API POST membutuhkan body JSON.');
-            }
-
             $response = match (strtoupper($method)) {
                 'POST' => $client
                     ->withQueryParameters($query)
-                    ->withBody($bodyJson, 'application/json')
+                    ->withBody($bodyJson ?? '', 'application/json')
                     ->post($url),
                 default => $client->get($url, $query),
             };
@@ -1123,17 +1119,103 @@ class TikTokShopOpenApiService
         return null;
     }
 
+    /**
+     * The open buyer request of one order, asked from TikTok itself. Get Order Detail carries no cancel id.
+     */
+    public function findPendingBuyerCancellationId(string $shopCipher, string $orderId): ?string
+    {
+        $shopCipher = trim($shopCipher);
+        $orderId = trim($orderId);
+        if ($shopCipher === '' || $orderId === '' || $this->isMock()) {
+            return null;
+        }
+
+        $json = $this->liveSignedPost($this->cancellationsPath().'/search', [
+            'shop_cipher' => $shopCipher,
+            'page_size' => '10',
+        ], [
+            'order_ids' => [$orderId],
+            'cancel_types' => ['BUYER_CANCEL'],
+            'cancel_status' => ['CANCELLATION_REQUEST_PENDING'],
+        ]);
+
+        foreach ((array) ($json['data']['cancellations'] ?? []) as $row) {
+            if (! is_array($row)
+                || (string) ($row['order_id'] ?? '') !== $orderId
+                || ($row['cancel_status'] ?? null) !== 'CANCELLATION_REQUEST_PENDING') {
+                continue;
+            }
+
+            $id = trim((string) ($row['cancel_id'] ?? ''));
+            if ($id !== '') {
+                return $id;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The reasons TikTok offers the seller for rejecting this request. TikTok requires one of them on a reject.
+     *
+     * @return list<array{name: string, text: string}>|null Null when TikTok did not answer.
+     */
+    public function getCancellationRejectReasons(string $shopCipher, string $cancellationId): ?array
+    {
+        $shopCipher = trim($shopCipher);
+        $cancellationId = trim($cancellationId);
+        if ($shopCipher === '' || $cancellationId === '') {
+            return null;
+        }
+
+        if ($this->isMock()) {
+            return [['name' => 'mock_reject_reason', 'text' => 'Pesanan sudah dikemas (mock)']];
+        }
+
+        $path = '/return_refund/'.$this->returnRefundVersion().'/reject_reasons';
+        $query = ['shop_cipher' => $shopCipher, 'return_or_cancel_id' => $cancellationId];
+
+        // Indonesian text when TikTok has it, otherwise TikTok's default language.
+        $json = $this->liveSignedGet($path, $query + ['locale' => 'id-ID']) ?? $this->liveSignedGet($path, $query);
+        if ($json === null) {
+            return null;
+        }
+
+        $reasons = [];
+        foreach ((array) ($json['data']['reasons'] ?? []) as $row) {
+            $name = is_array($row) ? trim((string) ($row['name'] ?? '')) : '';
+            if ($name === '') {
+                continue;
+            }
+
+            $text = trim((string) ($row['text'] ?? ''));
+            $reasons[] = ['name' => $name, 'text' => $text !== '' ? $text : $name];
+        }
+
+        return $reasons;
+    }
+
     public function approveBuyerCancellation(string $shopCipher, string $cancellationId): bool
     {
         return $this->postBuyerCancellationDecision($shopCipher, $cancellationId, 'approve');
     }
 
-    public function rejectBuyerCancellation(string $shopCipher, string $cancellationId): bool
+    /**
+     * @param  string  $rejectReason  A reason name from {@see getCancellationRejectReasons()}.
+     */
+    public function rejectBuyerCancellation(string $shopCipher, string $cancellationId, string $rejectReason): bool
     {
-        return $this->postBuyerCancellationDecision($shopCipher, $cancellationId, 'reject');
+        return $this->postBuyerCancellationDecision($shopCipher, $cancellationId, 'reject', [
+            'reject_reason' => $rejectReason,
+        ]);
     }
 
-    private function postBuyerCancellationDecision(string $shopCipher, string $cancellationId, string $action): bool
+    /**
+     * TikTok names the request in the path, not in the body. Approve takes no body at all.
+     *
+     * @param  array<string, mixed>|null  $body
+     */
+    private function postBuyerCancellationDecision(string $shopCipher, string $cancellationId, string $action, ?array $body = null): bool
     {
         $shopCipher = trim($shopCipher);
         $cancellationId = trim($cancellationId);
@@ -1145,11 +1227,8 @@ class TikTokShopOpenApiService
             return true;
         }
 
-        $version = (string) config('tiktok_shop.api_version', '202309');
-        $path = '/return_refund/'.$version.'/cancellations/'.$action;
-        $json = $this->liveSignedPost($path, ['shop_cipher' => $shopCipher], [
-            'cancellation_id' => $cancellationId,
-        ]);
+        $path = $this->cancellationsPath().'/'.rawurlencode($cancellationId).'/'.$action;
+        $json = $this->liveSignedPost($path, ['shop_cipher' => $shopCipher], $body);
 
         if (! is_array($json)) {
             return false;
@@ -1158,6 +1237,16 @@ class TikTokShopOpenApiService
         $code = $json['code'] ?? null;
 
         return $code === 0 || $code === '0';
+    }
+
+    private function cancellationsPath(): string
+    {
+        return '/return_refund/'.$this->returnRefundVersion().'/cancellations';
+    }
+
+    private function returnRefundVersion(): string
+    {
+        return (string) config('tiktok_shop.api_version', '202309');
     }
 
     /**

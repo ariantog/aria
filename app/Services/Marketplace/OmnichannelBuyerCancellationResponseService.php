@@ -44,14 +44,17 @@ class OmnichannelBuyerCancellationResponseService
     }
 
     /**
+     * @param  string|null  $tiktokRejectReason  Reason name the user picked. Only TikTok / Tokopedia asks for one.
      * @return string|null Notice when the marketplace had already closed the request, so nothing was sent.
+     *
+     * @throws TikTokCancelRejectReasonRequired When TikTok offers several reasons and none was picked.
      */
-    public function reject(User $actor, MarketplaceChannelOrder $order): ?string
+    public function reject(User $actor, MarketplaceChannelOrder $order, ?string $tiktokRejectReason = null): ?string
     {
-        return $this->respond($actor, $order, self::OPERATION_REJECT);
+        return $this->respond($actor, $order, self::OPERATION_REJECT, $tiktokRejectReason);
     }
 
-    private function respond(User $actor, MarketplaceChannelOrder $order, string $operation): ?string
+    private function respond(User $actor, MarketplaceChannelOrder $order, string $operation, ?string $tiktokRejectReason = null): ?string
     {
         unset($actor);
 
@@ -77,7 +80,7 @@ class OmnichannelBuyerCancellationResponseService
         }
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            $this->respondTikTok($order, $operation);
+            $this->respondTikTok($order, $operation, $tiktokRejectReason);
 
             return null;
         }
@@ -137,7 +140,7 @@ class OmnichannelBuyerCancellationResponseService
         return 'Shopee menolak permintaan pembatalan — cek Seller Center. Jawaban Shopee: '.Str::limit($reason, 250);
     }
 
-    private function respondTikTok(MarketplaceChannelOrder $order, string $operation): void
+    private function respondTikTok(MarketplaceChannelOrder $order, string $operation, ?string $rejectReason): void
     {
         $orderRef = trim((string) $order->order_ref);
         $detail = $this->tikTokShop->getOrderDetail(
@@ -159,6 +162,7 @@ class OmnichannelBuyerCancellationResponseService
         }
 
         $cancellationId = $this->tikTokShop->extractActiveCancellationId($detail, $orderRef)
+            ?? $this->tikTokShop->findPendingBuyerCancellationId($cipher, $orderRef)
             ?? $this->buyerCancelReconcile->tiktokCancelIdFromWebhooks($orderRef);
         if ($cancellationId === null || $cancellationId === '') {
             throw new \InvalidArgumentException('Tidak ada cancellation_id aktif pada order TikTok.');
@@ -166,13 +170,46 @@ class OmnichannelBuyerCancellationResponseService
 
         $ok = $operation === self::OPERATION_ACCEPT
             ? $this->tikTokShop->approveBuyerCancellation($cipher, $cancellationId)
-            : $this->tikTokShop->rejectBuyerCancellation($cipher, $cancellationId);
+            : $this->tikTokShop->rejectBuyerCancellation(
+                $cipher,
+                $cancellationId,
+                $this->tiktokRejectReason($cipher, $cancellationId, $rejectReason),
+            );
 
         if (! $ok) {
-            throw new \InvalidArgumentException('TikTok Shop menolak permintaan pembatalan — cek log atau Seller Center.');
+            throw new \InvalidArgumentException($this->tiktokRefusalMessage('TikTok Shop menolak jawaban dari Aria.'));
         }
 
         $this->refreshAfterMarketplaceResponse($order);
+    }
+
+    private function tiktokRejectReason(string $cipher, string $cancellationId, ?string $picked): string
+    {
+        $picked = trim((string) $picked);
+        if ($picked !== '') {
+            return $picked;
+        }
+
+        $reasons = $this->tikTokShop->getCancellationRejectReasons($cipher, $cancellationId);
+        if ($reasons === null) {
+            throw new \InvalidArgumentException($this->tiktokRefusalMessage('TikTok tidak mengirim daftar alasan penolakan.'));
+        }
+        if ($reasons === []) {
+            throw new \InvalidArgumentException('TikTok tidak menawarkan alasan penolakan untuk permintaan ini. Jawab di Seller Center.');
+        }
+        if (count($reasons) === 1) {
+            return $reasons[0]['name'];
+        }
+
+        throw new TikTokCancelRejectReasonRequired($reasons);
+    }
+
+    private function tiktokRefusalMessage(string $intro): string
+    {
+        $error = $this->tikTokShop->getLastOpenApiError();
+        $reason = trim(trim((string) ($error['code'] ?? '')).' '.trim((string) ($error['message'] ?? '')));
+
+        return $intro.' Cek Seller Center.'.($reason !== '' ? ' Jawaban TikTok: '.Str::limit($reason, 250) : '');
     }
 
     private function refreshAfterMarketplaceResponse(MarketplaceChannelOrder $order): void
