@@ -266,3 +266,36 @@ it('refuses the button to a user without access to the orders page', function ()
 
     expect(recheckRefsWithOldLabel())->toBe(['OLD']);
 });
+
+it('starts a tab at its first page, so a tab that got shorter is not empty under its number', function () {
+    MemoizedSchemaBuilder::during(function (): void {
+        foreach (range(1, 12) as $n) {
+            recheckOldLabel("OLD-{$n}", 'SHIPPED', Status::ERROR_NOT_SCANNED);
+        }
+    });
+    recheckRealError('REAL');
+    $pageTwo = route('omnichannel.orders.index', ['ops_bucket' => 'error', 'per_page' => 10, 'page' => 2]);
+    $this->actingAs($this->user)->get($pageTwo)->assertOk()->assertSee('OLD-');
+
+    // ari, 2027-01-02, on page 7 of the Error tab after the check: "the error counter says 22, but there's
+    // nothing to show". The address still names a page the shorter list does not have.
+    $this->actingAs($this->user)->from($pageTwo)
+        ->post(route('omnichannel.orders.recheck-errors'))
+        ->assertRedirect($pageTwo);
+    $page = $this->actingAs($this->user)->get($pageTwo)
+        ->assertOk()
+        ->assertSee('Tidak ada data untuk filter ini.');
+
+    preg_match_all('/<a href="([^"]+)"[^>]*data-testid="omnichannel-pill-([a-z_]+)"/s', $page->getContent(), $pills);
+    $hrefs = array_combine($pills[2], array_map(html_entity_decode(...), $pills[1]));
+    expect($hrefs)->toHaveKey('error')->toHaveKey('unprocessed');
+    foreach ($hrefs as $href) {
+        // Filters and rows per page stay, only the page number goes.
+        expect($href)->toContain('per_page=10')->not->toContain('page=2');
+    }
+
+    $this->actingAs($this->user)->get($hrefs['error'])
+        ->assertOk()
+        ->assertSee('REAL')
+        ->assertDontSee('Tidak ada data untuk filter ini.');
+});

@@ -101,6 +101,7 @@ Rules that keep the tab right, do not take them out:
 - **The whole list every run.** Until 2027-01-02 a run looked at the next 100 orders, so after a rule change 300 orders kept a wrong chip for several runs.
 - **One run remembers which tables and columns exist** (`MemoizedSchemaBuilder::during()`). One look at one order asks that several hundred times, and on MySQL each question is a query: 6 completed orders took 7,999 such queries before and take 16 now (`OmnichannelErrorRecheckTest`). Without it the time limit is reached after a few dozen orders.
 - **Staff have no command line.** What they need is the button; the command is for the maintainer.
+- **A tab pill links to the first page of its tab**: it drops `page` and keeps the filters and rows per page (ari, 2027-01-02). ari was on page 7 of the tab when the check left 22 orders, saw "Total 22" above "Tidak ada data untuk filter ini", and clicking **Error** again led to the same empty page 7.
 
 ### A SELL is only stopped by a cancel before the parcel left
 
