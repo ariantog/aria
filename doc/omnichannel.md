@@ -415,6 +415,21 @@ Updates **`marketplace_channel_orders.awb_scanned_at`** (and optional `tracking_
 - Partial cancel detection only acts when the marketplace item list shows a **lower quantity** for a SKU. TikTok keeps a cancelled unit in `line_items` with cancel markers instead (per third-party schema docs; the official pages could not be read when this was written), and Shopee's item-level cancel fields are unconfirmed — in those cases the full quantity stays reserved, the SELL posts the full quantity, and the cancelled unit comes back through Returns (existing partial-return flow).
 - `on_order` keeps counting units that an inactive row (order posted / cancelled / completed) already took out of quantity, until that row is released — so `quantity + on_order` never loses them.
 
+#### On_order history (history only)
+
+ari (2027-01-02): "i find it very difficult to trust the data", and on the hybrid idea ("treat on_order as if it's a wh"): "the benefit of hybrid is to have the history" and "i want user to be able to see the history, maybe from item detail page". This is **step 1 of 2 and the only step that is built**: the history is written and shown, and `quantity` and `on_order` are written exactly as before. Step 2 (write `on_order` together with `quantity` as one running total, instead of recalculating it) needs ari's yes after the history and the reservations have matched for about a week. Do not start it from this section.
+
+- **Table `marketplace_on_order_moves`** (migration `2027_01_02_230000_install_marketplace_on_order_moves_table.php`, new table only): one line each time `MarketplaceOnOrderQtyMover` takes units out of `warehouse_item.quantity` (`units` > 0) or gives them back (`units` < 0). Append-only: no code edits or deletes a line. A reservation row is deleted when its order is sold or cancelled, so the line carries the order (`channel`, `order_ref`), the stock row (`warehouse_id`, `item_id`), `reservation_id`, `reason`, the SELL (`transaction_id`, on a `sold` line) and the user (`user_id`; empty for a push or the cron).
+- **The numbers on a line were read under the mover's own locks**, in the same database transaction as the move: `quantity_before` / `quantity_after` = `warehouse_item.quantity` of that stock row; `held_before` / `held_after` = the units **this order line** holds out of quantity (its `qty_moved`).
+- **`warehouse_item.on_order` is not on a line, on purpose.** It is still recalculated from the reservations after each change (`MarketplaceOnOrderLedgerSync`) and also counts units an order wants but the shelf could not give (short stock), so a "before / after" of it would not be true at the moment the line is written. What all orders hold in one gudang (Σ `qty_moved`) is derived when the history is shown.
+- **Nothing reads the history to decide stock.** A line that cannot be written is logged and the move itself still goes through; only a deadlock or a lost connection goes on to the caller, because the database has undone the whole transaction then. Writing a line is one INSERT: no lock on another table and no locking read, so it adds no new way for two processes to wait on each other.
+- **Reasons** (`MarketplaceOnOrderMove::REASON_*`): `reserved` (order arrived), `topped_up` (an existing reservation took more), `sold`, `cancelled`, `partial_cancel`, `finished` (leftover of an order that was already sold or finished), `warehouse_changed` (give-back in the old gudang and take in the new one), `link_changed`, `correction` (maintainer command), `released` (given back, nothing more specific), `opening`. The caller names the reason with `MarketplaceOnOrderMoveHistory::within($reason, fn () => ...)`; wrap a new place that deletes or lowers a reservation the same way, otherwise its line only says `reserved` / `topped_up` / `released`.
+- **A `sold` line shows quantity going up** (8 → 10): the order gives its units back and the SELL deducts them in the same posting, so quantity ends where it was. The SELL itself is an ordinary transaction.
+- **Opening lines:** `php artisan omnichannel:on-order-history-start` lists the reservations that hold units but have no line yet (they took their units before the history existed); `--execute` writes one `opening` line for each (`held` 0 → its `qty_moved`, quantity unchanged). It changes no stock, reads each reservation again under the mover's locks, and a second run writes nothing. An order that is sold or cancelled between the deploy and this command simply has a first line that starts above 0; that is accepted.
+- **Check:** `omnichannel:on-order-qty-check` also compares the history with the reservations, per reservation and for lines of the last 14 days: a line starts where the line before it ended (`history_gap`), its `units` are the difference of its own before and after (`history_line_units`), the last line ends at the reservation's `qty_moved` now, or at 0 when the reservation is gone (`history_differs_from_reservation`), and every reservation that holds units has a line (`history_no_line`, fixed by the start command). A finding means that something other than the mover changed what an order holds, or that a line was not written.
+- **Item detail page:** the card **On-order history** (under Warehouse Availability, for items that have a marketplace link or any line) lists the lines newest first, 20 per page (`history_page`): time, gudang, order (a link for users with `omnichannel-orders`), what happened, units, warehouse qty before → after, and **Held by orders** before → after for all orders in that gudang, with this order's own numbers underneath. "Held by orders" is walked back from the reservations as they are now (`MarketplaceOnOrderMoveHistory::pageForItem()`).
+- Regression test: `MarketplaceOnOrderMoveHistoryTest`.
+
 #### Unpaid orders reserve stock
 
 ari's rule (2027-01-01, after seeing that Jubelio lists the unpaid orders Shopee Seller Centre shows under Belum Bayar): "we need to reserve those unpaid orders". An order that waits for payment reserves like a paid one, so the unit a buyer is paying for cannot be sold a second time in another shop, and the number Aria sends to the shops already counts it.
@@ -570,6 +585,14 @@ Run **both** paths on production (order matters: base table first):
 ```bash
 php artisan migrate --path=database/migrations/2026_11_19_150000_create_marketplace_order_shadows_table.php
 php artisan migrate --path=database/migrations/2026_11_20_100000_add_line_fields_to_marketplace_order_shadows.php
+```
+
+On_order history (new table only; then write the opening lines once, see [On_order history](#on_order-history-history-only)):
+
+```bash
+php artisan migrate --path=database/migrations/2027_01_02_230000_install_marketplace_on_order_moves_table.php
+php artisan omnichannel:on-order-history-start            # lists only
+php artisan omnichannel:on-order-history-start --execute
 ```
 
 Optional inbox (debug / audit of raw pushes):

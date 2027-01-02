@@ -271,6 +271,15 @@ Rules that MUST hold:
 - Listing sellable = `quantity − (on_order − Σ qty_moved) − buffer`
   (`MarketplaceListingSellableCalculator`) — do not subtract plain `on_order` again.
 - Do not reintroduce a switch or an "old rule" code path; tests assume quantity drops on reserve.
+- **History (`marketplace_on_order_moves`, ari 2027-01-02).** The mover writes one line for every take and
+  give-back, inside its own transaction (`MarketplaceOnOrderMoveHistory`), and the item detail page shows
+  them (**On-order history**). The table is append-only: never edit or delete a line, and never read it to
+  decide stock. A line carries `quantity` and the order line's held units before and after, **not**
+  `on_order`, which is still recalculated. Writing a line must stay one plain INSERT (no locking read, no
+  lock on another table) and must never stop the move. A new place that deletes or lowers a reservation
+  names its reason with `MarketplaceOnOrderMoveHistory::within()`. This is step 1 only: do **not** change
+  how `on_order` is written (one running total with `quantity`) until ari says so. Regression test:
+  `MarketplaceOnOrderMoveHistoryTest`. Details: `doc/omnichannel.md` ("On_order history").
 
 **`items.qty`** is a cached total (physical warehouses only) — sync it by **reading** existing
 `warehouse_item` rows; do **not** delete, truncate, insert, or rebuild `warehouse_item` from transaction
