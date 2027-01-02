@@ -266,3 +266,52 @@ it('refuses the button to a user without access to the orders page', function ()
 
     expect(recheckRefsWithOldLabel())->toBe(['OLD']);
 });
+
+it('goes to the last page that exists when the list got shorter, and keeps the message of the button', function () {
+    MemoizedSchemaBuilder::during(function (): void {
+        foreach (range(1, 12) as $n) {
+            recheckOldLabel("OLD-{$n}", 'SHIPPED', Status::ERROR_NOT_SCANNED);
+        }
+    });
+    recheckRealError('REAL');
+    // ari, 2027-01-02: on page 7 of the Error tab, after the check "the error counter says 22, but there's nothing to show".
+    $pageTwo = route('omnichannel.orders.index', ['ops_bucket' => 'error', 'per_page' => 10, 'page' => 2]);
+    $this->actingAs($this->user)->get($pageTwo)->assertOk()->assertSee('OLD-');
+
+    $this->actingAs($this->user)->from($pageTwo)
+        ->post(route('omnichannel.orders.recheck-errors'))
+        ->assertRedirect($pageTwo);
+
+    $lastPage = $this->actingAs($this->user)->get($pageTwo);
+    $lastPage->assertRedirect();
+    expect($lastPage->headers->get('Location'))->toContain('ops_bucket=error')->toContain('per_page=10')->toContain('page=1');
+
+    $this->actingAs($this->user)->get($lastPage->headers->get('Location'))
+        ->assertOk()
+        ->assertSee('REAL')
+        ->assertDontSee('Tidak ada data untuk filter ini.')
+        ->assertSee('Cek ulang error: 13 order dicek, 12 keluar dari tab Error, 1 masih error.');
+});
+
+it('starts another tab at its first page', function () {
+    MemoizedSchemaBuilder::during(function (): void {
+        foreach (range(1, 12) as $n) {
+            recheckRealError("REAL-{$n}");
+        }
+    });
+
+    $page = $this->actingAs($this->user)
+        ->get(route('omnichannel.orders.index', ['ops_bucket' => 'error', 'per_page' => 10, 'page' => 2]))
+        ->assertOk();
+
+    preg_match_all('/<a href="([^"]+)"[^>]*data-testid="omnichannel-pill-[a-z_]+"/s', $page->getContent(), $pills);
+    expect($pills[1])->not->toBeEmpty();
+    foreach ($pills[1] as $href) {
+        expect(html_entity_decode($href))->toContain('per_page=10')->not->toContain('page=2');
+    }
+
+    // A page number that no tab has: the first page, not an empty list under a number.
+    $this->actingAs($this->user)
+        ->get(route('omnichannel.orders.index', ['ops_bucket' => 'unprocessed', 'page' => 7]))
+        ->assertRedirect();
+});
