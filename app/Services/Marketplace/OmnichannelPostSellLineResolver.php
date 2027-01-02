@@ -11,6 +11,7 @@ use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWebhookEvent;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use App\Support\PageLookupMemo;
+use Closure;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -18,12 +19,37 @@ use Illuminate\Support\Facades\Schema;
  */
 class OmnichannelPostSellLineResolver
 {
+    /** @var array<string, list<array<string, mixed>>>|null TikTok's lines per order ref; null = not remembering */
+    private static ?array $tikTokDetailLines = null;
+
     public function __construct(
         private ShopeeOrderLineSummary $shopeeLineSummary,
         private TikTokOrderLineSummary $tikTokLineSummary,
         private TikTokShopOpenApiService $tikTokOpenApi,
         private ItemMarketplaceLinkResolver $marketplaceLinkResolver,
     ) {}
+
+    /**
+     * While one order is brought in from TikTok's own answer, every save recomputes its stored flags, and
+     * for an order that already left the warehouse each of those reads the lines from TikTok again. TikTok
+     * was asked a moment ago: inside $work it is asked for an order's lines once, not once per save.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $work
+     * @return T
+     */
+    public static function askingTikTokOncePerOrder(Closure $work): mixed
+    {
+        $previous = self::$tikTokDetailLines;
+        self::$tikTokDetailLines = [];
+
+        try {
+            return $work();
+        } finally {
+            self::$tikTokDetailLines = $previous;
+        }
+    }
 
     /**
      * @return list<array<string, mixed>>
@@ -211,6 +237,18 @@ class OmnichannelPostSellLineResolver
             return [];
         }
 
+        if (self::$tikTokDetailLines === null) {
+            return $this->fetchTikTokOrderDetailLines($order, $orderRef);
+        }
+
+        return self::$tikTokDetailLines[$orderRef] ??= $this->fetchTikTokOrderDetailLines($order, $orderRef);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function fetchTikTokOrderDetailLines(MarketplaceChannelOrder $order, string $orderRef): array
+    {
         $shopRef = filled($order->shop_ref) ? (string) $order->shop_ref : null;
         $ariaWarehouseId = (int) ($order->aria_warehouse_id ?? 0);
         $ariaWarehouseId = $ariaWarehouseId > 0 ? $ariaWarehouseId : null;

@@ -127,7 +127,8 @@ function enrichJubelioPayloadItems(array $payload): array
  * @param  array<string, mixed>  $attributes
  */
 /**
- * Dec 25 native post-sell gate: cron posts only from Siap Kirim (scan+print or Sudah diserahkan kurir).
+ * Puts an order in Siap Kirim with "Sudah diserahkan kurir", so that the cron may post its SELL whatever its
+ * marketplace status is (the cron also posts after an AWB scan or a shipped status).
  *
  * @param  array<string, mixed>  $overrides
  * @return array<string, mixed>

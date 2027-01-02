@@ -2349,10 +2349,7 @@ class OmnichannelOrdersController extends Controller
             && ! $sellPostGuard->nativeAlreadyPosted($order);
         $diagnose = $poster->diagnosePrimarySkipReason($order);
         $liveBlockReason = $diagnose !== '(would post)' ? $diagnose : null;
-        $canPost = $eligibility->canOfferManualPost($order) && in_array($diagnose, [
-            '(would post)',
-            OmnichannelPostSellEligibility::REJECT_CANCELLED_AFTER_SHIPPED,
-        ], true);
+        $canPost = $eligibility->canOfferManualPost($order) && $diagnose === '(would post)';
 
         $stockPanel = $stockPresenter->forOrder($order, $urlChannel, $viewer);
         $displayBlock = $stockPanel['post_sell_block_reason'] ?? $liveBlockReason;

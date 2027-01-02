@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Log;
  */
 class OmnichannelReturnVerifySellBackfill
 {
-    public const SELL_FIRST_MESSAGE = 'Order dibatalkan setelah keluar gudang — posting SELL dulu (Buat Transaksi Manual di detail order), baru Verify return.';
+    public const SELL_FIRST_MESSAGE = 'Order dibatalkan setelah keluar gudang — SELL belum ada. SELL diposting otomatis dalam beberapa menit (atau klik Buat Transaksi Manual di detail order), baru Verify return.';
 
     public function __construct(
         private OmnichannelPostReturnEligibility $returnEligibility,

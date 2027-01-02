@@ -237,20 +237,50 @@ it('marks order eligible after sudah diserahkan kurir on pre-ship status', funct
     assertSellPostEligible($order->fresh());
 });
 
-it('does not mark order eligible from marketplace shipped alone without scan or handoff', function () {
-    $order = sellPostEligibilityFixture(
-        'PICKUP-SHIPPED',
-        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
-        'SHIPPED',
-        ['shipping_agent' => 'JNE Express'],
-    );
+// ari, 2027-01-02: "sell should not be blocked, unless if it's cancelled before leaving the warehouse".
+it('marks order eligible from marketplace shipped alone, without scan or handoff', function (string $channel, string $status, array $extra) {
+    $order = sellPostEligibilityFixture('PICKUP-'.$status, $channel, $status, $extra);
+
+    assertSellPostEligible($order);
+    // The fixture adds the order lines after the order: store the flags again, as the cron sweep does.
+    app(OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($order);
+    expect($order->fresh()->workflow_status)->not->toBe(MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS)
+        ->and($order->fresh()->error_status)->toBeNull()
+        ->and((bool) $order->fresh()->post_sell_kpi_eligible)->toBeTrue();
+})->with([
+    'shopee shipped' => [MarketplaceWebhookRecorder::CHANNEL_SHOPEE, 'SHIPPED', ['shipping_agent' => 'JNE Express']],
+    'shopee completed' => [MarketplaceWebhookRecorder::CHANNEL_SHOPEE, 'COMPLETED', []],
+    'tiktok in transit' => [MarketplaceWebhookRecorder::CHANNEL_TIKTOK, 'IN_TRANSIT', []],
+    'tokopedia delivered' => [MarketplaceWebhookRecorder::CHANNEL_TIKTOK, 'DELIVERED', ['commerce_platform' => 'TOKOPEDIA']],
+]);
+
+it('does not mark order eligible before it left: no scan, no handoff, not shipped at the marketplace', function (string $channel, string $status, array $extra) {
+    $order = sellPostEligibilityFixture('WAITING-'.$status, $channel, $status, $extra);
 
     assertSellPostNotEligible($order);
-    expect(app(MarketplaceChannelOrderWorkflowResolver::class)->resolveWorkflowStatus($order->fresh()))
-        ->toBe(\App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS);
+})->with([
+    'shopee label downloaded' => [MarketplaceWebhookRecorder::CHANNEL_SHOPEE, 'READY_TO_SHIP', ['awb_document_ready_at' => now(), 'awb_printed_at' => now()]],
+    'shopee arranged' => [MarketplaceWebhookRecorder::CHANNEL_SHOPEE, 'PROCESSED', ['awb_document_ready_at' => now()]],
+    'tiktok waiting for courier' => [MarketplaceWebhookRecorder::CHANNEL_TIKTOK, 'AWAITING_COLLECTION', ['awb_printed_at' => now()]],
+]);
+
+it('marks a scanned shopee order eligible without Unduh AWB in Aria', function () {
+    $order = sellPostEligibilityFixture(
+        'SCAN-NO-UNDUH',
+        MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
+        'READY_TO_SHIP',
+        ['awb_document_ready_at' => now(), 'awb_scanned_at' => now()],
+    );
+
+    assertSellPostEligible($order);
+    app(OmnichannelPostSellOrderFlagsRefresher::class)->refreshOrder($order);
+    expect($order->fresh()->awb_printed_at)->toBeNull()
+        ->and($order->fresh()->workflow_status)->toBe(MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP)
+        ->and($order->fresh()->error_status)->toBeNull()
+        ->and((bool) $order->fresh()->post_sell_kpi_eligible)->toBeTrue();
 });
 
-it('allows minta awb on premature shipped row without awb and handoff path still works', function () {
+it('allows minta awb on a shipped row without awb, and the handoff path still works', function () {
     $opsUser = User::factory()->create();
     $order = sellPostEligibilityFixture(
         'PREMATURE-PICKUP',
@@ -258,8 +288,6 @@ it('allows minta awb on premature shipped row without awb and handoff path still
         'SHIPPED',
         ['shipping_agent' => 'GoSend Instant'],
     );
-
-    assertSellPostNotEligible($order);
 
     $partition = app(MarketplaceChannelOrderAwbPrintGuard::class)->partitionOrdersForAwbPrint(
         MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
