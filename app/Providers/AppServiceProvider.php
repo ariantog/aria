@@ -6,16 +6,20 @@ use App\Contracts\TikTokShop\TikTokShopChatClient;
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderReservation;
+use App\Models\MarketplaceOrderReturn;
 use App\Models\MarketplaceOrderShadow;
+use App\Models\MarketplaceWebhookEvent;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Observers\ItemPostSellFlagsObserver;
 use App\Observers\MarketplaceChannelOrderObserver;
 use App\Observers\MarketplaceOrderShadowPostSellFlagsObserver;
+use App\Observers\MarketplaceReturnEvidenceObserver;
+use App\Observers\TransactionObserver;
 use App\Services\TikTokShop\LiveTikTokShopChatClient;
 use App\Services\TikTokShop\MockTikTokShopChatClient;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
-use App\Observers\TransactionObserver;
 use App\Support\PermissionTableConfig;
 use App\View\Composers\AppComposer;
 use Carbon\CarbonImmutable;
@@ -57,6 +61,11 @@ class AppServiceProvider extends ServiceProvider
         MarketplaceChannelOrder::observe(MarketplaceChannelOrderObserver::class);
         Item::observe(ItemPostSellFlagsObserver::class);
         MarketplaceOrderShadow::observe(MarketplaceOrderShadowPostSellFlagsObserver::class);
+        // Returns page: an order's stored tab follows the rows that decide it.
+        MarketplaceOrderShadow::observe(MarketplaceReturnEvidenceObserver::class);
+        MarketplaceOrderReturn::observe(MarketplaceReturnEvidenceObserver::class);
+        MarketplaceWebhookEvent::observe(MarketplaceReturnEvidenceObserver::class);
+        MarketplaceOnOrderReservation::observe(MarketplaceReturnEvidenceObserver::class);
 
         Relation::morphMap([
             (string) Addrbook::TYPE_CUSTOMER => Addrbook::class,

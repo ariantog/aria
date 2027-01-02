@@ -8,6 +8,7 @@ use App\Services\Marketplace\MarketplaceChannelOrderDataCompleteness;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
 use App\Services\Marketplace\OmnichannelOnOrderMissingReservationRepair;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
+use App\Services\Marketplace\OmnichannelReturnQueueStatus;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Schema;
 
@@ -69,6 +70,7 @@ class OmnichannelEnrichChannelOrdersCommand extends Command
         if ($incomplete->isEmpty()) {
             $this->info('No incomplete channel orders in scan window.');
             $this->repairMissingReservations($missingReservationRepair, $orderRef);
+            $this->sweepReturnQueue($orderRef);
 
             return self::SUCCESS;
         }
@@ -111,8 +113,32 @@ class OmnichannelEnrichChannelOrdersCommand extends Command
         );
 
         $this->repairMissingReservations($missingReservationRepair, $orderRef);
+        $this->sweepReturnQueue($orderRef);
 
         return $errors > 0 && $enriched === 0 ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * The Returns page reads a stored tab per order. It is refreshed when the order or its return evidence is
+     * saved; this looks again at the waiting and the recently active orders, for a change nothing saved.
+     */
+    private function sweepReturnQueue(?string $orderRef): void
+    {
+        if ($orderRef !== null) {
+            return;
+        }
+
+        try {
+            $stats = app(OmnichannelReturnQueueStatus::class)->sweepRecent();
+        } catch (\Throwable $e) {
+            $this->warn('Returns tab sweep failed: '.mb_substr($e->getMessage(), 0, 160));
+
+            return;
+        }
+
+        if ($stats['changed'] > 0) {
+            $this->line("Returns tab: {$stats['checked']} order dicek, {$stats['changed']} diperbarui.");
+        }
     }
 
     /**

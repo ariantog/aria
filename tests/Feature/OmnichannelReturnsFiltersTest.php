@@ -2,14 +2,15 @@
 
 use App\Models\Addrbook;
 use App\Models\OmnichannelCourierMappingEntry;
-use App\Services\Marketplace\OmnichannelCourierMapping;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceWebhookRecorder;
+use App\Services\Marketplace\OmnichannelCourierMapping;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelReturnsListFilters;
 use App\Services\PermissionGenerator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
+
 use function Pest\Laravel\actingAs;
 
 beforeEach(function () {
@@ -23,7 +24,6 @@ beforeEach(function () {
         'marketplace.post_return.enabled' => true,
         'marketplace.post_return.max_age_days' => 30,
         'marketplace.post_return.channels' => ['shopee', 'tiktok', 'tokopedia'],
-        'marketplace.post_return.index_skip_tab_stats' => false,
     ]);
 });
 
@@ -242,14 +242,23 @@ it('preserves list filters on workflow tab links and reset clears them', functio
         ->assertSee('RET-FILT-SHOPEE', false);
 });
 
-it('returns stats json respects gudang filter when tab stats enabled', function () {
+it('returns tab counts respect the gudang filter', function () {
     $data = seedReturnsFilterDataset();
     $user = User::query()->findOrFail(User::SUPERADMIN_ID);
 
+    $counts = app(OmnichannelMarketplaceReturnWorkflow::class)->statsCounts(
+        defaultReturnsFilters(['warehouse_id' => $data['whB']->id]),
+        $user,
+    );
+    expect($counts['pending_verification'])->toBe(1);
+
+    // The open tab shows the total of its own list.
     actingAs($user)
-        ->getJson(route('omnichannel.returns.stats', [
+        ->get(route('omnichannel.returns.index', [
+            'status' => 'all',
             'warehouse_id' => $data['whB']->id,
         ]))
         ->assertOk()
-        ->assertJsonPath('all', 1);
+        ->assertSee('data-testid="omnichannel-returns-tab-count-pending_verification">1<', false)
+        ->assertSee('data-testid="omnichannel-returns-tab-count-all">1<', false);
 });

@@ -12,6 +12,7 @@ use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\MarketplaceWebhookStatusPresenter;
 use App\Services\Marketplace\OmnichannelDashboardCacheBuster;
 use App\Services\Marketplace\OmnichannelPostSellStatsStore;
+use App\Services\Marketplace\OmnichannelReturnQueueStatus;
 use App\Services\Marketplace\ShopeeFlexiStagingMoveBack;
 use Illuminate\Support\Facades\Schema;
 
@@ -51,6 +52,9 @@ class MarketplaceChannelOrderObserver
 
         $this->releaseOnOrderWhenTerminalCancelled($order);
         $this->releaseOnOrderWhenTerminalCompleted($order);
+
+        // Last: the Returns tab of a cancelled order depends on what the releases above left reserved.
+        app(OmnichannelReturnQueueStatus::class)->refreshOrder($order);
     }
 
     private function releaseOnOrderWhenTerminalCancelled(MarketplaceChannelOrder $order): void

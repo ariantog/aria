@@ -112,6 +112,34 @@ class OmnichannelReturnWorkflowStatusFilter
     }
 
     /**
+     * The tabs the list shows, for the stored `return_queue_status` column. Empty = every tab.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return list<string>
+     */
+    public function statusesForList(array $filters): array
+    {
+        $resolution = $filters['workflow_status'] ?? null;
+
+        if (! is_array($resolution)) {
+            $statuses = [(string) ($filters['status'] ?? OmnichannelMarketplaceReturnWorkflow::STATUS_PENDING_VERIFICATION)];
+        } else {
+            $statuses = match ((string) ($resolution['mode'] ?? 'default')) {
+                'default' => [OmnichannelMarketplaceReturnWorkflow::STATUS_PENDING_VERIFICATION],
+                'legacy' => [(string) ($resolution['status'] ?? OmnichannelMarketplaceReturnWorkflow::STATUS_PENDING_VERIFICATION)],
+                default => $resolution['tokens'] ?? [],
+            };
+        }
+
+        $statuses = array_map(static fn ($status): string => strtolower(trim((string) $status)), $statuses);
+        if (in_array('', $statuses, true) || in_array(OmnichannelMarketplaceReturnWorkflow::STATUS_ALL, $statuses, true)) {
+            return [];
+        }
+
+        return array_values(array_unique($statuses));
+    }
+
+    /**
      * @param  list<mixed>  $raw
      * @return list<string>
      */
