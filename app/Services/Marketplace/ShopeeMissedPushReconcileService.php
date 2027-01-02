@@ -35,7 +35,7 @@ class ShopeeMissedPushReconcileService implements MissedPushChannelReconciler
 
     public function enabled(): bool
     {
-        return (bool) config('marketplace.missed_push_reconcile.enabled', false);
+        return MarketplaceMissedPushReconcileService::channelsEnabled();
     }
 
     public function reconcile(?string $onlyShopRef = null, ?int $days = null, bool $ingestGaps = true): array

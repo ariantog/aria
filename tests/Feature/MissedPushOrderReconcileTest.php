@@ -23,7 +23,6 @@ beforeEach(function () {
         'services.shopee_push.shadow_enabled' => false,
         'services.shopee_push.precreate_jubelio_queue' => false,
         'marketplace.webhook.unified_storage' => true,
-        'marketplace.missed_push_reconcile.enabled' => true,
         'marketplace.missed_push_reconcile.shopee.order_statuses' => ['PROCESSED'],
     ]);
 
@@ -105,12 +104,23 @@ it('skips ingest when marketplace_channel_orders already has the order (anti-joi
     expect(MarketplaceMissedPushGap::query()->where('order_ref', 'KNOWN-ORDER-001')->exists())->toBeFalse();
 });
 
-it('reconcile command no-ops when feature flag disabled', function () {
-    config(['marketplace.missed_push_reconcile.enabled' => false]);
+it('runs reconcile manually without env feature flags', function () {
+    if (! Schema::hasTable('shopee_syncs')) {
+        $this->markTestSkipped('shopee_syncs missing');
+    }
 
-    $this->artisan('marketplace:reconcile-missed-orders')
+    Shopeesync::factory()->create(['shop_id' => 5555, 'warehouse_id' => 10]);
+
+    Http::fake([
+        'partner.shopeemobile.com/api/v2/order/get_order_list*' => Http::response([
+            'error' => '',
+            'response' => ['more' => false, 'order_list' => []],
+        ]),
+    ]);
+
+    $this->artisan('marketplace:reconcile-missed-orders --channel=shopee')
         ->assertSuccessful()
-        ->expectsOutputToContain('MARKETPLACE_MISSED_PUSH_RECONCILE_ENABLED=false');
+        ->expectsOutputToContain('[shopee]');
 });
 
 it('renders missed push reconcile queue view', function () {

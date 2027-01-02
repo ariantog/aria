@@ -2,6 +2,7 @@
 
 namespace App\Services\Marketplace;
 
+use App\Models\ScheduledTask;
 use App\Services\Marketplace\Contracts\MissedPushChannelReconciler;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -12,6 +13,8 @@ use Throwable;
  */
 class MarketplaceMissedPushReconcileService
 {
+    public const SCHEDULED_COMMAND = 'marketplace:reconcile-missed-orders';
+
     /** Where the last run's numbers are kept for the Missed push page. */
     public const LAST_RUN_SETTING_KEY = 'missed_push_reconcile_last_run';
 
@@ -23,6 +26,37 @@ class MarketplaceMissedPushReconcileService
         private TikTokMissedPushReconcileService $tiktok,
         private OmnichannelSettingStore $settings,
     ) {}
+
+    public function scheduledTask(): ?ScheduledTask
+    {
+        return ScheduledTask::query()
+            ->where('command', self::SCHEDULED_COMMAND)
+            ->first();
+    }
+
+    public function cronManagerActive(): bool
+    {
+        $task = $this->scheduledTask();
+
+        return $task !== null && $task->active;
+    }
+
+    /**
+     * Cron Manager is the on/off switch for scheduled runs; manual CLI always runs channels.
+     */
+    public static function channelsEnabled(): bool
+    {
+        $cronRun = app(OmnichannelPostShippedCronRunService::class);
+        if (! $cronRun->runningFromScheduledDispatcher()) {
+            return true;
+        }
+
+        $task = ScheduledTask::query()
+            ->where('command', self::SCHEDULED_COMMAND)
+            ->first();
+
+        return $task !== null && $task->active;
+    }
 
     /**
      * @param  string|null  $channel  shopee | tiktok (TikTok Shop and Tokopedia) | all (default)

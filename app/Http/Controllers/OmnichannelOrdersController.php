@@ -475,7 +475,7 @@ class OmnichannelOrdersController extends Controller
             'missedPushTableExists' => $missedPushTableExists,
             'shopeeLastReconcileByShop' => $missedPushQuery->shopeeLastReconcileByShop(),
             'lastRun' => $missedPushReconcile->lastRun(),
-            'reconcileEnabled' => (bool) config('marketplace.missed_push_reconcile.enabled', false),
+            'reconcileEnabled' => $missedPushReconcile->cronManagerActive(),
             'shopOptions' => $shopOptions,
             'showShopFilter' => $showShopFilter,
         ]);

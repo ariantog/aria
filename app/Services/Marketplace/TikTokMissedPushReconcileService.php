@@ -39,8 +39,7 @@ class TikTokMissedPushReconcileService implements MissedPushChannelReconciler
 
     public function enabled(): bool
     {
-        return (bool) config('marketplace.missed_push_reconcile.enabled', false)
-            && (bool) config('marketplace.missed_push_reconcile.tiktok.enabled', true);
+        return MarketplaceMissedPushReconcileService::channelsEnabled();
     }
 
     public function reconcile(?string $onlyShopRef = null, ?int $days = null, bool $ingestGaps = true): array

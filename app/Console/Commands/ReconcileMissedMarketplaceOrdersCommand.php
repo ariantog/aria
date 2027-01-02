@@ -24,8 +24,9 @@ class ReconcileMissedMarketplaceOrdersCommand extends Command
         MarketplaceMissedPushReconcileService $reconcile,
         OmnichannelPostShippedCronRunService $cronRun,
     ): int {
-        if (! (bool) config('marketplace.missed_push_reconcile.enabled', false)) {
-            $this->comment('MARKETPLACE_MISSED_PUSH_RECONCILE_ENABLED=false — tidak ada yang dijalankan.');
+        $scheduled = $cronRun->runningFromScheduledDispatcher();
+        if ($scheduled && ! MarketplaceMissedPushReconcileService::channelsEnabled()) {
+            $this->comment('Tugas marketplace:reconcile-missed-orders tidak aktif di Cron Manager — dilewati.');
 
             return self::SUCCESS;
         }
@@ -40,12 +41,10 @@ class ReconcileMissedMarketplaceOrdersCommand extends Command
         if (is_numeric($maxIngest) && (int) $maxIngest > 0) {
             config(['marketplace.missed_push_reconcile.max_ingest_per_run' => (int) $maxIngest]);
         }
-        $scheduled = $cronRun->runningFromScheduledDispatcher();
-
         $results = $reconcile->reconcile($channel, $shopRef, $days, $ingestGaps);
 
         if ($results === []) {
-            $this->warn('Tidak ada channel reconcile aktif (periksa MARKETPLACE_MISSED_PUSH_RECONCILE_ENABLED dan channel).');
+            $this->warn('Tidak ada channel reconcile aktif untuk opsi channel yang dipilih.');
 
             return self::SUCCESS;
         }
