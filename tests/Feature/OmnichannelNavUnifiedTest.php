@@ -134,7 +134,7 @@ it('shows mapped gudang in aria warehouse column on current orders', function ()
         ->assertSee('Not mapped', false)
         ->assertSee('unmapped-shop', false)
         ->assertSee('>Shop</th>', false)
-        ->assertSee('>Aria warehouse</th>', false)
+        ->assertSee('>Gudang</th>', false)
         ->assertDontSee('>Platform WH</th>', false);
 });
 
