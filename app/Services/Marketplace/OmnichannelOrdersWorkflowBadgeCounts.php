@@ -8,17 +8,21 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Numbers on the Siap Proses, Request Batal and Error pills. The other pills carry no number, so opening the
- * page counts only the orders that somebody has to act on.
+ * Numbers on the Siap Proses, Perlu Scan, Request Batal and Error pills. The other pills carry no number, so
+ * opening the page counts only the orders that somebody has to act on.
  */
 class OmnichannelOrdersWorkflowBadgeCounts
 {
     /** Pills with a number, as ops bucket => key of the number. */
     private const COUNTED = [
         MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED => MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS,
+        MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT => MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT,
         MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL => MarketplaceChannelOrderWorkflowStatus::REQUEST_CANCEL,
         MarketplaceChannelOrderOpsBucket::BUCKET_ERROR => MarketplaceChannelOrderOpsBucket::BUCKET_ERROR,
     ];
+
+    /** How many of the Perlu Scan orders have waited longer than a day: it only colours that pill's number. */
+    public const KEY_WAITING_FOR_SCAN_LATE = 'need_awb_print_late';
 
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
@@ -50,9 +54,11 @@ class OmnichannelOrdersWorkflowBadgeCounts
     /**
      * @return array{
      *     ready_to_process: int,
+     *     need_awb_print: int,
+     *     need_awb_print_late: int,
      *     request_cancel: int,
      *     error: int,
-     * } keys are {@see self::keyForBucket()}
+     * } keys are {@see self::keyForBucket()} and {@see self::KEY_WAITING_FOR_SCAN_LATE}
      */
     public function countBadges(Builder $baseQuery, string $channelFilter = 'all'): array
     {
@@ -62,6 +68,8 @@ class OmnichannelOrdersWorkflowBadgeCounts
         foreach (self::COUNTED as $bucket => $key) {
             $counts[$key] = $stored[$bucket] ?? $this->countTab($baseQuery, $bucket, $channelFilter);
         }
+        $counts[self::KEY_WAITING_FOR_SCAN_LATE] = $stored[self::KEY_WAITING_FOR_SCAN_LATE]
+            ?? $this->countWaitingForScanLate($baseQuery);
 
         return $counts;
     }
@@ -74,9 +82,11 @@ class OmnichannelOrdersWorkflowBadgeCounts
 
     /**
      * One query for the tabs that are a stored ops_bucket_code. The Error tab is not one of them: an order in
-     * any bucket can have an error.
+     * any bucket can have an error. Perlu Scan is part of Siap Proses, so the same query counts it while it
+     * reads those rows: the pill costs no query of its own.
      *
-     * @return array<string, int> ops bucket => number of orders; empty before the column exists
+     * @return array<string, int> ops bucket => number of orders, plus {@see self::KEY_WAITING_FOR_SCAN_LATE};
+     *                            empty before the column exists
      */
     private function countStoredBuckets(Builder $baseQuery): array
     {
@@ -89,15 +99,31 @@ class OmnichannelOrdersWorkflowBadgeCounts
             MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
             MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL,
         ];
-        $totals = (clone $baseQuery)->toBase()
+        $query = (clone $baseQuery)->toBase()
             ->whereIn($column, $buckets)
             ->groupBy($column)
-            ->selectRaw($column.', COUNT(*) AS total')
-            ->pluck('total', $column)
-            ->map(static fn ($total): int => (int) $total)
-            ->all();
+            ->selectRaw($column.', COUNT(*) AS total');
+        $this->opsBucket->addWaitingForScanCountColumns($query);
 
-        return $totals + array_fill_keys($buckets, 0);
+        $counts = array_fill_keys($buckets, 0) + [
+            MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT => 0,
+            self::KEY_WAITING_FOR_SCAN_LATE => 0,
+        ];
+        foreach ($query->get() as $row) {
+            $counts[(string) $row->{$column}] = (int) $row->total;
+            $counts[MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT] += (int) ($row->waiting_for_scan ?? 0);
+            $counts[self::KEY_WAITING_FOR_SCAN_LATE] += (int) ($row->waiting_for_scan_late ?? 0);
+        }
+
+        return $counts;
+    }
+
+    private function countWaitingForScanLate(Builder $baseQuery): int
+    {
+        $scoped = clone $baseQuery;
+        $this->opsBucket->applyWaitingForScanLateFilter($scoped);
+
+        return $scoped->count();
     }
 
     private function countTab(Builder $baseQuery, string $bucket, string $channelFilter): int
