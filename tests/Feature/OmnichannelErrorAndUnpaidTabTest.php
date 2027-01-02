@@ -80,7 +80,16 @@ function tabRefs(string $bucket, array $query = []): array
     return collect($response->viewData('rows')->items())->pluck('order_ref')->sort()->values()->all();
 }
 
-it('lists shipped and completed orders without a sale, each with its reason', function () {
+/** Number on the Error pill, read from another tab, so it is the counted one and not the list total. */
+function errorPillCount(array $query = []): int
+{
+    return test()->actingAs(test()->user)
+        ->get(route('omnichannel.orders.index', array_merge(['ops_bucket' => 'completed'], $query)))
+        ->assertOk()
+        ->viewData('workflowBadgeCounts')['error'];
+}
+
+it('lists shipped and completed orders without a sale, each with its reason, and counts them', function () {
     tabOrder('NOSCAN', 'SHIPPED');
     tabOrder('NOSCAN-TT', 'DELIVERED', ['channel' => 'tiktok']);
     tabOrder('DONE', 'COMPLETED', ['awb_printed_at' => now()]);
@@ -97,7 +106,10 @@ it('lists shipped and completed orders without a sale, each with its reason', fu
 
     $expected = ['DONE', 'NODOWNLOAD', 'NOSCAN', 'NOSCAN-TT', 'OLD', 'RETURNING'];
     expect(tabRefs('error'))->toBe($expected)
+        ->and(errorPillCount())->toBe(count($expected))
         ->and(tabRefs('error', ['channel' => 'tiktok']))->toBe(['NOSCAN-TT'])
+        ->and(errorPillCount(['channel' => 'tiktok']))->toBe(1)
+        ->and(errorPillCount(['warehouse_id' => $this->warehouse->id + 1]))->toBe(0)
         ->and(MarketplaceChannelOrder::query()->whereNotNull('error_status')->pluck('error_status', 'order_ref')->sortKeys()->all())->toBe([
             'DONE' => Status::ERROR_NOT_SCANNED,
             'NODOWNLOAD' => Status::ERROR_NOT_DOWNLOADED,
@@ -119,10 +131,13 @@ it('takes an order out of the tab once its problem is solved', function () {
     tabOrder('HANDOFF', 'COMPLETED');
     $typed = tabOrder('TYPED', 'COMPLETED');
     tabOrder('OLD', 'COMPLETED', ['marketplace_ordered_at' => now()->subDays(40)]);
-    expect(tabRefs('error'))->toBe(['HANDOFF', 'OLD', 'SCAN', 'TYPED']);
+    expect(tabRefs('error'))->toBe(['HANDOFF', 'OLD', 'SCAN', 'TYPED'])
+        ->and(errorPillCount())->toBe(4);
 
+    // The number is not cached: it drops as soon as the order is solved.
     app(OmnichannelAwbScanService::class)->scanBarcodes($this->user, (int) $this->warehouse->id, ['SCAN']);
-    expect(tabRefs('error'))->toBe(['HANDOFF', 'OLD', 'TYPED']);
+    expect(tabRefs('error'))->toBe(['HANDOFF', 'OLD', 'TYPED'])
+        ->and(errorPillCount())->toBe(3);
 
     Transaction::factory()->create(['type' => Transaction::TYPE_SELL, 'invoice' => $typed->expected_sell_invoice]);
     expect(tabRefs('error'))->toBe(['HANDOFF', 'OLD']);

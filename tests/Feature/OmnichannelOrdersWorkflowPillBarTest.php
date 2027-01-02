@@ -21,8 +21,9 @@ it('defaults orders index to view orders without ops_bucket query param', functi
         ->assertSee('data-testid="omnichannel-orders-pill-bar"', false);
 });
 
-// ari, 2027-01-01: "only run count on unprocessed and request batal".
-it('counts only Siap Proses and Request Batal, with one query over those two', function () {
+// ari, 2027-01-01: "only run count on unprocessed and request batal"; 2027-01-02, for the Error pill:
+// "yes, add the counter, because the omni page is fast now".
+it('counts only Siap Proses, Request Batal and Error, with two queries', function () {
     foreach (['READY_TO_SHIP', 'PROCESSED', 'IN_CANCEL', 'UNPAID', 'SHIPPED', 'COMPLETED', 'CANCELLED'] as $i => $status) {
         createMarketplaceChannelOrder([
             'channel' => 'shopee',
@@ -42,13 +43,14 @@ it('counts only Siap Proses and Request Batal, with one query over those two', f
         && preg_match('/count\(|sum\(/i', $q['query']) === 1)->values();
     DB::disableQueryLog();
 
-    // The two pills, and the total of the tab that is open.
-    expect($counts)->toHaveCount(2)
+    // Siap Proses and Request Batal, Error, and the total of the tab that is open.
+    expect($counts)->toHaveCount(3)
         ->and($counts[0]['bindings'])->toBe(['unprocessed', 'request_cancel'])
-        ->and($counts[1]['bindings'])->toBe(['unprocessed']);
+        ->and($counts[1]['query'])->toContain('where error_status IS NOT NULL')
+        ->and($counts[2]['bindings'])->toBe(['unprocessed']);
 
     preg_match_all('/omnichannel-pill-count-(\w+)">([\d,]+)</', $response->getContent(), $numbers);
-    expect(array_combine($numbers[1], $numbers[2]))->toBe(['unprocessed' => '2', 'request_cancel' => '1']);
+    expect(array_combine($numbers[1], $numbers[2]))->toBe(['error' => '2', 'unprocessed' => '2', 'request_cancel' => '1']);
 
     foreach (['all', 'unpaid', 'error', 'unprocessed', 'request_cancel', 'ready_to_ship', 'in_transit', 'completed', 'cancelled'] as $pill) {
         $response->assertSee('data-testid="omnichannel-pill-'.$pill.'"', false);
@@ -56,7 +58,8 @@ it('counts only Siap Proses and Request Batal, with one query over those two', f
 });
 
 it('has the index that the pill numbers and the tab lists read from', function () {
-    expect(Schema::hasIndex('marketplace_channel_orders', ['ops_bucket_code', 'last_event_at']))->toBeTrue();
+    expect(Schema::hasIndex('marketplace_channel_orders', ['ops_bucket_code', 'last_event_at']))->toBeTrue()
+        ->and(Schema::hasIndex('marketplace_channel_orders', ['error_status', 'updated_at']))->toBeTrue();
 
     $migration = require database_path('migrations/2027_01_01_100000_add_mco_ops_last_event_index.php');
     $migration->up();
