@@ -2,6 +2,7 @@
 document.addEventListener('alpine:init', () => {
     Alpine.data('omnichannelOrdersPage', (config) => ({
         expandedKey: null,
+        openInfoKey: null,
         expandedId: null,
         detailHtml: {},
         loadingKey: null,
@@ -395,6 +396,72 @@ document.addEventListener('alpine:init', () => {
             this.markingOrderFinished = true;
             // After the next paint, so that a ticked "Tutup tanpa SELL" of the toolbar is not sent along.
             this.$nextTick(() => form.submit());
+        },
+        rowActionBusy() {
+            return this.awbRequesting || this.awbClearingReadyToShip || this.refreshingStatus || this.markingOrderFinished;
+        },
+        // One row's own button: sends that order alone through the same form as the toolbar button.
+        runRowAction(action, channel, orderRef) {
+            const row = this.rowFromPage(channel, orderRef);
+            if (!row || this.rowActionBusy()) {
+                return;
+            }
+            const actions = {
+                handoff: {
+                    form: this.$refs.awbClearReadyForm,
+                    allowed: this.rowClearReadyToShipEligible(row),
+                    question: 'Order ' + orderRef + ' sudah diserahkan ke kurir? SELL lalu diposting otomatis.',
+                    busy: 'awbClearingReadyToShip',
+                },
+                request_awb: {
+                    form: this.$refs.awbRequestForm,
+                    allowed: this.rowAwbSelectable(row),
+                    question: null,
+                    busy: 'awbRequesting',
+                },
+                status: {
+                    form: this.$refs.refreshStatusForm,
+                    allowed: this.rowStatusCheckable(row),
+                    question: null,
+                    busy: 'refreshingStatus',
+                },
+            };
+            const chosen = actions[action];
+            if (!chosen || !chosen.form || !chosen.allowed) {
+                return;
+            }
+            if (chosen.question !== null && !confirm(chosen.question)) {
+                return;
+            }
+            this.selected = { [this.selectionKey(row)]: row };
+            if (!this.appendAwbRowsToForm(chosen.form)) {
+                return;
+            }
+            this.resetAwbToolbarBusy();
+            this[chosen.busy] = true;
+            chosen.form.submit();
+        },
+        // The strip under a row: what the row itself no longer shows. Nothing is loaded for it.
+        toggleRowInfo(channel, orderRef) {
+            const key = this.rowKey(channel, orderRef);
+            if (this.openInfoKey === key) {
+                this.openInfoKey = null;
+                if (this.expandedKey === key) {
+                    this.expandedKey = null;
+                }
+                return;
+            }
+            this.openInfoKey = key;
+        },
+        isRowInfoOpen(channel, orderRef) {
+            return this.openInfoKey === this.rowKey(channel, orderRef);
+        },
+        openRowDetail(channel, orderRef, url) {
+            const key = this.rowKey(channel, orderRef);
+            this.openInfoKey = key;
+            if (this.expandedKey !== key) {
+                this.toggleDetail(channel, orderRef, url);
+            }
         },
         async toggleDetail(channel, orderRef, url) {
             const key = this.rowKey(channel, orderRef);
