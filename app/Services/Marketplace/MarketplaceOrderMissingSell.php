@@ -6,9 +6,10 @@ use App\Models\MarketplaceChannelOrder;
 
 /**
  * Why an order that left the warehouse has no SELL and will not get one by itself: the reasons behind the
- * Error tab's "Belum scan", "Belum unduh AWB", "Lewat 30 hari" and "Belum ada SELL".
+ * Error tab's "Belum scan", "Belum unduh AWB" and "Belum ada SELL".
  *
- * This only explains. The cron still posts from Siap Kirim alone (ari, 2026-12-31).
+ * This only explains. The cron still posts from Siap Kirim alone (ari, 2026-12-31), at any age of the order
+ * (ari, 2027-01-02): there is no "too old" reason any more.
  */
 class MarketplaceOrderMissingSell
 {
@@ -30,16 +31,14 @@ class MarketplaceOrderMissingSell
             return null;
         }
 
-        $inSiapKirim = $this->workflowResolver->orderEnteredSiapKirim($order);
-        $inWindow = $this->eligibility->passesRollingWindow($order);
-        if ($inSiapKirim && $inWindow) {
-            return null; // The cron's turn.
+        if ($this->workflowResolver->orderEnteredSiapKirim($order)) {
+            return null; // The cron's turn, however old the order is.
         }
 
         $cancelled = $this->eligibility->orderIsCancelled($order);
         $leftWarehouse = $cancelled
             ? $this->eligibility->cancelledAfterLeavingStillNeedsSell($order)
-            : $inSiapKirim || MarketplaceOrderShippedEvidence::statusIsShipped((string) $order->channel, $order->order_status);
+            : MarketplaceOrderShippedEvidence::statusIsShipped((string) $order->channel, $order->order_status);
         if (! $leftWarehouse) {
             return null;
         }
@@ -52,17 +51,6 @@ class MarketplaceOrderMissingSell
         $invoice = $this->eligibility->resolveInvoice($order);
         if ($this->sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref)) {
             return null; // Jubelio's turn.
-        }
-
-        if (! $inWindow) {
-            return [
-                'status' => MarketplaceChannelOrderWorkflowStatus::ERROR_TOO_OLD,
-                'message' => sprintf(
-                    'Order lebih dari %d hari, SELL tidak diposting otomatis lagi. Buat SELL manual dengan invoice %s, atau klik Tandai selesai.',
-                    (int) config('marketplace.post_sell.max_age_days', 30),
-                    $invoice,
-                ),
-            ];
         }
 
         if ($cancelled) {

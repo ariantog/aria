@@ -56,8 +56,6 @@ final class MarketplaceChannelOrderWorkflowStatus
 
     public const ERROR_NOT_DOWNLOADED = 'not_downloaded';
 
-    public const ERROR_TOO_OLD = 'too_old';
-
     public const ERROR_SELL_MISSING = 'sell_missing';
 
     public static function label(string $workflowStatus): string
@@ -85,7 +83,6 @@ final class MarketplaceChannelOrderWorkflowStatus
             self::ERROR_POST_FAILED => 'Gagal post',
             self::ERROR_NOT_SCANNED => 'Belum scan',
             self::ERROR_NOT_DOWNLOADED => 'Belum unduh AWB',
-            self::ERROR_TOO_OLD => 'Lewat '.(int) config('marketplace.post_sell.max_age_days', 30).' hari',
             self::ERROR_SELL_MISSING => 'Belum ada SELL',
             default => null,
         };

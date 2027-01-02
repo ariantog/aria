@@ -195,8 +195,19 @@ class OmnichannelPostSellOrderFlagsRefresher
         }
 
         $updated = 0;
-        $query = $this->postSellCandidateQuery();
-        $query->whereIn('order_ref', $orderRefs);
+        // Recent orders, plus older ones that still have no SELL: those stay candidates for the cron at any
+        // age, so a SKU linked today must clear their "SKU belum link" today. Older orders with a SELL are
+        // left out: a popular SKU has hundreds of them and nothing about them can change.
+        $query = MarketplaceChannelOrder::query()
+            ->whereIn('channel', $this->eligibility->allowedChannels())
+            ->whereIn('order_ref', $orderRefs)
+            ->where(function (Builder $scope): void {
+                $this->statsScope->constrainRollingWindow($scope);
+                $scope->orWhere(function (Builder $noSell): void {
+                    $noSell->where('has_sell_invoice', false)
+                        ->where(fn (Builder $q) => $q->whereNull('posted_transaction_id')->orWhere('posted_transaction_id', '<=', 0));
+                });
+            });
 
         if ($channel !== null && $channel !== '') {
             $query->where('channel', $channel);
@@ -702,6 +713,9 @@ class OmnichannelPostSellOrderFlagsRefresher
     }
 
     /**
+     * Recent orders only: the callers search text columns (`post_sell_block_reason LIKE`), which must not
+     * run over every order there ever was. Older orders are picked up by {@see MarketplaceOrderErrorSweep}.
+     *
      * @return Builder<MarketplaceChannelOrder>
      */
     private function postSellCandidateQuery(): Builder

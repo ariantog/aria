@@ -194,6 +194,17 @@ which never publishes a label: `TikTokIntegratedAwbPdfBuilder` draws a handover 
 Regression tests: `TikTokShopShippingDocumentServiceTest`, `OmnichannelMintaAwbStuckProcessingTest`.
 Details: `doc/omnichannel.md` ("TikTok label is never replaced").
 
+### Do NOT put an age limit on marketplace SELL posting
+
+An order that left the gudang and has no SELL stays a candidate for `omnichannel:post-shipped-orders` until
+it is sold, returned or cancelled, however old it is (ari, 2027-01-02). `marketplace.post_sell.max_age_days`
+is only the window of the dashboard numbers and a few maintenance scans: do not apply it (or
+`OmnichannelPostSellStatsScope::constrainRollingWindow`) to the cron's candidate list,
+`OmnichannelPostSellEligibility::rejectReason()`, the post buttons or the Error tab again, and do not bring
+back the "Lewat 30 hari" error. A SELL for an order from a month that is closed for entry is dated the day it
+is posted (`OmnichannelSellTransactionDate`). Regression test: `OmnichannelPostSellNoAgeLimitTest`. Details:
+`doc/omnichannel.md` ("No age limit on a SELL").
+
 ### Do NOT delete or rebuild `warehouse_item` stock
 
 Per-warehouse quantities live in **`warehouse_item`** and change **only through completed transaction

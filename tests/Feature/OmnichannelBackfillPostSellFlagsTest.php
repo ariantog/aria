@@ -94,11 +94,17 @@ it('backfill window limits to post sell rolling window', function () {
 
     ]));
 
+    // Stored flags that the command would correct if it looked at the order.
+    foreach ([$inWindow, $outOfWindow] as $order) {
+        $order->forceFill(['post_sell_shipped' => false, 'post_sell_kpi_error' => false])->saveQuietly();
+    }
+
     Artisan::call('omnichannel:backfill-post-sell-flags', ['--window' => true]);
 
     $inWindow->refresh();
     $outOfWindow->refresh();
 
+    // --window is a lighter scan of recent orders; it is not what decides whether an old order posts.
     expect((bool) $inWindow->post_sell_shipped)->toBeTrue()
         ->and((bool) $inWindow->post_sell_kpi_error)->toBeTrue()
         ->and((bool) $outOfWindow->post_sell_shipped)->toBeFalse()
@@ -173,15 +179,18 @@ it('backfill all scans historical rows outside rolling window', function () {
     ]));
 
     $outOfWindow->forceFill([
-        'post_sell_shipped' => true,
-        'post_sell_kpi_error' => true,
+        'post_sell_shipped' => false,
+        'post_sell_kpi_error' => false,
         'ops_bucket_code' => 'unprocessed',
     ])->saveQuietly();
 
     Artisan::call('omnichannel:backfill-post-sell-flags', ['--all' => true]);
 
+    // 45 days old and handed to the courier: still in the post-sell lifecycle (no age limit), and blocked
+    // only by its real problem, the missing gudang.
     $outOfWindow->refresh();
-    expect((bool) $outOfWindow->post_sell_shipped)->toBeFalse()
-        ->and((bool) $outOfWindow->post_sell_kpi_error)->toBeFalse()
+    expect((bool) $outOfWindow->post_sell_shipped)->toBeTrue()
+        ->and((bool) $outOfWindow->post_sell_kpi_error)->toBeTrue()
+        ->and($outOfWindow->post_sell_block_reason)->toBe('Gudang belum dipetakan.')
         ->and($outOfWindow->ops_bucket_code)->toBe('ready_to_ship');
 });

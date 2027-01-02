@@ -76,6 +76,14 @@ class OmnichannelPostSellEligibility
         return in_array(strtolower((string) $order->channel), $this->allowedChannels(), true);
     }
 
+    /**
+     * Whether the order is younger than `marketplace.post_sell.max_age_days`.
+     *
+     * NOT a limit on posting (ari, 2027-01-02: "if the order is not marked as completed, either returned,
+     * cancelled, or sold, then aria cron should still try to create the sell transaction"): the cron, the
+     * button and the Verify backfill post an order of any age. It is only the border of "recent" for the
+     * dashboard numbers and for a FLEXI order without its own MOVE ({@see flexiSaleReason()}).
+     */
     public function passesRollingWindow(MarketplaceChannelOrder $order): bool
     {
         $maxDays = (int) config('marketplace.post_sell.max_age_days', 30);
@@ -123,9 +131,6 @@ class OmnichannelPostSellEligibility
         }
         if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
             return $this->flexiSaleReason($order);
-        }
-        if (! $this->passesRollingWindow($order)) {
-            return 'Order di luar rolling window.';
         }
         if ($this->isCancelled($order) && ! $this->cancelledAfterLeavingStillNeedsSell($order)) {
             return 'Order dibatalkan.';
@@ -182,7 +187,8 @@ class OmnichannelPostSellEligibility
     }
 
     /**
-     * Detail-page manual post (not dry-run): shipped window + mapped warehouse, excluding already-linked native/Jubelio block.
+     * Detail-page manual post (not dry-run): shipped gate + mapped warehouse, excluding already-linked native/Jubelio block.
+     * An order of any age ({@see passesRollingWindow()}).
      */
     public function canOfferManualPost(MarketplaceChannelOrder $order): bool
     {
@@ -194,9 +200,6 @@ class OmnichannelPostSellEligibility
             return false;
         }
         if (! $this->passesChannelAllowlist($order)) {
-            return false;
-        }
-        if (! $this->passesRollingWindow($order)) {
             return false;
         }
         $cancelled = $this->isCancelled($order);

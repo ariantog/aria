@@ -8,7 +8,13 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Whether a single marketplace_channel_orders row counts toward native post-sell dashboard KPIs.
+ * Whether a single marketplace_channel_orders row is in the post-sell lifecycle (`post_sell_shipped`), and the
+ * 30-day window of the dashboard numbers.
+ *
+ * The two are separate on purpose. {@see orderInScope()} has NO age limit: it feeds the flags the cron posts
+ * from, and an order without a SELL stays a candidate however old it is (ari, 2027-01-02).
+ * {@see constrainRollingWindow()} only bounds dashboard counts and maintenance scans; never put it on the
+ * cron's candidate list again.
  */
 class OmnichannelPostSellStatsScope
 {
@@ -26,10 +32,6 @@ class OmnichannelPostSellStatsScope
         }
 
         if (! in_array(strtolower((string) $order->channel), $this->eligibility->allowedChannels(), true)) {
-            return false;
-        }
-
-        if (! $this->eligibility->passesRollingWindow($order)) {
             return false;
         }
 
@@ -64,7 +66,7 @@ class OmnichannelPostSellStatsScope
     }
 
     /**
-     * SQL mirror of {@see orderInScope()} post-cancel / post-window checks (Siap Kirim + post-sell lifecycle).
+     * SQL mirror of {@see orderInScope()} post-cancel checks (Siap Kirim + post-sell lifecycle).
      *
      * @param  Builder<MarketplaceChannelOrder>  $query
      */
@@ -115,7 +117,8 @@ class OmnichannelPostSellStatsScope
     }
 
     /**
-     * SQL mirror of {@see OmnichannelPostSellEligibility::passesRollingWindow()} anchor checks.
+     * SQL mirror of {@see OmnichannelPostSellEligibility::passesRollingWindow()} anchor checks: the dashboard
+     * numbers and maintenance scans look at recent orders only. Not for the posting candidates.
      *
      * @param  Builder<MarketplaceChannelOrder>  $query
      */

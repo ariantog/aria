@@ -146,6 +146,11 @@ return [
             FILTER_VALIDATE_BOOLEAN
         ),
         'gate' => 'shipped',
+        /**
+         * NOT a limit on posting (ari, 2027-01-02): an order without a SELL is posted at any age. Only the
+         * window of the dashboard numbers and of a few maintenance scans, and the age after which a FLEXI
+         * order needs its own MOVE. See doc/omnichannel.md ("No age limit on a SELL").
+         */
         'max_age_days' => 30,
         'batch_size' => 25,
         /** Maintainer drain: max rows processed per run (--drain or explicit --max-per-run). */

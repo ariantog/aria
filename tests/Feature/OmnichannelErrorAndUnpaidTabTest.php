@@ -103,13 +103,14 @@ it('lists shipped and completed orders without a sale, each with its reason', fu
             'NODOWNLOAD' => Status::ERROR_NOT_DOWNLOADED,
             'NOSCAN' => Status::ERROR_NOT_SCANNED,
             'NOSCAN-TT' => Status::ERROR_NOT_SCANNED,
-            'OLD' => Status::ERROR_TOO_OLD,
+            // 40 days old: the same reason as a young order, there is no "too old" (ari, 2027-01-02).
+            'OLD' => Status::ERROR_NOT_SCANNED,
             'RETURNING' => Status::ERROR_NOT_SCANNED,
         ]);
 
     $this->get(route('omnichannel.orders.index', ['ops_bucket' => 'error']))
         ->assertSee('AWB sudah di-scan tapi belum diunduh di Aria')
-        ->assertSee('Order lebih dari 30 hari')
+        ->assertDontSee('Order lebih dari 30 hari')
         ->assertSee('Belum scan');
 });
 
@@ -139,7 +140,7 @@ it('takes an order out of the tab once its problem is solved', function () {
         ->and(tabRefs('error'))->toBe([]);
 });
 
-it('catches orders that turn 30 days old and stock that arrives, without anybody saving the order', function () {
+it('catches stock that arrives without anybody saving the order, and gives no error to an order that turns 30 days old', function () {
     $waiting = tabOrder('WAITING', 'SHIPPED', ['ready_to_ship_cleared_at' => now(), 'marketplace_ordered_at' => now()->subDays(29)]);
     $item = Item::factory()->create(['code' => 'SHORT-SKU']);
     WarehouseItem::create(['warehouse_id' => $this->warehouse->id, 'item_id' => $item->id, 'quantity' => 1, 'on_order' => 0]);
@@ -148,7 +149,7 @@ it('catches orders that turn 30 days old and stock that arrives, without anybody
         'channel' => 'shopee', 'order_ref' => 'SHORT', 'warehouse_id' => $this->warehouse->id, 'item_id' => $item->id, 'qty' => 2,
     ]);
     expect($short->fresh()->error_status)->toBe(Status::ERROR_STOCK_SHORTAGE)
-        ->and($waiting->error_status)->not->toBe(Status::ERROR_TOO_OLD);
+        ->and($waiting->error_status)->toBeNull();
 
     WarehouseItem::applyDelta($this->warehouse->id, $item->id, 5);
     $this->travel(5)->days();
@@ -157,11 +158,13 @@ it('catches orders that turn 30 days old and stock that arrives, without anybody
         app(MarketplaceOrderErrorSweep::class)->tick(limit: 1);
     }
 
+    // 34 days old now and still in Siap Kirim: it stays the cron's turn, which is not an error.
     expect($short->fresh()->error_status)->toBeNull()
-        ->and($waiting->fresh()->error_status)->toBe(Status::ERROR_TOO_OLD);
+        ->and($waiting->fresh()->error_status)->toBeNull()
+        ->and((bool) $waiting->fresh()->post_sell_kpi_eligible)->toBeTrue();
 
     $this->artisan('omnichannel:refresh-order-errors')
-        ->expectsOutputToContain('Isi tab Error sekarang: 1 order')
+        ->expectsOutputToContain('Isi tab Error sekarang: 0 order')
         ->assertSuccessful();
 });
 

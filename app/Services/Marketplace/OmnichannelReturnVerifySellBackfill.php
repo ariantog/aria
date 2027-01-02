@@ -85,10 +85,6 @@ class OmnichannelReturnVerifySellBackfill
             return false;
         }
 
-        if (! $this->sellEligibility->passesRollingWindow($order)) {
-            return false;
-        }
-
         $reject = $this->sellEligibility->rejectReason($order);
 
         return $reject === null
