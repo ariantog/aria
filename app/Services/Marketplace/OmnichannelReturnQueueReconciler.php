@@ -44,7 +44,9 @@ class OmnichannelReturnQueueReconciler
     }
 
     /**
-     * One RETURN lookup for a paginated returns index page (avoids per-row transaction queries).
+     * One RETURN lookup for a paginated returns index page (avoids per-row transaction queries). The same
+     * read answers the "is there a RETURN for this sale" checks the page makes for each row
+     * ({@see MarketplaceReturnPostGuard::returnRowsForSellInvoices()}).
      *
      * @param  iterable<MarketplaceChannelOrder>|Collection<int, MarketplaceChannelOrder>  $orders
      * @return array<int, int> marketplace_channel_orders.id => transactions.id
@@ -52,47 +54,36 @@ class OmnichannelReturnQueueReconciler
     public function detectExistingReturnTransactionIdsForOrders(iterable $orders): array
     {
         $sellInvoiceByOrderId = [];
-        $returnInvoices = [];
+        $askedInvoices = [];
+        $oldestOrder = null;
+        $everyOrderDated = true;
 
         foreach ($orders as $order) {
+            $placedAt = $order->marketplace_ordered_at ?? $order->first_received_at;
+            if ($placedAt === null) {
+                $everyOrderDated = false;
+            } elseif ($oldestOrder === null || $placedAt->lt($oldestOrder)) {
+                $oldestOrder = $placedAt;
+            }
+
             $sellInvoice = $this->eligibility->resolveSellInvoice($order);
             if ($sellInvoice === '') {
                 continue;
             }
 
             $sellInvoiceByOrderId[(int) $order->id] = $sellInvoice;
-            $returnInvoices[] = $this->eligibility->resolveReturnInvoice($order);
-            $returnInvoices[] = $sellInvoice;
-            $returnInvoices[] = 'SR-'.$sellInvoice;
-            $returnInvoices[] = $this->returnPostGuard->resolveReturnInvoice($sellInvoice);
+            $askedInvoices[] = $sellInvoice;
+            // The invoice the SELL was really posted under: the per-row checks ask about that one.
+            $askedInvoices[] = $this->eligibility->resolveLinkedSellInvoice($order);
         }
 
         if ($sellInvoiceByOrderId === []) {
             return [];
         }
 
-        $returnInvoices = array_values(array_unique(array_filter(
-            $returnInvoices,
-            static fn (string $invoice): bool => $invoice !== '',
-        )));
-        $sellInvoices = array_values(array_unique($sellInvoiceByOrderId));
-
-        $rows = Transaction::query()
-            ->where('type', Transaction::TYPE_RETURN)
-            ->where(function ($match) use ($returnInvoices, $sellInvoices) {
-                if ($returnInvoices !== []) {
-                    $match->whereIn('invoice', $returnInvoices);
-                }
-                if ($sellInvoices !== []) {
-                    if ($returnInvoices !== []) {
-                        $match->orWhereIn('description', $sellInvoices);
-                    } else {
-                        $match->whereIn('description', $sellInvoices);
-                    }
-                }
-            })
-            ->orderByDesc('id')
-            ->get(['id', 'invoice', 'description']);
+        // A RETURN is never dated before its order was placed (two days of slack for time zones).
+        $notBefore = $everyOrderDated && $oldestOrder !== null ? $oldestOrder->copy()->subDays(2) : null;
+        $rows = $this->returnPostGuard->returnRowsForSellInvoices($askedInvoices, $notBefore);
 
         $txnBySellInvoice = [];
         $txnByReturnInvoice = [];

@@ -22,6 +22,31 @@ class MemoizedSchemaBuilder
 
     public function __construct(private Builder $builder) {}
 
+    /**
+     * Runs $read with the lookups remembered, for a short piece of work that only reads (one page, one
+     * recompute). Inside a page that already remembers them it just runs $read.
+     *
+     * @template T
+     *
+     * @param  \Closure(): T  $read
+     * @return T
+     */
+    public static function during(\Closure $read): mixed
+    {
+        $app = app();
+        if ($app->resolved('db.schema') && $app->make('db.schema') instanceof self) {
+            return $read();
+        }
+
+        $app->instance('db.schema', new self($app->make('db.schema')));
+
+        try {
+            return $read();
+        } finally {
+            $app->forgetInstance('db.schema');
+        }
+    }
+
     public function hasTable(string $table): bool
     {
         return $this->tables[$table] ??= $this->builder->hasTable($table);

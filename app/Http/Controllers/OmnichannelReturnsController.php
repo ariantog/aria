@@ -6,6 +6,7 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\Omnichannel;
 use App\Models\Transaction;
 use App\Services\Marketplace\MarketplaceListingPushTargetResolver;
+use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\MarketplaceWebhookShopWarehouseResolver;
 use App\Services\Marketplace\OmnichannelChannelOrderManualSellPrefillService;
 use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
@@ -25,7 +26,6 @@ use App\Services\Marketplace\OmnichannelReturnVerifyPostFollowUp;
 use App\Services\Marketplace\OmnichannelReturnWorkflowStatusFilter;
 use App\Services\Marketplace\OmnichannelUserWarehouseScope;
 use App\Services\Marketplace\TikTokOrderReturnNotices;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -86,14 +86,8 @@ class OmnichannelReturnsController extends Controller
         $showVerifyPartialByOrderId = [];
         $flexiMoveBackTxnIds = [];
 
-        $statsSkipped = $filters['invoice'] !== ''
-            || filled($filters['order_ref'] ?? null)
-            || (bool) config('marketplace.post_return.index_skip_tab_stats', true);
-
         if ($tableReady) {
-            $stats = $statsSkipped
-                ? $workflow->placeholderStatsCounts()
-                : $workflow->statsCounts($statsFilterPayload, $viewer);
+            $stats = $workflow->statsCounts($statsFilterPayload, $viewer);
             $rows = $workflow->listQuery($filters, $viewer)
                 ->paginate($filters['per_page'])
                 ->withQueryString();
@@ -116,6 +110,8 @@ class OmnichannelReturnsController extends Controller
             $returnNotices->primeForOrders($rows);
             $marketplaceReturnByOrderId = $returnNotices->displayForOrders($rows);
 
+            // One query each for the whole page: the posted SELLs and the RETURNs that exist for them.
+            app(MarketplaceSellPostGuard::class)->primePostedSellTransactions($rows);
             $existingReturnByOrderId = $reconciler->detectExistingReturnTransactionIdsForOrders($rows);
             $verifyColumnsReady = $workflow->verifyColumnsReady();
             // FLEXI orders without a SELL are closed by a MOVE back to the original gudang, not by a RETURN.
@@ -218,10 +214,13 @@ class OmnichannelReturnsController extends Controller
                     $dismissed,
                 );
                 $showPartialReturnByOrderId[$row->id] = $showPartial;
-                $canPartialReturnByOrderId[$row->id] = $showPartial && $partialPrefill->canOffer($row);
-                if ($showPartial && ! $canPartialReturnByOrderId[$row->id]) {
-                    $partialRejectReasonByOrderId[$row->id] = $partialPrefill->rejectReason($row)
-                        ?? 'Partial RETURN tidak tersedia untuk baris ini.';
+                // Stored lines only: the list never calls the marketplace. The click checks again.
+                $partialReject = $showPartial
+                    ? $partialPrefill->rejectReason($row, allowLiveMarketplaceApi: false)
+                    : null;
+                $canPartialReturnByOrderId[$row->id] = $showPartial && $partialReject === null;
+                if ($partialReject !== null) {
+                    $partialRejectReasonByOrderId[$row->id] = $partialReject;
                 }
 
                 if (! $sellExists && ! $dismissed && ! $returnSubmitted) {
@@ -234,6 +233,7 @@ class OmnichannelReturnsController extends Controller
                         $viewer,
                         $detailChannel,
                         (string) $row->order_ref,
+                        allowLiveMarketplaceApi: false,
                     );
                 }
             }
@@ -273,8 +273,7 @@ class OmnichannelReturnsController extends Controller
             'statusOptions' => $statusOptions,
             'rows' => $rows,
             'stats' => $stats,
-            'statsSkipped' => $statsSkipped ?? false,
-            'deferTabStats' => $statsSkipped && $filters['invoice'] === '' && ! filled($filters['order_ref'] ?? null),
+            'searching' => $filters['invoice'] !== '' || filled($filters['order_ref'] ?? null),
             'tableReady' => $tableReady,
             'verifyReady' => $workflow->verifyColumnsReady(),
             'dismissReady' => $workflow->dismissColumnsReady(),
@@ -306,29 +305,6 @@ class OmnichannelReturnsController extends Controller
             'canDismissWithoutSellByOrderId' => $canDismissWithoutSellByOrderId,
             'marketplaceReturnByOrderId' => $marketplaceReturnByOrderId,
         ]);
-    }
-
-    public function stats(
-        Request $request,
-        OmnichannelMarketplaceReturnWorkflow $workflow,
-    ): JsonResponse {
-        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
-
-        if (! Schema::hasTable('marketplace_channel_orders')) {
-            return response()->json($workflow->placeholderStatsCounts());
-        }
-
-        $filters = app(OmnichannelReturnsListFilters::class)->parseFilters($request);
-        $viewer = $request->user();
-
-        if ($filters['invoice'] !== '' || filled($filters['order_ref'] ?? null)) {
-            return response()->json($workflow->placeholderStatsCounts());
-        }
-
-        return response()->json($workflow->statsCounts(
-            $this->returnsStatsFilterPayload($filters),
-            $request->user(),
-        ));
     }
 
     /**

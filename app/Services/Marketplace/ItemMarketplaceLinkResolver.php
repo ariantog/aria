@@ -5,6 +5,7 @@ namespace App\Services\Marketplace;
 use App\Models\Item;
 use App\Models\ItemMarketplaceLink;
 use App\Support\ItemMarketplaceLinkListingLabels;
+use App\Support\PageLookupMemo;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -25,11 +26,17 @@ class ItemMarketplaceLinkResolver
         $channel = strtolower(trim($channel));
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE) {
-            return $this->resolveShopee($ids, $shopRef);
+            $memoKey = 'listing_item:shopee:'.(int) ($ids['shopee_item_id'] ?? 0).':'.(int) ($ids['shopee_model_id'] ?? 0)
+                .':'.trim((string) $shopRef);
+
+            return PageLookupMemo::remember($memoKey, fn (): ?Item => $this->resolveShopee($ids, $shopRef));
         }
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
-            return $this->resolveTikTok($ids, $shopRef);
+            $memoKey = 'listing_item:tiktok:'.trim((string) ($ids['tiktok_shop_product_id'] ?? ''))
+                .':'.trim((string) ($ids['tiktok_shop_sku_id'] ?? '')).':'.trim((string) $shopRef);
+
+            return PageLookupMemo::remember($memoKey, fn (): ?Item => $this->resolveTikTok($ids, $shopRef));
         }
 
         return null;

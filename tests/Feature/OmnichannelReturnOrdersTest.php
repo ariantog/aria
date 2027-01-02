@@ -150,10 +150,20 @@ it('keeps verified, posted and dismissed returns in their own tabs', function ()
     returnOrdersOrder('shopee', 'RET-DISMISSED', 'CANCELLED', ['return_dismissed_at' => now()]);
     returnOrdersOrder('shopee', 'RET-VERIFIED', 'CANCELLED', ['return_verified_at' => now()]);
 
-    $counts = app(OmnichannelMarketplaceReturnWorkflow::class)->statsCounts(['channel' => 'all']);
+    $workflow = app(OmnichannelMarketplaceReturnWorkflow::class);
+    $counts = $workflow->statsCounts(['channel' => 'all']);
+    $dismissedRefs = $workflow->listQuery([
+        'channel' => 'all',
+        'invoice' => '',
+        'status' => OmnichannelMarketplaceReturnWorkflow::STATUS_DISMISSED,
+        'workflow_status' => ['mode' => 'legacy', 'status' => 'dismissed', 'tokens' => []],
+    ])->pluck('order_ref')->all();
 
+    // "Di-skip" has no number of its own any more (only the tabs that wait for someone are counted).
     expect(returnOrdersPendingRefs())->toBe([])
-        ->and($counts[OmnichannelMarketplaceReturnWorkflow::STATUS_DISMISSED])->toBe(1)
+        ->and($dismissedRefs)->toBe(['RET-DISMISSED'])
+        ->and($counts[OmnichannelMarketplaceReturnWorkflow::STATUS_DISMISSED])->toBeNull()
+        ->and($counts[OmnichannelMarketplaceReturnWorkflow::STATUS_PENDING_VERIFICATION])->toBe(0)
         ->and($counts[OmnichannelMarketplaceReturnWorkflow::STATUS_VERIFIED])->toBe(1);
 });
 

@@ -30,10 +30,18 @@ class OmnichannelChannelOrderManualSellPrefillService
     ) {}
 
     /**
+     * @param  bool  $allowLiveMarketplaceApi  false on a list page: a list never calls the marketplace. When the
+     *                                         stored data of a TikTok / Tokopedia order has no lines, the button
+     *                                         is still offered and the click ({@see build()}) asks the marketplace.
      * @return array{can_offer: bool, block_reason: ?string, url: ?string}
      */
-    public function offerState(MarketplaceChannelOrder $order, ?User $viewer, string $urlChannel, string $orderRef): array
-    {
+    public function offerState(
+        MarketplaceChannelOrder $order,
+        ?User $viewer,
+        string $urlChannel,
+        string $orderRef,
+        bool $allowLiveMarketplaceApi = true,
+    ): array {
         $empty = ['can_offer' => false, 'block_reason' => null, 'url' => null];
 
         if (! Omnichannel::userCanOrders($viewer) || ! Transaction::userCanAccessType($viewer, 'sell')) {
@@ -75,7 +83,7 @@ class OmnichannelChannelOrderManualSellPrefillService
             ];
         }
 
-        $matched = $this->resolveMatchedLines($order);
+        $matched = $this->resolveMatchedLines($order, $allowLiveMarketplaceApi);
         if ($matched['error'] !== null) {
             return [
                 'can_offer' => true,
@@ -84,7 +92,7 @@ class OmnichannelChannelOrderManualSellPrefillService
             ];
         }
 
-        if ($matched['items'] === []) {
+        if ($matched['items'] === [] && ($allowLiveMarketplaceApi || ! $this->lineResolver->liveLinesPossible($order))) {
             return [
                 'can_offer' => true,
                 'block_reason' => 'Tidak ada baris item yang bisa diprefill.',
@@ -168,9 +176,9 @@ class OmnichannelChannelOrderManualSellPrefillService
     /**
      * @return array{error: ?string, items: list<array<string, mixed>>, adjustment: float}
      */
-    private function resolveMatchedLines(MarketplaceChannelOrder $order): array
+    private function resolveMatchedLines(MarketplaceChannelOrder $order, bool $allowLiveMarketplaceApi = true): array
     {
-        $rawLines = $this->lineResolver->linesForOrder($order, allowLiveMarketplaceApi: true);
+        $rawLines = $this->lineResolver->linesForOrder($order, allowLiveMarketplaceApi: $allowLiveMarketplaceApi);
 
         return $this->itemMatcher->match(
             (string) $order->channel,

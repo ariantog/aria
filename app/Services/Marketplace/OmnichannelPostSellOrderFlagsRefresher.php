@@ -56,6 +56,9 @@ class OmnichannelPostSellOrderFlagsRefresher
         MarketplaceChannelOrder::query()->whereKey($order->id)->update($patch);
         $order->refresh();
         $this->postSellStats->recordOrderChange($order, $before);
+        // This update fires no model event, and the Returns tab reads these flags (a cancelled order
+        // with a SELL has something to bring back).
+        app(OmnichannelReturnQueueStatus::class)->refreshOrder($order);
 
         return true;
     }

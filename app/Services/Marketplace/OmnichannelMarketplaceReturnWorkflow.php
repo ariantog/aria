@@ -243,11 +243,65 @@ class OmnichannelMarketplaceReturnWorkflow
 
         $this->returnsListFilters->applyWarehouseShopAndKurir($query, $filters, $viewer);
         $this->applyNativeChannelScope($query, $filters['channel'] ?? 'all');
-        $this->applyReturnSignalScope($query, includeLinkedReturnTxn: false);
+        $this->applyOnReturnsPageScope($query);
         $this->applyListDateFilters($query, $filters);
         $this->applyPlatformOrderStatusFilter($query, $filters);
 
         return $query;
+    }
+
+    /**
+     * Orders that belong in "Menunggu verifikasi", found the slow way: a return signal on the order, its
+     * webhook events, its shadow payload or its reservations, and not yet verified, skipped or posted.
+     *
+     * This is the definition. {@see OmnichannelReturnQueueStatus} runs it for one order when that order
+     * changes and stores the answer in `return_queue_status`; the Returns page reads the stored value.
+     * Do not call this for a page: on a year of orders it takes seconds.
+     */
+    public function pendingVerificationSignalQuery(): Builder
+    {
+        $query = MarketplaceChannelOrder::query();
+        $this->applyReturnSignalScope($query, includeLinkedReturnTxn: false);
+        $this->applyWorkflowStatusFilter($query, self::STATUS_PENDING_VERIFICATION);
+
+        return $query;
+    }
+
+    public function queueStatusColumnReady(): bool
+    {
+        return Schema::hasTable(OmnichannelReturnQueueStatus::TABLE)
+            && Schema::hasColumn(OmnichannelReturnQueueStatus::TABLE, OmnichannelReturnQueueStatus::COLUMN);
+    }
+
+    /**
+     * Every order on the Returns page, whatever its tab.
+     */
+    private function applyOnReturnsPageScope(Builder $query): void
+    {
+        if ($this->queueStatusColumnReady()) {
+            $query->whereNotNull(OmnichannelReturnQueueStatus::COLUMN);
+
+            return;
+        }
+
+        // Column not migrated yet: the slow definition, as before.
+        $this->applyReturnSignalScope($query, includeLinkedReturnTxn: false);
+    }
+
+    /**
+     * The tabs picked in the list filters, read from the stored column.
+     *
+     * @param  list<string>  $statuses  empty = every tab
+     */
+    private function applyStoredQueueStatuses(Builder $query, array $statuses): void
+    {
+        if ($statuses === []) {
+            $query->whereNotNull(OmnichannelReturnQueueStatus::COLUMN);
+        } elseif (count($statuses) === 1) {
+            $query->where(OmnichannelReturnQueueStatus::COLUMN, $statuses[0]);
+        } else {
+            $query->whereIn(OmnichannelReturnQueueStatus::COLUMN, $statuses);
+        }
     }
 
     /**
@@ -269,7 +323,13 @@ class OmnichannelMarketplaceReturnWorkflow
             $this->applyInvoiceFilter($query, $invoice);
         } elseif ($orderRef !== '') {
             $query->where('order_ref', 'like', '%'.$orderRef.'%');
+        } elseif ($this->queueStatusColumnReady()) {
+            $this->applyStoredQueueStatuses(
+                $query,
+                app(OmnichannelReturnWorkflowStatusFilter::class)->statusesForList($filters),
+            );
         } else {
+            // Column not migrated yet: the slow definition, as before.
             $this->applyReturnSignalScope($query, includeLinkedReturnTxn: false);
             app(OmnichannelReturnWorkflowStatusFilter::class)->applyToListQuery($query, $filters);
         }
@@ -290,7 +350,7 @@ class OmnichannelMarketplaceReturnWorkflow
         $base = MarketplaceChannelOrder::query()
             ->whereIn('channel', [MarketplaceWebhookRecorder::CHANNEL_SHOPEE, MarketplaceWebhookRecorder::CHANNEL_TIKTOK]);
         $this->applyNativeChannelScope($base, $channelFilter);
-        $this->applyReturnSignalScope($base, includeLinkedReturnTxn: false);
+        $this->applyOnReturnsPageScope($base);
 
         return $base
             ->whereNotNull('order_status')
@@ -307,38 +367,53 @@ class OmnichannelMarketplaceReturnWorkflow
     }
 
     /**
-     * Tab counts omitted during invoice search (avoids heavy recount on production).
+     * The tabs that show a number: the two where a return still waits for someone. The other tabs show
+     * their number only while they are open (the list total).
      *
+     * @var list<string>
+     */
+    public const COUNTED_STATUSES = [
+        self::STATUS_PENDING_VERIFICATION,
+        self::STATUS_VERIFIED,
+    ];
+
+    /**
+     * Numbers for "Menunggu verifikasi" and "Terverifikasi" only (null for the other tabs), from one
+     * grouped query over the stored column. They follow the list filters, not the open tab or a search.
+     *
+     * @param  array<string, mixed>  $filters
      * @return array<string, int|null>
      */
-    public function placeholderStatsCounts(): array
+    public function statsCounts(array $filters = [], ?User $viewer = null): array
     {
         $counts = [];
         foreach ([self::STATUS_PENDING_VERIFICATION, self::STATUS_VERIFIED, self::STATUS_POSTED, self::STATUS_DISMISSED, self::STATUS_ALL] as $status) {
             $counts[$status] = null;
         }
 
-        return $counts;
-    }
-
-    /**
-     * @param  array{channel?: string, date_from?: string, date_to?: string, order_status?: string}  $filters
-     * @return array<string, int>
-     */
-    /**
-     * @param  array<string, mixed>  $filters
-     */
-    public function statsCounts(array $filters = [], ?User $viewer = null): array
-    {
         $base = $this->baseReturnRowsQuery($filters, $viewer);
 
-        $counts = [];
-        foreach ([self::STATUS_PENDING_VERIFICATION, self::STATUS_VERIFIED, self::STATUS_POSTED, self::STATUS_DISMISSED] as $status) {
+        if ($this->queueStatusColumnReady()) {
+            $column = OmnichannelReturnQueueStatus::COLUMN;
+            $totals = $base
+                ->whereIn($column, self::COUNTED_STATUSES)
+                ->selectRaw($column.' AS status, COUNT(*) AS total')
+                ->groupBy($column)
+                ->toBase()
+                ->pluck('total', 'status');
+            foreach (self::COUNTED_STATUSES as $status) {
+                $counts[$status] = (int) ($totals[$status] ?? 0);
+            }
+
+            return $counts;
+        }
+
+        // Column not migrated yet: the slow definition, as before.
+        foreach (self::COUNTED_STATUSES as $status) {
             $scoped = clone $base;
             $this->applyWorkflowStatusFilter($scoped, $status);
             $counts[$status] = $scoped->count();
         }
-        $counts[self::STATUS_ALL] = (clone $base)->count();
 
         return $counts;
     }

@@ -4,22 +4,28 @@ namespace App\Services\Jubelio;
 
 use App\Models\Jubelioorder;
 use App\Models\Transaction;
+use App\Support\PageLookupMemo;
 
 class JubelioSellReturnGuard
 {
+    /** {@see PageLookupMemo} group: sell invoice => a RETURN carries it as invoice or description. */
+    public const MEMO_RETURN_POSTED = 'return_posted_for_sell';
+
     public function returnPostedForSell(string $sellInvoice): bool
     {
         if ($sellInvoice === '') {
             return false;
         }
 
-        return Transaction::query()
+        // No index covers description, so this reads the whole transactions table: a list page asks it for
+        // all its rows at once (MarketplaceReturnPostGuard::returnRowsForSellInvoices) and reads the answer here.
+        return PageLookupMemo::remember(self::MEMO_RETURN_POSTED.':'.$sellInvoice, static fn (): bool => Transaction::query()
             ->where('type', Transaction::TYPE_RETURN)
             ->where(function ($query) use ($sellInvoice) {
                 $query->where('invoice', $sellInvoice)
                     ->orWhere('description', $sellInvoice);
             })
-            ->exists();
+            ->exists());
     }
 
     public function sellAlreadyReturned(string $sellInvoice, ?int $exceptJubelioOrderId = null): bool
@@ -35,12 +41,15 @@ class JubelioSellReturnGuard
         }
 
         if ($this->hasSourceSellInvoiceColumn()) {
-            return Jubelioorder::query()
-                ->where('type', 'RETURN')
-                ->where('source_sell_invoice', $sellInvoice)
-                ->whereIn('status', [0, 1])
-                ->when($exceptJubelioOrderId !== null, fn ($query) => $query->where('id', '!=', $exceptJubelioOrderId))
-                ->exists();
+            return PageLookupMemo::remember(
+                'jubelio_return_pending:'.$sellInvoice.':'.($exceptJubelioOrderId ?? ''),
+                static fn (): bool => Jubelioorder::query()
+                    ->where('type', 'RETURN')
+                    ->where('source_sell_invoice', $sellInvoice)
+                    ->whereIn('status', [0, 1])
+                    ->when($exceptJubelioOrderId !== null, fn ($query) => $query->where('id', '!=', $exceptJubelioOrderId))
+                    ->exists(),
+            );
         }
 
         return false;

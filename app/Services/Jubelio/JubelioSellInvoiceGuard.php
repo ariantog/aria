@@ -18,10 +18,11 @@ class JubelioSellInvoiceGuard
             return false;
         }
 
-        return Transaction::query()
+        // Same answers as sellInvoicesInTransactions() keeps while a list page renders.
+        return PageLookupMemo::remember('sell_invoice:'.$invoice, static fn (): bool => Transaction::query()
             ->where('type', Transaction::TYPE_SELL)
             ->where('invoice', $invoice)
-            ->exists();
+            ->exists());
     }
 
     /**
@@ -113,6 +114,14 @@ class JubelioSellInvoiceGuard
             return null;
         }
 
+        return PageLookupMemo::remember(
+            'sell_invoice_match:'.$invoice,
+            fn (): ?string => $this->lookupMatchingSellInvoiceInTransactions($invoice),
+        );
+    }
+
+    private function lookupMatchingSellInvoiceInTransactions(string $invoice): ?string
+    {
         $exact = Transaction::query()
             ->where('type', Transaction::TYPE_SELL)
             ->where('invoice', $invoice)

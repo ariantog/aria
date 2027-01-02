@@ -55,6 +55,28 @@ final class PageLookupMemo
     }
 
     /**
+     * Puts answers in before they are asked for, when a page fetched them for all its rows in one query.
+     * The lookup then reads them with remember($group.':'.$item, ...). Does nothing outside during().
+     *
+     * @param  array<string, mixed>  $answers  item => answer
+     */
+    public static function prime(string $group, array $answers): void
+    {
+        if (self::$answers === null) {
+            return;
+        }
+
+        foreach ($answers as $item => $answer) {
+            self::$answers[$group.':'.$item] = $answer;
+        }
+    }
+
+    public static function active(): bool
+    {
+        return self::$answers !== null;
+    }
+
+    /**
      * One answer per item: looks up only the items not asked before, in one go.
      *
      * @template T

@@ -467,10 +467,13 @@ class MarketplaceChannelOrderPostSellFlags
                         }
 
                         MarketplaceChannelOrder::query()->whereKey($order->id)->update($patch);
+                        // No model event on this update: the Returns tab reads has_sell_invoice too.
+                        app(OmnichannelReturnQueueStatus::class)->refreshOrder($order);
                     } elseif ($needsHasSellUpdate) {
                         MarketplaceChannelOrder::query()
                             ->whereKey($order->id)
                             ->update(['has_sell_invoice' => $hasSell]);
+                        app(OmnichannelReturnQueueStatus::class)->refreshOrder($order);
                     }
 
                     if ($needsHasSellUpdate) {

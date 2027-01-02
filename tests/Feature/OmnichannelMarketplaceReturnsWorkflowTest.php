@@ -14,6 +14,7 @@ use App\Services\Marketplace\OmnichannelMarketplaceReturnWorkflow;
 use App\Services\Marketplace\OmnichannelPostReturnEligibility;
 use App\Services\Marketplace\OmnichannelReturnOrderPoster;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
+use Illuminate\Support\Facades\Route;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\post;
@@ -666,68 +667,50 @@ it('finds COMPLETED order with existing RETURN via invoice search when posted_re
         ->whereKey($order->id)->exists())->toBeTrue();
 });
 
-it('invoice search on returns index skips tab stats recount', function () {
+it('invoice search on returns index keeps the two counted tabs and counts nothing else', function () {
     $user = User::factory()->create(['id' => 1]);
     ['order' => $order] = seedMarketplaceReturnVerifyFixture();
 
     actingAs($user)
         ->get(route('omnichannel.returns.index', [
-            'status' => 'pending_verification',
+            'status' => 'all',
             'invoice' => (string) $order->order_ref,
         ]))
         ->assertOk()
-        ->assertSee('>—<', false);
+        ->assertSee('data-testid="omnichannel-returns-tab-count-pending_verification"', false)
+        ->assertSee('data-testid="omnichannel-returns-tab-count-verified"', false)
+        // A search result is not the tab: the open tab shows no number of its own.
+        ->assertDontSee('data-testid="omnichannel-returns-tab-count-all"', false)
+        ->assertSee('data-testid="omnichannel-returns-tab-open-hint-all"', false);
 });
 
-it('returns index skips tab stats by default for production load time', function () {
+it('returns index carries its tab counts in the page, with no request after it loads', function () {
     $user = User::factory()->create(['id' => 1]);
     seedMarketplaceReturnVerifyFixture();
-
-    config(['marketplace.post_return.index_skip_tab_stats' => true]);
 
     actingAs($user)
         ->get(route('omnichannel.returns.index'))
         ->assertOk()
-        ->assertSee('data-testid="omnichannel-returns-tab-stats-loading"', false);
+        ->assertSee('data-testid="omnichannel-returns-tab-count-pending_verification">1<', false)
+        ->assertSee('data-testid="omnichannel-returns-tab-count-verified">0<', false)
+        ->assertDontSee('omnichannel-returns-tab-stats-loading', false)
+        ->assertDontSee('returns/stats', false);
+
+    expect(Route::has('omnichannel.returns.stats'))->toBeFalse();
 });
 
-it('returns stats json endpoint returns integer tab counts', function () {
-    $user = User::factory()->create(['id' => 1]);
+it('returns tab counts are numbers for the two tabs that wait for someone, and null for the rest', function () {
     seedMarketplaceReturnVerifyFixture();
 
-    actingAs($user)
-        ->getJson(route('omnichannel.returns.stats'))
-        ->assertOk()
-        ->assertJsonStructure([
-            'pending_verification',
-            'verified',
-            'posted',
-            'dismissed',
-            'all',
-        ])
-        ->assertJson(fn ($json) => $json
-            ->whereType('pending_verification', 'integer')
-            ->whereType('verified', 'integer')
-            ->whereType('posted', 'integer')
-            ->whereType('dismissed', 'integer')
-            ->whereType('all', 'integer')
-        );
-});
+    $counts = app(OmnichannelMarketplaceReturnWorkflow::class)->statsCounts(['channel' => 'all']);
 
-it('returns stats json returns null placeholders when invoice filter is set', function () {
-    $user = User::factory()->create(['id' => 1]);
-    ['order' => $order] = seedMarketplaceReturnVerifyFixture();
-
-    actingAs($user)
-        ->getJson(route('omnichannel.returns.stats', ['invoice' => (string) $order->order_ref]))
-        ->assertOk()
-        ->assertJson([
-            'pending_verification' => null,
-            'verified' => null,
-            'posted' => null,
-            'dismissed' => null,
-            'all' => null,
-        ]);
+    expect($counts)->toBe([
+        'pending_verification' => 1,
+        'verified' => 0,
+        'posted' => null,
+        'dismissed' => null,
+        'all' => null,
+    ]);
 });
 
 it('allows verify for COMPLETED tiktok without webhook signal only when ops confirms', function () {

@@ -3,6 +3,7 @@
 namespace App\Services\Marketplace;
 
 use App\Models\Item;
+use App\Support\PageLookupMemo;
 
 /**
  * Fail-closed SKU resolution for native marketplace SELL/RETURN posting.
@@ -14,6 +15,7 @@ class OmnichannelPostSellItemMatcher
         private ItemMarketplaceLinkResolver $marketplaceLinkResolver,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
     ) {}
+
     /**
      * @param  list<array<string, mixed>>  $rawLines
      * @return array{error: ?string, items: list<array<string, mixed>>, adjustment: float}
@@ -25,7 +27,11 @@ class OmnichannelPostSellItemMatcher
         $items = [];
 
         foreach ($rawLines as $line) {
-            $resolved = $this->resolveOne($channel, $line, $shopRef);
+            // The same line is matched again for each button of a list row: look it up once per page.
+            $resolved = PageLookupMemo::remember(
+                'sell_line_item:'.$channel.':'.$shopRef.':'.md5(serialize($line)),
+                fn (): array => $this->resolveOne($channel, $line, $shopRef),
+            );
             if ($resolved['error'] !== null) {
                 return ['error' => $resolved['error'], 'items' => [], 'adjustment' => 0.0];
             }
