@@ -8,7 +8,10 @@ use Illuminate\Support\Facades\Cache;
 
 /**
  * Keeps the Error tab true for orders that nothing saves any more. error_status is written when an order is
- * saved, but stock arrives, a SELL is typed in under another invoice prefix, and 30 days pass without a save.
+ * saved, but stock arrives and a SELL is typed in under another invoice prefix without a save.
+ *
+ * It has no age limit, and the cron posts at any age (ari, 2027-01-02): an old order whose problem was fixed
+ * becomes a candidate again here.
  *
  * Looks again at every order in the Error tab, and at every order that left the warehouse without a SELL.
  * Recomputes the stored flags only; never posts or moves stock.

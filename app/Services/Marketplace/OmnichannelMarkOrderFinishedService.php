@@ -97,11 +97,6 @@ class OmnichannelMarkOrderFinishedService
             return false;
         }
 
-        // Too old for the cron and the button: out of the post-sell scope below, but ops must be able to close it.
-        if ((string) ($order->error_status ?? '') === MarketplaceChannelOrderWorkflowStatus::ERROR_TOO_OLD) {
-            return true;
-        }
-
         if (! $this->orderInPostSellShippedScope($order)) {
             return false;
         }

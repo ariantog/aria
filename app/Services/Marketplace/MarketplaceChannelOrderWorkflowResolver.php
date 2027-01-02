@@ -552,6 +552,10 @@ class MarketplaceChannelOrderWorkflowResolver
         return $bucket === MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT;
     }
 
+    /**
+     * Only decides which tab lists an unscanned order the marketplace already shipped: Siap Proses while it is
+     * recent, Dalam Pengiriman after that. Not a limit on posting its SELL, which has none.
+     */
     private function passesActiveSellPostWindow(MarketplaceChannelOrder $order): bool
     {
         $maxDays = (int) config('marketplace.post_sell.max_age_days', 30);

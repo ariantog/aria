@@ -24,7 +24,7 @@ class MarketplacePaidOrderRecheck
 
     public const RESULT_UNCHANGED = 'unchanged';
 
-    /** Older orders are left alone: the Error tab lists them ("Lewat 30 hari"), a person should look. */
+    /** Older orders are left alone: one that still waits to ship a month after its last news needs a person. */
     public const MAX_AGE_DAYS = 30;
 
     /** An order the marketplace still shows as waiting is not asked about again for this long. */

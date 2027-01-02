@@ -9,7 +9,6 @@ use App\Models\Omnichannel;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Jubelio\JubelioSellInvoiceGuard;
-use Carbon\Carbon;
 
 /**
  * Session prefill for manual SELL from omnichannel order detail (/transactions/create).
@@ -27,6 +26,7 @@ class OmnichannelChannelOrderManualSellPrefillService
         private MarketplaceSellPostGuard $sellPostGuard,
         private JubelioSellInvoiceGuard $sellInvoiceGuard,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
+        private OmnichannelSellTransactionDate $sellTransactionDate,
     ) {}
 
     /**
@@ -62,11 +62,6 @@ class OmnichannelChannelOrderManualSellPrefillService
 
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
             return ['can_offer' => false, 'block_reason' => 'Gudang Aria belum dipetakan.', 'url' => null];
-        }
-
-        if (! $this->sellEligibility->orderIsCancelled($order)
-            && ! $this->sellEligibility->passesRollingWindow($order)) {
-            return ['can_offer' => false, 'block_reason' => 'Order di luar jendela post-sell.', 'url' => null];
         }
 
         $invoice = $this->sellEligibility->resolveInvoice($order);
@@ -155,6 +150,8 @@ class OmnichannelChannelOrderManualSellPrefillService
         }
 
         $items = $this->buildPrefillItems($matched['items'], $warehouse);
+        // The form refuses a date in a closed month, so an old order opens with today's date instead.
+        $sellDate = $this->sellTransactionDate->forOrder($order);
 
         return [
             'success' => true,
@@ -165,9 +162,10 @@ class OmnichannelChannelOrderManualSellPrefillService
                 'receiver_id' => (string) $customer->id,
                 'receiver' => ['id' => $customer->id, 'name' => $customer->name],
                 'invoice' => $invoice,
-                'note' => 'Omnichannel manual SELL ('.$order->channel.' '.$order->order_ref.')',
+                'note' => 'Omnichannel manual SELL ('.$order->channel.' '.$order->order_ref.')'
+                    .OmnichannelSellTransactionDate::lateNote($sellDate['order_date']),
                 'adjustment' => (float) ($matched['adjustment'] ?? 0.0),
-                'date' => $this->resolveTransactionDate($order),
+                'date' => $sellDate['date'],
                 'items' => $items,
             ],
         ];
@@ -233,18 +231,5 @@ class OmnichannelChannelOrderManualSellPrefillService
         }
 
         return $out;
-    }
-
-    private function resolveTransactionDate(MarketplaceChannelOrder $order): string
-    {
-        $anchor = $order->marketplace_ordered_at
-            ?? $order->last_event_at
-            ?? $order->first_received_at;
-
-        if ($anchor === null) {
-            return Carbon::now()->toDateString();
-        }
-
-        return Carbon::parse($anchor)->toDateString();
     }
 }
