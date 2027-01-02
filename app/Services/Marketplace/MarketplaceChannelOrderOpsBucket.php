@@ -3,7 +3,9 @@
 namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -15,7 +17,8 @@ use Illuminate\Support\Facades\Schema;
  * ready_to_ship after AWB scan or Lewati scan; step 5 in_transit. List chips show AWB sub-stages on unprocessed rows.
  * Shopee: PROCESSED + READY_TO_SHIP / RETRY_SHIP until scan (Minta + unduh gates when scan column exists).
  * TikTok / Tokopedia: AWAITING_SHIPMENT + AWAITING_COLLECTION until awb_scanned_at when scan column exists.
- * need_awb_print URL filter = scan-pending subset only (legacy; not a separate stat card).
+ * need_awb_print = the "Perlu Scan" tab: the scan-pending subset of unprocessed. It is a filter, not a stored
+ * ops_bucket_code; the orders stay in Siap Proses too.
  */
 class MarketplaceChannelOrderOpsBucket
 {
@@ -35,8 +38,11 @@ class MarketplaceChannelOrderOpsBucket
 
     public const BUCKET_CANCELLED = 'cancelled';
 
-    /** Legacy query filter: scan-pending rows (awb_scanned_at null on pre–Siap kirim statuses). */
+    /** The "Perlu Scan" tab: scan-pending rows (awb_scanned_at null on pre–Siap kirim statuses). Never stored. */
     public const BUCKET_NEED_AWB_PRINT = 'need_awb_print';
+
+    /** An order that waits for the scan longer than this is marked late on its row and on the pill. */
+    public const WAITING_FOR_SCAN_LATE_AFTER_HOURS = 24;
 
     /** Buyer requested cancel; seller still must accept/reject (Shopee IN_CANCEL). */
     public const BUCKET_REQUEST_CANCEL = 'request_cancel';
@@ -373,7 +379,7 @@ class MarketplaceChannelOrderOpsBucket
         }
 
         if ($opsBucket === self::BUCKET_NEED_AWB_PRINT) {
-            $query->whereRaw('('.$this->needAwbPrintPredicateSql().')');
+            $query->whereRaw('('.$this->waitingForScanTabPredicateSql().')');
 
             return;
         }
@@ -1297,6 +1303,114 @@ class MarketplaceChannelOrderOpsBucket
 
         return "channel = '{$channelEsc}' AND awb_scanned_at IS NULL AND ({$minta}) AND ({$statusExpr} IN ("
             .implode(',', $ready).") OR {$stale})";
+    }
+
+    /**
+     * The "Perlu Scan" tab (ari, 2027-01-02): orders that wait for the AWB scan and are still in the Siap
+     * Proses queue. An order handed to the courier by button has left that queue, so it is not listed.
+     * Reading the stored bucket first keeps the list and its number on mco_ops_last_ev_idx.
+     */
+    public function waitingForScanTabPredicateSql(): string
+    {
+        $sql = '('.$this->needAwbPrintPredicateSql().')';
+
+        return $this->opsBucketCodeColumnAvailable()
+            ? MarketplaceChannelOrder::COL_OPS_BUCKET_CODE." = '".self::BUCKET_UNPROCESSED."' AND ".$sql
+            : $sql;
+    }
+
+    /**
+     * Since when an order waits for the scan: Minta AWB in Aria, else the label, else (label made outside
+     * Aria) the last push of the marketplace. SQL twin of {@see self::waitingForScanSince()}.
+     */
+    public function waitingForScanSinceSql(): string
+    {
+        return 'COALESCE('.implode(', ', $this->waitingForScanSinceColumns()).')';
+    }
+
+    /**
+     * Null when the order does not wait for the scan in the Siap Proses queue.
+     */
+    public function waitingForScanSince(MarketplaceChannelOrder $order): ?CarbonInterface
+    {
+        if (! $this->qualifiesForAwaitingAwbScan($order) || $this->orderOpsManuallyFinished($order)) {
+            return null;
+        }
+        if ($this->opsBucketCodeColumnAvailable()
+            && $order->{MarketplaceChannelOrder::COL_OPS_BUCKET_CODE} !== self::BUCKET_UNPROCESSED) {
+            return null;
+        }
+
+        foreach ($this->waitingForScanSinceColumns() as $column) {
+            $at = $order->{$column};
+            if ($at instanceof CarbonInterface) {
+                return $at;
+            }
+        }
+
+        return null;
+    }
+
+    /** True once an order has waited for the scan longer than a day (ari: "usually belum scan only lasts a day"). */
+    public static function waitingForScanIsLate(CarbonInterface $since): bool
+    {
+        return $since->lt(self::waitingForScanLateBefore());
+    }
+
+    public static function waitingForScanLateBefore(): CarbonInterface
+    {
+        return now()->subHours(self::WAITING_FOR_SCAN_LATE_AFTER_HOURS);
+    }
+
+    /**
+     * Adds the two Perlu Scan numbers (all, and those that wait longer than a day) to a count that already
+     * reads the Siap Proses rows, so the pill costs no query of its own.
+     */
+    public function addWaitingForScanCountColumns(QueryBuilder $query): void
+    {
+        $waiting = '('.$this->waitingForScanTabPredicateSql().')';
+        $query->selectRaw(
+            'COUNT(CASE WHEN '.$waiting.' THEN 1 END) AS waiting_for_scan'
+            .', COUNT(CASE WHEN '.$waiting.' AND '.$this->waitingForScanSinceSql().' < ? THEN 1 END) AS waiting_for_scan_late',
+            [self::waitingForScanLateBefore()->format('Y-m-d H:i:s')],
+        );
+    }
+
+    /**
+     * Narrows a list to the Perlu Scan orders that wait longer than a day.
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    public function applyWaitingForScanLateFilter(Builder $query): void
+    {
+        $query->whereRaw('('.$this->waitingForScanTabPredicateSql().')')
+            ->whereRaw($this->waitingForScanSinceSql().' < ?', [self::waitingForScanLateBefore()->format('Y-m-d H:i:s')]);
+    }
+
+    /**
+     * Oldest wait first: the orders somebody has to look at are on top of the "Perlu Scan" tab.
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    public function applyWaitingForScanSort(Builder $query): void
+    {
+        $query->getQuery()->orders = [];
+        $query->orderBy(new Expression($this->waitingForScanSinceSql()))->orderBy('id');
+    }
+
+    /** @return list<string> */
+    private function waitingForScanSinceColumns(): array
+    {
+        $columns = [];
+        if ($this->awbDocumentColumnsAvailable()) {
+            $columns[] = 'awb_document_requested_at';
+            $columns[] = 'awb_document_ready_at';
+        }
+        if ($this->marketplaceAwbGateEnabled()) {
+            $columns[] = 'awb_printed_at';
+        }
+
+        return [...$columns, 'last_event_at', 'first_received_at'];
     }
 
     public function qualifiesForAwaitingAwbScan(MarketplaceChannelOrder $order): bool

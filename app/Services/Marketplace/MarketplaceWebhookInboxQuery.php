@@ -218,6 +218,8 @@ class MarketplaceWebhookInboxQuery
 
         if ($useAllBucketSort) {
             $this->opsBucket->applyAllBucketSort($query);
+        } elseif ($this->listStatusFilter->listsOnlyWaitingForScan($filters, $skipOpsBucket)) {
+            $this->opsBucket->applyWaitingForScanSort($query);
         } else {
             $query->orderByDesc('last_event_at')->orderByDesc('id');
         }

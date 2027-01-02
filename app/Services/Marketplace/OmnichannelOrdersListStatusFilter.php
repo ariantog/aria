@@ -2,7 +2,6 @@
 
 namespace App\Services\Marketplace;
 
-use App\Models\MarketplaceChannelOrder;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -257,6 +256,24 @@ class OmnichannelOrdersListStatusFilter
 
         return $ops === MarketplaceChannelOrderOpsBucket::BUCKET_ALL
             && blank($sellPost);
+    }
+
+    /**
+     * True for the "Perlu Scan" tab and for a Filters choice of that status alone: the list then shows the
+     * longest wait first.
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    public function listsOnlyWaitingForScan(array $filters, bool $skipOpsBucket): bool
+    {
+        if ($skipOpsBucket) {
+            return false;
+        }
+
+        $resolution = $filters['list_status'] ?? null;
+
+        return is_array($resolution)
+            && ($resolution['tokens'] ?? []) === [MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT];
     }
 
     private function requestHasStatusParam(Request $request): bool

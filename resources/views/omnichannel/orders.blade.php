@@ -57,6 +57,16 @@ $rowActionFlags = [];
 // Rows with their own "Tandai selesai" button, in every tab: orders with an error, and old orders that are still open.
 $finishButtonRowIds = [];
 $statusStaleBefore = now()->subDays(7);
+// How long an order has waited for the scan, in the words of the row: minutes, then hours, then days.
+$scanWaitText = static function (\Carbon\CarbonInterface $since): string {
+    $minutes = max(0, (int) $since->diffInMinutes(now()));
+
+    return match (true) {
+        $minutes < 60 => max(1, $minutes).' menit',
+        $minutes < 1440 => intdiv($minutes, 60).' jam',
+        default => intdiv($minutes, 1440).' hari',
+    };
+};
 $isErrorTab = in_array(MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, $filters['list_status_tokens'] ?? [], true);
 if (! $isEventsView && isset($rows) && $rows !== null) {
     foreach ($rows as $orderRow) {
@@ -194,6 +204,8 @@ $omnichannelOrdersAlpineConfig = [
         );
         unset($pillQueryBase['ops_bucket'], $pillQueryBase['sell_post'], $pillQueryBase['status']);
         $pillActiveBucket = $activeOpsBucket;
+        // Waiting for the scan usually lasts a day: the number turns amber once an order has waited longer.
+        $scanLateCount = (int) ($workflowBadgeCounts[OmnichannelOrdersWorkflowBadgeCounts::KEY_WAITING_FOR_SCAN_LATE] ?? 0);
         $pillIsActive = static function (string $bucket) use ($listStatusTokens, $listStatusMode, $pillActiveBucket): bool {
             if (in_array($bucket, $listStatusTokens, true)) {
                 return true;
@@ -219,6 +231,14 @@ $omnichannelOrdersAlpineConfig = [
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPAID, 'label' => 'Belum Dibayar', 'badge' => null],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_ERROR, 'label' => 'Error', 'badge' => 'red'],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED, 'label' => 'Siap Proses', 'badge' => 'blue'],
+                [
+                    'bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT,
+                    'label' => 'Perlu Scan',
+                    'badge' => $scanLateCount > 0 ? 'amber' : 'gray',
+                    'title' => $scanLateCount > 0
+                        ? number_format($scanLateCount).' order sudah lebih dari 1 hari menunggu scan. Yang paling lama ada di atas.'
+                        : 'Order yang sudah Minta AWB dan menunggu scan. Order ini juga masih ada di Siap Proses.',
+                ],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_REQUEST_CANCEL, 'label' => 'Request Batal', 'badge' => 'red'],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_READY_TO_SHIP, 'label' => 'Siap Kirim', 'badge' => null],
                 ['bucket' => MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT, 'label' => 'Dalam Pengiriman', 'badge' => null],
@@ -232,6 +252,7 @@ $omnichannelOrdersAlpineConfig = [
             @endphp
             <a href="{{ $pillHref }}"
                data-testid="omnichannel-pill-{{ $pill['bucket'] }}"
+               @if(filled($pill['title'] ?? null)) title="{{ $pill['title'] }}" @endif
                @class([
                    'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
                    'border-blue-600 bg-blue-50 text-blue-900' => $active && $pill['bucket'] === MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED,
@@ -244,6 +265,8 @@ $omnichannelOrdersAlpineConfig = [
                     'min-w-[1.25rem] rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold leading-none',
                     'bg-blue-600 text-white' => $pill['badge'] === 'blue',
                     'bg-red-600 text-white' => $pill['badge'] === 'red',
+                    'bg-amber-500 text-white' => $pill['badge'] === 'amber',
+                    'bg-gray-200 text-gray-800' => $pill['badge'] === 'gray',
                 ]) data-testid="omnichannel-pill-count-{{ $pill['bucket'] }}">{{ number_format($workflowBadgeCounts[$countKey] ?? 0) }}</span>
                 @endif
             </a>
@@ -742,6 +765,12 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                         if ($rowSubStageLabel !== null && ($rowSubStageLabel === $awbChipLabel || $awbLabelNeverPrinted)) {
                             $rowSubStageLabel = null;
                         }
+                        // Waiting for the scan usually lasts a day (ari, 2027-01-02): the row says how long, amber after that.
+                        $rowScanWaitSince = $opsBucketService?->waitingForScanSince($row);
+                        $rowScanWaitLate = $rowScanWaitSince !== null && MarketplaceChannelOrderOpsBucket::waitingForScanIsLate($rowScanWaitSince);
+                        $rowScanWaitTitle = $rowScanWaitSince === null ? '' : ($rowScanWaitLate
+                            ? 'Sudah lebih dari 1 hari menunggu scan. Cek paketnya: masih di gudang, sudah diambil kurir, atau dibatalkan? '
+                            : '').'Menunggu scan sejak '.$rowScanWaitSince->format('d/m/Y H:i').'.';
                         // A status is only as good as its date: an order that went quiet may be long cancelled.
                         $statusHeardAt = MarketplaceOrderStatusCheck::isOpen($row) ? $row->lastHeardAt() : null;
 
@@ -837,9 +866,22 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                data-testid="omnichannel-order-return-chip-{{ $row->id }}">Retur</a>
                             @endif
                             @if($rowSubStageLabel !== null)
-                            <div class="text-[10px] leading-snug text-gray-600"
-                                 title="Langkah AWB di Siap proses"
-                                 data-testid="omnichannel-order-ops-chip-{{ $row->id }}">{{ $rowSubStageLabel }}</div>
+                            <div @class([
+                                     'text-[10px] leading-snug',
+                                     'text-gray-600' => ! $rowScanWaitLate,
+                                     'font-semibold text-amber-800' => $rowScanWaitLate,
+                                 ])
+                                 title="{{ $rowScanWaitSince !== null ? $rowScanWaitTitle : 'Langkah AWB di Siap proses' }}"
+                                 data-testid="omnichannel-order-ops-chip-{{ $row->id }}">{{ $rowSubStageLabel }}@if($rowScanWaitSince !== null) · <span data-testid="omnichannel-order-scan-wait-{{ $row->id }}">{{ $scanWaitText($rowScanWaitSince) }}</span>@endif</div>
+                            @elseif($rowScanWaitSince !== null)
+                            {{-- The label above or the AWB column already names the step: only the wait is added. --}}
+                            <div @class([
+                                     'text-[10px] leading-snug',
+                                     'text-gray-600' => ! $rowScanWaitLate,
+                                     'font-semibold text-amber-800' => $rowScanWaitLate,
+                                 ])
+                                 title="{{ $rowScanWaitTitle }}"
+                                 data-testid="omnichannel-order-scan-wait-{{ $row->id }}">Menunggu {{ $scanWaitText($rowScanWaitSince) }}</div>
                             @endif
                             @if(! $showProblemColumn && filled($row->error_status ?? null))
                             {{-- Outside the Error tab the problem is a chip under the status; its text is behind the arrow. --}}
@@ -1105,6 +1147,9 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                                     </p>
                                     <p class="whitespace-nowrap leading-snug"><span class="text-gray-500">Update terakhir</span> {{ $row->last_event_at?->format('Y-m-d H:i:s') ?? '—' }}</p>
                                     <p class="whitespace-nowrap leading-snug"><span class="text-gray-500">Pertama diterima</span> {{ $row->first_received_at?->format('Y-m-d H:i:s') ?? '—' }}</p>
+                                    @if($rowScanWaitSince !== null)
+                                    <p class="whitespace-nowrap leading-snug"><span class="text-gray-500">Menunggu scan sejak</span> {{ $rowScanWaitSince->format('Y-m-d H:i:s') }}</p>
+                                    @endif
                                 </div>
                                 <div class="flex basis-full flex-wrap gap-2">
                                     <button type="button"

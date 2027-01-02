@@ -22,8 +22,9 @@ it('defaults orders index to view orders without ops_bucket query param', functi
 });
 
 // ari, 2027-01-01: "only run count on unprocessed and request batal"; 2027-01-02, for the Error pill:
-// "yes, add the counter, because the omni page is fast now".
-it('counts only Siap Proses, Request Batal and Error, with two queries', function () {
+// "yes, add the counter, because the omni page is fast now"; later that day ari picked "Own tab, with a 1-day
+// mark" for the orders that wait for the scan, which gives the Perlu Scan pill its number.
+it('counts only Siap Proses, Perlu Scan, Request Batal and Error, with two queries', function () {
     foreach (['READY_TO_SHIP', 'PROCESSED', 'IN_CANCEL', 'UNPAID', 'SHIPPED', 'COMPLETED', 'CANCELLED'] as $i => $status) {
         createMarketplaceChannelOrder([
             'channel' => 'shopee',
@@ -43,16 +44,19 @@ it('counts only Siap Proses, Request Batal and Error, with two queries', functio
         && preg_match('/count\(|sum\(/i', $q['query']) === 1)->values();
     DB::disableQueryLog();
 
-    // Siap Proses and Request Batal, Error, and the total of the tab that is open.
+    // Siap Proses and Request Batal (Perlu Scan is counted inside Siap Proses, with the time that makes a wait
+    // late as its first binding), Error, and the total of the tab that is open.
     expect($counts)->toHaveCount(3)
-        ->and($counts[0]['bindings'])->toBe(['unprocessed', 'request_cancel'])
+        ->and(array_slice($counts[0]['bindings'], 1))->toBe(['unprocessed', 'request_cancel'])
+        ->and($counts[0]['query'])->toContain('waiting_for_scan')
         ->and($counts[1]['query'])->toContain('where error_status IS NOT NULL')
         ->and($counts[2]['bindings'])->toBe(['unprocessed']);
 
     preg_match_all('/omnichannel-pill-count-(\w+)">([\d,]+)</', $response->getContent(), $numbers);
-    expect(array_combine($numbers[1], $numbers[2]))->toBe(['error' => '2', 'unprocessed' => '2', 'request_cancel' => '1']);
+    expect(array_combine($numbers[1], $numbers[2]))
+        ->toBe(['error' => '2', 'unprocessed' => '2', 'need_awb_print' => '0', 'request_cancel' => '1']);
 
-    foreach (['all', 'unpaid', 'error', 'unprocessed', 'request_cancel', 'ready_to_ship', 'in_transit', 'completed', 'cancelled'] as $pill) {
+    foreach (['all', 'unpaid', 'error', 'unprocessed', 'need_awb_print', 'request_cancel', 'ready_to_ship', 'in_transit', 'completed', 'cancelled'] as $pill) {
         $response->assertSee('data-testid="omnichannel-pill-'.$pill.'"', false);
     }
 });
