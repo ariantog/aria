@@ -453,11 +453,19 @@ class OmnichannelOrdersController extends Controller
         abort_unless(Omnichannel::userCanOrders($request->user()), 403);
 
         $missedPushTableExists = Schema::hasTable('marketplace_missed_push_gaps');
+        $reconciledTableExists = Schema::hasTable('marketplace_reconciled_orders');
         $filters = $missedPushQuery->parseFilters($request);
         $rows = null;
+        $reconciledRows = null;
 
-        if ($missedPushTableExists) {
+        if ($missedPushTableExists && ($filters['queue'] ?? 'open') === 'open') {
             $rows = $missedPushQuery->openGapsQuery($filters)
+                ->paginate($filters['per_page'])
+                ->withQueryString();
+        }
+
+        if ($reconciledTableExists && ($filters['queue'] ?? 'open') === 'reconciled') {
+            $reconciledRows = $missedPushQuery->reconciledOrdersQuery($filters)
                 ->paginate($filters['per_page'])
                 ->withQueryString();
         }
@@ -472,7 +480,9 @@ class OmnichannelOrdersController extends Controller
         return view('omnichannel.missed-push', [
             'filters' => $filters,
             'rows' => $rows,
+            'reconciledRows' => $reconciledRows,
             'missedPushTableExists' => $missedPushTableExists,
+            'reconciledTableExists' => $reconciledTableExists,
             'shopeeLastReconcileByShop' => $missedPushQuery->shopeeLastReconcileByShop(),
             'lastRun' => $missedPushReconcile->lastRun(),
             'reconcileEnabled' => $missedPushReconcile->cronManagerActive(),

@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceMissedPushGap;
+use App\Models\MarketplaceReconciledOrder;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\TiktokShopSync;
 use App\Services\Marketplace\Contracts\MissedPushChannelReconciler;
@@ -30,6 +31,7 @@ class TikTokMissedPushReconcileService implements MissedPushChannelReconciler
         private TikTokShopOpenApiService $openApi,
         private TikTokOrderPullService $pull,
         private MarketplaceWebhookStatusPresenter $statusPresenter,
+        private MarketplaceReconciledOrderRecorder $reconciledRecorder,
     ) {}
 
     public function channel(): string
@@ -97,7 +99,48 @@ class TikTokMissedPushReconcileService implements MissedPushChannelReconciler
      */
     public function ingestGap(MarketplaceMissedPushGap $gap): array
     {
-        return $this->pull->pullAndIngestOrder((string) $gap->shop_ref, (string) $gap->order_ref);
+        $result = $this->pull->pullAndIngestOrder((string) $gap->shop_ref, (string) $gap->order_ref);
+
+        if (($result['ingested'] ?? false) && $this->knownOrderRefs([(string) $gap->order_ref]) !== []) {
+            $this->recordReconciledIngest(
+                (string) $gap->shop_ref,
+                (string) $gap->order_ref,
+                $gap->order_status,
+                null,
+                $gap->platform_update_at,
+                MarketplaceReconciledOrder::INGEST_VIA_MANUAL,
+                $gap->id,
+                $gap->detected_at,
+            );
+        }
+
+        return $result;
+    }
+
+    private function recordReconciledIngest(
+        string $shopRef,
+        string $orderRef,
+        ?string $orderStatusAtDetect,
+        ?Carbon $platformCreatedAt,
+        ?Carbon $platformUpdateAt,
+        ?string $ingestVia = null,
+        ?int $missedPushGapId = null,
+        ?Carbon $detectedAt = null,
+    ): void {
+        $run = MarketplaceMissedPushReconcileRunHolder::current();
+
+        $this->reconciledRecorder->recordSuccessfulIngest(
+            channel: MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
+            shopRef: $shopRef,
+            orderRef: $orderRef,
+            ingestVia: $ingestVia ?? $run?->ingestVia ?? MarketplaceReconciledOrder::INGEST_VIA_CLI,
+            platformCreatedAt: $platformCreatedAt,
+            platformUpdateAt: $platformUpdateAt,
+            orderStatusAtDetect: $orderStatusAtDetect,
+            detectedAt: $detectedAt,
+            missedPushGapId: $missedPushGapId,
+            reconcileRunId: $run?->runId,
+        );
     }
 
     /**
@@ -180,6 +223,12 @@ class TikTokMissedPushReconcileService implements MissedPushChannelReconciler
         $platformUpdateAt = $updateTime > 0
             ? Carbon::createFromTimestamp($updateTime, config('app.timezone'))
             : null;
+        $createTime = is_numeric($row['create_time'] ?? $row['order_create_time'] ?? null)
+            ? (int) ($row['create_time'] ?? $row['order_create_time'])
+            : 0;
+        $platformCreatedAt = $createTime > 0
+            ? Carbon::createFromTimestamp($createTime, config('app.timezone'))
+            : null;
 
         if ($this->queueGap($shopRef, $orderRef, $status, $platformUpdateAt)) {
             $summary['gaps_queued']++;
@@ -197,6 +246,13 @@ class TikTokMissedPushReconcileService implements MissedPushChannelReconciler
                 $found['outcome'] = 'gagal';
             } elseif (($ingest['ingested'] ?? false) && $this->knownOrderRefs([$orderRef]) !== []) {
                 $this->markGapIngested($orderRef);
+                $this->recordReconciledIngest(
+                    $shopRef,
+                    $orderRef,
+                    $status,
+                    $platformCreatedAt,
+                    $platformUpdateAt,
+                );
                 $summary['ingested']++;
                 $found['outcome'] = 'ingest';
             }

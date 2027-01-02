@@ -146,6 +146,8 @@ return new class extends Migration
         (require __DIR__.'/2026_12_24_120000_add_ongkir_to_item_parents.php')->up();
         (require __DIR__.'/2027_01_02_100000_install_marketplace_order_returns_table.php')->up();
         (require __DIR__.'/2027_01_02_110000_add_return_queue_status_to_marketplace_channel_orders.php')->up();
+        (require __DIR__.'/2026_11_27_100000_install_marketplace_missed_push_gaps_table.php')->up();
+        (require __DIR__.'/2027_01_02_120000_install_marketplace_reconciled_orders_table.php')->up();
     }
 
     public function down(): void

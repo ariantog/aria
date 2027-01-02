@@ -95,11 +95,25 @@ php artisan marketplace:reconcile-missed-orders
 
 - Table: `marketplace_missed_push_gaps` (open rows: `ingested_at` null), one row per channel + order.
   An order that could not be brought in stays open and is tried again on the next run.
+- Table: `marketplace_reconciled_orders` — audit log when a missed order is **successfully ingested**
+  (cron, CLI reconcile, or manual **Ingest** on the page). **One row per `channel` + `order_ref`**
+  (`UNIQUE`); a later successful ingest **updates** that row (latest wins), it does not append a
+  second row. Fields include `platform_created_at` (Shopee/TikTok `create_time` from the list when
+  present, else `marketplace_channel_orders.marketplace_ordered_at`), `platform_update_at`,
+  `detected_at` / gap status from `marketplace_missed_push_gaps`, `ingested_at`, `ingest_via`
+  (`scheduled` | `cli` | `manual`), optional `reconcile_run_id` (UUID per batch
+  `marketplace:reconcile-missed-orders` run that ingests), `aria_channel_order_id`, and
+  `aria_order_first_received_at` (`marketplace_channel_orders.first_received_at` — there is no
+  `created_at` on that table). Rows are written from
+  `MarketplaceReconciledOrderRecorder` after a successful pull in
+  `ShopeeMissedPushReconcileService` / `TikTokMissedPushReconcileService` (including manual
+  `ingestGap`). Closing a gap because the order already existed in Aria does **not** create a row.
 - **Page:** `GET /omnichannel/missed-push` (`omnichannel.missed-push.index`), same permission as
   omnichannel orders (`Omnichannel::userCanOrders`). Shows the **last run per channel** (time, shops,
   orders compared, missing, brought in, errors; stored in `omnichannel_settings` under
-  `missed_push_reconcile_last_run`), the open gaps of all channels, and an **Ingest** button per gap
-  (Shopee and TikTok / Tokopedia). Ingest POST: `omnichannel.orders.missed-push.ingest`.
+  `missed_push_reconcile_last_run`), tabs **Gap terbuka** vs **Sudah di-reconcile**, and an
+  **Ingest** button per open gap (Shopee and TikTok / Tokopedia). Ingest POST:
+  `omnichannel.orders.missed-push.ingest`.
 - Legacy `GET /omnichannel/orders?view=missed_push` redirects to the page (query preserved except `view`).
 
 ## Related
