@@ -7,14 +7,33 @@ use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWarehouseSync;
+use App\Models\MarketplaceWebhookEvent;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\WarehouseItem;
 use App\Services\Marketplace\MarketplaceCancelBeforePickup;
 use App\Services\Marketplace\MarketplaceOnOrderLedgerSync;
+use App\Services\Marketplace\MarketplaceOrderRefPullService;
+use App\Services\Marketplace\MarketplaceOrderStatusCheck;
+use App\Services\Marketplace\MarketplaceRemoteOrderReader;
 use App\Services\Marketplace\OmnichannelAwbScanService;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\PermissionGenerator;
+use App\Services\Shopee\ShopeeAdminOpenApiService;
+use App\Services\TikTokShop\TikTokShopOAuthService;
+use App\Services\TikTokShop\TikTokShopOpenApiService;
+
+/** TikTok's Get Order Detail for the order. null: TikTok does not answer. */
+class PickupFakeTikTokApi extends TikTokShopOpenApiService
+{
+    /** @var array<string, mixed>|null */
+    public ?array $detail = ['status' => 'CANCELLED'];
+
+    public function getOrderDetail(string $orderId, ?string $shopCipher = null, ?string $shopRef = null, ?int $ariaWarehouseId = null): ?array
+    {
+        return $this->detail === null ? null : ['code' => 0, 'data' => ['orders' => [$this->detail + ['id' => $orderId, 'line_items' => []]]]];
+    }
+}
 
 /**
  * AWB printed and scanned, then the marketplace cancels before the courier comes: the unit goes back by
@@ -262,3 +281,102 @@ it('lists earlier orders and gives their unit back only with --execute', functio
     $this->artisan('omnichannel:return-cancelled-before-pickup', ['--order' => ['PICKUPREF'], '--execute' => true])->assertSuccessful();
     expect(pickupStock())->toBe([10.0, 0.0, 1, 1]);
 });
+
+/** Scanned and sold, no push for three days; then Aria hears of the cancel in one of four ways. */
+function pickupCancelledLater(string $how, ?array $detail = ['status' => 'CANCELLED']): void
+{
+    $api = new PickupFakeTikTokApi(app(TikTokShopOAuthService::class));
+    $api->detail = $detail;
+    app()->instance(TikTokShopOpenApiService::class, $api);
+    test()->travel(3)->days();
+
+    match ($how) {
+        'push' => pickupPush('CANCEL'),
+        'cron' => test()->artisan('app:reconcile-omnichannel-buyer-cancel')->assertSuccessful(),
+        'Ambil status terbaru' => app(MarketplaceOrderStatusCheck::class)->check(pickupOrder()),
+        'Ambil data terbaru' => app(MarketplaceOrderRefPullService::class)->pull('tiktok', 'PICKUPREF', '9001'),
+    };
+    expect(pickupOrder()->order_status)->toStartWith('CANCEL');
+}
+
+function pickupSold(): void
+{
+    pickupPrintedOrder();
+    pickupScan();
+    pickupCron();
+    expect(pickupStock())->toBe([9.0, 0.0, 1, 0]);
+}
+
+/** The order waits on the Returns page for a person. */
+function pickupWaitsOnReturnsPage(): void
+{
+    expect(app(MarketplaceOrderStatusCheck::class)->whereItIs(pickupOrder()))->toContain('Menunggu di halaman Retur.');
+    test()->actingAs(test()->user)->get(route('omnichannel.returns.index', ['tab' => 'pending']))->assertOk()->assertSee('PICKUPREF');
+}
+
+it('leaves the RETURN to a person when Aria never knew the status of the order', function (string $how) {
+    pickupSold();
+    // As the orders from before the omnichannel: a SELL, an empty status, and only notices without a status.
+    pickupOrder()->forceFill(['order_status' => null])->saveQuietly();
+    MarketplaceWebhookEvent::query()->update(['order_status' => null]);
+
+    pickupCancelledLater($how);
+    expect(pickupStock())->toBe([9.0, 0.0, 1, 0]);
+    pickupWaitsOnReturnsPage();
+
+    $this->artisan('omnichannel:return-cancelled-before-pickup', ['--execute' => true])->assertSuccessful();
+    expect(pickupStock())->toBe([9.0, 0.0, 1, 0]);
+})->with(['push', 'Ambil status terbaru', 'Ambil data terbaru']);
+
+it('leaves the RETURN to a person when the courier took the parcel and the shipped push got lost', function (string $how) {
+    pickupSold();
+    $pickedUp = now()->addDay()->startOfMinute();
+
+    pickupCancelledLater($how, ['status' => 'CANCELLED', 'collection_time' => $pickedUp->timestamp]);
+    expect(pickupStock())->toBe([9.0, 0.0, 1, 0])
+        ->and(MarketplaceWebhookEvent::query()->where('event_type', 'courier_pickup_time')->sole()->only(['order_status', 'received_at']))
+        ->toEqual(['order_status' => 'IN_TRANSIT', 'received_at' => $pickedUp]);
+    pickupWaitsOnReturnsPage();
+
+    $this->artisan('omnichannel:return-cancelled-before-pickup', ['--execute' => true])->assertSuccessful();
+    expect(pickupStock())->toBe([9.0, 0.0, 1, 0]);
+})->with(['push', 'cron', 'Ambil status terbaru', 'Ambil data terbaru']);
+
+it('still gives the unit back by itself when the marketplace has no pickup time', function (string $how) {
+    pickupSold();
+    pickupCancelledLater($how, ['status' => 'CANCELLED', 'collection_time' => 0]);
+
+    expect(pickupStock())->toBe([10.0, 0.0, 1, 1]);
+})->with(['push', 'cron', 'Ambil status terbaru', 'Ambil data terbaru']);
+
+it('waits when the marketplace does not answer, and the command gives the unit back later', function () {
+    pickupSold();
+    pickupCancelledLater('push', null);
+    expect(pickupStock())->toBe([9.0, 0.0, 1, 0]);
+    pickupWaitsOnReturnsPage();
+
+    app(TikTokShopOpenApiService::class)->detail = ['status' => 'CANCELLED'];
+    $this->artisan('omnichannel:return-cancelled-before-pickup', ['--execute' => true])->assertSuccessful();
+    expect(pickupStock())->toBe([10.0, 0.0, 1, 1]);
+});
+
+it('keeps the units of an unsold order reserved when a re-read shows that the courier took it', function () {
+    pickupPrintedOrder();
+    expect(pickupStock())->toBe([9.0, 1.0, 0, 0]);
+
+    pickupCancelledLater('cron', ['status' => 'CANCELLED', 'collection_time' => now()->timestamp]);
+    expect(pickupStock())->toBe([9.0, 1.0, 0, 0]);
+});
+
+it('asks Shopee for its pickup time', function (int $time, bool $pickedUp) {
+    $this->mock(ShopeeAdminOpenApiService::class, function ($api) use ($time): void {
+        $api->shouldReceive('isConfigured')->andReturnTrue();
+        $api->shouldReceive('getOrderDetail')->once()->with('SHP1', 100, 'order_status,pickup_done_time')->andReturn([
+            'response' => ['order_list' => [['order_sn' => 'SHP1', 'order_status' => 'CANCELLED', 'pickup_done_time' => $time]]],
+        ]);
+    });
+    $order = (new MarketplaceChannelOrder)->forceFill(['channel' => 'shopee', 'order_ref' => 'SHP1', 'shop_ref' => '100']);
+
+    $answer = app(MarketplaceRemoteOrderReader::class)->read($order);
+    expect($answer['status'])->toBe('CANCELLED')->and($answer['picked_up_at']?->timestamp)->toBe($pickedUp ? $time : null);
+})->with([[1767000000, true], [0, false]]);
