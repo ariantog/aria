@@ -185,7 +185,14 @@ class OmnichannelOrdersPageRefreshService
     }
 
     /**
-     * Stored compare/detail snapshot status (Shopee shadow today; TikTok/Tokopedia when shadow exists).
+     * Stored detail snapshot status, Shopee only: its shadow row is rewritten on every push and refresh, so
+     * it is live.
+     *
+     * A TikTok / Tokopedia shadow row is written once, by the SELL line prefetch, with the status the order
+     * had at that moment ({@see TikTokOrderShadowLineSummaryWriter}). It is never newer than the order row,
+     * so it must not be read back as a status: on an order without AWB progress it put a COMPLETED order back
+     * to IN_TRANSIT. TikTok's live status comes from Get Order Detail in
+     * {@see OmnichannelTikTokAwbStaleHeal::syncOrderStatusFromApiDetail()}.
      */
     private function storedDetailPlatformStatus(MarketplaceChannelOrder $order): ?string
     {
@@ -194,16 +201,6 @@ class OmnichannelOrdersPageRefreshService
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_SHOPEE && Schema::hasTable('marketplace_order_shadows')) {
             $shadow = MarketplaceOrderShadow::query()
                 ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
-                ->where('external_order_sn', (string) $order->order_ref)
-                ->first();
-            if ($shadow !== null && filled($shadow->channel_status)) {
-                return strtoupper(trim((string) $shadow->channel_status));
-            }
-        }
-
-        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK && Schema::hasTable('marketplace_order_shadows')) {
-            $shadow = MarketplaceOrderShadow::query()
-                ->where('channel', 'tiktok')
                 ->where('external_order_sn', (string) $order->order_ref)
                 ->first();
             if ($shadow !== null && filled($shadow->channel_status)) {

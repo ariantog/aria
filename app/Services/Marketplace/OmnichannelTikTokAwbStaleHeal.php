@@ -100,7 +100,7 @@ class OmnichannelTikTokAwbStaleHeal
             return false;
         }
 
-        $ingestStatus = isset($orderRow['order_status']) ? trim((string) $orderRow['order_status']) : '';
+        $ingestStatus = $this->statusFromOrderRow($orderRow);
         if ($ingestStatus === '') {
             return false;
         }
@@ -174,19 +174,38 @@ class OmnichannelTikTokAwbStaleHeal
         return true;
     }
 
-  /**
+    /**
      * @param  array<string, mixed>|null  $apiResponse
      */
     private function resolveStatusFromDetail(MarketplaceChannelOrder $order, ?array $apiResponse): ?string
     {
         $orderRow = $this->tikTokOpenApi->extractFirstOrder($apiResponse);
-        if (is_array($orderRow) && isset($orderRow['order_status']) && $orderRow['order_status'] !== '') {
-            return strtoupper(trim((string) $orderRow['order_status']));
+        $live = is_array($orderRow) ? $this->statusFromOrderRow($orderRow) : '';
+        if ($live !== '') {
+            return strtoupper($live);
         }
 
         $stored = trim((string) ($order->order_status ?? ''));
 
         return $stored !== '' ? strtoupper($stored) : null;
+    }
+
+    /**
+     * TikTok's Get Order Detail names the order status `status`; stored webhook-shaped rows name it
+     * `order_status`. Reading only `order_status` made a refresh ignore TikTok's live answer.
+     *
+     * @param  array<string, mixed>  $orderRow
+     */
+    private function statusFromOrderRow(array $orderRow): string
+    {
+        foreach (['order_status', 'status'] as $key) {
+            $value = $orderRow[$key] ?? null;
+            if (is_string($value) && trim($value) !== '') {
+                return trim($value);
+            }
+        }
+
+        return '';
     }
 
     private function statusEligibleForHeal(string $status): bool
