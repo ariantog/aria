@@ -22,6 +22,7 @@ use App\Services\Marketplace\MarketplaceChannelOrderWarehousePersist;
 use App\Services\Marketplace\MarketplaceChannelOrderWarehouseRelocation;
 use App\Services\Marketplace\MarketplaceMissedPushGapQuery;
 use App\Services\Marketplace\MarketplaceMissedPushReconcileService;
+use App\Services\Marketplace\MarketplaceOrderStatusCheck;
 use App\Services\Marketplace\MarketplaceSellPostGuard;
 use App\Services\Marketplace\MarketplaceShopeePickupOnOrderRealign;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
@@ -81,8 +82,8 @@ use ZipArchive;
 
 class OmnichannelOrdersController extends Controller
 {
-    /** One bulk "Tandai selesai" stops asking the marketplace after this long (web requests end at about 30 s). */
-    private const MARK_FINISHED_MARKETPLACE_SECONDS = 20;
+    /** One bulk "Tandai selesai" or "Ambil status terbaru" stops asking the marketplace after this long (web requests end at about 30 s). */
+    private const WEB_MARKETPLACE_SECONDS = 20;
 
     public function stockPostPanelPanduanPdf(Request $request, OmnichannelStockPostPanelGuidePdfService $pdf): Response
     {
@@ -342,6 +343,46 @@ class OmnichannelOrdersController extends Controller
         return redirect()
             ->route('omnichannel.orders.index', $redirectQuery)
             ->with($flashKey, $message);
+    }
+
+    /**
+     * "Ambil status terbaru": asks the marketplace about the selected orders, one call each, and shows what
+     * happened to every one of them.
+     */
+    public function refreshOrderStatuses(Request $request, MarketplaceOrderStatusCheck $statusCheck): RedirectResponse
+    {
+        abort_unless(Omnichannel::userCanOrders($request->user()), 403);
+
+        $validated = $request->validate([
+            'rows' => ['required', 'array', 'min:1', 'max:100'],
+            'rows.*.channel' => ['required', 'string', 'max:32'],
+            'rows.*.order_ref' => ['required', 'string', 'max:64'],
+        ]);
+
+        // Least recently read first: after a click that ran out of time, the same selection goes on with the rest.
+        $orders = MarketplaceChannelOrder::query()
+            ->whereIn('order_ref', array_column($validated['rows'], 'order_ref'))
+            ->whereIn('channel', array_map(fn (array $row): string => $this->resolveStorageChannel(strtolower($row['channel'])), $validated['rows']))
+            ->orderBy('detail_enriched_at')
+            ->orderBy('id')
+            ->get();
+
+        $deadline = microtime(true) + self::WEB_MARKETPLACE_SECONDS;
+        $results = [];
+        foreach ($orders as $order) {
+            $answer = match (true) {
+                ! MarketplaceOrderStatusCheck::isOpen($order) => ['result' => 'finished'],
+                microtime(true) > $deadline => ['result' => 'not_reached'],
+                default => $statusCheck->check($order),
+            };
+            $results[] = [
+                ...$answer,
+                'order_ref' => (string) $order->order_ref,
+                'where' => $statusCheck->whereItIs($order),
+            ];
+        }
+
+        return redirect()->back()->with('orderStatusResults', $results);
     }
 
     public function exportSiapProses(
@@ -1086,7 +1127,7 @@ class OmnichannelOrdersController extends Controller
         [$slow, $fast] = collect($orders)->partition(
             fn (MarketplaceChannelOrder $order): bool => $markFinishedService->asksMarketplace($order),
         );
-        $deadline = microtime(true) + self::MARK_FINISHED_MARKETPLACE_SECONDS;
+        $deadline = microtime(true) + self::WEB_MARKETPLACE_SECONDS;
 
         $successRefs = [];
         $cancelledRefs = [];

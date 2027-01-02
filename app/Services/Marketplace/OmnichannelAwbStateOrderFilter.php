@@ -57,10 +57,33 @@ class OmnichannelAwbStateOrderFilter
             self::READY => $query->whereNotNull('awb_document_ready_at'),
             self::PENDING => $query->whereNotNull('awb_document_requested_at')
                 ->whereNull('awb_document_ready_at'),
-            self::NOT_REQUESTED => $query->whereNull('awb_document_requested_at'),
+            self::NOT_REQUESTED => $this->applyNotRequested($query),
             self::PRINTED => $this->applyPrinted($query),
             default => null,
         };
+    }
+
+    /**
+     * Only orders that can still need an AWB. Without this the filter also listed every finished order from
+     * before staff used Minta AWB in Aria: 5,500 of November alone, next to 30 open ones (ari, 2027-01-02).
+     *
+     * @param  Builder<\App\Models\MarketplaceChannelOrder>  $query
+     */
+    private function applyNotRequested(Builder $query): void
+    {
+        $query->whereNull('awb_document_requested_at')
+            ->where(fn (Builder $q) => $q->whereNull('order_status')
+                ->orWhereNotIn('order_status', MarketplaceOrderStatusCheck::FINISHED_STATUSES));
+
+        if (Schema::hasColumn('marketplace_channel_orders', 'ops_manually_finished_at')) {
+            $query->whereNull('ops_manually_finished_at');
+        }
+        if (Schema::hasColumn('marketplace_channel_orders', 'posted_transaction_id')) {
+            $query->where('posted_transaction_id', '<=', 0);
+        }
+        if (Schema::hasColumn('marketplace_channel_orders', 'has_sell_invoice')) {
+            $query->where('has_sell_invoice', false);
+        }
     }
 
     /**

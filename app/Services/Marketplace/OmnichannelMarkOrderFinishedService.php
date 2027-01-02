@@ -9,7 +9,8 @@ use Illuminate\Support\Facades\Schema;
 /**
  * Ops: "Tandai selesai" clears an order nobody has to look at any more from the Error tab and the active tabs,
  * one order or a group (ari, 2027-01-02: "user will need a button to clear the old error, either individually
- * or group"). It works on every order in the Error tab; {@see finishMode()} decides how:
+ * or group"). It works on every order in the Error tab and on every unfinished order of more than 30 days;
+ * {@see finishMode()} decides how:
  *
  * - Aria still thinks the order waits to be paid or packed: the marketplace is asked first. Cancelled there =
  *   the units go back and the error is gone; still open there = it is not closed, somebody has to ship it.
@@ -152,11 +153,23 @@ class OmnichannelMarkOrderFinishedService
             && filled($order->error_status ?? null);
     }
 
+    /**
+     * An order this old that is still unfinished in Aria, with or without an error: an old order in Belum
+     * Dibayar or Siap Proses has none, and staff must be able to clear it as well (ari, 2027-01-02).
+     */
+    public function qualifiesForOldOrderFinish(MarketplaceChannelOrder $order): bool
+    {
+        return $this->columnsReady()
+            && MarketplaceOrderStatusCheck::isOpen($order)
+            && $this->isOld($order);
+    }
+
     public function canMarkFinished(MarketplaceChannelOrder $order): bool
     {
         return $this->qualifiesForMarkFinished($order)
             || $this->qualifiesForPostSellErrorFinish($order)
-            || $this->qualifiesForErrorTabFinish($order);
+            || $this->qualifiesForErrorTabFinish($order)
+            || $this->qualifiesForOldOrderFinish($order);
     }
 
     public function hasSell(MarketplaceChannelOrder $order): bool

@@ -1,10 +1,10 @@
 <?php
 
+use App\Models\MarketplaceChannelOrder;
 use App\Models\User;
 use App\Services\Marketplace\MarketplaceWebhookInboxQuery;
 use App\Services\Marketplace\OmnichannelAwbStateOrderFilter;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Schema;
 
 beforeEach(function () {
     $this->user = User::factory()->create(['id' => 1]);
@@ -51,6 +51,31 @@ it('filters current orders by awb ready state', function () {
     expect($refs)->toContain('AWB-FILTER-READY')
         ->and($refs)->not->toContain('AWB-FILTER-PENDING');
 });
+
+it('leaves finished orders out of Belum minta AWB', function (array $columns, bool $listed) {
+    createMarketplaceChannelOrder([
+        'channel' => 'shopee',
+        'order_ref' => 'AWB-FILTER-NONE',
+        'order_status' => 'READY_TO_SHIP',
+        'awb_document_requested_at' => null,
+        'last_event_at' => now(),
+        'first_received_at' => now(),
+        'marketplace_ordered_at' => now(),
+    ])->forceFill($columns)->saveQuietly();
+
+    $query = MarketplaceChannelOrder::query();
+    app(OmnichannelAwbStateOrderFilter::class)->apply($query, 'none');
+
+    expect($query->pluck('order_ref')->all())->toBe($listed ? ['AWB-FILTER-NONE'] : []);
+})->with([
+    'waits to be packed' => [[], true],
+    'no status yet' => [['order_status' => null], true],
+    'requested' => [['awb_document_requested_at' => '2026-12-05 10:00:00'], false],
+    'completed' => [['order_status' => 'COMPLETED'], false],
+    'cancelled' => [['order_status' => 'CANCELLED'], false],
+    'sold' => [['order_status' => 'SHIPPED', 'posted_transaction_id' => 5], false],
+    'closed by hand' => [['ops_manually_finished_at' => '2026-12-05 10:00:00'], false],
+]);
 
 it('orders page shows awb state filter', function () {
     createMarketplaceChannelOrder([
