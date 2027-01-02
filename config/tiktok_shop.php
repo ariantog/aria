@@ -43,6 +43,9 @@ return [
     /** Order API path version for getOrderDetail (Partner Center → Order API). */
     'order_api_version' => env('TIKTOK_SHOP_ORDER_API_VERSION', '202507'),
 
+    /** Order API path version for Get Order List (`orders/search`), used by the missed-order check. */
+    'order_search_api_version' => env('TIKTOK_SHOP_ORDER_SEARCH_API_VERSION', '202309'),
+
     /** Product API path version (Search Products, etc.). */
     'product_api_version' => env('TIKTOK_SHOP_PRODUCT_API_VERSION', '202502'),
 

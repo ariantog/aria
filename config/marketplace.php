@@ -70,6 +70,8 @@ return [
         ),
         'days' => 14,
         'max_days' => 30,
+        // Orders brought in per marketplace in one run; the rest wait for the next run (keeps the cron pass short).
+        'max_ingest_per_run' => 200,
         'shopee' => [
             // UNPAID..SHIPPED only — no COMPLETED/CANCEL churn; RETRY_SHIP invalid for get_order_list filter.
             'order_statuses' => [
@@ -78,6 +80,22 @@ return [
                 'PROCESSED',
                 'SHIPPED',
             ],
+        ],
+        /**
+         * TikTok Shop + Tokopedia (one order list per shop). Every order created inside the window is
+         * compared; a missing one is brought in whatever its status, except the ignored ones.
+         */
+        'tiktok' => [
+            'enabled' => filter_var(
+                env('MARKETPLACE_MISSED_PUSH_RECONCILE_TIKTOK_ENABLED', true),
+                FILTER_VALIDATE_BOOLEAN
+            ),
+            // A cancelled order Aria never had holds no stock and needs no work.
+            'ignored_statuses' => ['CANCELLED'],
+            // An order placed a moment ago may still have its webhook on the way.
+            'min_age_minutes' => 30,
+            // Orders per Get Order List page.
+            'page_size' => 50,
         ],
     ],
 

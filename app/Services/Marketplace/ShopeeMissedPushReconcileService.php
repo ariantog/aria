@@ -4,12 +4,15 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceMissedPushGap;
+use App\Models\MarketplaceWarehouseSync;
+use App\Models\ShopeeFlexiShop;
 use App\Models\Shopeesync;
 use App\Services\Marketplace\Contracts\MissedPushChannelReconciler;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 /**
  * Detect Shopee orders visible on platform API with no marketplace_channel_orders row (missed push/webhook).
@@ -17,6 +20,9 @@ use Illuminate\Support\Facades\Schema;
  */
 class ShopeeMissedPushReconcileService implements MissedPushChannelReconciler
 {
+    /** Shopee's get_order_list accepts at most this many days between time_from and time_to. */
+    private const MAX_LIST_WINDOW_DAYS = 15;
+
     public function __construct(
         private ShopeeAdminOpenApiService $shopeeApi,
         private ShopeeOrderPollService $poll,
@@ -32,160 +38,222 @@ class ShopeeMissedPushReconcileService implements MissedPushChannelReconciler
         return (bool) config('marketplace.missed_push_reconcile.enabled', false);
     }
 
-    /**
-     * @return array{
-     *   shops: int,
-     *   orders_seen: int,
-     *   gaps_queued: int,
-     *   ingested: int,
-     *   skipped: int,
-     *   errors: list<string>
-     * }
-     */
-    public function reconcile(?int $onlyShopId = null, ?int $days = null, bool $ingestGaps = true): array
+    public function reconcile(?string $onlyShopRef = null, ?int $days = null, bool $ingestGaps = true): array
     {
-        $summary = [
-            'shops' => 0,
-            'orders_seen' => 0,
-            'gaps_queued' => 0,
-            'ingested' => 0,
-            'skipped' => 0,
-            'errors' => [],
-        ];
+        $summary = MarketplaceMissedPushReconcileService::emptySummary();
 
-        if (! $this->enabled()) {
+        if (! $this->enabled() || ! Schema::hasTable('marketplace_channel_orders')) {
             return $summary;
         }
 
-        if (! Schema::hasTable('shopee_syncs') || ! Schema::hasTable('marketplace_channel_orders')) {
-            return $summary;
-        }
-
-        $days = $this->windowDays($days);
         $timeTo = time();
-        $timeFrom = $timeTo - ($days * 86_400);
+        $timeFrom = $timeTo - ($this->windowDays($days) * 86_400);
         $statuses = $this->actionableStatuses();
+        $onlyShopId = is_numeric($onlyShopRef) ? (int) $onlyShopRef : null;
 
-        $query = Shopeesync::query()
-            ->where('shop_id', '>', 0)
-            ->where('warehouse_id', '>', 0);
-
-        if ($onlyShopId !== null && $onlyShopId > 0) {
-            $query->where('shop_id', $onlyShopId);
-        }
-
-        $syncRows = $query->orderBy('shop_id')->get();
-        $summary['shops'] = $syncRows->count();
-
-        foreach ($syncRows as $sync) {
-            $shopId = (int) $sync->shop_id;
-            if ($shopId <= 0) {
+        foreach ($this->shopIds() as $shopId) {
+            if ($onlyShopRef !== null && trim($onlyShopRef) !== '' && $shopId !== $onlyShopId) {
                 continue;
             }
 
-            $shopRef = (string) $shopId;
+            $summary['shops']++;
+            $summary['shop_refs'][] = (string) $shopId;
 
             if (! $this->shopeeApi->hasShopAuthorizationFor($shopId)) {
                 $summary['errors'][] = "Shop {$shopId}: belum diotorisasi di Shopee Admin OAuth.";
+
                 continue;
             }
 
-            foreach ($statuses as $orderStatus) {
-                $cursor = '';
-                do {
-                    $listBody = $this->shopeeApi->getOrderList($shopId, [
-                        'time_range_field' => 'update_time',
-                        'time_from' => $timeFrom,
-                        'time_to' => $timeTo,
-                        'page_size' => 100,
-                        'cursor' => $cursor,
-                        'order_status' => $orderStatus,
-                    ]);
-
-                    if ($listBody === null) {
-                        $summary['errors'][] = "Shop {$shopId}: get_order_list gagal ({$orderStatus}).";
-                        break;
+            // A network error from Shopee throws; the other shops are still checked.
+            try {
+                foreach ($statuses as $orderStatus) {
+                    foreach ($this->listWindows($timeFrom, $timeTo) as [$windowFrom, $windowTo]) {
+                        $this->reconcileShopStatus($shopId, $orderStatus, $windowFrom, $windowTo, $ingestGaps, $summary);
                     }
-
-                    $response = $listBody['response'] ?? $listBody;
-                    if (! is_array($response)) {
-                        break;
-                    }
-
-                    $orderList = $response['order_list'] ?? [];
-                    if (! is_array($orderList)) {
-                        $orderList = [];
-                    }
-
-                    foreach ($orderList as $row) {
-                        if (! is_array($row)) {
-                            continue;
-                        }
-
-                        $orderSn = (string) ($row['order_sn'] ?? $row['ordersn'] ?? '');
-                        if ($orderSn === '') {
-                            continue;
-                        }
-
-                        $summary['orders_seen']++;
-
-                        if ($this->orderExistsInAria($orderSn)) {
-                            $this->closeGapIfOpen($orderSn, $shopRef);
-                            $summary['skipped']++;
-
-                            continue;
-                        }
-
-                        $status = (string) ($row['order_status'] ?? $orderStatus);
-                        $updateTime = isset($row['update_time']) ? (int) $row['update_time'] : null;
-                        $platformUpdateAt = $updateTime !== null && $updateTime > 0
-                            ? Carbon::createFromTimestamp($updateTime, config('app.timezone'))
-                            : null;
-
-                        if ($this->queueGap($shopRef, $orderSn, $status, $platformUpdateAt)) {
-                            $summary['gaps_queued']++;
-                        }
-
-                        if ($ingestGaps) {
-                            $ingest = $this->poll->pullAndIngestOrder(
-                                $shopId,
-                                $orderSn,
-                                $status,
-                                $updateTime ?? $timeTo,
-                            );
-
-                            if (($ingest['error'] ?? null) !== null) {
-                                $summary['errors'][] = "Shop {$shopId} order {$orderSn}: ".$ingest['error'];
-                                continue;
-                            }
-
-                            if ($ingest['ingested'] && $this->orderExistsInAria($orderSn)) {
-                                $this->markGapIngested($orderSn);
-                                $summary['ingested']++;
-                            }
-                        }
-                    }
-
-                    $more = (bool) ($response['more'] ?? false);
-                    $cursor = (string) ($response['next_cursor'] ?? '');
-                    if (! $more || $cursor === '') {
-                        break;
-                    }
-                } while (true);
+                }
+            } catch (Throwable $e) {
+                $summary['errors'][] = "Shop {$shopId}: ".$e->getMessage();
             }
 
-            if (Schema::hasColumn('shopee_syncs', 'last_order_poll_at')) {
+            if (Schema::hasTable('shopee_syncs') && Schema::hasColumn('shopee_syncs', 'last_order_poll_at')) {
                 Shopeesync::query()
-                    ->where('id', $sync->id)
+                    ->where('shop_id', $shopId)
                     ->update(['last_order_poll_at' => now()]);
             }
         }
 
         if ($summary['errors'] !== []) {
-            Log::warning('Shopee missed-push reconcile completed with errors', $summary);
+            Log::warning('Shopee missed-push reconcile completed with errors', [
+                'shops' => $summary['shops'],
+                'orders_seen' => $summary['orders_seen'],
+                'gaps_queued' => $summary['gaps_queued'],
+                'ingested' => $summary['ingested'],
+                'errors' => $summary['errors'],
+            ]);
         }
 
         return $summary;
+    }
+
+    /**
+     * @param  array<string, mixed>  $summary
+     */
+    private function reconcileShopStatus(
+        int $shopId,
+        string $orderStatus,
+        int $timeFrom,
+        int $timeTo,
+        bool $ingestGaps,
+        array &$summary,
+    ): void {
+        $shopRef = (string) $shopId;
+        $cursor = '';
+
+        do {
+            $listBody = $this->shopeeApi->getOrderList($shopId, [
+                'time_range_field' => 'update_time',
+                'time_from' => $timeFrom,
+                'time_to' => $timeTo,
+                'page_size' => 100,
+                'cursor' => $cursor,
+                'order_status' => $orderStatus,
+            ]);
+
+            if ($listBody === null) {
+                $summary['errors'][] = "Shop {$shopId}: get_order_list gagal ({$orderStatus}).";
+
+                return;
+            }
+
+            $response = $listBody['response'] ?? $listBody;
+            if (! is_array($response)) {
+                return;
+            }
+
+            $orderList = $response['order_list'] ?? [];
+            if (! is_array($orderList)) {
+                $orderList = [];
+            }
+
+            foreach ($orderList as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+
+                $orderSn = (string) ($row['order_sn'] ?? $row['ordersn'] ?? '');
+                if ($orderSn === '') {
+                    continue;
+                }
+
+                $summary['orders_seen']++;
+
+                if ($this->orderExistsInAria($orderSn)) {
+                    $this->closeGapIfOpen($orderSn, $shopRef);
+                    $summary['skipped']++;
+
+                    continue;
+                }
+
+                $status = (string) ($row['order_status'] ?? $orderStatus);
+                $updateTime = isset($row['update_time']) ? (int) $row['update_time'] : null;
+                $platformUpdateAt = $updateTime !== null && $updateTime > 0
+                    ? Carbon::createFromTimestamp($updateTime, config('app.timezone'))
+                    : null;
+
+                if ($this->queueGap($shopRef, $orderSn, $status, $platformUpdateAt)) {
+                    $summary['gaps_queued']++;
+                }
+
+                $found = ['shop_ref' => $shopRef, 'order_ref' => $orderSn, 'order_status' => $status, 'outcome' => 'gap'];
+
+                if ($ingestGaps && ! MarketplaceMissedPushReconcileService::takeIngestSlot($summary)) {
+                    $found['outcome'] = 'tunda';
+                } elseif ($ingestGaps) {
+                    $ingest = $this->poll->pullAndIngestOrder(
+                        $shopId,
+                        $orderSn,
+                        $status,
+                        $updateTime ?? $timeTo,
+                    );
+
+                    if (($ingest['error'] ?? null) !== null) {
+                        $summary['errors'][] = "Shop {$shopId} order {$orderSn}: ".$ingest['error'];
+                        $found['outcome'] = 'gagal';
+                    } elseif ($ingest['ingested'] && $this->orderExistsInAria($orderSn)) {
+                        $this->markGapIngested($orderSn);
+                        $summary['ingested']++;
+                        $found['outcome'] = 'ingest';
+                    }
+                }
+
+                MarketplaceMissedPushReconcileService::rememberFound($summary, $found);
+            }
+
+            $more = (bool) ($response['more'] ?? false);
+            $cursor = (string) ($response['next_cursor'] ?? '');
+        } while ($more && $cursor !== '');
+    }
+
+    /**
+     * Every Shopee shop Aria takes orders from, each once: shops with a mapped pickup gudang (one shop
+     * can have several rows, one per gudang) and the FLEXI export shops, which have no row of their own
+     * in the warehouse map.
+     *
+     * @return list<int>
+     */
+    private function shopIds(): array
+    {
+        $ids = [];
+
+        if (Schema::hasTable('shopee_syncs')) {
+            $ids = Shopeesync::query()
+                ->where('shop_id', '>', 0)
+                ->where('warehouse_id', '>', 0)
+                ->distinct()
+                ->pluck('shop_id')
+                ->all();
+        }
+
+        if (Schema::hasTable('marketplace_warehouse_syncs')) {
+            $ids = array_merge($ids, MarketplaceWarehouseSync::query()
+                ->where('channel', MarketplaceWarehouseSync::CHANNEL_SHOPEE)
+                ->where('warehouse_id', '>', 0)
+                ->where('shop_ref', '!=', '')
+                ->distinct()
+                ->pluck('shop_ref')
+                ->all());
+        }
+
+        if (Schema::hasTable('shopee_flexi_shops')) {
+            $ids = array_merge($ids, ShopeeFlexiShop::query()
+                ->where('shop_id', '>', 0)
+                ->pluck('shop_id')
+                ->all());
+        }
+
+        $ids = array_values(array_unique(array_filter(
+            array_map(fn ($id): int => is_numeric($id) ? (int) $id : 0, $ids),
+            fn (int $id): bool => $id > 0,
+        )));
+        sort($ids);
+
+        return $ids;
+    }
+
+    /**
+     * @return list<array{0: int, 1: int}> [time_from, time_to] pieces Shopee accepts, oldest first
+     */
+    private function listWindows(int $timeFrom, int $timeTo): array
+    {
+        $step = self::MAX_LIST_WINDOW_DAYS * 86_400;
+        $windows = [];
+
+        for ($from = $timeFrom; $from < $timeTo; $from += $step) {
+            $windows[] = [$from, min($from + $step, $timeTo)];
+        }
+
+        return $windows;
     }
 
     public function ingestGap(MarketplaceMissedPushGap $gap): array

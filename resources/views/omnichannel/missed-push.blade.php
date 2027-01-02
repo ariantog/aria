@@ -20,9 +20,9 @@ $hasActiveFilters = collect(request()->query())
     <div class="max-w-4xl">
         <h1 class="text-2xl font-bold text-gray-900">Missed push (reconcile)</h1>
         <p class="mt-1 max-w-3xl text-sm text-gray-600">
-            Platform punya order, tetapi belum ada baris di
-            <code class="rounded bg-gray-100 px-1 text-xs">marketplace_channel_orders</code>
-            — antrian reconcile (Shopee MVP). TikTok menyusul.
+            Order yang ada di marketplace tetapi belum masuk ke Aria (push / webhook tidak sampai).
+            Sekali sehari Aria membandingkan daftar order Shopee, TikTok Shop dan Tokopedia dengan
+            Current orders dan mengambil order yang belum ada. Yang gagal diambil tetap tampil di sini.
         </p>
         <p class="mt-2 text-xs text-gray-500">
             <a href="{{ route('omnichannel.orders.index', ['view' => 'events']) }}" class="text-blue-700 hover:underline">Webhooks</a>
@@ -37,6 +37,47 @@ $hasActiveFilters = collect(request()->query())
         'showShopFilter' => $showShopFilter ?? false,
         'defaultOpen' => $hasActiveFilters,
     ])
+
+    @if(! empty($lastRun))
+    <div class="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-700" data-testid="omnichannel-missed-push-last-run">
+        <span class="font-semibold text-gray-900">Pengecekan terakhir</span>
+        <ul class="mt-2 space-y-1.5">
+            @foreach($lastRun as $runChannel => $run)
+            <li data-testid="omnichannel-missed-push-last-run-{{ $runChannel }}">
+                <span class="font-semibold text-gray-900">{{ $runChannel === 'tiktok' ? 'TikTok Shop + Tokopedia' : ucfirst($runChannel) }}</span>
+                · {{ filled($run['at'] ?? null) ? \Illuminate\Support\Carbon::parse($run['at'])->timezone(config('app.timezone'))->format('Y-m-d H:i') : '—' }}
+                · {{ number_format((int) ($run['shops'] ?? 0)) }} shop,
+                {{ number_format((int) ($run['orders_seen'] ?? 0)) }} order dicek,
+                {{ number_format((int) ($run['gaps_queued'] ?? 0)) }} belum ada di Aria,
+                {{ number_format((int) ($run['ingested'] ?? 0)) }} diambil
+                @if((int) ($run['ignored'] ?? 0) > 0)
+                , {{ number_format((int) $run['ignored']) }} sudah batal (tidak diambil)
+                @endif
+                @if((int) ($run['deferred'] ?? 0) > 0)
+                , {{ number_format((int) $run['deferred']) }} ditunda ke pengecekan berikutnya
+                @endif
+                @if(! ($run['ingest'] ?? true))
+                <span class="text-gray-500">(hanya daftar, tidak diambil)</span>
+                @endif
+                <span class="text-gray-500">· {{ $run['seconds'] ?? 0 }} detik</span>
+                @if(! empty($run['shop_refs']))
+                <div class="mt-0.5 text-gray-500">Shop yang dicek: <span class="font-mono">{{ implode(', ', $run['shop_refs']) }}</span></div>
+                @endif
+                @if((int) ($run['error_count'] ?? 0) > 0)
+                <ul class="mt-1 list-disc pl-5 text-red-700">
+                    @foreach(($run['errors'] ?? []) as $runError)
+                    <li>{{ $runError }}</li>
+                    @endforeach
+                    @if((int) $run['error_count'] > count($run['errors'] ?? []))
+                    <li>… dan {{ (int) $run['error_count'] - count($run['errors'] ?? []) }} error lain (lihat log).</li>
+                    @endif
+                </ul>
+                @endif
+            </li>
+            @endforeach
+        </ul>
+    </div>
+    @endif
 
     @if(! empty($shopeeLastReconcileByShop))
     <div class="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-700" data-testid="omnichannel-missed-push-last-poll">
@@ -59,10 +100,15 @@ $hasActiveFilters = collect(request()->query())
     <div class="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-900">{{ session('success') }}</div>
     @endif
 
-  <div class="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-700" data-testid="omnichannel-missed-push-config-hint">
-        Jalankan <code class="text-xs">php artisan marketplace:reconcile-missed-orders</code> (cron harian atau manual) dengan
-        <code>MARKETPLACE_MISSED_PUSH_RECONCILE_ENABLED=true</code>.
-        Aktifkan tugas terjadwal di Cron Manager setelah env siap.
+    <div class="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-700" data-testid="omnichannel-missed-push-config-hint">
+        @if($reconcileEnabled ?? false)
+        Pengecekan berjalan lewat tugas harian <code class="text-xs">marketplace:reconcile-missed-orders</code> di Cron Manager
+        (Shopee, TikTok Shop dan Tokopedia). Manual: <code class="text-xs">php artisan marketplace:reconcile-missed-orders</code>;
+        tambahkan <code class="text-xs">--detect-only</code> untuk hanya melihat daftarnya.
+        @else
+        Pengecekan belum aktif: set <code>MARKETPLACE_MISSED_PUSH_RECONCILE_ENABLED=true</code> dan aktifkan tugas
+        <code class="text-xs">marketplace:reconcile-missed-orders</code> di Cron Manager.
+        @endif
     </div>
 
     @if(! ($missedPushTableExists ?? false))
@@ -100,13 +146,13 @@ $hasActiveFilters = collect(request()->query())
                     <tr class="hover:bg-gray-50/80" data-testid="omnichannel-missed-push-row-{{ $row->id }}">
                         <td class="{{ $td }} font-mono text-[11px]">{{ $row->id }}</td>
                         <td class="{{ $td }} whitespace-nowrap text-gray-600">{{ $row->detected_at?->format('Y-m-d H:i:s') ?? '—' }}</td>
-                        <td class="{{ $td }}">{{ ucfirst($row->channel) }}</td>
+                        <td class="{{ $td }}">{{ $row->channel === 'tiktok' ? 'TikTok / Tokopedia' : ucfirst($row->channel) }}</td>
                         <td class="{{ $td }} font-mono text-[11px]">{{ $row->shop_ref ?? '—' }}</td>
                         <td class="{{ $td }} font-mono text-[11px] break-all">{{ $row->order_ref }}</td>
                         <td class="{{ $td }} text-[11px]">{{ $row->order_status ?? '—' }}</td>
                         <td class="{{ $td }} whitespace-nowrap text-gray-600">{{ $row->platform_update_at?->format('Y-m-d H:i') ?? '—' }}</td>
                         <td class="{{ $td }} text-right">
-                            @if($row->channel === 'shopee')
+                            @if(in_array($row->channel, ['shopee', 'tiktok'], true))
                             <form method="post" action="{{ route('omnichannel.orders.missed-push.ingest', ['gap' => $row->id]) }}" class="inline">
                                 @csrf
                                 <button type="submit" class="rounded border border-blue-600 px-2 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-50" data-testid="omnichannel-missed-push-ingest-{{ $row->id }}">Ingest</button>

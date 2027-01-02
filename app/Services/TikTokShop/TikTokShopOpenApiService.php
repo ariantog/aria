@@ -72,6 +72,41 @@ class TikTokShopOpenApiService
     }
 
     /**
+     * One page of the shop's own order list (Get Order List: POST /order/{version}/orders/search), oldest
+     * first. TikTok Shop and Tokopedia orders of the shop come in the same list. Read-only.
+     *
+     * @param  array<string, mixed>  $filters  Body filters: create_time_ge, create_time_lt, update_time_ge,
+     *                                         update_time_lt (unix seconds), order_status.
+     * @return array<string, mixed>|null Decoded API JSON (`data.orders`, `data.next_page_token`), null when
+     *                                   TikTok did not answer ({@see getLastOpenApiError()}).
+     */
+    public function searchOrders(string $shopCipher, array $filters, int $pageSize = 50, ?string $pageToken = null): ?array
+    {
+        if ($this->isMock()) {
+            return ['code' => 0, 'data' => ['orders' => [], 'total_count' => 0]];
+        }
+
+        $shopCipher = trim($shopCipher);
+        if ($shopCipher === '') {
+            return null;
+        }
+
+        $query = [
+            'shop_cipher' => $shopCipher,
+            'page_size' => (string) max(1, min(100, $pageSize)),
+            'sort_field' => 'create_time',
+            'sort_order' => 'ASC',
+        ];
+        if (filled($pageToken)) {
+            $query['page_token'] = (string) $pageToken;
+        }
+
+        $version = (string) config('tiktok_shop.order_search_api_version', '202309');
+
+        return $this->liveSignedPost('/order/'.$version.'/orders/search', $query, $filters);
+    }
+
+    /**
      * @return array<string, mixed>|null First order object from Get Order Detail JSON.
      */
     public function extractFirstOrder(?array $response): ?array

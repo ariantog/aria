@@ -26,9 +26,9 @@
             <div class="flex flex-col gap-1">
                 <label for="channel" class="text-xs font-medium uppercase text-gray-500 dark:text-gray-400">Channel</label>
                 <select name="channel" id="channel" class="{{ $formControlClassSm }}">
-                    <option value="all" @selected(($filters['channel'] ?? 'shopee') === 'all')>Semua</option>
-                    <option value="shopee" @selected(($filters['channel'] ?? 'shopee') === 'shopee')>Shopee</option>
-                    <option value="tiktok" @selected(($filters['channel'] ?? '') === 'tiktok')>TikTok Shop</option>
+                    <option value="all" @selected(($filters['channel'] ?? 'all') === 'all')>Semua</option>
+                    <option value="shopee" @selected(($filters['channel'] ?? 'all') === 'shopee')>Shopee</option>
+                    <option value="tiktok" @selected(($filters['channel'] ?? '') === 'tiktok')>TikTok Shop / Tokopedia</option>
                 </select>
             </div>
             <div class="flex flex-col gap-1">
