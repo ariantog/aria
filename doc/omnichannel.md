@@ -83,7 +83,24 @@ ari, 2027-01-02: "if user can somehow know the status of the order, it will make
 
 **Ambil data terbaru** on the order page says what it changed ("Status berubah: UNPAID → CANCELLED. Error sudah hilang."), or that the marketplace gave no data.
 
-`error_status` is stored when an order is saved. Stock that arrives saves nothing, so every `omnichannel:post-shipped-orders` cron tick also looks again at the next 100 orders that are in the tab or left the gudang without a SELL (`MarketplaceOrderErrorSweep`). `php artisan omnichannel:refresh-order-errors` does all of them at once and prints the number per reason; run it once after deploying this change. Neither posts a SELL nor moves stock.
+#### The tab corrects itself
+
+ari (2027-01-02), with over 300 orders in the tab that were no error any more (stage **Selesai**, SELL column **Eligible**, chip still **Belum scan**): "a tool that actually checks those errors, find the actual non-error orders that are wrongly posted as error and corrects it" and "prevent this from happening again".
+
+`error_status` is stored when an order is saved. Stock that arrives saves nothing, a SELL typed in under another invoice saves nothing, and a deploy can change the rule under every stored reason. So the stored reasons are checked again by `MarketplaceOrderErrorSweep`, which recomputes the stored flags of an order and never posts a SELL, moves stock or closes an order:
+
+| When | What | Limit |
+|------|------|-------|
+| every `omnichannel:post-shipped-orders` cron run (5 min), after posting | `tick()`: every order in the tab and every order that left the gudang without a SELL | 500 orders or 20 seconds per run; a longer list goes on where the last run stopped |
+| **Cek ulang error** on the Error tab (`omnichannel.orders.recheck-errors`, anyone who may open the orders page) | `recheckErrorTab()`: every order in the tab. The message says how many were checked, how many left the tab and how many are still errors | 20 seconds per click; it says how many orders it did not reach, and the next click goes on with those |
+| `php artisan omnichannel:refresh-order-errors` | `all()`: the same list as the cron without a limit, and prints the number per reason | none |
+
+Rules that keep the tab right, do not take them out:
+
+- **A reason that no rule writes any more is deleted before anything else**, in one statement for the whole table (`MarketplaceOrderErrorSweep::RETIRED_REASONS`, today `not_scanned`, `not_downloaded`, `sell_missing`). It does not wait for the order's turn, so the chips are gone at the first cron run after a deploy, and they are gone again five minutes after a queue worker that was not restarted wrote one. **When you retire an error reason, add it to that list**; nothing has to be run after the deploy.
+- **The whole list every run.** Until 2027-01-02 a run looked at the next 100 orders, so after a rule change 300 orders kept a wrong chip for several runs.
+- **One run remembers which tables and columns exist** (`MemoizedSchemaBuilder::during()`). One look at one order asks that several hundred times, and on MySQL each question is a query: 6 completed orders took 7,999 such queries before and take 16 now (`OmnichannelErrorRecheckTest`). Without it the time limit is reached after a few dozen orders.
+- **Staff have no command line.** What they need is the button; the command is for the maintainer.
 
 ### A SELL is only stopped by a cancel before the parcel left
 
@@ -93,7 +110,7 @@ ari's rule (2027-01-02): "sell should not be blocked, unless if it's cancelled b
 - **Cancelled:** a SELL only when the parcel left before the cancel and its units are still reserved (`OmnichannelPostSellEligibility::cancelledAfterLeavingStillNeedsSell()`, which asks `MarketplaceOnOrderCancelRelease::parcelLeft()`: **Sudah diserahkan kurir**, or the marketplace ever reported it shipped). An AWB scan alone does not count here, because a scan happens while packing (ari, 2026-12-31). The cron posts that SELL as well; **Returns → Verify** then posts the return, and still never creates the SELL itself.
 - **What still holds a SELL back**, each with its own chip in the Error tab: gudang not mapped, SKU not linked, stock short, order lines or channel customer missing. A FLEXI order waits for Shopee's rupiah amount (**Menunggu**, not an error). An order that already has a SELL under any known invoice shape, or was closed with **Tandai selesai**, never posts (`MarketplaceSellPostGuard`, unchanged and checked before the rule above).
 - **Stage on the row:** a scan or handoff before pickup gives **Siap kirim** as before; an order the marketplace reports as shipped or completed is **Dalam pengiriman** / **Selesai**, scanned or not (`resolveWorkflowStatus()`).
-- **Retired reasons:** `not_scanned`, `not_downloaded` and `sell_missing` are no longer written. Their constants and labels stay, so a row stored before this change keeps its chip until `MarketplaceOrderErrorSweep` looks at the order (100 orders per cron tick); it then becomes a candidate and posts at the following tick.
+- **Retired reasons:** `not_scanned`, `not_downloaded` and `sell_missing` are no longer written. Their constants and labels stay for a row that still carries one, but the first cron run after the deploy deletes them all at once ([The tab corrects itself](#the-tab-corrects-itself)); each order then becomes a candidate when that run or the next reaches it, and posts at the run after.
 - **TikTok is asked for the lines of an order that left** whenever its stored flags are recomputed (`OmnichannelPostSellBlockEvaluator`), which is once per save. A pull of one order (`TikTokOrderPullService::pullAndIngestOrder()`, used by the daily missed-order check) saves several times, so it asks once per order (`OmnichannelPostSellLineResolver::askingTikTokOncePerOrder()`).
 
 Do not bring back a scan, an Unduh or a click as a condition for the SELL. Regression: `OmnichannelSellAfterLeavingWarehouseTest`, `OmnichannelSellPostEligibilityRulesTest`, `MarketplaceShippedWithoutSellStockTest`, `OmnichannelErrorAndUnpaidTabTest`.
