@@ -23,6 +23,8 @@ use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
 use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use App\Services\PermissionGenerator;
+use App\Services\TikTokShop\TikTokShopOAuthService;
+use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
 
@@ -343,18 +345,27 @@ it('unique case 1a: manual refresh sync downgrades premature in_transit tiktok w
     $orderRef = 'UC1A-TT-DOWN';
     $order = sellPostEligibilityFixture($orderRef, MarketplaceWebhookRecorder::CHANNEL_TIKTOK, 'IN_TRANSIT');
 
-    MarketplaceOrderShadow::query()->create([
-        'channel' => 'tiktok',
-        'external_order_sn' => $orderRef,
-        'channel_status' => 'AWAITING_COLLECTION',
-        'compare_status' => MarketplaceOrderShadow::COMPARE_NATIVE_ONLY,
-        'line_compare_status' => MarketplaceOrderShadow::LINE_COMPARE_SKIPPED,
-        'shop_id' => 9001,
-        'last_push_code' => 1,
-        'last_event_at' => now(),
-    ]);
+    // TikTok's live Get Order Detail says the courier has not collected the parcel yet. A TikTok shadow
+    // row is not a status source (it only keeps the status of the day the SELL lines were prefetched).
+    config(['tiktok_shop.driver' => 'mock']);
+    app()->instance(TikTokShopOpenApiService::class, new class(app(TikTokShopOAuthService::class)) extends TikTokShopOpenApiService
+    {
+        public function getOrderDetail(
+            string $orderId,
+            ?string $shopCipher = null,
+            ?string $shopRef = null,
+            ?int $ariaWarehouseId = null,
+        ): ?array {
+            return ['code' => 0, 'data' => ['orders' => [['id' => $orderId, 'status' => 'AWAITING_COLLECTION']]]];
+        }
 
-    app(OmnichannelOrdersPageRefreshService::class)->syncPlatformOrderStatusFromStoredDetail($order->fresh());
+        public function resolveShopCipherForOrderDetail(?string $shopCipher, ?string $shopRef, ?int $ariaWarehouseId = null): ?string
+        {
+            return 'CIPHER';
+        }
+    });
+
+    app(OmnichannelOrdersPageRefreshService::class)->refreshOne($order->fresh());
 
     expect($order->fresh()->order_status)->toBe('AWAITING_COLLECTION');
 });
