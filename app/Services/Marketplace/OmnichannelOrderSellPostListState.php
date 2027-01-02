@@ -112,7 +112,7 @@ class OmnichannelOrderSellPostListState
             : null;
 
         if ($rejectReason === OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE) {
-            $rejectReason .= ' Cetak AWB lalu tunggu Shipped';
+            $rejectReason .= ' Scan AWB, klik Sudah diserahkan kurir, atau tunggu status dikirim dari marketplace.';
         }
 
         if ($rejectReason === 'Transaction sudah ada.') {

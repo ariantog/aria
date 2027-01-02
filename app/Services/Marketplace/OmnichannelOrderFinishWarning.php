@@ -62,12 +62,12 @@ final class OmnichannelOrderFinishWarning
                 'danger' => false,
             ],
             self::WITHOUT_SELL => [
-                'note' => 'Aria belum melihat keduanya, padahal barangnya sudah keluar. Kalau ditutup sekarang, penjualannya tidak tercatat otomatis. Kalau barang sudah diserahkan ke kurir, klik Batal lalu pakai Sudah diserahkan kurir supaya SELL diposting otomatis.',
+                'note' => 'Aria belum melihat keduanya, padahal barangnya sudah keluar. Kalau ditutup sekarang, penjualannya tidak tercatat. Klik Batal lalu selesaikan errornya (stok, SKU atau gudang): SELL lalu diposting otomatis.',
                 'confirm' => 'Tetap tutup tanpa SELL',
                 'danger' => true,
             ],
             self::WITHOUT_SELL_CANCELLED => [
-                'note' => 'Order ini batal setelah barangnya keluar, dan SELL atau retur belum ada. Kalau ditutup sekarang, penjualannya tidak tercatat. Kalau barangnya tidak kembali, klik Batal lalu buat Transaksi Manual di detail order.',
+                'note' => 'Order ini batal setelah barangnya keluar, dan SELL atau retur belum ada. Kalau ditutup sekarang, penjualannya tidak tercatat. Klik Batal lalu selesaikan errornya (stok, SKU atau gudang): SELL lalu diposting otomatis.',
                 'confirm' => 'Tetap tutup tanpa SELL',
                 'danger' => true,
             ],

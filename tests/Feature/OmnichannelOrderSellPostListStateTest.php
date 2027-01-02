@@ -32,7 +32,7 @@ it('appends shipped gate hint on blocked sell list state', function () {
 
     expect($state['state'])->toBe(OmnichannelOrderSellPostListState::STATE_BLOCKED)
         ->and($state['reject_reason'])->toBe(
-            OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE.' Cetak AWB lalu tunggu Shipped'
+            OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE.' Scan AWB, klik Sudah diserahkan kurir, atau tunggu status dikirim dari marketplace.'
         );
 });
 

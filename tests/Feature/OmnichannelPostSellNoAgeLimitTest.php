@@ -12,7 +12,6 @@ use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus as Status;
 use App\Services\Marketplace\OmnichannelChannelOrderManualSellPrefillService;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
 use App\Services\Marketplace\OmnichannelPostSellOrderFlagsRefresher;
-use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelSellTransactionDate;
 use App\Services\PermissionGenerator;
 use Illuminate\Support\Carbon;
@@ -133,17 +132,12 @@ it('dates a late sale by the order, and by today once the order month is closed'
         ))->toBe(['date' => '2027-02-10', 'order_date' => '2026-12-20']);
 });
 
-it('still waits for scan or Sudah diserahkan kurir on an old order, then posts it', function () {
+// ari, 2027-01-02: "sell should not be blocked, unless if it's cancelled before leaving the warehouse".
+it('posts an old order the marketplace completed, without scan or Sudah diserahkan kurir', function () {
     $order = agedOrder('OLD-NOSCAN', '2026-12-20', 'COMPLETED');
 
-    $this->artisan('omnichannel:post-shipped-orders')->assertSuccessful();
+    expect($order->fresh()->error_status)->toBeNull();
 
-    // The Siap Kirim rule is unchanged (ari, 2026-12-31): marketplace "completed" alone posts nothing.
-    expect(agedOrderSell('OLD-NOSCAN'))->toBeNull()
-        ->and($order->fresh()->error_status)->toBe(Status::ERROR_NOT_SCANNED)
-        ->and($order->fresh()->error_message)->toContain('Klik Sudah diserahkan kurir');
-
-    app(OmnichannelReadyToShipClearService::class)->clear($this->user, $order->fresh());
     $this->artisan('omnichannel:post-shipped-orders')->assertSuccessful();
 
     expect(agedOrderSell('OLD-NOSCAN'))->not->toBeNull()

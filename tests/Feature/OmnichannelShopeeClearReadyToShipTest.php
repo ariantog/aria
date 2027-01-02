@@ -196,7 +196,7 @@ it('qualifies for clear when stored ops bucket is ready_to_ship but live status 
     $order->refresh();
 
     $ops = app(MarketplaceChannelOrderOpsBucket::class);
-    expect($order->workflow_status)->toBe('ready_to_process')
+    expect($order->workflow_status)->toBe('in_transit')
         ->and($ops->resolveOpsBucketCodeForOrder($order))
         ->toBe(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED);
 

@@ -51,7 +51,11 @@ final class MarketplaceChannelOrderWorkflowStatus
 
     public const ERROR_POST_FAILED = 'post_failed';
 
-    /** Shipped at the marketplace, no SELL, nothing posts it by itself ({@see MarketplaceOrderMissingSell}). */
+    /**
+     * No longer written (2027-01-02): an order that left the warehouse gets its SELL from the cron without a
+     * scan, without Unduh and after a cancel. Kept so that a row stored before that still shows its chip until
+     * {@see MarketplaceOrderErrorSweep} looks at it again, a few cron runs after the deploy.
+     */
     public const ERROR_NOT_SCANNED = 'not_scanned';
 
     public const ERROR_NOT_DOWNLOADED = 'not_downloaded';

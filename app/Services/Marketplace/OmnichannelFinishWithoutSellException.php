@@ -7,7 +7,7 @@ namespace App\Services\Marketplace;
  */
 class OmnichannelFinishWithoutSellException extends \InvalidArgumentException
 {
-    public const WHAT_TO_DO = 'Kalau barang sudah keluar, klik Sudah diserahkan kurir supaya SELL diposting (order batal: Buat Transaksi Manual). Kalau memang tidak perlu SELL, centang Tutup tanpa SELL lalu klik Tandai selesai lagi.';
+    public const WHAT_TO_DO = 'Kalau barang sudah keluar, jangan ditutup: selesaikan errornya (stok, SKU atau gudang), SELL diposting otomatis. Kalau memang tidak perlu SELL, centang Tutup tanpa SELL lalu klik Tandai selesai lagi.';
 
     public function __construct()
     {

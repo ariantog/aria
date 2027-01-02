@@ -12,10 +12,8 @@ use Illuminate\Support\Facades\Schema;
  */
 class OmnichannelPostSellEligibility
 {
+    /** The order has not left the warehouse yet: no AWB scan, no "Sudah diserahkan kurir", not shipped at the marketplace. */
     public const REJECT_SHIPPED_GATE = 'Order belum memenuhi gate shipped.';
-
-    /** Shipped at the marketplace without AWB scan / handoff in Aria, then cancelled: the order page's button posts it, not the cron. */
-    public const REJECT_CANCELLED_AFTER_SHIPPED = 'Dibatalkan setelah dikirim — SELL belum ada. Klik Buat Transaksi Manual di detail order, lalu Verify return.';
 
     public const REJECT_FLEXI_MOVED_BACK = 'Unit FLEXI sudah dikembalikan ke gudang asal — tidak ada yang dijual.';
 
@@ -108,10 +106,15 @@ class OmnichannelPostSellEligibility
         return $this->sellPostGuard->jubelioQueueBlocksNative($invoice, $order->order_ref);
     }
 
+    /**
+     * Did the order leave the warehouse, so that its SELL is owed? The only thing that stops a SELL is a
+     * cancel before the parcel left (ari, 2027-01-02). A cancelled order that did leave still gets it:
+     * {@see cancelledAfterLeavingStillNeedsSell()}.
+     */
     public function passesGate(MarketplaceChannelOrder $order): bool
     {
-        if ($this->isCancelled($order) && ! $this->cancelledAfterLeavingStillNeedsSell($order)) {
-            return false;
+        if ($this->isCancelled($order)) {
+            return $this->cancelledAfterLeavingStillNeedsSell($order);
         }
 
         return $this->passesShippedGate($order);
@@ -132,11 +135,12 @@ class OmnichannelPostSellEligibility
         if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
             return $this->flexiSaleReason($order);
         }
-        if ($this->isCancelled($order) && ! $this->cancelledAfterLeavingStillNeedsSell($order)) {
-            return 'Order dibatalkan.';
-        }
-        if (! $this->passesGate($order)) {
-            return $this->isCancelled($order) ? self::REJECT_CANCELLED_AFTER_SHIPPED : self::REJECT_SHIPPED_GATE;
+        if ($this->isCancelled($order)) {
+            if (! $this->cancelledAfterLeavingStillNeedsSell($order)) {
+                return 'Order dibatalkan.';
+            }
+        } elseif (! $this->passesShippedGate($order)) {
+            return self::REJECT_SHIPPED_GATE;
         }
         if ((int) ($order->aria_warehouse_id ?? 0) <= 0) {
             return 'Gudang Aria belum dipetakan.';
@@ -206,7 +210,7 @@ class OmnichannelPostSellEligibility
         if ($cancelled && ! $this->cancelledAfterLeavingStillNeedsSell($order)) {
             return false;
         }
-        // Cancelled past this point = it left the warehouse, so a click may post it without Siap Kirim.
+        // Cancelled past this point = it left the warehouse.
         if (! $cancelled
             && ! $this->passesShippedGate($order)
             && ! $this->passesReadyToShipInstantManualOverride($order)
@@ -252,8 +256,8 @@ class OmnichannelPostSellEligibility
      * stay in on_order forever: cancel release skips post-handoff orders and the poster rejected
      * every cancelled order.
      *
-     * The cron still posts only from Siap Kirim ({@see passesShippedGate()}); an order the marketplace
-     * shipped without scan / handoff in Aria gets {@see REJECT_CANCELLED_AFTER_SHIPPED} and needs the button.
+     * The cron posts it like any other order that left, with or without a scan in Aria. An AWB scan alone
+     * is not "left" here: ops scan while packing ({@see MarketplaceOnOrderCancelRelease::parcelLeft()}).
      *
      * "Reserve moves quantity" is permanent ({@see MarketplaceOnOrderQtyMover}).
      */
@@ -299,7 +303,7 @@ class OmnichannelPostSellEligibility
         }
 
         if ($this->workflowResolver->columnsReady()) {
-            return $this->workflowResolver->orderInSiapKirimForSellPosting($order);
+            return $this->workflowResolver->orderLeftWarehouseForSellPosting($order);
         }
 
         if ($this->manualCourierHandoffSetsSellPostEligible($order)) {
@@ -320,7 +324,9 @@ class OmnichannelPostSellEligibility
     }
 
     /**
-     * Path 2: marketplace order_status is post-pickup (in transit / completed). AWB minta/unduh alone must not qualify.
+     * Marketplace order_status is post-pickup (in transit / completed). AWB minta/unduh alone must not qualify.
+     * Only the gate of a database without workflow columns; otherwise
+     * {@see MarketplaceChannelOrderWorkflowResolver::orderLeftWarehouseForSellPosting()} decides.
      */
     public function marketplaceCourierHasPickedUp(MarketplaceChannelOrder $order): bool
     {

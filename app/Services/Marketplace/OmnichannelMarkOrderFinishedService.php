@@ -190,8 +190,8 @@ class OmnichannelMarkOrderFinishedService
             return $this->workflowResolver->orderEnteredSiapKirim($order) ? self::MODE_WITHOUT_SELL : self::MODE_CHECK;
         }
 
-        $missingSell = (string) ($order->error_status ?? '') === MarketplaceChannelOrderWorkflowStatus::ERROR_SELL_MISSING;
-        if (! $missingSell && $this->isCancelled($order)) {
+        // A cancelled order is in the post-sell scope only when it left before the cancel: its SELL is owed.
+        if ($this->isCancelled($order) && ! $this->orderInPostSellShippedScope($order)) {
             return self::MODE_CLOSE;
         }
 

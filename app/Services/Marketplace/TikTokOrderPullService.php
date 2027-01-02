@@ -2,8 +2,8 @@
 
 namespace App\Services\Marketplace;
 
-use App\Models\TikTokShopWebhookInbox;
 use App\Models\TiktokShopSync;
+use App\Models\TikTokShopWebhookInbox;
 use App\Services\TikTokShop\TikTokShopOpenApiService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -36,6 +36,16 @@ class TikTokOrderPullService
      * }
      */
     public function pullAndIngestOrder(string $shopRef, string $orderRef): array
+    {
+        return OmnichannelPostSellLineResolver::askingTikTokOncePerOrder(
+            fn (): array => $this->pullAndIngest($shopRef, $orderRef),
+        );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function pullAndIngest(string $shopRef, string $orderRef): array
     {
         $shopRef = trim($shopRef);
         $orderRef = trim($orderRef);

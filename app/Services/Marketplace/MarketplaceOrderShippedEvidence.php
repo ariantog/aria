@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\Schema;
  * no "Sudah diserahkan kurir": such an order still left the warehouse, so its reserved units must not go
  * back to warehouse_item.quantity by themselves — only Returns → Verify brings them back.
  *
- * This is about stock only. It does NOT open the post-sell gate: the cron posts from Siap Kirim only.
+ * A shipped status also opens the post-sell gate (ari, 2027-01-02): the cron posts the SELL of an order
+ * that left, scanned in Aria or not ({@see MarketplaceChannelOrderWorkflowResolver::orderLeftWarehouseForSellPosting()}).
  *
  * Evidence: the status before the current save, the current status, or any stored webhook event
  * (kept for marketplace.webhook.events_retention_days, 90 by default). A pickup time that the marketplace

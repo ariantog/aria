@@ -49,6 +49,12 @@ class OmnichannelPostSellStatsScope
             return true;
         }
 
+        // Left the warehouse (scan, "Sudah diserahkan kurir" or shipped at the marketplace): its SELL is owed,
+        // whatever the stored workflow stage still says. The stage is written after these flags.
+        if ($this->eligibility->passesGate($order)) {
+            return true;
+        }
+
         if ($this->workflowResolver->columnsReady()) {
             $workflow = trim((string) ($order->workflow_status ?? ''));
             if ($workflow === '') {
