@@ -271,7 +271,7 @@ $canMarkFinished = $canMarkFinished ?? false;
             @if(($stockPost['finish_mode'] ?? null) === 'without_sell')
             <div class="mb-2 max-w-md rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-950"
                  data-testid="omnichannel-order-finish-without-sell-warning">
-                <p><strong>Order ini belum punya SELL.</strong> Kalau barangnya sudah keluar, jangan ditutup: klik <strong>Sudah diserahkan kurir</strong> supaya SELL diposting otomatis (order batal: <strong>Buat Transaksi Manual</strong>).</p>
+                <p><strong>Order ini belum punya SELL.</strong> Kalau barangnya sudah keluar, jangan ditutup: selesaikan errornya (stok, SKU atau gudang), SELL lalu diposting otomatis.</p>
                 <label class="mt-1 flex items-start gap-1.5">
                     <input type="checkbox" name="without_sell" value="1" required
                            class="mt-0.5 h-3.5 w-3.5 rounded border-gray-300"

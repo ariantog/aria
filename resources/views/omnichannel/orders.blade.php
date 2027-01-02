@@ -483,7 +483,7 @@ php artisan migrate --path=database/migrations/2026_11_21_151000_create_marketpl
                          data-testid="omnichannel-finish-without-sell-warning">
                         <p>
                             <strong><span x-text="finishWithoutSellCount()"></span> order terpilih belum punya SELL.</strong>
-                            Kalau barangnya sudah keluar, jangan ditutup: klik <strong>Sudah diserahkan kurir</strong> supaya SELL diposting otomatis (order batal: <strong>Buat Transaksi Manual</strong> di halaman order).
+                            Kalau barangnya sudah keluar, jangan ditutup: selesaikan errornya (stok, SKU atau gudang), SELL lalu diposting otomatis.
                         </p>
                         <label class="mt-1.5 flex items-start gap-2">
                             <input type="checkbox"

@@ -296,8 +296,9 @@ it('verify backfills sell and posts return for TO_RETURN after stock gate when A
     ]);
 
     $sellInvoice = app(\App\Services\Marketplace\OmnichannelPostSellEligibility::class)->resolveInvoice($order);
+    // TO_RETURN means the parcel left: nothing but the stock stands between this order and its SELL.
     expect(app(\App\Services\Marketplace\OmnichannelPostSellEligibility::class)->rejectReason($order->fresh()))
-        ->toBe(\App\Services\Marketplace\OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE);
+        ->toBeNull();
 
     actingAs($user)
         ->post(route('omnichannel.returns.verify', $order))

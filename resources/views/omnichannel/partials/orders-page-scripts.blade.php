@@ -346,7 +346,7 @@ document.addEventListener('alpine:init', () => {
             if (closing + toCheck === 0) {
                 alert(
                     withoutSell > 0
-                        ? 'Order terpilih belum punya SELL. Klik Sudah diserahkan kurir kalau barangnya sudah keluar, atau centang "Tutup tanpa SELL".'
+                        ? 'Order terpilih belum punya SELL. Kalau barangnya sudah keluar, selesaikan errornya (stok, SKU atau gudang) supaya SELL diposting otomatis, atau centang "Tutup tanpa SELL".'
                         : 'Order terpilih tidak memenuhi syarat tandai selesai.',
                 );
                 return;

@@ -47,6 +47,8 @@ Uses ops buckets from `MarketplaceChannelOrderOpsBucket` / webhook status map:
 - **Shopee:** `SHIPPED`, `TO_CONFIRM_RECEIVE`, `COMPLETED` (in transit + completed).
 - **TikTok / Tokopedia:** `PARTIALLY_SHIPPING`, `IN_TRANSIT`, `DELIVERED`, `COMPLETED`.
 
+Since 2027-01-02 (ari: "sell should not be blocked, unless if it's cancelled before leaving the warehouse") an AWB scan on Aria Mobile or **Sudah diserahkan kurir** opens the gate too, before the marketplace says shipped, and any one of the three is enough. A cancelled order posts only when it left before the cancel. Rule and code: `doc/omnichannel.md`, "A SELL is only stopped by a cancel before the parcel left".
+
 ## Lines & mapping
 
 - **Shopee:** `marketplace_order_shadows.line_summary` / stored compare detail (`item_list` on the shadow row). If detail is loaded but `item_list` is empty, the resolver still falls through to `marketplace_on_order_reservations` and open `marketplace_on_order_pending_lines`. **Ambil data terbaru** / **Load API JSON** (POST force refresh) and **Perbarui status native post** (when the block cites missing lines) refresh Shopee shadow from `get_order_detail` so `line_summary` is stored. Without any line source, native post dry-run skips with *Baris item tidak ditemukan*.

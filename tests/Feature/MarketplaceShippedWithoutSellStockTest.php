@@ -150,19 +150,21 @@ function shippedUser(): User
     return $user;
 }
 
-it('keeps the units out when the order completes, and the cron takes them once after handoff', function () {
+// ari, 2027-01-02: "sell should not be blocked, unless if it's cancelled before leaving the warehouse".
+it('keeps the units out when the order completes, and the cron takes them once without scan or handoff', function () {
     $order = shippedOrder('LEFTA');
     expect(shippedStock())->toBe([8.0, 2.0, 8.0]);
 
-    $order = shippedPush($order, 'IN_TRANSIT');
-    $order = shippedPush($order, 'COMPLETED');
-    expect(shippedStock())->toBe([8.0, 2.0, 8.0]);
-
-    // ari's rule is unchanged: completed alone is not enough for the cron.
+    // Not shipped yet: nothing to post.
     app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false);
     expect(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(0);
 
-    $order->forceFill(['ready_to_ship_cleared_at' => now()])->save();
+    $order = shippedPush($order, 'IN_TRANSIT');
+    $order = shippedPush($order, 'COMPLETED');
+    expect(shippedStock())->toBe([8.0, 2.0, 8.0])
+        ->and($order->awb_scanned_at)->toBeNull()
+        ->and($order->ready_to_ship_cleared_at)->toBeNull();
+
     app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false);
     app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false);
 
@@ -217,31 +219,59 @@ it('still gives the units back when the order is cancelled before shipping', fun
         ->and(shippedStock())->toBe([10.0, 0.0, 10.0]);
 });
 
-it('a cancel after shipping without a scan keeps the units until sell and verify', function () {
+it('a cancel after shipping without a scan keeps the units, and the cron posts the sale before verify', function () {
     $order = shippedPush(shippedPush(shippedOrder('LEFTE'), 'IN_TRANSIT'), 'CANCELLED');
     $order->touch();
     expect(shippedStock())->toBe([8.0, 2.0, 8.0])
+        // Verify never creates this sale on the fly: it waits for the cron or the button.
         ->and(app(OmnichannelReturnVerifySellBackfill::class)->ensureSellExists($order))
         ->toBe(OmnichannelReturnVerifySellBackfill::SELL_FIRST_MESSAGE)
-        ->and(app(OmnichannelPostSellEligibility::class)->rejectReason($order->fresh()))
-        ->toBe(OmnichannelPostSellEligibility::REJECT_CANCELLED_AFTER_SHIPPED)
-        ->and($order->fresh()->error_status)->toBe(MarketplaceChannelOrderWorkflowStatus::ERROR_SELL_MISSING)
-        ->and($order->fresh()->error_message)->toBe(OmnichannelPostSellEligibility::REJECT_CANCELLED_AFTER_SHIPPED);
+        ->and(app(OmnichannelPostSellEligibility::class)->rejectReason($order->fresh()))->toBeNull()
+        ->and($order->fresh()->error_status)->toBeNull()
+        ->and((bool) $order->fresh()->post_sell_kpi_eligible)->toBeTrue();
 
-    // Not the cron (it never entered Siap Kirim), but the button on the order page.
+    // It left the warehouse, so the cron posts it without a scan or a click.
     app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false);
-    expect(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(0);
+
+    expect(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(1)
+        ->and(shippedStock())->toBe([8.0, 0.0, 8.0])
+        ->and($order->fresh()->error_status)->toBeNull()
+        ->and($order->fresh()->workflow_status)->toBe(MarketplaceChannelOrderWorkflowStatus::CANCELLED)
+        ->and(app(OmnichannelReturnVerifySellBackfill::class)->ensureSellExists($order))->toBeNull();
+
+    app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false);
+    expect(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(1);
+});
+
+it('still offers the button on the order page for a cancel after shipping, before the cron comes', function () {
+    $order = shippedPush(shippedPush(shippedOrder('LEFTBTN'), 'IN_TRANSIT'), 'CANCELLED');
+    $order->touch();
 
     $user = shippedUser();
-    actingAs($user)->get(route('omnichannel.tiktok.show', 'LEFTE'))
+    actingAs($user)->get(route('omnichannel.tiktok.show', 'LEFTBTN'))
         ->assertOk()
         ->assertSee('data-testid="omnichannel-manual-post-sell"', false);
-    actingAs($user)->post(route('omnichannel.orders.post-sell', ['channel' => 'tiktok', 'orderRef' => 'LEFTE']))
+    actingAs($user)->post(route('omnichannel.orders.post-sell', ['channel' => 'tiktok', 'orderRef' => 'LEFTBTN']))
         ->assertSessionHas('success');
 
     expect(shippedStock())->toBe([8.0, 0.0, 8.0])
-        ->and($order->fresh()->error_status)->toBeNull()
-        ->and(app(OmnichannelReturnVerifySellBackfill::class)->ensureSellExists($order))->toBeNull();
+        ->and($order->fresh()->error_status)->toBeNull();
+
+    // The cron finds nothing left to post.
+    app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false);
+    expect(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(1);
+});
+
+it('never posts a sale for an order cancelled before it left, scanned or not', function () {
+    shippedPush(shippedOrder('NEVERLEFT'), 'CANCELLED');
+    shippedPush(shippedOrder('SCANNED', overrides: ['awb_scanned_at' => now()]), 'CANCELLED');
+
+    app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false);
+
+    expect(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(0)
+        ->and(MarketplaceOnOrderReservation::count())->toBe(0)
+        ->and(shippedStock())->toBe([10.0, 0.0, 10.0])
+        ->and(MarketplaceChannelOrder::query()->whereNotNull('error_status')->count())->toBe(0);
 });
 
 it('lists wrongly returned units, corrects them once, and the later sale still takes them once', function () {
@@ -267,9 +297,10 @@ it('lists wrongly returned units, corrects them once, and the later sale still t
         ->assertSuccessful();
     expect(shippedStock())->toBe([8.0, 2.0, 8.0]);
 
-    $order->fresh()->forceFill(['ready_to_ship_cleared_at' => now()])->save();
-    app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false);
-    expect(shippedStock())->toBe([8.0, 0.0, 8.0]);
+    // Completed is enough for the cron. Only this order: OLDONE would get its own sale in the same run.
+    app(OmnichannelShippedOrderPoster::class)->runBatch(null, 10, false, 'LEFTF');
+    expect(shippedStock())->toBe([8.0, 0.0, 8.0])
+        ->and(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(1);
 });
 
 it('finds orders from the conversion log and corrects them in the gudang of the order', function () {

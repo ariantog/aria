@@ -13,10 +13,8 @@ use App\Services\Marketplace\MarketplaceChannelOrderAwbDocumentState;
 use App\Services\Marketplace\MarketplaceChannelOrderAwbErrorState;
 use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus as Status;
 use App\Services\Marketplace\MarketplaceOrderErrorSweep;
-use App\Services\Marketplace\OmnichannelAwbScanService;
 use App\Services\Marketplace\OmnichannelMarkOrderFinishedService;
 use App\Services\Marketplace\OmnichannelPostSellEligibility;
-use App\Services\Marketplace\OmnichannelReadyToShipClearService;
 use App\Services\Marketplace\OmnichannelShippedOrderPoster;
 use App\Services\PermissionGenerator;
 
@@ -72,6 +70,21 @@ function tabOrder(string $ref, string $status, array $overrides = []): Marketpla
     ], $overrides));
 }
 
+/**
+ * An order whose SELL is really blocked: its marketplace location has no Aria gudang. Since ari's rule of
+ * 2027-01-02 an order that left the warehouse is in the Error tab only for a reason like this one.
+ */
+function blockedTabOrder(string $ref, string $status, array $overrides = []): MarketplaceChannelOrder
+{
+    return tabOrder($ref, $status, array_merge(['aria_warehouse_id' => 0, 'detail_enriched_at' => now()], $overrides));
+}
+
+/** @return list<string> order refs, sorted */
+function tabOrderRefsWhere(string $column, mixed $operator, mixed $value = null): array
+{
+    return MarketplaceChannelOrder::query()->where($column, $operator, $value)->orderBy('order_ref')->pluck('order_ref')->all();
+}
+
 /** @return list<string> order refs listed under the pill, sorted */
 function tabRefs(string $bucket, array $query = []): array
 {
@@ -91,69 +104,116 @@ function errorPillCount(array $query = []): int
         ->viewData('workflowBadgeCounts')['error'];
 }
 
-it('lists shipped and completed orders without a sale, each with its reason, and counts them', function () {
+// ari, 2027-01-02: "sell should not be blocked, unless if it's cancelled before leaving the warehouse".
+it('keeps an order that left the warehouse out of the tab and lets the cron post it, scanned or not', function () {
     tabOrder('NOSCAN', 'SHIPPED');
     tabOrder('NOSCAN-TT', 'DELIVERED', ['channel' => 'tiktok']);
     tabOrder('DONE', 'COMPLETED', ['awb_printed_at' => now()]);
     tabOrder('RETURNING', 'TO_RETURN');
-    tabOrder('NODOWNLOAD', 'SHIPPED', ['awb_scanned_at' => now()]);
+    // Scanned on Aria Mobile with a label printed outside Aria (no Unduh), after and before the pickup.
+    tabOrder('NODOWNLOAD', 'SHIPPED', ['awb_document_ready_at' => now(), 'awb_scanned_at' => now()]);
+    tabOrder('NODOWNLOAD-WAITING', 'READY_TO_SHIP', ['awb_document_ready_at' => now(), 'awb_scanned_at' => now()]);
+    // 40 days old: the same as a young order, there is no "too old" (ari, 2027-01-02).
     tabOrder('OLD', 'COMPLETED', ['marketplace_ordered_at' => now()->subDays(40)]);
-
-    // Nothing wrong with these: not shipped yet, waiting for the cron, already sold, closed by hand.
-    tabOrder('FRESH', 'PROCESSED');
     tabOrder('HANDED', 'SHIPPED', ['ready_to_ship_cleared_at' => now()]);
-    $sold = tabOrder('SOLD', 'COMPLETED');
-    Transaction::factory()->create(['type' => Transaction::TYPE_SELL, 'invoice' => $sold->expected_sell_invoice]);
-    tabOrder('CLOSED', 'COMPLETED', ['ops_manually_finished_at' => now()]);
 
-    $expected = ['DONE', 'NODOWNLOAD', 'NOSCAN', 'NOSCAN-TT', 'OLD', 'RETURNING'];
-    expect(tabRefs('error'))->toBe($expected)
-        ->and(errorPillCount())->toBe(count($expected))
-        ->and(tabRefs('error', ['channel' => 'tiktok']))->toBe(['NOSCAN-TT'])
+    // Not the cron's turn: not shipped yet, closed by hand.
+    tabOrder('FRESH', 'PROCESSED');
+    tabOrder('CLOSED', 'COMPLETED', ['ops_manually_finished_at' => now()]);
+    // Left the warehouse, but something really blocks the sale: that is what the tab is for.
+    blockedTabOrder('NOGUDANG', 'SHIPPED');
+    blockedTabOrder('NOGUDANG-TT', 'IN_TRANSIT', ['channel' => 'tiktok']);
+
+    $left = ['DONE', 'HANDED', 'NODOWNLOAD', 'NODOWNLOAD-WAITING', 'NOSCAN', 'NOSCAN-TT', 'OLD', 'RETURNING'];
+    expect(tabRefs('error'))->toBe(['NOGUDANG', 'NOGUDANG-TT'])
+        ->and(errorPillCount())->toBe(2)
+        ->and(tabRefs('error', ['channel' => 'tiktok']))->toBe(['NOGUDANG-TT'])
         ->and(errorPillCount(['channel' => 'tiktok']))->toBe(1)
         ->and(errorPillCount(['warehouse_id' => $this->warehouse->id + 1]))->toBe(0)
+        ->and(tabOrderRefsWhere('post_sell_kpi_eligible', true))->toBe($left)
         ->and(MarketplaceChannelOrder::query()->whereNotNull('error_status')->pluck('error_status', 'order_ref')->sortKeys()->all())->toBe([
-            'DONE' => Status::ERROR_NOT_SCANNED,
-            'NODOWNLOAD' => Status::ERROR_NOT_DOWNLOADED,
-            'NOSCAN' => Status::ERROR_NOT_SCANNED,
-            'NOSCAN-TT' => Status::ERROR_NOT_SCANNED,
-            // 40 days old: the same reason as a young order, there is no "too old" (ari, 2027-01-02).
-            'OLD' => Status::ERROR_NOT_SCANNED,
-            'RETURNING' => Status::ERROR_NOT_SCANNED,
+            'NOGUDANG' => Status::ERROR_NO_WAREHOUSE,
+            'NOGUDANG-TT' => Status::ERROR_NO_WAREHOUSE,
         ]);
 
     $this->get(route('omnichannel.orders.index', ['ops_bucket' => 'error']))
-        ->assertSee('AWB sudah di-scan tapi belum diunduh di Aria')
+        ->assertSee('Gudang belum dipetakan')
         ->assertDontSee('Order lebih dari 30 hari')
-        ->assertSee('Belum scan');
+        ->assertDontSee('Belum scan')
+        ->assertDontSee('Belum unduh AWB');
+
+    $this->artisan('omnichannel:post-shipped-orders')->assertSuccessful();
+
+    expect(tabOrderRefsWhere('posted_transaction_id', '>', 0))->toBe($left)
+        ->and(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(count($left))
+        ->and(tabRefs('error'))->toBe(['NOGUDANG', 'NOGUDANG-TT']);
+});
+
+it('clears a stored "Belum scan", "Belum unduh AWB" or "Belum ada SELL" at the next look, and the cron then posts', function () {
+    // As stored on production before 2027-01-02: listed in the Error tab, not a candidate of the cron.
+    $stale = function (string $ref, string $status, string $error, array $overrides = []): void {
+        $order = tabOrder($ref, $status, $overrides);
+        MarketplaceChannelOrder::query()->whereKey($order->id)->update([
+            'workflow_status' => Status::READY_TO_PROCESS,
+            'error_status' => $error,
+            'error_message' => 'Sudah dikirim, SELL belum ada: AWB belum di-scan.',
+            'post_sell_shipped' => false,
+            'post_sell_kpi_eligible' => false,
+            'post_sell_kpi_error' => false,
+            'post_sell_block_reason' => null,
+        ]);
+    };
+    $stale('OLD-NOSCAN', 'SHIPPED', Status::ERROR_NOT_SCANNED);
+    $stale('OLD-NOSCAN-TT', 'COMPLETED', Status::ERROR_NOT_SCANNED, ['channel' => 'tiktok']);
+    $stale('OLD-NODOWNLOAD', 'SHIPPED', Status::ERROR_NOT_DOWNLOADED, ['awb_document_ready_at' => now(), 'awb_scanned_at' => now()]);
+    $gatePending = tabOrder('OLD-GATE', 'READY_TO_SHIP', ['awb_document_ready_at' => now(), 'awb_scanned_at' => now()]);
+    MarketplaceChannelOrder::query()->whereKey($gatePending->id)->update([
+        'error_status' => Status::ERROR_POST_FAILED,
+        'error_message' => OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE,
+        'post_sell_kpi_eligible' => false,
+        'post_sell_kpi_error' => true,
+        'post_sell_block_reason' => OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE,
+    ]);
+    $refs = ['OLD-GATE', 'OLD-NODOWNLOAD', 'OLD-NOSCAN', 'OLD-NOSCAN-TT'];
+    expect(tabRefs('error'))->toBe($refs)
+        ->and(tabOrderRefsWhere('post_sell_kpi_eligible', true))->toBe([]);
+
+    // The first cron run after the deploy posts nothing yet, then looks at the stored errors again.
+    $this->artisan('omnichannel:post-shipped-orders')->assertSuccessful();
+    expect(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(0)
+        ->and(tabRefs('error'))->toBe([])
+        ->and(tabOrderRefsWhere('post_sell_kpi_eligible', true))->toBe($refs);
+
+    $this->artisan('omnichannel:post-shipped-orders')->assertSuccessful();
+    expect(tabOrderRefsWhere('posted_transaction_id', '>', 0))->toBe($refs)
+        ->and(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(4)
+        ->and(tabRefs('error'))->toBe([]);
 });
 
 it('takes an order out of the tab once its problem is solved', function () {
-    tabOrder('SCAN', 'IN_TRANSIT', ['channel' => 'tiktok']);
-    tabOrder('HANDOFF', 'COMPLETED');
-    $typed = tabOrder('TYPED', 'COMPLETED');
-    tabOrder('OLD', 'COMPLETED', ['marketplace_ordered_at' => now()->subDays(40)]);
-    expect(tabRefs('error'))->toBe(['HANDOFF', 'OLD', 'SCAN', 'TYPED'])
-        ->and(errorPillCount())->toBe(4);
-
-    // The number is not cached: it drops as soon as the order is solved.
-    app(OmnichannelAwbScanService::class)->scanBarcodes($this->user, (int) $this->warehouse->id, ['SCAN']);
-    expect(tabRefs('error'))->toBe(['HANDOFF', 'OLD', 'TYPED'])
+    $mapped = blockedTabOrder('MAPPED', 'IN_TRANSIT', ['channel' => 'tiktok']);
+    $typed = blockedTabOrder('TYPED', 'COMPLETED');
+    blockedTabOrder('OLD', 'COMPLETED', ['marketplace_ordered_at' => now()->subDays(40)]);
+    expect(tabRefs('error'))->toBe(['MAPPED', 'OLD', 'TYPED'])
         ->and(errorPillCount())->toBe(3);
 
+    // The number is not cached: it drops as soon as the order is solved.
+    $mapped->forceFill(['aria_warehouse_id' => $this->warehouse->id])->save();
+    expect(tabRefs('error'))->toBe(['OLD', 'TYPED'])
+        ->and(errorPillCount())->toBe(2);
+
     Transaction::factory()->create(['type' => Transaction::TYPE_SELL, 'invoice' => $typed->expected_sell_invoice]);
-    expect(tabRefs('error'))->toBe(['HANDOFF', 'OLD']);
+    expect(tabRefs('error'))->toBe(['OLD']);
 
     app(OmnichannelMarkOrderFinishedService::class)
         ->markFinished($this->user, MarketplaceChannelOrder::query()->where('order_ref', 'OLD')->sole(), withoutSell: true);
-    expect(tabRefs('error'))->toBe(['HANDOFF']);
-
-    // Handed over: now it is the cron's turn, and after the cron it is sold.
-    app(OmnichannelReadyToShipClearService::class)
-        ->clear($this->user, MarketplaceChannelOrder::query()->where('order_ref', 'HANDOFF')->sole());
     expect(tabRefs('error'))->toBe([]);
+
+    // Its gudang is mapped: now it is the cron's turn, and after the cron it is sold. The typed sale is
+    // only linked to its order, never posted a second time.
     $this->artisan('omnichannel:post-shipped-orders')->assertSuccessful();
-    expect((int) MarketplaceChannelOrder::query()->where('order_ref', 'HANDOFF')->value('posted_transaction_id'))->toBeGreaterThan(0)
+    expect(tabOrderRefsWhere('posted_transaction_id', '>', 0))->toBe(['MAPPED', 'TYPED'])
+        ->and(Transaction::query()->where('type', Transaction::TYPE_SELL)->count())->toBe(2)
         ->and(tabRefs('error'))->toBe([]);
 });
 
@@ -166,8 +226,8 @@ function bulkFinish(array $refs, array $extra = []): \Illuminate\Testing\TestRes
 }
 
 it('closes an order without a sale only when somebody says so, and moves no stock', function () {
-    tabOrder('GONE', 'SHIPPED');
-    tabOrder('DONE', 'COMPLETED');
+    blockedTabOrder('GONE', 'SHIPPED');
+    blockedTabOrder('DONE', 'COMPLETED');
     MarketplaceOnOrderReservation::query()->create([
         'channel' => 'shopee', 'order_ref' => 'GONE', 'warehouse_id' => $this->warehouse->id, 'item_id' => $this->item->id, 'qty' => 1,
     ]);
@@ -177,7 +237,7 @@ it('closes an order without a sale only when somebody says so, and moves no stoc
     // One unwarned click used to hide every missing sale on the page.
     bulkFinish(['GONE', 'DONE'])->assertSessionMissing('success');
     expect(session('warning'))->toContain('2 order belum ditutup karena belum ada SELL di Aria: GONE, DONE')
-        ->toContain('Sudah diserahkan kurir')
+        ->toContain('SELL diposting otomatis')
         ->and(tabRefs('error'))->toBe(['DONE', 'GONE']);
 
     bulkFinish(['GONE', 'DONE'], ['without_sell' => '1', 'note' => 'Barang sampel'])->assertSessionHas('success');
@@ -189,8 +249,8 @@ it('closes an order without a sale only when somebody says so, and moves no stoc
         ->and($stock())->toEqual($before)
         ->and(MarketplaceOnOrderReservation::query()->where('order_ref', 'GONE')->count())->toBe(1);
 
-    // Closed by mistake: the sale can still be posted from the order page.
-    app(OmnichannelReadyToShipClearService::class)->clear($this->user, $closed);
+    // Closed by mistake: once its gudang is mapped the sale can still be posted from the order page.
+    $closed->forceFill(['aria_warehouse_id' => $this->warehouse->id])->save();
     expect(app(OmnichannelPostSellEligibility::class)->canOfferManualPost($closed->fresh()))->toBeTrue()
         ->and(app(OmnichannelShippedOrderPoster::class)->postOrder($closed->fresh())['posted'])->toBeTrue();
 });
@@ -198,9 +258,9 @@ it('closes an order without a sale only when somebody says so, and moves no stoc
 it('closes an order that has a sale without a question, next to one that has none', function () {
     $sold = tabOrder('SOLD', 'SHIPPED');
     Transaction::factory()->create(['type' => Transaction::TYPE_SELL, 'invoice' => $sold->expected_sell_invoice]);
-    tabOrder('UNSOLD', 'SHIPPED');
+    blockedTabOrder('UNSOLD', 'SHIPPED');
     // A stored error that nobody refreshed since the sale was typed in.
-    MarketplaceChannelOrder::query()->whereKey($sold->id)->update(['error_status' => Status::ERROR_NOT_SCANNED]);
+    MarketplaceChannelOrder::query()->whereKey($sold->id)->update(['error_status' => Status::ERROR_STOCK_SHORTAGE]);
 
     $rows = collect($this->actingAs($this->user)
         ->get(route('omnichannel.orders.index', ['ops_bucket' => 'error']))
@@ -220,7 +280,7 @@ it('closes an order that has a sale without a question, next to one that has non
 });
 
 it('offers Tandai selesai on every row of the tab, and only there asks about a missing sale', function () {
-    tabOrder('LEFT', 'SHIPPED');
+    blockedTabOrder('LEFT', 'SHIPPED');
     $waiting = tabOrder('WAITING', 'READY_TO_SHIP');
     tabOrder('NOT-LISTED', 'READY_TO_SHIP');
     MarketplaceChannelOrder::query()->whereKey($waiting->id)->update(['error_status' => Status::ERROR_AWB_FAILED]);
@@ -235,7 +295,10 @@ it('offers Tandai selesai on every row of the tab, and only there asks about a m
 });
 
 it('asks for the same confirmation on the order page and shows the note afterwards', function () {
-    tabOrder('PAGE', 'SHIPPED');
+    // Shipped with an empty shelf: the sale is owed and cannot post, so the order is in the tab.
+    WarehouseItem::query()->where('item_id', $this->item->id)->update(['quantity' => 0]);
+    $order = tabOrder('PAGE', 'SHIPPED');
+    expect($order->fresh()->error_status)->toBe(Status::ERROR_STOCK_SHORTAGE);
     $show = route('omnichannel.orders.show', ['channel' => 'shopee', 'orderRef' => 'PAGE']);
     $finish = route('omnichannel.orders.mark-finished', ['channel' => 'shopee', 'orderRef' => 'PAGE']);
 

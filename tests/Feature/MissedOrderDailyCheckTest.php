@@ -236,11 +236,14 @@ it('brings in a missed order that already left the warehouse without reserving f
         ->expectsOutputToContain('1 gap, 1 ingest')
         ->assertSuccessful();
 
-    // It shows in the Error tab ("Belum scan"), where "Sudah diserahkan kurir" lets the SELL post.
+    // It left the warehouse, so its SELL is owed: no error, and the next cron run posts it (ari, 2027-01-02).
     expect(moOrder('MO-GONE')?->order_status)->toBe($status)
-        ->and(moOrder('MO-GONE')->error_status)->toBe('not_scanned')
+        ->and(moOrder('MO-GONE')->error_status)->toBeNull()
+        ->and((bool) moOrder('MO-GONE')->post_sell_kpi_eligible)->toBeTrue()
         ->and(MarketplaceOnOrderReservation::query()->where('order_ref', 'MO-GONE')->count())->toBe(0)
-        ->and(moShelf())->toBe('10/0');
+        ->and(moShelf())->toBe('10/0')
+        // Bringing it in asks TikTok three times (the order, its gudang, its lines), not once per save.
+        ->and($this->api->detailCalls)->toBeLessThanOrEqual(3);
 })->with(['PARTIALLY_SHIPPING', 'IN_TRANSIT', 'DELIVERED', 'COMPLETED']);
 
 it('does not bring in an order that is already cancelled', function () {
@@ -303,7 +306,8 @@ it('brings in a limited number of orders per run and leaves the rest for the nex
         ->assertSuccessful();
 
     expect(MarketplaceChannelOrder::query()->where('channel', 'tiktok')->count())->toBe(2)
-        ->and($this->api->detailCalls)->toBeLessThanOrEqual(4)
+        // Three questions per order brought in (the order, its gudang, its lines), none for the three that wait.
+        ->and($this->api->detailCalls)->toBeLessThanOrEqual(6)
         ->and(MarketplaceMissedPushGap::query()->whereNull('ingested_at')->count())->toBe(3)
         ->and(app(MarketplaceMissedPushReconcileService::class)->lastRun()['tiktok']['deferred'])->toBe(3);
 

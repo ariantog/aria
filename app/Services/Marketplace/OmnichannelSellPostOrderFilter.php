@@ -439,10 +439,12 @@ class OmnichannelSellPostOrderFilter
     protected function constrainShippedGate(Builder $query): void
     {
         if (Schema::hasColumn('marketplace_channel_orders', 'workflow_status')) {
-            $query->where(
-                'marketplace_channel_orders.workflow_status',
+            // Scanned / handed over (Siap Kirim), or shipped and completed at the marketplace: the order left.
+            $query->whereIn('marketplace_channel_orders.workflow_status', [
                 MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP,
-            );
+                MarketplaceChannelOrderWorkflowStatus::IN_TRANSIT,
+                MarketplaceChannelOrderWorkflowStatus::COMPLETED,
+            ]);
 
             return;
         }

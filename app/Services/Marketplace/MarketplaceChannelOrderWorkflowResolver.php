@@ -4,21 +4,20 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use App\Models\MarketplaceOnOrderPendingLine;
-use Carbon\Carbon;
 use Illuminate\Support\Facades\Schema;
 
 /**
  * Deterministic workflow_status + error_status for marketplace_channel_orders.
  * Keeps ops_bucket_code aligned for legacy filters and caches.
  *
- * Dec 25 Siap Proses → Siap Kirim: AWB print + mobile scan, or Sudah diserahkan kurir only.
- * Premature marketplace SHIPPED/COMPLETED stays Siap Proses until scan/handoff (in-window unposted).
+ * Siap Proses → Siap Kirim: AWB scan on Aria Mobile, or Sudah diserahkan kurir. An order the marketplace
+ * already reports as shipped follows the marketplace (Dalam Pengiriman / Selesai) without either: it left
+ * the warehouse, and its SELL posts by itself ({@see orderLeftWarehouseForSellPosting()}).
  */
 class MarketplaceChannelOrderWorkflowResolver
 {
     public function __construct(
         private MarketplaceChannelOrderOpsBucket $opsBucket,
-        private MarketplaceSellPostGuard $sellPostGuard,
         private OmnichannelFlexiSellWarehouseResolver $flexiSellWarehouseResolver,
         private MarketplaceChannelOrderBuyerCancelEvaluator $buyerCancelEvaluator,
     ) {}
@@ -147,10 +146,6 @@ class MarketplaceChannelOrderWorkflowResolver
             return MarketplaceChannelOrderWorkflowStatus::READY_TO_SHIP;
         }
 
-        if ($this->prematurePostPickupShouldStaySiapProses($order)) {
-            return MarketplaceChannelOrderWorkflowStatus::READY_TO_PROCESS;
-        }
-
         if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
             $flexiBucket = $cancelBucket;
             if ($flexiBucket !== null) {
@@ -172,19 +167,27 @@ class MarketplaceChannelOrderWorkflowResolver
     }
 
     /**
-     * Cron / native post-sell: row is in Siap Kirim (Dec 25 gate).
+     * The gate of the cron and of native post-sell: did the order leave the warehouse? Yes when its AWB was
+     * scanned, when somebody clicked "Sudah diserahkan kurir", or when the marketplace reports it as shipped
+     * or later. Nothing else blocks a SELL, only a cancel before the parcel left (ari, 2027-01-02: "sell
+     * should not be blocked, unless if it's cancelled before leaving the warehouse"). The caller rules out
+     * cancelled orders; FLEXI has its own gate.
      */
-    public function orderInSiapKirimForSellPosting(MarketplaceChannelOrder $order): bool
+    public function orderLeftWarehouseForSellPosting(MarketplaceChannelOrder $order): bool
     {
         if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
             return false;
         }
 
-        return $this->orderEnteredSiapKirim($order);
+        return $this->orderEnteredSiapKirim($order)
+            || MarketplaceOrderShippedEvidence::statusIsShipped((string) $order->channel, $order->order_status);
     }
 
     /**
-     * Way 1: printed AWB + Aria Mobile scan. Way 2: Sudah diserahkan kurir.
+     * Way 1: AWB scan on Aria Mobile (or "Lewati scan"). Way 2: Sudah diserahkan kurir.
+     *
+     * The scan alone counts on every channel. Shopee used to need Unduh AWB in Aria as well, but a label
+     * printed outside Aria is scanned all the same, and those orders then never got their SELL.
      */
     public function orderEnteredSiapKirim(MarketplaceChannelOrder $order): bool
     {
@@ -200,16 +203,7 @@ class MarketplaceChannelOrderWorkflowResolver
             return false;
         }
 
-        if ($order->awb_scanned_at === null) {
-            return false;
-        }
-
-        if (strtolower((string) $order->channel) === MarketplaceWebhookRecorder::CHANNEL_SHOPEE
-            && $order->awb_printed_at === null) {
-            return false;
-        }
-
-        return true;
+        return $order->awb_scanned_at !== null;
     }
 
     /**
@@ -227,13 +221,13 @@ class MarketplaceChannelOrderWorkflowResolver
             return null;
         }
 
-        $missingSell = app(MarketplaceOrderMissingSell::class)->reason($order);
+        // Cancelled or completed: only an error while its SELL is still owed and something blocks it.
         $kpiError = (bool) ($order->post_sell_kpi_error ?? false);
         $closed = in_array($workflow, [
             MarketplaceChannelOrderWorkflowStatus::CANCELLED,
             MarketplaceChannelOrderWorkflowStatus::COMPLETED,
         ], true);
-        if ($closed && $missingSell === null && ! $kpiError) {
+        if ($closed && ! $kpiError) {
             return null;
         }
 
@@ -265,10 +259,6 @@ class MarketplaceChannelOrderWorkflowResolver
             );
         }
 
-        if ($missingSell !== null) {
-            return $missingSell;
-        }
-
         if ($kpiError) {
             return $this->error(
                 MarketplaceChannelOrderWorkflowStatus::ERROR_POST_FAILED,
@@ -296,16 +286,14 @@ class MarketplaceChannelOrderWorkflowResolver
 
     /**
      * The stored block reason, without the ones that say "not yet" instead of what to fix: FLEXI waiting,
-     * and the shipped gate, which {@see MarketplaceOrderMissingSell} explains per order.
+     * and an order that has not left the warehouse yet.
      */
     private function fixableBlockReason(MarketplaceChannelOrder $order): string
     {
         $block = trim((string) ($order->post_sell_block_reason ?? ''));
 
-        return OmnichannelPostSellEligibility::flexiSaleIsWaiting($block) || in_array($block, [
-            OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE,
-            OmnichannelPostSellEligibility::REJECT_CANCELLED_AFTER_SHIPPED,
-        ], true) ? '' : $block;
+        return OmnichannelPostSellEligibility::flexiSaleIsWaiting($block)
+            || $block === OmnichannelPostSellEligibility::REJECT_SHIPPED_GATE ? '' : $block;
     }
 
     private function errorStatusForBlockReason(string $block): string
@@ -498,75 +486,6 @@ class MarketplaceChannelOrderWorkflowResolver
         }
 
         return MarketplaceChannelOrderWorkflowStatus::IN_TRANSIT;
-    }
-
-    private function prematurePostPickupShouldStaySiapProses(MarketplaceChannelOrder $order): bool
-    {
-        if ($this->flexiSellWarehouseResolver->isFlexiExportOrder($order)) {
-            return false;
-        }
-
-        if ($this->nativeSellPosted($order)) {
-            return false;
-        }
-
-        if ($this->orderEnteredSiapKirim($order)) {
-            return false;
-        }
-
-        if (! $this->marketplaceStatusIsPostPickup($order)) {
-            return false;
-        }
-
-        if (! $this->passesActiveSellPostWindow($order)) {
-            return false;
-        }
-
-        if ($this->sellPostGuard->resolveExistingSellInvoice($order) !== null) {
-            return false;
-        }
-
-        $block = strtolower(trim((string) ($order->post_sell_block_reason ?? '')));
-        if ($block !== '' && (str_contains($block, 'older_than') || str_contains($block, 'duplicate'))) {
-            return false;
-        }
-
-        return true;
-    }
-
-    private function marketplaceStatusIsPostPickup(MarketplaceChannelOrder $order): bool
-    {
-        $bucket = $this->opsBucket->opsBucketForOrderStatus(
-            (string) $order->channel,
-            $order->commerce_platform,
-            $order->order_status,
-            null,
-            null,
-            null,
-            null,
-            false,
-        );
-
-        // Terminal COMPLETED uses workflow_status completed for fast list counts; only in-transit
-        // statuses may stay Siap proses when native SELL is not posted yet (Dec 25 gate).
-        return $bucket === MarketplaceChannelOrderOpsBucket::BUCKET_IN_TRANSIT;
-    }
-
-    /**
-     * Only decides which tab lists an unscanned order the marketplace already shipped: Siap Proses while it is
-     * recent, Dalam Pengiriman after that. Not a limit on posting its SELL, which has none.
-     */
-    private function passesActiveSellPostWindow(MarketplaceChannelOrder $order): bool
-    {
-        $maxDays = (int) config('marketplace.post_sell.max_age_days', 30);
-        $anchor = $order->marketplace_ordered_at ?? $order->last_event_at ?? $order->first_received_at;
-        if ($anchor === null) {
-            return false;
-        }
-
-        $earliest = Carbon::now()->subDays($maxDays)->startOfDay();
-
-        return Carbon::parse($anchor)->greaterThanOrEqualTo($earliest);
     }
 
     private function nativeSellPosted(MarketplaceChannelOrder $order): bool

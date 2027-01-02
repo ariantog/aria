@@ -63,6 +63,14 @@ function rowLayoutOrder(string $ref, string $status, array $overrides = []): Mar
     ], $overrides));
 }
 
+/** An order that left the gudang with an empty shelf: "Stok kurang" is all that stands between it and its SELL. */
+function rowLayoutShortOrder(string $ref, array $overrides = []): MarketplaceChannelOrder
+{
+    WarehouseItem::query()->where('item_id', test()->item->id)->update(['quantity' => 0]);
+
+    return rowLayoutOrder($ref, 'SHIPPED', $overrides);
+}
+
 function rowLayoutPage(array $query): string
 {
     return test()->actingAs(test()->user)
@@ -116,21 +124,20 @@ it('names the next step for each problem, with actions the page already has', fu
 });
 
 it('shows one status, one problem and one main button on a row of the Error tab', function () {
-    $left = rowLayoutOrder('ROW-LEFT', 'SHIPPED', ['marketplace_ordered_at' => '2026-12-27 10:11:12']);
-    expect($left->error_status)->toBe(Status::ERROR_NOT_SCANNED)
-        ->and($left->workflow_status)->toBe(Status::READY_TO_PROCESS);
+    $left = rowLayoutShortOrder('ROW-LEFT', ['marketplace_ordered_at' => '2026-12-27 10:11:12']);
+    expect($left->error_status)->toBe(Status::ERROR_STOCK_SHORTAGE)
+        ->and($left->workflow_status)->toBe(Status::IN_TRANSIT);
 
     $row = rowLayoutHtml(rowLayoutPage(['ops_bucket' => 'error']), $left);
 
     expect($row)
-        // The marketplace is further than Aria's own "Siap proses": the row says where the order is, once.
-        ->toContain('data-testid="omnichannel-order-ops-chip-'.$left->id.'">Dalam pengiriman</span>')
-        ->not->toContain('data-testid="omnichannel-order-workflow-chip-'.$left->id.'"')
-        ->toContain('Tahap di Aria: Siap proses')
-        ->toContain('data-testid="omnichannel-order-error-chip-'.$left->id.'">Belum scan</span>')
-        ->toContain('Sudah dikirim, SELL belum ada: AWB belum diunduh di Aria dan belum di-scan.')
-        ->toContain('data-testid="omnichannel-order-next-step-button-'.$left->id.'">Sudah diserahkan kurir</button>')
-        ->toContain("runRowAction('handoff'")
+        // It left, so Aria and the marketplace name the same stage: the row says it once.
+        ->toContain('data-testid="omnichannel-order-workflow-chip-'.$left->id.'">Dalam pengiriman</span>')
+        ->not->toContain('data-testid="omnichannel-order-ops-chip-'.$left->id.'"')
+        ->toContain('data-testid="omnichannel-order-error-chip-'.$left->id.'">Stok kurang</span>')
+        ->toContain('data-testid="omnichannel-order-error-message-'.$left->id.'"')
+        ->toContain('ROW-SKU')
+        ->toContain('data-testid="omnichannel-order-next-step-button-'.$left->id.'">Cek stok</button>')
         // The short date in the row, the full times behind the arrow.
         ->toContain('27/12/2026')
         ->toContain('2026-12-27 10:11:12')
@@ -142,6 +149,29 @@ it('shows one status, one problem and one main button on a row of the Error tab'
         ->and(strpos($row, 'omnichannel-order-finish-'.$left->id))
         ->toBeGreaterThan(strpos($row, 'omnichannel-order-next-step-button-'.$left->id))
         ->toBeLessThan(strpos($row, 'data-testid="omnichannel-order-info-'.$left->id.'"'));
+});
+
+it('keeps a row that is still stored as Belum scan readable until the cron looks at it again', function () {
+    // "Belum scan" is no longer written (ari, 2027-01-02: a SELL is only stopped by a cancel before the parcel
+    // left). A row stored under the old rule keeps its chip and its button for the minutes until the sweep.
+    $left = rowLayoutOrder('ROW-OLD-RULE', 'SHIPPED');
+    MarketplaceChannelOrder::query()->whereKey($left->id)->update([
+        'workflow_status' => Status::READY_TO_PROCESS,
+        'error_status' => Status::ERROR_NOT_SCANNED,
+        'error_message' => 'Sudah dikirim, SELL belum ada: AWB belum diunduh di Aria dan belum di-scan.',
+    ]);
+
+    $row = rowLayoutHtml(rowLayoutPage(['ops_bucket' => 'error']), $left);
+
+    expect($row)
+        // The marketplace is further than the stored "Siap proses": the row says where the order is, once.
+        ->toContain('data-testid="omnichannel-order-ops-chip-'.$left->id.'">Dalam pengiriman</span>')
+        ->not->toContain('data-testid="omnichannel-order-workflow-chip-'.$left->id.'"')
+        ->toContain('Tahap di Aria: Siap proses')
+        ->toContain('data-testid="omnichannel-order-error-chip-'.$left->id.'">Belum scan</span>')
+        ->toContain('Sudah dikirim, SELL belum ada: AWB belum diunduh di Aria dan belum di-scan.')
+        ->toContain('data-testid="omnichannel-order-next-step-button-'.$left->id.'">Sudah diserahkan kurir</button>')
+        ->toContain("runRowAction('handoff'");
 });
 
 it('offers Minta AWB lagi on a failed AWB and leads with Tandai selesai when nothing else helps', function () {
@@ -190,8 +220,9 @@ it('keeps a row without a problem quiet: no Masalah column, no button, a plain S
 
 it('has the same columns in every tab, and only the Error tab swaps the two numbers for Masalah', function () {
     $fresh = rowLayoutOrder('ROW-NUMBERS', 'PROCESSED', ['order_line_qty_total' => 3, 'order_payment_received' => 128750]);
-    $left = rowLayoutOrder('ROW-ERR', 'SHIPPED', ['order_line_qty_total' => 2, 'order_payment_received' => 99000]);
-    expect($left->error_status)->toBe(Status::ERROR_NOT_SCANNED);
+    $left = rowLayoutShortOrder('ROW-ERR', ['order_line_qty_total' => 2, 'order_payment_received' => 99000]);
+    expect($left->error_status)->toBe(Status::ERROR_STOCK_SHORTAGE)
+        ->and($fresh->fresh()->error_status)->toBeNull();
 
     $columns = function (string $html): array {
         $head = substr($html, strpos($html, 'data-testid="omnichannel-orders-table"'));
@@ -215,9 +246,9 @@ it('has the same columns in every tab, and only the Error tab swaps the two numb
     // Outside the Error tab the problem is a chip under the status; the button still names the next step.
     $row = rowLayoutHtml($withProblem, $left);
     expect($row)
-        ->toContain('data-testid="omnichannel-order-error-chip-'.$left->id.'">Belum scan</span>')
+        ->toContain('data-testid="omnichannel-order-error-chip-'.$left->id.'">Stok kurang</span>')
         ->not->toContain('omnichannel-order-error-message-'.$left->id)
-        ->toContain('data-testid="omnichannel-order-next-step-button-'.$left->id.'">Sudah diserahkan kurir</button>')
+        ->toContain('data-testid="omnichannel-order-next-step-button-'.$left->id.'">Cek stok</button>')
         // "Tandai selesai" follows the problem into every tab, not only the Error tab.
         ->toContain('data-testid="omnichannel-order-finish-'.$left->id.'"')
         ->toContain('Rp 99,000');
@@ -258,7 +289,8 @@ it('gives the page one warning dialog and each row what the dialog shows', funct
     $left = rowLayoutOrder('ROW-WARN-LEFT', 'SHIPPED');
     $waiting = rowLayoutOrder('ROW-WARN-WAIT', 'READY_TO_SHIP');
     $cancelled = rowLayoutOrder('ROW-WARN-CANCEL', 'CANCELLED');
-    MarketplaceChannelOrder::query()->whereKey([$waiting->id, $cancelled->id])->update([
+    // A shipped order is in this tab only for a real block: all three carry the same one here.
+    MarketplaceChannelOrder::query()->whereKey([$left->id, $waiting->id, $cancelled->id])->update([
         'error_status' => Status::ERROR_STOCK_SHORTAGE,
         'error_message' => 'Stok kurang: ROW-SKU (pesan 2, tersedia 1)',
     ]);
@@ -298,7 +330,10 @@ it('gives the page one warning dialog and each row what the dialog shows', funct
 
 it('marks a posted return on the row for the warning and leaves the dialog out for users who may not close', function () {
     $returned = rowLayoutOrder('ROW-WARN-RETURN', 'SHIPPED');
-    MarketplaceChannelOrder::query()->whereKey($returned->id)->update(['posted_return_transaction_id' => 987654]);
+    MarketplaceChannelOrder::query()->whereKey($returned->id)->update([
+        'posted_return_transaction_id' => 987654,
+        'error_status' => Status::ERROR_STOCK_SHORTAGE,
+    ]);
 
     $rows = collect(rowLayoutPageConfig(rowLayoutPage(['ops_bucket' => 'error']))['pageRows'])->keyBy('order_ref');
     expect($rows['ROW-WARN-RETURN'])->toMatchArray(['has_return' => true, 'finish_warning' => FinishWarning::OK]);
