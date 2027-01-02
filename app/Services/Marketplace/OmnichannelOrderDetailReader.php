@@ -33,6 +33,7 @@ class OmnichannelOrderDetailReader
         protected OmnichannelPostSellOrderFlagsRefresher $postSellFlagsRefresher,
         protected MarketplaceChannelOrderWarehouseRelocation $warehouseRelocation,
         protected OmnichannelMarketplaceTrackingExtractor $trackingExtractor,
+        protected TikTokOrderReturnNotices $tikTokReturnNotices,
     ) {}
 
     /**
@@ -89,6 +90,10 @@ class OmnichannelOrderDetailReader
                     'commerce_platform' => filled($row->commerce_platform)
                         ? strtoupper((string) $row->commerce_platform)
                         : null,
+                    // A TikTok return notice carries no order status; its return status is shown in that column.
+                    'return_status' => TikTokOrderReturnNotices::noticeFromPayload(
+                        is_array($row->payload) ? $row->payload : [],
+                    )['status'] ?? null,
                 ])
                 ->all();
         }
@@ -190,6 +195,7 @@ class OmnichannelOrderDetailReader
         ];
 
         if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            $payload['marketplace_return'] = $this->resolveMarketplaceReturnForDetail($channelOrder);
             $payload['line_summary'] = $lineSummary;
             $payload['channel_order'] = $channelOrderSnippet;
             $payload['api_detail_loaded'] = $apiDetailLoaded;
@@ -482,6 +488,42 @@ class OmnichannelOrderDetailReader
             'user_id' => $userId,
             'username' => $username !== null ? (string) $username : null,
             'printed_at' => $channelOrder->awb_printed_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * The return TikTok reported for this order after delivery, with where it stands on the Returns page.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function resolveMarketplaceReturnForDetail(?MarketplaceChannelOrder $channelOrder): ?array
+    {
+        if ($channelOrder === null) {
+            return null;
+        }
+
+        $return = $this->tikTokReturnNotices->displayForOrder($channelOrder);
+        if ($return === null) {
+            return null;
+        }
+
+        $aria = match (true) {
+            (int) ($channelOrder->posted_return_transaction_id ?? 0) > 0 => 'RETURN sudah diposting',
+            $channelOrder->return_dismissed_at !== null => 'Di-skip di halaman Returns',
+            $channelOrder->return_verified_at !== null => 'Sudah diverifikasi',
+            $return['brings_goods_back'] => 'Menunggu verifikasi barang diterima',
+            default => 'Tidak ada barang yang kembali',
+        };
+
+        return [
+            'return_ref' => $return['return_ref'],
+            'status' => $return['status'],
+            'status_label' => $return['status_label'],
+            'type_label' => $return['type_label'],
+            'updated_at' => $return['updated_at']?->format('Y-m-d H:i'),
+            'brings_goods_back' => $return['brings_goods_back'],
+            'aria_label' => $aria,
+            'returns_url' => route('omnichannel.returns.index', ['order_ref' => (string) $channelOrder->order_ref]),
         ];
     }
 

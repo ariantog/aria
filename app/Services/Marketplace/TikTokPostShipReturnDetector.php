@@ -14,6 +14,9 @@ use Illuminate\Support\Facades\Schema;
  * marketplace_channel_orders.order_status is still IN_TRANSIT/DELIVERED/COMPLETED (not yet CANCEL).
  * Scans the latest 30 webhook payloads for any order_detail that carries return signals — a newer
  * clean snapshot must not mask older cancel fields on the same order ref.
+ *
+ * A return the buyer opens after delivery is none of these: TikTok reports it in webhook type 12 and the
+ * order stays COMPLETED. Those are kept by {@see TikTokOrderReturnNotices} and count as a signal here.
  */
 class TikTokPostShipReturnDetector
 {
@@ -35,6 +38,7 @@ class TikTokPostShipReturnDetector
 
     public function __construct(
         private TikTokOrderLineSummary $lineSummary,
+        private TikTokOrderReturnNotices $returnNotices,
     ) {}
 
     public function headerStatusAllowsStoredReturnSignal(string $status): bool
@@ -50,6 +54,11 @@ class TikTokPostShipReturnDetector
 
         if (! $this->headerStatusAllowsStoredReturnSignal((string) $order->order_status)) {
             return false;
+        }
+
+        // TikTok's own return notice (webhook type 12): the order stays COMPLETED while the parcel comes back.
+        if ($this->returnNotices->orderHasGoodsReturn($order)) {
+            return true;
         }
 
         if ($this->webhookHistoryHasCancelSignal($order)) {

@@ -222,6 +222,34 @@ class OmnichannelReturnQueueReconciler
     }
 
     /**
+     * Puts a skipped row back in the queue ("Batalkan skip"): a skip is only a mark, nothing was posted, so
+     * taking it away changes no stock. Needed when the row was skipped before its parcel arrived.
+     *
+     * @throws \RuntimeException
+     */
+    public function undismiss(MarketplaceChannelOrder $order): void
+    {
+        if (! $this->dismissColumnsReady()) {
+            throw new \RuntimeException('Kolom skip retur belum dimigrasi.');
+        }
+
+        if ((int) ($order->posted_return_transaction_id ?? 0) > 0) {
+            throw new \RuntimeException('Return sudah diposting.');
+        }
+
+        if ($order->return_dismissed_at === null) {
+            return;
+        }
+
+        $order->forceFill([
+            'return_dismissed_at' => null,
+            // NOT NULL column: 0 is "nobody", as before the first skip.
+            'return_dismissed_by' => 0,
+            'return_dismiss_note' => null,
+        ])->save();
+    }
+
+    /**
      * @return array{scanned: int, linked: int, dismissed: int, skipped: int, errors: list<string>}
      */
     public function reconcileBatch(bool $apply, ?int $limit = null): array

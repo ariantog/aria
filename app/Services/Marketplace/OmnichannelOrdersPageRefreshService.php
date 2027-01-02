@@ -25,6 +25,7 @@ class OmnichannelOrdersPageRefreshService
         private MarketplaceWebhookStatusPresenter $statusPresenter,
         private MarketplaceChannelOrderAwbPromoter $awbPromoter,
         private MarketplaceChannelOrderOpsBucket $opsBucket,
+        private TikTokOrderReturnNotices $tikTokReturnNotices,
     ) {}
 
     /**
@@ -83,6 +84,11 @@ class OmnichannelOrdersPageRefreshService
 
         $this->finishRefreshPipeline($order);
         $this->enqueueEnrichIfIncomplete($order);
+
+        if ($channel === MarketplaceWebhookRecorder::CHANNEL_TIKTOK) {
+            // Get Order Detail says nothing about a return after delivery; TikTok's stored return notices do.
+            $this->tikTokReturnNotices->syncOrderFromStoredNotices((string) $order->order_ref);
+        }
     }
 
     /**

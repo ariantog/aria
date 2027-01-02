@@ -253,6 +253,7 @@ $cards = [
                     $needsCompletedReturnConfirm = (bool) ($requiresCompletedReturnConfirmByOrderId[$row->id] ?? false);
                     $manualSellOffer = $manualSellOfferByOrderId[$row->id] ?? null;
                     $sellExistsForRow = (bool) ($sellExistsByOrderId[$row->id] ?? false);
+                    $marketplaceReturn = $marketplaceReturnByOrderId[$row->id] ?? null;
                 @endphp
                 <tr class="hover:bg-gray-50/80" data-testid="omnichannel-returns-row-{{ $row->id }}">
                     <td class="{{ $td }}">
@@ -277,6 +278,23 @@ $cards = [
                            data-testid="omnichannel-returns-platform-status-link-{{ $row->id }}">{{ $row->order_status }}</a>
                         @else
                         {{ $row->order_status }}
+                        @endif
+                        @if($marketplaceReturn)
+                        <span @class([
+                                  'mt-1 block text-[11px] font-medium',
+                                  'text-amber-900' => $marketplaceReturn['brings_goods_back'],
+                                  'text-gray-500' => ! $marketplaceReturn['brings_goods_back'],
+                              ])
+                              title="{{ $marketplaceReturn['status'] ?? '—' }} · return {{ $marketplaceReturn['return_ref'] }}"
+                              data-testid="omnichannel-returns-marketplace-return-{{ $row->id }}">
+                            Retur {{ $channelLabel }}: {{ $marketplaceReturn['status_label'] }}
+                            @if($marketplaceReturn['type_label'] && ! $marketplaceReturn['brings_goods_back'] && ($marketplaceReturn['type'] ?? null) === 'REFUND')
+                            ({{ $marketplaceReturn['type_label'] }})
+                            @endif
+                            @if($marketplaceReturn['updated_at'])
+                            <span class="font-normal text-gray-500">· {{ $marketplaceReturn['updated_at']->format('Y-m-d H:i') }}</span>
+                            @endif
+                        </span>
                         @endif
                     </td>
                     <td class="{{ $td }} font-mono text-xs break-all">
@@ -428,6 +446,17 @@ $cards = [
                                         class="rounded border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
                                         data-testid="omnichannel-returns-dismiss-{{ $row->id }}">
                                     Skip
+                                </button>
+                            </form>
+                            @endif
+                            @if($dismissReady && $workflowStatus === 'dismissed')
+                            <form method="POST" action="{{ route('omnichannel.returns.undismiss', $row) }}" class="inline"
+                                  title="Kembalikan baris ini ke antrian verifikasi. Stok tidak berubah.">
+                                @csrf
+                                <button type="submit"
+                                        class="rounded border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                                        data-testid="omnichannel-returns-undismiss-{{ $row->id }}">
+                                    Batalkan skip
                                 </button>
                             </form>
                             @endif
