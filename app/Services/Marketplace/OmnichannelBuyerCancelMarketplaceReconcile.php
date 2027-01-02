@@ -125,17 +125,32 @@ class OmnichannelBuyerCancelMarketplaceReconcile
         string $logContext = 'sync',
         array $keepAriaStatusFor = [],
     ): bool {
+        return $this->readAndSyncOrder($order, $logContext, $keepAriaStatusFor)['cancelled'];
+    }
+
+    /**
+     * {@see syncOrderFromMarketplace()} for a caller that must know whether the marketplace answered at all.
+     *
+     * @param  list<string>  $keepAriaStatusFor
+     * @return array{cancelled: bool, status: string|null} status: the marketplace's own, null when not readable
+     */
+    public function readAndSyncOrder(
+        MarketplaceChannelOrder $order,
+        string $logContext = 'sync',
+        array $keepAriaStatusFor = [],
+    ): array {
+        $unread = ['cancelled' => false, 'status' => null];
         $channel = strtolower((string) $order->channel);
         $orderRef = trim((string) $order->order_ref);
         if ($orderRef === '') {
-            return false;
+            return $unread;
         }
 
         if (! in_array($channel, [
             MarketplaceWebhookRecorder::CHANNEL_SHOPEE,
             MarketplaceWebhookRecorder::CHANNEL_TIKTOK,
         ], true)) {
-            return false;
+            return $unread;
         }
 
         $statusBefore = MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($order->order_status);
@@ -150,12 +165,12 @@ class OmnichannelBuyerCancelMarketplaceReconcile
                 'message' => $e->getMessage(),
             ]);
 
-            return false;
+            return $unread;
         }
 
         $remoteStatus = $remote['status'];
         if ($remoteStatus === null || $remoteStatus === '') {
-            return false;
+            return $unread;
         }
 
         $remoteKey = MarketplaceChannelOrderOpsBucket::normalizeOrderStatusKey($remoteStatus);
@@ -173,7 +188,7 @@ class OmnichannelBuyerCancelMarketplaceReconcile
 
         $fresh = $order->fresh();
         if ($fresh === null) {
-            return false;
+            return $unread;
         }
 
         $this->postSellFlagsRefresher->refreshOrder($fresh);
@@ -193,7 +208,7 @@ class OmnichannelBuyerCancelMarketplaceReconcile
             ]);
         }
 
-        return $terminal;
+        return ['cancelled' => $terminal, 'status' => $remoteKey];
     }
 
     /**

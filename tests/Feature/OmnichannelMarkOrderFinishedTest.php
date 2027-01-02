@@ -97,6 +97,7 @@ it('marks order finished and moves ops bucket to completed', function () {
             'rows' => [
                 ['channel' => 'shopee', 'order_ref' => '261203UPN7XP6R', 'shop_ref' => ''],
             ],
+            'without_sell' => '1',
         ])
         ->assertRedirect()
         ->assertSessionHas('success');
@@ -157,7 +158,7 @@ it('excludes manually finished order from unprocessed and need_awb list filters'
     expect($inBucket(MarketplaceChannelOrderOpsBucket::BUCKET_UNPROCESSED))->toBeFalse()
         ->and($inBucket(MarketplaceChannelOrderOpsBucket::BUCKET_NEED_AWB_PRINT))->toBeFalse();
 
-    app(OmnichannelMarkOrderFinishedService::class)->markFinished($user, $order->fresh());
+    app(OmnichannelMarkOrderFinishedService::class)->markFinished($user, $order->fresh(), withoutSell: true);
     $order->refresh();
 
     expect($order->ops_manually_finished_at)->not->toBeNull()

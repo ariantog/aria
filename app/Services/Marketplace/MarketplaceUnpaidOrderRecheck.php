@@ -4,6 +4,7 @@ namespace App\Services\Marketplace;
 
 use App\Models\MarketplaceChannelOrder;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -22,11 +23,13 @@ class MarketplaceUnpaidOrderRecheck
 
     public const RESULT_STILL_UNPAID = 'unpaid';
 
-    /** Older orders are left alone: the marketplace closed them long ago, a person should look. */
-    public const MAX_AGE_DAYS = 30;
-
     /** An order that is still unpaid at the marketplace is not asked about again for this long. */
     public const ASK_AGAIN_AFTER_HOURS = 2;
+
+    /** Without news for this many days: still asked about, but after the others and only once a day. */
+    public const OLD_AFTER_DAYS = 30;
+
+    public const ASK_AGAIN_AFTER_HOURS_WHEN_OLD = 24;
 
     private const SCAN_CAP = 500;
 
@@ -43,8 +46,9 @@ class MarketplaceUnpaidOrderRecheck
     }
 
     /**
-     * Oldest first. `last_event_at` is the last push Aria received for the order, so an order that was paid
-     * or cancelled in the normal way never shows up here.
+     * Oldest first, at any age: an unpaid order holds stock until somebody hears that it was cancelled.
+     * `last_event_at` is the last push Aria received for the order, so an order that was paid or cancelled
+     * in the normal way never shows up here.
      *
      * @return Builder<MarketplaceChannelOrder>
      */
@@ -61,7 +65,6 @@ class MarketplaceUnpaidOrderRecheck
                 });
             })
             ->where('last_event_at', '<=', now()->subHours($this->afterHours()))
-            ->where('last_event_at', '>=', now()->subDays(self::MAX_AGE_DAYS))
             ->orderBy('last_event_at')
             ->orderBy('id');
     }
@@ -74,7 +77,7 @@ class MarketplaceUnpaidOrderRecheck
         $stats = ['checked' => 0, 'cancelled' => 0, 'paid' => 0, 'still_unpaid' => 0, 'lines' => []];
         $limit = max(1, $limit);
 
-        foreach ($this->candidateOrdersQuery()->limit(self::SCAN_CAP)->get() as $order) {
+        foreach ($this->candidateOrders() as $order) {
             if ($stats['checked'] >= $limit) {
                 break;
             }
@@ -96,6 +99,20 @@ class MarketplaceUnpaidOrderRecheck
         return $stats;
     }
 
+    /**
+     * Recent orders before old ones, so a pile of old orders the marketplace no longer answers for cannot
+     * use up a run.
+     *
+     * @return Collection<int, MarketplaceChannelOrder>
+     */
+    private function candidateOrders(): Collection
+    {
+        $oldBefore = now()->subDays(self::OLD_AFTER_DAYS);
+
+        return $this->candidateOrdersQuery()->where('last_event_at', '>=', $oldBefore)->limit(self::SCAN_CAP)->get()
+            ->concat($this->candidateOrdersQuery()->where('last_event_at', '<', $oldBefore)->limit(self::SCAN_CAP)->get());
+    }
+
     public function recheckOrder(MarketplaceChannelOrder $order): string
     {
         $channel = (string) $order->channel;
@@ -106,7 +123,12 @@ class MarketplaceUnpaidOrderRecheck
 
         $fresh = $order->fresh() ?? $order;
         if ($this->reserveEligibility->waitsForPayment($channel, $fresh->order_status)) {
-            Cache::put($this->askedRecentlyKey($order), true, now()->addHours(self::ASK_AGAIN_AFTER_HOURS));
+            $old = $order->last_event_at?->lt(now()->subDays(self::OLD_AFTER_DAYS)) ?? false;
+            Cache::put(
+                $this->askedRecentlyKey($order),
+                true,
+                now()->addHours($old ? self::ASK_AGAIN_AFTER_HOURS_WHEN_OLD : self::ASK_AGAIN_AFTER_HOURS),
+            );
 
             return self::RESULT_STILL_UNPAID;
         }

@@ -10,11 +10,11 @@ use App\Services\Marketplace\OmnichannelCompareDashboardStats;
 use App\Services\Marketplace\OmnichannelOrdersPageRefreshService;
 use App\Services\Marketplace\OmnichannelReceivedTimes;
 use App\Services\Marketplace\ShopeeOrderShadowRecorder;
-use Illuminate\Support\Facades\Schema;
 use App\Services\Shopee\ShopeeAdminOpenApiService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
 class OmnichannelController extends Controller
@@ -24,8 +24,7 @@ class OmnichannelController extends Controller
         ShopeeAdminOpenApiService $shopeeAdmin,
         OmnichannelReceivedTimes $receivedTimes,
         OmnichannelCompareDashboardStats $compareStats,
-    ): View
-    {
+    ): View {
         Gate::authorize(Omnichannel::getPermissions()['view']);
 
         $compareFilter = $request->query('compare');
@@ -108,8 +107,10 @@ class OmnichannelController extends Controller
                 ->first()
             : null;
 
+        $flash = 'success';
+        $message = 'Detail order diperbarui dari API Shopee.';
         if ($channelOrder !== null) {
-            $pageRefresh->refreshOne($channelOrder);
+            [$flash, $message] = $pageRefresh->refreshOneForUser($channelOrder);
         } else {
             $shadow = MarketplaceOrderShadow::query()
                 ->where('channel', MarketplaceOrderShadow::CHANNEL_SHOPEE)
@@ -130,6 +131,6 @@ class OmnichannelController extends Controller
 
         return redirect()
             ->route('omnichannel.shopee.show', $ordersn)
-            ->with('success', 'Detail order diperbarui dari API Shopee.');
+            ->with($flash, $message);
     }
 }

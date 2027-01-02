@@ -4,10 +4,12 @@ use App\Jobs\PersistTikTokShopWebhookInboxJob;
 use App\Models\Addrbook;
 use App\Models\Item;
 use App\Models\MarketplaceChannelOrder;
+use App\Models\MarketplaceOnOrderReservation;
 use App\Models\MarketplaceOrderShadow;
 use App\Models\MarketplaceWarehouseSync;
 use App\Models\User;
 use App\Models\WarehouseItem;
+use App\Services\Marketplace\MarketplaceChannelOrderWorkflowStatus;
 use App\Services\Marketplace\OmnichannelPostSellLinePrefetcher;
 use App\Services\PermissionGenerator;
 use App\Services\TikTokShop\TikTokShopOAuthService;
@@ -170,3 +172,37 @@ it('keeps the pushed status when the order still needs enriching', function () {
 
     expect(liveStatusOrder()->order_status)->toBe('COMPLETED');
 });
+
+/**
+ * ari, 2027-01-02: orders 587454985465398280 and 587405823690508244 (Tokopedia, 26 and 29 November) stayed
+ * UNPAID with "Stok kurang", TikTok had cancelled them and the cancel push never arrived.
+ */
+it('closes an old unpaid order that TikTok cancelled, on Ambil data terbaru', function (int $stock) {
+    WarehouseItem::query()->where('item_id', $this->item->id)->update(['quantity' => $stock]);
+    liveStatusPush('UNPAID');
+    liveStatusOrder()->forceFill(['aria_warehouse_id' => $this->warehouse->id, 'commerce_platform' => 'TOKOPEDIA'])->save();
+    liveStatusPush('UNPAID');
+    liveStatusOrder()->forceFill([
+        'marketplace_ordered_at' => now()->subDays(34), 'first_received_at' => now()->subDays(34), 'last_event_at' => now()->subDays(34),
+    ])->save();
+    $reserved = MarketplaceOnOrderReservation::query()->where('order_ref', 'LIVESTATUSREF')->count();
+    $errorTab = fn (): array => collect($this->actingAs($this->admin)
+        ->get(route('omnichannel.orders.index', ['ops_bucket' => 'error']))
+        ->assertOk()->viewData('rows')->items())->pluck('order_ref')->all();
+    expect($reserved)->toBe(1)
+        ->and($errorTab())->toBe($stock > 0 ? [] : ['LIVESTATUSREF']);
+
+    $this->tiktok->status = 'CANCELLED';
+    $this->actingAs($this->admin)
+        ->post(route('omnichannel.tokopedia.update', ['orderRef' => 'LIVESTATUSREF']))
+        ->assertSessionHas('success');
+
+    $order = liveStatusOrder();
+    $row = WarehouseItem::query()->where('item_id', $this->item->id)->sole();
+    expect($order->order_status)->toBe('CANCELLED')
+        ->and($order->workflow_status)->toBe(MarketplaceChannelOrderWorkflowStatus::CANCELLED)
+        ->and($order->error_status)->toBeNull()
+        ->and($errorTab())->toBe([])
+        ->and(MarketplaceOnOrderReservation::query()->where('order_ref', 'LIVESTATUSREF')->count())->toBe(0)
+        ->and([(float) $row->quantity, (float) $row->on_order])->toBe([(float) $stock, 0.0]);
+})->with(['short on stock' => 0, 'stock reserved' => 10]);
