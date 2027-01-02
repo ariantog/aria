@@ -12,16 +12,18 @@ use App\Http\Requests\StoreCashTransactionRequest;
 use App\Http\Requests\StoreItemTransactionRequest;
 use App\Http\Requests\StoreSellCashInRequest;
 use App\Http\Requests\StoreTransferRequest;
+use App\Models\Addrbook;
 use App\Models\DeletedTransaction;
 use App\Models\DeletedTransactionDetail;
-use App\Models\Addrbook;
 use App\Models\Item;
+use App\Models\Omnichannel;
 use App\Models\Transaction;
 use App\Services\BookClosingService;
 use App\Services\Jubelio\JubelioStockSync;
 use App\Services\Jubelio\JubelioTransactionSyncPresenter;
 use App\Services\Marketplace\MarketplaceTransactionListingSyncPresenter;
 use App\Services\Marketplace\TransactionMarketplaceListingPush;
+use App\Services\Marketplace\TransactionMarketplaceOrderLink;
 use App\Services\Reporting\ReportingSummaryRecorder;
 use App\Services\SellCashInPresenter;
 use App\Services\StandaloneInvoiceSettlement;
@@ -34,14 +36,13 @@ use App\Services\UserPreferenceService;
 use App\Services\WarehouseItemStatsRecorder;
 use App\Services\WarehouseJubelioStockService;
 use App\Support\PpnAmounts;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\Rule;
 
 class TransactionsController extends Controller
 {
@@ -416,6 +417,7 @@ class TransactionsController extends Controller
         Transaction $transaction,
         JubelioTransactionSyncPresenter $jubelioSyncPresenter,
         MarketplaceTransactionListingSyncPresenter $marketplaceListingSyncPresenter,
+        TransactionMarketplaceOrderLink $marketplaceOrderLink,
     ) {
         Gate::authorize(Transaction::getPermissions()['show']);
         abort_unless(
@@ -467,6 +469,10 @@ class TransactionsController extends Controller
             'transaction' => $transaction,
             'jubelioSync' => $jubelioSync,
             'marketplaceListingSync' => $marketplaceListingSync,
+            // The order page needs the omnichannel orders permission, so no link without it.
+            'marketplaceOrderLink' => Omnichannel::userCanOrders(Auth::user())
+                ? $marketplaceOrderLink->forTransaction($transaction)
+                : null,
             'config' => ['sender_label' => $getLabel('sender'), 'receiver_label' => $getLabel('receiver'), 'type_slug' => $typeSlug],
             'can' => [
                 'delete_transaction' => Auth::user()->can(Transaction::getPermissions()['delete']),
